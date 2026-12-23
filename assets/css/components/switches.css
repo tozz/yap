@@ -1,0 +1,151 @@
+@layer components {
+  /*
+   * Toggle switch based on native checkbox
+   *
+   *   <label class="switch">
+   *     <input type="checkbox" name="notify" checked={@notify} phx-click="toggle" />
+   *     <span class="track"></span>
+   *     <span class="label">Email notifications</span>
+   *   </label>
+   */
+  @scope (.switch) {
+    @layer defaults {
+      :scope {
+        --switch-width: calc(var(--spacing) * 11);
+        --switch-height: calc(var(--spacing) * 6);
+        --switch-inset: 2px;
+
+        display: inline-flex;
+        gap: calc(var(--spacing) * 3);
+        align-items: center;
+        width: fit-content;
+        cursor: pointer;
+      }
+    }
+
+    @layer elements {
+      /* The checkbox stays in the DOM for semantics but is painted by .track */
+      input[type="checkbox"] {
+        position: absolute;
+        width: 1px;
+        height: 1px;
+        overflow: hidden;
+        white-space: nowrap;
+        clip-path: inset(50%);
+      }
+
+      .track {
+        position: relative;
+        flex-shrink: 0;
+        width: var(--switch-width);
+        height: var(--switch-height);
+        background: var(--color-switch-track);
+        border-radius: var(--radius-full);
+        corner-shape: var(--control-corner-shape);
+        transition: background 0.2s ease-out;
+
+        &::after {
+          position: absolute;
+          top: var(--switch-inset);
+          left: var(--switch-inset);
+          width: calc(var(--switch-height) - var(--switch-inset) * 2);
+          height: calc(var(--switch-height) - var(--switch-inset) * 2);
+          content: "";
+          background: var(--color-switch-thumb);
+          border-radius: var(--radius-full);
+          corner-shape: var(--control-corner-shape);
+          box-shadow: 0 1px 2px var(--color-shadow-strong);
+          transition: translate 0.2s ease-out;
+        }
+      }
+
+      .label {
+        font-size: var(--text-sm);
+        font-weight: var(--font-weight-medium);
+      }
+
+      .description {
+        font-size: var(--text-sm);
+        color: var(--color-text-muted);
+      }
+    }
+
+    @layer variants {
+      :scope.sm {
+        --switch-width: calc(var(--spacing) * 9);
+        --switch-height: calc(var(--spacing) * 5);
+      }
+
+      :scope.lg {
+        --switch-width: calc(var(--spacing) * 14);
+        --switch-height: calc(var(--spacing) * 8);
+        --switch-inset: 3px;
+      }
+
+      /* Label first, switch pushed to the far edge — settings rows.
+         Named `between` rather than `spread` because `.spread` is a standalone
+         utility: it would match this element on its own and, being in the
+         utilities layer, override the display and gap set above. */
+      :scope.between {
+        justify-content: space-between;
+        width: 100%;
+
+        .track {
+          order: 2;
+        }
+      }
+    }
+
+    @layer states {
+      :scope:has(input:checked) .track {
+        background: var(--color-switch-track-checked);
+
+        &::after {
+          translate: calc(var(--switch-width) - var(--switch-height)) 0;
+        }
+      }
+
+      :scope:has(input:focus-visible) .track {
+        outline: 2px solid var(--color-focus-ring);
+        outline-offset: 2px;
+      }
+
+      :scope:has(input:disabled) {
+        pointer-events: none;
+        opacity: 0.6;
+      }
+
+      @media (prefers-reduced-motion: reduce) {
+        .track,
+        .track::after {
+          transition: none;
+        }
+      }
+
+      @media (forced-colors: active) {
+        .track {
+          forced-color-adjust: none;
+          background: var(--color-forced-canvas);
+          border: 2px solid var(--color-forced-control);
+
+          &::after {
+            background: var(--color-forced-control);
+            box-shadow: none;
+          }
+        }
+
+        :scope:has(input:checked) .track {
+          background: var(--color-forced-highlight);
+
+          &::after {
+            background: var(--color-on-forced-highlight);
+          }
+        }
+
+        :scope:has(input:disabled) .track {
+          border-color: var(--color-forced-disabled);
+        }
+      }
+    }
+  }
+}

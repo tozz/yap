@@ -1,0 +1,106 @@
+@layer base {
+  [data-phx-session] {
+    display: contents;
+  }
+
+  :root {
+    overscroll-behavior: none;
+    color-scheme: light dark;
+  }
+
+  html {
+    /* scrollbar-gutter always reserves the scrollbar so opening a dialog
+       cannot shift the page sideways */
+    scrollbar-gutter: stable;
+    font-family: ui-sans-serif, system-ui, sans-serif;
+    background-color: var(--color-background);
+
+    &[data-theme="light"] {
+      color-scheme: light;
+    }
+
+    &[data-theme="dark"] {
+      color-scheme: dark;
+    }
+
+    &:has(dialog[open]) {
+      overflow: hidden;
+    }
+  }
+
+  body {
+    color: var(--color-text);
+  }
+
+  /*
+   * Preflight strips heading size and weight, so they are restored here rather
+   * than as classes: semantic markup should look right with no classes at all.
+   * The matching .h1–.h6 utilities exist only to override this when the visual
+   * level has to differ from the semantic one.
+   */
+  h1,
+  h2,
+  h3,
+  h4,
+  h5,
+  h6 {
+    font-weight: var(--font-weight-semibold);
+    letter-spacing: var(--tracking-tight);
+    text-wrap: balance;
+  }
+
+  h1 {
+    font-size: clamp(var(--text-2xl), 1.25rem + 2.5vw, var(--text-4xl));
+    line-height: var(--leading-tight);
+  }
+
+  h2 {
+    font-size: clamp(var(--text-xl), 1.1rem + 1.5vw, var(--text-3xl));
+    line-height: var(--leading-tight);
+  }
+
+  h3 {
+    font-size: var(--text-2xl);
+    line-height: var(--text-2xl--line-height);
+  }
+
+  h4 {
+    font-size: var(--text-xl);
+    line-height: var(--text-xl--line-height);
+  }
+
+  h5 {
+    font-size: var(--text-lg);
+    line-height: var(--text-lg--line-height);
+  }
+
+  h6 {
+    font-size: var(--text-base);
+    line-height: var(--text-base--line-height);
+  }
+
+  /*
+   * Supporting line inside a heading. Relative so it tracks whichever level it
+   * sits in, clamped so it stays supporting text under an h1 and does not
+   * shrink to nothing under an h5.
+   */
+  :is(h1, h2, h3, h4, h5, h6) .subtitle {
+    display: block;
+    font-size: clamp(var(--text-sm), 50%, var(--text-lg));
+    font-weight: var(--font-weight-normal);
+    line-height: var(--leading-normal);
+    color: var(--color-text-muted);
+    letter-spacing: var(--tracking-normal);
+    text-wrap: pretty;
+  }
+
+  a {
+    color: var(--color-link);
+    transition: color 0.2s ease-out;
+
+    &:hover {
+      color: var(--color-link-hover);
+      text-decoration: underline;
+    }
+  }
+}

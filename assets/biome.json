@@ -1,0 +1,21 @@
+{
+  "assist": {
+    "actions": {
+      "source": {
+        "organizeImports": "on",
+        "useSortedAttributes": "on",
+        "useSortedKeys": "on",
+        "useSortedProperties": "on"
+      }
+    },
+    "enabled": true
+  },
+  "files": {
+    "ignoreUnknown": true,
+    "includes": ["js/**", "css/**"]
+  },
+  "formatter": {
+    "indentStyle": "space",
+    "lineWidth": 140
+  }
+}

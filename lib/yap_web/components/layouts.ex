@@ -1,0 +1,110 @@
+defmodule YapWeb.Layouts do
+  @moduledoc """
+  This module holds layouts and related functionality
+  used by your application.
+  """
+  use YapWeb, :html
+
+  # Embed all files in layouts/* within this module.
+  # The default root.html.heex file contains the HTML
+  # skeleton of your application, namely HTML headers
+  # and other static content.
+  embed_templates "layouts/*"
+
+  @doc """
+  Renders the application shell: frame, header, navigation and the main
+  landmark, with the page's content in the slot.
+
+  Pass `current_scope` so the navigation can show the signed-in state.
+
+  ## Examples
+
+      <Layouts.app flash={@flash} current_scope={@current_scope}>
+        <h1>Content</h1>
+      </Layouts.app>
+
+  """
+  attr :flash, :map, required: true, doc: "the map of flash messages"
+
+  attr :current_scope, :map,
+    default: nil,
+    doc: "the current [scope](https://hexdocs.pm/phoenix/scopes.html)"
+
+  slot :inner_block, required: true
+
+  def app(assigns) do
+    ~H"""
+    <a class="skip-link" href="#main-content">{gettext("Skip to content")}</a>
+
+    <div class="app">
+      <header class="app-header">
+        <div class="app-header-inner">
+          <.link navigate={~p"/"} class="font-semibold no-underline">Yap</.link>
+
+          <nav class="app-authed-navigation cluster" aria-label={gettext("Account")}>
+            <%= if @current_scope do %>
+              <span class="text-sm text-muted">{@current_scope.user.email}</span>
+              <.link navigate={~p"/users/settings"} class="text-sm">{gettext("Settings")}</.link>
+              <.link href={~p"/users/log-out"} method="delete" class="text-sm">
+                {gettext("Log out")}
+              </.link>
+            <% else %>
+              <.link navigate={~p"/users/register"} class="text-sm">{gettext("Register")}</.link>
+              <.link navigate={~p"/users/log-in"} class="text-sm">{gettext("Log in")}</.link>
+            <% end %>
+          </nav>
+        </div>
+      </header>
+
+      <main id="main-content" class="app-main" tabindex="-1">
+        {render_slot(@inner_block)}
+      </main>
+    </div>
+
+    <div class="app-effects" inert />
+
+    <.flash_group flash={@flash} />
+    """
+  end
+
+  @doc """
+  Shows the flash group with standard titles and content.
+
+  ## Examples
+
+      <.flash_group flash={@flash} />
+  """
+  attr :flash, :map, required: true, doc: "the map of flash messages"
+  attr :id, :string, default: "flash-group", doc: "the optional id of flash container"
+
+  def flash_group(assigns) do
+    ~H"""
+    <div id={@id} aria-live="polite">
+      <.flash kind={:info} flash={@flash} />
+      <.flash kind={:error} flash={@flash} />
+
+      <.flash
+        id="client-error"
+        kind={:error}
+        title={gettext("We can't find the internet")}
+        phx-disconnected={JS.remove_attribute("hidden")}
+        phx-connected={JS.set_attribute({"hidden", ""})}
+        hidden
+      >
+        {gettext("Attempting to reconnect")}
+      </.flash>
+
+      <.flash
+        id="server-error"
+        kind={:error}
+        title={gettext("Something went wrong!")}
+        phx-disconnected={JS.remove_attribute("hidden")}
+        phx-connected={JS.set_attribute({"hidden", ""})}
+        hidden
+      >
+        {gettext("Attempting to reconnect")}
+      </.flash>
+    </div>
+    """
+  end
+end

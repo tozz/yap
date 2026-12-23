@@ -1,0 +1,22 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+# Read each staged blob so partially staged files retain their exact contents.
+git diff --cached --name-only --diff-filter=ACMR -z |
+  while IFS= read -r -d '' path; do
+    case "$path" in
+      *.ex|*.exs|*.heex)
+        git show ":$path" | mix format --check-formatted --stdin-filename "$path" -
+        ;;
+      assets/js/*.js|assets/css/*.css)
+        # With stdin, --write returns the fixed contents on stdout.
+        formatted=$(git show ":$path" |
+          pnpm --dir assets exec biome check --write --unsafe --stdin-file-path="${path#assets/}" |
+          git hash-object --stdin)
+        if [[ $formatted != "$(git rev-parse ":$path")" ]]; then
+          echo "Check the staged contents of $path with Biome." >&2
+          exit 1
+        fi
+        ;;
+    esac
+  done

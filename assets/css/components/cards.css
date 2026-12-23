@@ -1,0 +1,120 @@
+@layer components {
+  @scope (.card) {
+    @layer defaults {
+      :scope {
+        width: 100%;
+        max-width: var(--container-lg);
+        padding: calc(var(--spacing) * 4);
+        background: var(--color-surface-raised);
+        border: 1px solid var(--color-border);
+        border-radius: var(--radius-lg);
+        corner-shape: var(--control-corner-shape);
+        box-shadow: 0 3px 5px var(--color-shadow);
+      }
+    }
+
+    @layer elements {
+      > .header {
+        display: flex;
+        gap: calc(var(--spacing) * 4);
+        align-items: flex-start;
+        justify-content: space-between;
+        margin-bottom: calc(var(--spacing) * 4);
+      }
+
+      /*
+       * Reachable both as a direct child and from inside .header, since a
+       * header usually wraps the title and description together so a badge or
+       * action can sit opposite them. Still scoped tightly enough that a nested
+       * card's own title is not captured.
+       */
+      > .title,
+      > .header .title {
+        font-size: var(--text-lg);
+        font-weight: var(--font-weight-semibold);
+        line-height: var(--text-lg--line-height);
+      }
+
+      > .description,
+      > .header .description {
+        margin-top: var(--spacing);
+        font-size: var(--text-sm);
+        color: var(--color-text-muted);
+      }
+
+      /* Trailing controls that sit apart from the body but need no divider */
+      > .actions {
+        display: flex;
+        flex-wrap: wrap;
+        gap: calc(var(--spacing) * 2);
+        align-items: center;
+        margin-top: calc(var(--spacing) * 4);
+      }
+
+      > .footer {
+        padding-top: calc(var(--spacing) * 4);
+        margin-top: calc(var(--spacing) * 4);
+        border-top: 1px solid var(--color-border);
+      }
+    }
+
+    @layer variants {
+      :scope.full-width {
+        max-width: 100%;
+      }
+
+      :scope.flat {
+        box-shadow: none;
+      }
+
+      :scope.transparent {
+        background: transparent;
+        border-color: transparent;
+        box-shadow: none;
+      }
+
+      :scope.compact {
+        padding: calc(var(--spacing) * 3);
+      }
+
+      :scope.spacious {
+        padding: calc(var(--spacing) * 6);
+      }
+
+      /*
+       * Whole-card link or button target. Keep the real anchor inside the card
+       * rather than wrapping the card in one, so nested controls stay clickable.
+       */
+      :scope.interactive {
+        cursor: pointer;
+        transition:
+          border-color 0.2s ease-out,
+          box-shadow 0.2s ease-out,
+          translate 0.2s ease-out;
+      }
+    }
+
+    @layer states {
+      :scope.interactive:hover {
+        border-color: var(--color-border-strong);
+        box-shadow: 0 6px 16px -4px var(--color-shadow-strong);
+        translate: 0 -2px;
+      }
+
+      :scope.interactive:focus-within {
+        outline: 2px solid var(--color-focus-ring);
+        outline-offset: 2px;
+      }
+
+      @media (prefers-reduced-motion: reduce) {
+        :scope.interactive {
+          transition: none;
+        }
+
+        :scope.interactive:hover {
+          translate: none;
+        }
+      }
+    }
+  }
+}

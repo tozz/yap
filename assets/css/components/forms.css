@@ -1,0 +1,309 @@
+@layer components {
+  @layer defaults {
+    input,
+    textarea,
+    select,
+    label,
+    .errors {
+      --form-error-label: var(--color-danger-text);
+      --form-error-text: var(--color-danger-text);
+      --form-error-border: var(--color-danger-soft-border);
+      --form-error-outline: light-dark(
+        color-mix(in oklch, var(--color-danger) 40%, transparent),
+        color-mix(in oklch, var(--color-danger) 70%, transparent)
+      );
+    }
+
+    input:where(:not([type])),
+    [type="text"],
+    [type="email"],
+    [type="url"],
+    [type="password"],
+    [type="number"],
+    [type="date"],
+    [type="datetime-local"],
+    [type="month"],
+    [type="search"],
+    [type="tel"],
+    [type="time"],
+    [type="week"],
+    textarea,
+    select {
+      width: 100%;
+      min-height: var(--control-height);
+      padding: calc((var(--control-height) - 1lh) / 2 - 1px) calc(var(--spacing) * 3);
+      font-size: var(--control-font-size);
+      font-weight: var(--font-weight-normal);
+      line-height: var(--control-line-height);
+      color: var(--color-on-form-control);
+      appearance: none;
+      outline: 3px solid transparent;
+      background-color: var(--color-form-control);
+      border: 1px solid var(--color-form-control-border);
+      border-radius: var(--control-radius);
+      corner-shape: var(--control-corner-shape);
+      transition:
+        border-color 0.2s ease-out,
+        outline-color 0.2s ease-out;
+
+      &::placeholder {
+        color: var(--color-form-control-placeholder);
+      }
+    }
+
+    select {
+      min-width: 0;
+      appearance: auto;
+    }
+
+    @supports (appearance: base-select) {
+      select,
+      select::picker(select) {
+        appearance: base-select;
+      }
+
+      select::picker(select) {
+        inset: auto;
+        inline-size: anchor-size(inline);
+        max-block-size: min(20rem, calc(100dvh - var(--spacing) * 8));
+        padding: var(--spacing);
+        margin: var(--spacing) 0;
+        position-area: block-end span-inline-end;
+        position-try-order: normal;
+        position-try-fallbacks: flip-block;
+        overflow: auto;
+        color: var(--color-text);
+        background-color: var(--color-select-picker-surface);
+        border: 1px solid var(--color-form-control-border);
+        border-radius: var(--radius-md);
+        corner-shape: var(--control-corner-shape);
+        box-shadow: 0 8px 24px -6px var(--color-shadow-strong);
+        backdrop-filter: blur(10px);
+      }
+
+      select::picker-icon {
+        flex: none;
+        align-self: center;
+        width: 1rem;
+        height: 1rem;
+        content: "";
+        background-color: var(--color-text-muted);
+        mask: url("../../icons/fontawesome/light/chevron-down.svg") center / contain no-repeat;
+      }
+
+      option::checkmark {
+        color: var(--color-text-muted);
+      }
+
+      select option {
+        padding: calc(var(--spacing) * 2) calc(var(--spacing) * 3);
+        outline: 3px solid transparent;
+        outline-offset: 0;
+        border: 1px solid transparent;
+        border-radius: var(--radius-md);
+        corner-shape: var(--control-corner-shape);
+      }
+    }
+
+    textarea {
+      min-height: calc(var(--spacing) * 24);
+    }
+
+    [type="checkbox"],
+    [type="radio"] {
+      flex: 0 0 auto;
+      width: 1.125rem;
+      height: 1.125rem;
+      accent-color: var(--color-primary);
+    }
+  }
+
+  @layer modifiers {
+    /* Text-control sizes leave checkboxes, switches and other native widgets alone. */
+    :is(
+      input:where(
+        :not(
+          [type="checkbox"],
+          [type="radio"],
+          [type="range"],
+          [type="file"],
+          [type="color"],
+          [type="hidden"],
+          [type="button"],
+          [type="submit"],
+          [type="reset"]
+        )
+      ),
+      textarea,
+      select
+    ).sm {
+      min-height: var(--control-height-sm);
+      padding: calc((var(--control-height-sm) - 1lh) / 2 - 1px) calc(var(--spacing) * 2);
+      font-size: var(--control-font-size-sm);
+      line-height: var(--control-line-height-sm);
+    }
+
+    :is(
+      input:where(
+        :not(
+          [type="checkbox"],
+          [type="radio"],
+          [type="range"],
+          [type="file"],
+          [type="color"],
+          [type="hidden"],
+          [type="button"],
+          [type="submit"],
+          [type="reset"]
+        )
+      ),
+      textarea,
+      select
+    ).lg {
+      min-height: var(--control-height-lg);
+      padding: calc((var(--control-height-lg) - 1lh) / 2 - 1px) calc(var(--spacing) * 4);
+      font-size: var(--control-font-size-lg);
+      line-height: var(--control-line-height-lg);
+    }
+  }
+
+  @layer states {
+    /* Keep prompt styling weaker than explicit validation state. */
+    select:where(:has(option[value=""]:checked)) {
+      color: var(--color-form-control-placeholder);
+    }
+
+    input:where(:not([type])),
+    [type="text"],
+    [type="email"],
+    [type="url"],
+    [type="password"],
+    [type="number"],
+    [type="date"],
+    [type="datetime-local"],
+    [type="month"],
+    [type="search"],
+    [type="tel"],
+    [type="time"],
+    [type="week"],
+    textarea,
+    select {
+      &:focus-visible {
+        outline-color: var(--color-focus-ring-soft);
+        border-color: var(--color-focus-border);
+      }
+
+      &[aria-invalid="true"] {
+        color: var(--form-error-text);
+        border-color: var(--form-error-border);
+
+        &:focus-visible {
+          outline-color: var(--form-error-outline);
+        }
+      }
+
+      &:disabled {
+        cursor: not-allowed;
+        opacity: 0.6;
+      }
+    }
+
+    @supports (appearance: base-select) {
+      select option:enabled:is(:hover, :focus-visible) {
+        background-color: var(--color-select-option-hover);
+      }
+
+      select option:enabled:focus-visible {
+        border-color: var(--color-focus-border);
+      }
+
+      @media (prefers-reduced-transparency: reduce) {
+        select::picker(select) {
+          background-color: var(--color-surface-overlay);
+          backdrop-filter: none;
+        }
+      }
+
+      @media (forced-colors: active) {
+        select::picker-icon {
+          forced-color-adjust: none;
+          background-color: var(--color-forced-control);
+        }
+
+        select:disabled::picker-icon {
+          background-color: var(--color-forced-disabled);
+        }
+      }
+    }
+  }
+
+  /* Form submission controls have their own rhythm after the field stack. */
+  @scope (.form-actions) {
+    @layer defaults {
+      :scope {
+        display: flex;
+        flex-wrap: wrap;
+        gap: calc(var(--spacing) * 2);
+        align-items: center;
+        padding-block-start: calc(var(--spacing) * 2);
+      }
+    }
+  }
+
+  @scope (.form-element) {
+    @layer defaults {
+      :scope {
+        display: flex;
+        flex-direction: column;
+        gap: var(--spacing);
+        min-width: 0;
+      }
+    }
+
+    @layer elements {
+      .label {
+        font-size: var(--text-sm);
+        font-weight: var(--font-weight-semibold);
+      }
+
+      .description {
+        margin-block-start: calc(var(--spacing) * 2);
+        font-size: var(--text-sm);
+        line-height: var(--text-sm--line-height);
+        color: var(--color-text-muted);
+      }
+
+      .label-wrapped {
+        display: inline-flex;
+        gap: calc(var(--spacing) * 2);
+        align-items: center;
+        width: fit-content;
+        cursor: pointer;
+
+        > .label {
+          font-size: var(--text-sm);
+          font-weight: var(--font-weight-medium);
+        }
+      }
+
+      .errors {
+        display: flex;
+        flex-direction: column;
+        gap: var(--spacing);
+      }
+
+      .error-message {
+        font-size: var(--text-sm);
+        line-height: var(--text-sm--line-height);
+        color: var(--form-error-text);
+      }
+    }
+
+    @layer states {
+      :scope:has([aria-invalid="true"]) > .label,
+      :scope:has([aria-invalid="true"]) > .label-wrapped > .label {
+        color: var(--form-error-label);
+      }
+    }
+  }
+}

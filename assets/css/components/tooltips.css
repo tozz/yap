@@ -1,0 +1,75 @@
+@layer components {
+  /* .tooltip[data-tooltip] controls share a top-layer bubble managed by
+   * tooltips.js, so table scroll containers and overflow:hidden cannot clip it.
+   * Keep an accessible label on the control; this bubble is decorative.
+   */
+  @scope (.tooltip-bubble) {
+    @layer defaults {
+      :scope {
+        position: fixed;
+        inset: auto;
+        width: max-content;
+        max-width: min(var(--container-3xs), calc(100dvw - var(--spacing) * 4));
+        padding: var(--spacing) calc(var(--spacing) * 2);
+        margin: var(--spacing);
+        position-area: top;
+        position-try-fallbacks:
+          flip-block,
+          flip-inline,
+          top span-left,
+          top span-right,
+          bottom span-left,
+          bottom span-right;
+        font-family: var(--font-sans);
+        font-size: var(--text-xs);
+        font-weight: var(--font-weight-normal);
+        line-height: var(--text-xs--line-height);
+        color: var(--color-tooltip-text);
+        text-align: center;
+        text-transform: none;
+        letter-spacing: var(--tracking-normal);
+        overflow-wrap: anywhere;
+        background: var(--color-tooltip-surface);
+        border: 0;
+        border-radius: var(--radius-md);
+        corner-shape: var(--control-corner-shape);
+        box-shadow: 0 4px 12px -2px var(--color-shadow-strong);
+        opacity: 0;
+        transition:
+          opacity 0.15s ease-out,
+          display 0.15s ease-out allow-discrete,
+          overlay 0.15s ease-out allow-discrete;
+      }
+    }
+
+    @layer variants {
+      :scope.bottom {
+        position-area: bottom;
+      }
+
+      :scope.right {
+        position-area: right;
+      }
+
+      :scope.left {
+        position-area: left;
+      }
+    }
+
+    @layer states {
+      :scope:popover-open {
+        opacity: 1;
+
+        @starting-style {
+          opacity: 0;
+        }
+      }
+
+      @media (prefers-reduced-motion: reduce) {
+        :scope {
+          transition: none;
+        }
+      }
+    }
+  }
+}

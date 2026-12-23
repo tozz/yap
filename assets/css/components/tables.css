@@ -1,0 +1,161 @@
+@layer components {
+  @scope (.table-container) {
+    @layer defaults {
+      :scope {
+        position: relative;
+        max-width: 100%;
+        max-height: var(--table-max-height, min(65dvh, 32rem));
+        overflow: auto;
+        overscroll-behavior: contain;
+        scrollbar-color: var(--color-border-strong) transparent;
+        scrollbar-width: thin;
+        background: var(--color-surface);
+        border: 1px solid var(--color-border);
+        border-radius: var(--radius-lg);
+        corner-shape: var(--control-corner-shape);
+      }
+    }
+
+    @layer variants {
+      /* Pair with .table.sticky-header. A sticky header needs this bounded
+         scroll container; otherwise the table simply grows with its rows. */
+      :scope.scrolling {
+        --table-max-block-size: min(70dvh, 40rem);
+
+        max-height: var(--table-max-block-size);
+        overflow: auto;
+      }
+    }
+
+    @layer states {
+      :scope.loading {
+        pointer-events: none;
+
+        &::after {
+          position: absolute;
+          inset: 0;
+          content: "";
+          background: var(--color-overlay-scrim);
+          backdrop-filter: blur(4px);
+        }
+      }
+    }
+  }
+
+  @scope (.table) {
+    @layer defaults {
+      :scope {
+        width: 100%;
+        font-size: var(--text-sm);
+        text-align: left;
+        border-collapse: collapse;
+      }
+    }
+
+    @layer elements {
+      th,
+      td {
+        padding: calc(var(--spacing) * 2.5) calc(var(--spacing) * 4);
+        vertical-align: middle;
+      }
+
+      thead {
+        background: var(--color-table-header);
+        border-bottom: 1px solid var(--color-border);
+
+        th {
+          font-weight: var(--font-weight-semibold);
+          color: var(--color-text);
+          white-space: nowrap;
+        }
+      }
+
+      tbody tr:not(:last-child) {
+        border-bottom: 1px solid var(--color-border);
+      }
+
+      td {
+        color: var(--color-text);
+      }
+    }
+
+    @layer variants {
+      :scope.compact {
+        th,
+        td {
+          padding: calc(var(--spacing) * 2);
+        }
+      }
+
+      :scope.spacious {
+        th,
+        td {
+          padding: calc(var(--spacing) * 6) calc(var(--spacing) * 6);
+        }
+      }
+
+      /* The table container bounds vertical scrolling so the header can stick. */
+      :scope.sticky-header thead {
+        position: sticky;
+        inset-block-start: 0;
+        z-index: 1;
+      }
+    }
+
+    @layer modifiers {
+      :scope.striped tbody tr:nth-child(even) {
+        background: var(--color-table-row-striped);
+      }
+    }
+
+    @layer states {
+      :scope.hoverable tbody tr:hover {
+        background: var(--color-table-row-hover);
+      }
+    }
+  }
+
+  @scope (.table-cell) {
+    @layer variants {
+      :scope.center {
+        text-align: center;
+      }
+
+      :scope.right {
+        text-align: right;
+      }
+
+      :scope.numeric {
+        font-family: var(--font-mono);
+        font-variant-numeric: tabular-nums;
+        text-align: right;
+      }
+
+      /* Constrain long cell content without changing the table layout. */
+      :scope.truncated {
+        max-width: 200px;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+      }
+
+      :scope.nowrap {
+        white-space: nowrap;
+      }
+
+      :scope.actions {
+        width: 1%;
+        text-align: right;
+        white-space: nowrap;
+      }
+
+      :scope.w-1 {
+        width: 1%;
+      }
+
+      :scope.w-25 {
+        width: 25%;
+      }
+    }
+  }
+}

@@ -1,0 +1,40 @@
+// Folder-specific settings
+//
+// For a full list of overridable settings, and general information on folder-specific settings,
+// see the documentation: https://zed.dev/docs/configuring-zed#settings-files
+{
+  "languages": {
+    "CSS": {
+      "formatter": { "language_server": { "name": "biome" } },
+      "code_actions_on_format": {
+        "source.fixAll.biome": true,
+        "source.organizeImports.biome": true,
+        "source.useSortedProperties.biome": true,
+      },
+    },
+    "JavaScript": {
+      "formatter": { "language_server": { "name": "biome" } },
+      "code_actions_on_format": {
+        "source.fixAll.biome": true,
+        "source.organizeImports.biome": true,
+        "source.useSortedAttributes.biome": true,
+        "source.useSortedKeys.biome": true,
+      },
+    },
+    "JSON": {
+      "formatter": { "language_server": { "name": "biome" } },
+      "code_actions_on_format": {
+        "source.fixAll.biome": true,
+        "source.useSortedKeys.biome": true,
+      },
+    },
+  },
+  "lsp": {
+    "biome": {
+      "settings": {
+        "config_path": "assets/biome.json",
+        "require_config_file": true,
+      },
+    },
+  },
+}

@@ -1,0 +1,93 @@
+@layer components {
+  /*
+   * Modern style loading bar, uses the page_loading_bar.js hook
+   *
+   * Indeterminate on purpose. We don't know when something is done, so
+   * just indicate that something is processing.
+   */
+  @scope (#page-loading-bar) {
+    @layer defaults {
+      :scope {
+        --loading-bar-height: 3px;
+        /* Keep the sweep distance in the keyframes in step with this */
+        --loading-bar-sliver: 25%;
+
+        position: fixed;
+        inset: 0 0 auto;
+        display: none;
+        width: 100%;
+        height: var(--loading-bar-height);
+        padding: 0;
+        margin: 0;
+        overflow: hidden;
+        pointer-events: none;
+        background: none;
+        border: 0;
+        border-radius: var(--radius-full);
+        corner-shape: round;
+        opacity: 0;
+        transition:
+          opacity 0.2s ease-out,
+          display 0.2s ease-out allow-discrete,
+          overlay 0.2s ease-out allow-discrete;
+
+        &::after {
+          position: absolute;
+          inset-block: 0;
+          left: 0;
+          width: var(--loading-bar-sliver);
+          content: "";
+          background: var(--color-progress-fill);
+          border-radius: inherit;
+          corner-shape: inherit;
+          animation: page-loading-sweep 1.15s ease-in-out infinite alternate;
+        }
+      }
+    }
+
+    @layer states {
+      :scope:popover-open {
+        display: block;
+        opacity: 1;
+
+        @starting-style {
+          opacity: 0;
+        }
+      }
+
+      @media (prefers-reduced-motion: reduce) {
+        :scope {
+          transition: none;
+        }
+
+        :scope::after {
+          width: 100%;
+          animation: none;
+        }
+      }
+
+      @media (forced-colors: active) {
+        :scope {
+          forced-color-adjust: none;
+        }
+
+        :scope::after {
+          background: var(--color-forced-highlight);
+        }
+      }
+    }
+  }
+}
+
+/*
+ * Travels the full width: the sliver is 25% wide, so it has 75% of the track
+ * left to cross, which is 300% of its own width. `alternate` sends it back.
+ */
+@keyframes page-loading-sweep {
+  from {
+    translate: 0 0;
+  }
+  to {
+    translate: 300% 0;
+  }
+}

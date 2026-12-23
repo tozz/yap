@@ -1,0 +1,136 @@
+@layer components {
+  /*
+   * Inline, in-page message. For transient notifications rendered by
+   * put_flash/3 use the flash components instead — this is for messages that
+   * belong in the page itself, like a form-level error summary.
+   *
+   *   <div class="alert warning" role="alert">
+   *     <span class="icon fa-light-circle-info" />
+   *     <div class="body">
+   *       <p class="title">Verify your email</p>
+   *       <p class="message">We sent a link to erik@example.com.</p>
+   *     </div>
+   *   </div>
+   */
+  @scope (.alert) {
+    @layer defaults {
+      :scope {
+        display: flex;
+        gap: calc(var(--spacing) * 3);
+        align-items: flex-start;
+        padding: calc(var(--spacing) * 2) calc(var(--spacing) * 3);
+        font-size: var(--text-sm);
+        background: var(--color-surface-raised);
+        border: 1px solid var(--color-border);
+        border-radius: var(--radius-md);
+        corner-shape: var(--control-corner-shape);
+      }
+    }
+
+    @layer elements {
+      > .icon {
+        --icon-width: 20px;
+        --icon-height: 20px;
+        flex-shrink: 0;
+        margin-top: 1px;
+        background: var(--color-text-muted);
+      }
+
+      .body {
+        display: flex;
+        flex: 1;
+        flex-direction: column;
+        gap: var(--spacing);
+        min-width: 0;
+      }
+
+      .title {
+        font-weight: var(--font-weight-semibold);
+      }
+
+      .message {
+        line-height: var(--text-sm--line-height);
+        text-wrap: pretty;
+        overflow-wrap: anywhere;
+      }
+
+      .actions {
+        display: flex;
+        gap: calc(var(--spacing) * 2);
+        align-items: center;
+        margin-top: var(--spacing);
+      }
+
+      .close {
+        display: inline-flex;
+        flex-shrink: 0;
+        align-items: center;
+        justify-content: center;
+        min-inline-size: 24px;
+        min-block-size: 24px;
+        margin-inline-start: auto;
+        cursor: pointer;
+        background: transparent;
+        border: 0;
+
+        .icon {
+          --icon-width: 18px;
+          --icon-height: 18px;
+        }
+      }
+    }
+
+    @layer variants {
+      :scope.info {
+        color: var(--color-primary-text);
+        background: var(--color-primary-soft);
+        border-color: var(--color-primary-soft-border);
+
+        > .icon {
+          background: var(--color-primary-icon);
+        }
+      }
+
+      :scope.error {
+        color: var(--color-danger-text);
+        background: var(--color-danger-soft);
+        border-color: var(--color-danger-soft-border);
+
+        > .icon {
+          background: var(--color-danger-icon);
+        }
+      }
+
+      :scope.success {
+        color: var(--color-success-text);
+        background: var(--color-success-soft);
+        border-color: var(--color-success-soft-border);
+
+        > .icon {
+          background: var(--color-success-icon);
+        }
+      }
+
+      :scope.warning {
+        color: var(--color-warning-text);
+        background: var(--color-warning-soft);
+        border-color: var(--color-warning-soft-border);
+
+        > .icon {
+          background: var(--color-warning-icon);
+        }
+      }
+
+      :scope.lg {
+        gap: calc(var(--spacing) * 4);
+        padding: calc(var(--spacing) * 4);
+        font-size: var(--text-base);
+
+        > .icon {
+          --icon-width: 24px;
+          --icon-height: 24px;
+        }
+      }
+    }
+  }
+}

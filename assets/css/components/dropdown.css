@@ -1,0 +1,173 @@
+@layer components {
+  /*
+   * Popover menu without JavaScript and LiveView hooks. The browser handles
+   * light-dismiss, Escape, and the top layer via the popover attribute, and CSS
+   * anchor positioning tethers it to its trigger.
+   *
+   *   <button class="btn" popovertarget="account-menu" style="anchor-name: --account-menu">
+   *     Account <span class="icon fa-light-chevron-down sm" />
+   *   </button>
+   *
+   *   <div id="account-menu" class="dropdown" popover style="position-anchor: --account-menu">
+   *     <p class="section">Signed in as user@example.com</p>
+   *     <.link navigate={~p"/users/settings"} class="item">Settings</.link>
+   *     <hr class="separator" />
+   *     <.link href={~p"/users/log-out"} method="delete" class="item danger">Log out</.link>
+   *   </div>
+   *
+   * The anchor name has to be unique per trigger/menu pair, which is why it is
+   * set inline rather than in a class. Without anchor support the popover still
+   * works, it just centres in the viewport instead of hanging off the trigger.
+   */
+  @scope (.dropdown) {
+    @layer defaults {
+      :scope {
+        position: absolute;
+        flex-direction: column;
+        gap: 1px;
+        min-width: var(--container-3xs);
+        max-height: min(24rem, 60dvh);
+        padding: var(--spacing);
+        margin: var(--spacing) 0;
+        position-area: block-end span-inline-start;
+        position-try-fallbacks: flip-block, flip-inline;
+        overflow-y: auto;
+        overscroll-behavior: contain;
+        background: var(--color-dropdown-surface);
+        border: 1px solid var(--color-border);
+        border-radius: var(--radius-lg);
+        corner-shape: var(--control-corner-shape);
+        box-shadow: 0 8px 24px -6px var(--color-shadow-strong);
+
+        /* Popovers start display:none, so animate with allow-discrete */
+        opacity: 0;
+        backdrop-filter: blur(10px);
+        translate: 0 calc(var(--spacing) * -1);
+        transition:
+          opacity 0.15s ease-out,
+          translate 0.15s ease-out,
+          display 0.15s allow-discrete,
+          overlay 0.15s allow-discrete;
+      }
+    }
+
+    @layer elements {
+      .item {
+        display: flex;
+        gap: calc(var(--spacing) * 2);
+        align-items: center;
+        padding: calc(var(--spacing) * 2) calc(var(--spacing) * 3);
+        font-size: var(--text-sm);
+        color: var(--color-text);
+        text-align: left;
+        text-decoration: none;
+        cursor: pointer;
+        background: transparent;
+        border: 0;
+        border-radius: var(--radius-md);
+        corner-shape: var(--control-corner-shape);
+        transition: background 0.15s ease-out;
+
+        .icon {
+          --icon-width: 18px;
+          --icon-height: 18px;
+        }
+
+        /* Trailing hint — a keyboard shortcut or a count */
+        .hint {
+          margin-left: auto;
+          font-size: var(--text-xs);
+          color: var(--color-text-faint);
+        }
+
+        &.danger {
+          color: var(--color-danger-text);
+
+          .icon {
+            background: var(--color-danger-icon);
+          }
+        }
+      }
+
+      .section {
+        padding: calc(var(--spacing) * 2) calc(var(--spacing) * 3) var(--spacing);
+        font-size: var(--text-xs);
+        font-weight: var(--font-weight-semibold);
+        color: var(--color-text-muted);
+        text-transform: uppercase;
+        letter-spacing: var(--tracking-wide);
+      }
+
+      .separator {
+        height: 0;
+        margin-block: var(--spacing);
+        border-top: 1px solid var(--color-border);
+      }
+    }
+
+    @layer variants {
+      :scope.end {
+        position-area: block-end span-inline-end;
+      }
+
+      :scope.wide {
+        min-width: var(--container-xs);
+      }
+    }
+
+    @layer states {
+      :scope:popover-open {
+        display: flex;
+        opacity: 1;
+        translate: 0 0;
+
+        @starting-style {
+          opacity: 0;
+          translate: 0 calc(var(--spacing) * -1);
+        }
+      }
+
+      .item:hover {
+        color: var(--color-text);
+        text-decoration: none;
+        background: var(--color-dropdown-item-hover);
+      }
+
+      .item.danger:hover {
+        color: var(--color-danger-text);
+        background: var(--color-danger-soft);
+      }
+
+      .item:focus-visible {
+        outline: 2px solid var(--color-focus-ring);
+        outline-offset: -2px;
+      }
+
+      .item[aria-current],
+      .item.active {
+        color: var(--color-primary-text);
+        background: var(--color-dropdown-item-active);
+      }
+
+      .item:disabled,
+      .item[aria-disabled="true"] {
+        pointer-events: none;
+        opacity: 0.5;
+      }
+
+      @media (prefers-reduced-transparency: reduce) {
+        :scope {
+          background: var(--color-surface-overlay);
+          backdrop-filter: none;
+        }
+      }
+
+      @media (prefers-reduced-motion: reduce) {
+        :scope {
+          translate: 0 0;
+          transition: none;
+        }
+      }
+    }
+  }
+}

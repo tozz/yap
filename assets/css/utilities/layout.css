@@ -1,0 +1,78 @@
+@layer utilities {
+  /* Page-level structure: how content is bounded and how blocks are spaced. */
+  .container {
+    @layer defaults {
+      --container-max: var(--container-5xl);
+
+      width: min(100% - calc(var(--spacing) * 8), var(--container-max));
+      margin-inline: auto;
+    }
+
+    @layer variants {
+      &.narrow {
+        --container-max: var(--container-2xl);
+      }
+
+      &.wide {
+        --container-max: var(--container-7xl);
+      }
+
+      &.prose {
+        --container-max: 68ch;
+      }
+    }
+  }
+
+  /* Vertical rhythm between blocks — prefer this over margins on each child. */
+  .stack {
+    @layer defaults {
+      --stack-gap: calc(var(--spacing) * 4);
+
+      display: flex;
+      flex-direction: column;
+      gap: var(--stack-gap);
+    }
+
+    @layer modifiers {
+      &.xs {
+        --stack-gap: var(--spacing);
+      }
+
+      &.sm {
+        --stack-gap: calc(var(--spacing) * 2);
+      }
+
+      &.lg {
+        --stack-gap: calc(var(--spacing) * 8);
+      }
+    }
+  }
+
+  /* Horizontal group that wraps rather than overflowing — button rows, tag lists. */
+  .cluster {
+    @layer defaults {
+      display: flex;
+      flex-wrap: wrap;
+      gap: calc(var(--spacing) * 2);
+      align-items: center;
+    }
+
+    @layer modifiers {
+      &.sm {
+        gap: var(--spacing);
+      }
+
+      &.lg {
+        gap: calc(var(--spacing) * 4);
+      }
+
+      &.end {
+        justify-content: flex-end;
+      }
+
+      &.between {
+        justify-content: space-between;
+      }
+    }
+  }
+}

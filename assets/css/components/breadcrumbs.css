@@ -1,0 +1,46 @@
+@layer components {
+  @scope (.breadcrumbs) {
+    @layer defaults {
+      :scope {
+        display: flex;
+        gap: calc(var(--spacing) * 3);
+        align-items: center;
+        min-width: 0;
+      }
+    }
+
+    @layer elements {
+      .back {
+        flex: 0 0 auto;
+      }
+
+      .crumbs {
+        display: flex;
+        gap: calc(var(--spacing) * 2);
+        align-items: baseline;
+        min-width: 0;
+      }
+
+      .link,
+      .text,
+      .separator,
+      .subtitle {
+        font-size: var(--text-sm);
+        color: var(--color-text-muted);
+      }
+
+      .separator {
+        user-select: none;
+      }
+
+      .title {
+        overflow: hidden;
+        text-overflow: ellipsis;
+        font-size: var(--text-xl);
+        font-weight: var(--font-weight-semibold);
+        line-height: var(--text-xl--line-height);
+        white-space: nowrap;
+      }
+    }
+  }
+}

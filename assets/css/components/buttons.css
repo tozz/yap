@@ -1,0 +1,391 @@
+@layer components {
+  @scope (.btn) {
+    @layer defaults {
+      :scope {
+        display: inline-flex;
+        gap: calc(var(--spacing) * 2);
+        align-items: center;
+        justify-content: center;
+        min-height: var(--control-height);
+        padding: calc((var(--control-height) - 1lh) / 2 - 1px) calc(var(--spacing) * 4);
+        font-size: var(--control-font-size);
+        font-weight: var(--font-weight-semibold);
+        line-height: var(--control-line-height);
+        color: var(--color-text);
+        text-decoration: none;
+        cursor: pointer;
+        user-select: none;
+        outline: 2px solid transparent;
+        outline-offset: 2px;
+        background: var(--color-control);
+        border: 1px solid var(--color-control-border);
+        border-radius: var(--control-radius);
+        corner-shape: var(--control-corner-shape);
+        transition:
+          background 0.2s ease-out,
+          border-color 0.2s ease-out,
+          box-shadow 0.2s ease-out;
+      }
+    }
+
+    @layer elements {
+      .icon {
+        --icon-width: 20px;
+        --icon-height: 20px;
+        background: currentColor;
+      }
+    }
+
+    @layer variants {
+      :scope.sm {
+        min-height: var(--control-height-sm);
+        padding: calc((var(--control-height-sm) - 1lh) / 2 - 1px) calc(var(--spacing) * 2);
+        font-size: var(--control-font-size-sm);
+        line-height: var(--control-line-height-sm);
+      }
+
+      :scope.lg {
+        min-height: var(--control-height-lg);
+        padding: calc((var(--control-height-lg) - 1lh) / 2 - 1px) calc(var(--spacing) * 5);
+        font-size: var(--control-font-size-lg);
+        line-height: var(--control-line-height-lg);
+      }
+
+      :scope.primary {
+        color: var(--color-on-primary);
+        background: var(--color-primary);
+        border-color: var(--color-primary-border);
+      }
+
+      :scope.danger {
+        color: var(--color-on-danger);
+        background: var(--color-danger);
+        border-color: var(--color-danger-border);
+      }
+
+      :scope.success {
+        color: var(--color-on-success);
+        background: var(--color-success);
+        border-color: var(--color-success-border);
+      }
+
+      :scope.warning {
+        color: var(--color-on-warning);
+        background: var(--color-warning);
+        border-color: var(--color-warning-border);
+      }
+
+      :scope.soft {
+        background: var(--color-surface-overlay);
+        border-color: var(--color-border);
+
+        &.primary {
+          color: var(--color-primary-text);
+          text-shadow: none;
+          background: var(--color-primary-soft);
+          border-color: var(--color-primary-soft-border);
+        }
+
+        &.danger {
+          color: var(--color-danger-text);
+          text-shadow: none;
+          background: var(--color-danger-soft);
+          border-color: var(--color-danger-soft-border);
+        }
+
+        &.success {
+          color: var(--color-success-text);
+          text-shadow: none;
+          background: var(--color-success-soft);
+          border-color: var(--color-success-soft-border);
+        }
+
+        &.warning {
+          color: var(--color-warning-text);
+          text-shadow: none;
+          background: var(--color-warning-soft);
+          border-color: var(--color-warning-soft-border);
+        }
+      }
+
+      :scope.link {
+        min-height: auto;
+        padding: 0;
+        font-weight: inherit;
+        color: var(--color-link);
+        background: transparent;
+        border: 0;
+        transition: color 0.2s ease-out;
+      }
+
+      /* No chrome until hovered — dense toolbars, table row actions */
+      :scope.ghost {
+        background: transparent;
+        border-color: transparent;
+      }
+    }
+
+    @layer modifiers {
+      /*
+       * Square button holding nothing but an icon. Always give it an
+       * aria-label, or a data-tooltip plus aria-label, so it has a name.
+       */
+      :scope.icon-only {
+        aspect-ratio: 1;
+        padding: calc(var(--spacing) * 2);
+
+        &.sm {
+          padding: var(--spacing);
+        }
+
+        &.lg {
+          padding: calc(var(--spacing) * 3);
+        }
+      }
+
+      :scope.round {
+        border-radius: var(--radius-full);
+        corner-shape: round;
+      }
+
+      :scope.no-border {
+        border-color: transparent;
+      }
+
+      /* Fills its container — mobile forms, dialog footers */
+      :scope.block {
+        display: flex;
+        width: 100%;
+      }
+    }
+
+    @layer states {
+      /*
+       * In-flight state. LiveView adds phx-click-loading / phx-submit-loading
+       * on the client for the duration of the event, so the button reacts
+       * without the server re-rendering a class into the markup. `.loading` is
+       * the escape hatch for work LiveView is not driving.
+       *
+       * Swaps the label for a spinner while keeping the button's width, so the
+       * surrounding layout does not jump.
+       */
+      :scope.loading,
+      :scope.phx-click-loading,
+      :scope.phx-submit-loading {
+        position: relative;
+        color: transparent;
+        pointer-events: none;
+
+        .icon {
+          visibility: hidden;
+        }
+
+        &::after {
+          position: absolute;
+          inset: 0;
+          width: 1rem;
+          height: 1rem;
+          margin: auto;
+          color: var(--color-text);
+          content: "";
+          border: 2px solid currentcolor;
+          border-color: color-mix(in oklch, currentcolor 30%, transparent);
+          border-top-color: currentcolor;
+          border-radius: var(--radius-full);
+          corner-shape: round;
+          animation: spinner-rotate 0.7s linear infinite;
+        }
+
+        &.primary::after {
+          color: var(--color-on-primary);
+        }
+
+        &.danger::after {
+          color: var(--color-on-danger);
+        }
+
+        &.success::after {
+          color: var(--color-on-success);
+        }
+
+        &.warning::after {
+          color: var(--color-on-warning);
+        }
+      }
+    }
+
+    @layer states {
+      :scope:hover:not(.link) {
+        text-decoration: none;
+        background: var(--color-control-hover);
+        border-color: var(--color-control-border-hover);
+        box-shadow: 0 3px 2px -2px var(--color-shadow);
+      }
+
+      :scope:hover.link {
+        color: var(--color-link-hover);
+        text-decoration: underline;
+      }
+
+      :scope.soft:hover {
+        background: var(--color-control-hover);
+        border-color: var(--color-control-border-hover);
+      }
+
+      :scope:focus-visible {
+        outline-color: var(--color-focus-ring);
+      }
+
+      :scope.primary:hover {
+        background: var(--color-primary-hover);
+        border-color: var(--color-primary-border-hover);
+      }
+
+      :scope.danger:hover {
+        background: var(--color-danger-hover);
+        border-color: var(--color-danger-border-hover);
+      }
+
+      :scope.success:hover {
+        background: var(--color-success-hover);
+        border-color: var(--color-success-border-hover);
+      }
+
+      :scope.warning:hover {
+        background: var(--color-warning-hover);
+        border-color: var(--color-warning-border-hover);
+      }
+
+      :scope.soft.primary:hover {
+        background: var(--color-primary-soft-hover);
+        border-color: var(--color-primary-soft-border-hover);
+      }
+
+      :scope.soft.danger:hover {
+        background: var(--color-danger-soft-hover);
+        border-color: var(--color-danger-soft-border-hover);
+      }
+
+      :scope.soft.success:hover {
+        background: var(--color-success-soft-hover);
+        border-color: var(--color-success-soft-border-hover);
+      }
+
+      :scope.soft.warning:hover {
+        background: var(--color-warning-soft-hover);
+        border-color: var(--color-warning-soft-border-hover);
+      }
+
+      :scope:disabled,
+      :scope[aria-disabled="true"] {
+        pointer-events: none;
+        cursor: not-allowed;
+        opacity: 0.6;
+      }
+
+      :scope.no-border:hover {
+        border-color: transparent;
+      }
+
+      @media (prefers-reduced-motion: reduce) {
+        :scope:is(.loading, .phx-click-loading, .phx-submit-loading)::after {
+          animation: none;
+        }
+      }
+    }
+  }
+
+  /*
+   * Joins buttons into one control with shared edges. Children keep their own
+   * .btn classes and variants; only the corners and seams are adjusted here.
+   *
+   *   <div class="btn-group" role="group" aria-label="View mode">
+   *     <button class="btn sm" aria-pressed="true">List</button>
+   *     <button class="btn sm">Grid</button>
+   *   </div>
+   *
+   * Pass aria-pressed as a string from HEEx — `{to_string(@mode == "list")}`.
+   * A literal `true` renders as a bare attribute, which does not match the
+   * selector below and is not valid ARIA either.
+   */
+  @scope (.btn-group) {
+    @layer defaults {
+      :scope {
+        display: inline-flex;
+        align-items: center;
+      }
+    }
+
+    @layer elements {
+      > .btn {
+        border-radius: 0;
+
+        &:first-child {
+          border-start-start-radius: var(--control-radius);
+          border-end-start-radius: var(--control-radius);
+        }
+
+        &:last-child {
+          border-start-end-radius: var(--control-radius);
+          border-end-end-radius: var(--control-radius);
+        }
+
+        /* Collapse the seam between adjacent buttons. */
+        & + .btn {
+          margin-left: -1px;
+        }
+      }
+    }
+
+    @layer variants {
+      :scope.block {
+        display: flex;
+        width: 100%;
+
+        > .btn {
+          flex: 1;
+        }
+      }
+
+      /* Stacked on narrow screens, joined vertically instead */
+      :scope.stacked {
+        flex-direction: column;
+        align-items: stretch;
+
+        > .btn {
+          border-radius: 0;
+
+          &:first-child {
+            border-start-start-radius: var(--control-radius);
+            border-start-end-radius: var(--control-radius);
+          }
+
+          &:last-child {
+            border-end-start-radius: var(--control-radius);
+            border-end-end-radius: var(--control-radius);
+          }
+
+          & + .btn {
+            margin-top: -1px;
+            margin-left: 0;
+          }
+        }
+      }
+    }
+
+    @layer states {
+      > .btn:hover,
+      > .btn:focus-visible {
+        z-index: 2;
+      }
+
+      > .btn[aria-pressed="true"],
+      :scope > .btn[aria-pressed="true"]:hover {
+        z-index: 1;
+        color: var(--color-primary-text);
+        background: var(--color-primary-soft);
+        border-color: var(--color-primary-soft-border);
+      }
+    }
+  }
+}

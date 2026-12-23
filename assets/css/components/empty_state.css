@@ -1,0 +1,92 @@
+@layer components {
+  /*
+   * Placeholder for a collection with nothing in it.
+   *
+   * LiveView streams cannot be counted or tested for emptiness in the template,
+   * so the supported pattern is to render this as a sibling of the stream
+   * comprehension and let `:only-child` reveal it when no items were inserted:
+   *
+   *   <div id="tasks" phx-update="stream">
+   *     <div class="empty-state">
+   *       <p class="title">No tasks yet</p>
+   *       <p class="description">Create one to get started.</p>
+   *     </div>
+   *     <div :for={{id, task} <- @streams.tasks} id={id}>...</div>
+   *   </div>
+   *
+   * It must be the only non-stream block inside the container for this to work.
+   */
+  @scope (.empty-state) {
+    @layer defaults {
+      :scope {
+        display: none;
+        flex-direction: column;
+        gap: calc(var(--spacing) * 2);
+        align-items: center;
+        padding: calc(var(--spacing) * 12) calc(var(--spacing) * 6);
+        text-align: center;
+      }
+    }
+
+    @layer elements {
+      /*
+       * Only the leading illustration gets this size, margin and color. Icons
+       * inside action components must not receive these declarations; a closer
+       * scope only overrides properties it actually declares.
+       */
+      > .icon {
+        --icon-width: 40px;
+        --icon-height: 40px;
+        margin-bottom: calc(var(--spacing) * 2);
+        background: var(--color-text-faint);
+      }
+
+      .title {
+        font-size: var(--text-base);
+        font-weight: var(--font-weight-semibold);
+        color: var(--color-text);
+      }
+
+      .description {
+        max-width: var(--container-sm);
+        font-size: var(--text-sm);
+        line-height: var(--text-sm--line-height);
+        color: var(--color-text-muted);
+        text-wrap: pretty;
+      }
+
+      .actions {
+        display: flex;
+        gap: calc(var(--spacing) * 2);
+        margin-top: calc(var(--spacing) * 2);
+      }
+    }
+
+    @layer variants {
+      /* Outside a stream container, where :only-child will not apply */
+      :scope.standalone {
+        display: flex;
+      }
+
+      /*
+       * Visuals only, use with .standalone for usage outside of stream containers
+       */
+      :scope.boxed {
+        background: var(--color-surface);
+        border: 1px dashed var(--color-border-strong);
+        border-radius: var(--radius-lg);
+        corner-shape: var(--control-corner-shape);
+      }
+
+      :scope.compact {
+        padding: calc(var(--spacing) * 6) calc(var(--spacing) * 4);
+      }
+    }
+
+    @layer states {
+      :scope:only-child {
+        display: flex;
+      }
+    }
+  }
+}

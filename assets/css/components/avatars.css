@@ -1,0 +1,134 @@
+@layer components {
+  /*
+   * Renders either an <img> or text initials. Size is driven by --avatar-size,
+   * so a one-off size needs no new class:
+   *
+   *   <span class="avatar" style="--avatar-size: 5rem">EJ</span>
+   */
+  @scope (.avatar) {
+    @layer defaults {
+      :scope {
+        --avatar-size: calc(var(--spacing) * 10);
+
+        position: relative;
+        display: inline-flex;
+        flex-shrink: 0;
+        align-items: center;
+        justify-content: center;
+        width: var(--avatar-size);
+        height: var(--avatar-size);
+        font-size: calc(var(--avatar-size) * 0.4);
+        font-weight: var(--font-weight-semibold);
+        line-height: 1;
+        color: var(--color-avatar-text);
+        text-transform: uppercase;
+        user-select: none;
+        background: var(--color-avatar-surface);
+        border-radius: var(--radius-full);
+        corner-shape: round;
+      }
+    }
+
+    @layer elements {
+      /*
+       * The image is clipped by its own inherited radius rather than
+       * `overflow: hidden` on the root, which would also cut off the status
+       * dot sitting on the avatar's edge.
+       */
+      img {
+        width: 100%;
+        height: 100%;
+        object-fit: cover;
+        border-radius: inherit;
+        corner-shape: inherit;
+      }
+
+      /*
+       * Presence dot, inset far enough that it straddles the circle's edge
+       * rather than floating off the corner of the bounding box.
+       */
+      .status {
+        position: absolute;
+        right: 4%;
+        bottom: 4%;
+        width: 30%;
+        height: 30%;
+        background: var(--color-text-faint);
+        border: 2px solid var(--color-avatar-ring);
+        border-radius: var(--radius-full);
+        corner-shape: round;
+      }
+    }
+
+    @layer variants {
+      .status.online {
+        background: var(--color-success);
+      }
+
+      .status.busy {
+        background: var(--color-danger);
+      }
+
+      .status.away {
+        background: var(--color-warning);
+      }
+
+      :scope.xs {
+        --avatar-size: calc(var(--spacing) * 6);
+      }
+
+      :scope.sm {
+        --avatar-size: calc(var(--spacing) * 8);
+      }
+
+      :scope.lg {
+        --avatar-size: calc(var(--spacing) * 14);
+      }
+
+      :scope.xl {
+        --avatar-size: calc(var(--spacing) * 20);
+      }
+
+      :scope.square {
+        border-radius: var(--radius-md);
+        corner-shape: var(--control-corner-shape);
+      }
+
+      :scope.primary {
+        color: var(--color-primary-text);
+        background: var(--color-primary-soft);
+      }
+
+      :scope.accent {
+        color: var(--color-accent-text);
+        background: var(--color-accent-soft);
+      }
+    }
+  }
+
+  /* Overlapping row — collaborators on a listing, members of a group */
+  @scope (.avatar-group) {
+    @layer defaults {
+      :scope {
+        display: flex;
+        align-items: center;
+      }
+    }
+
+    @layer elements {
+      .avatar {
+        border: 2px solid var(--color-avatar-ring);
+
+        & + .avatar {
+          margin-left: calc(var(--avatar-size) * -0.25);
+        }
+      }
+    }
+
+    @layer variants {
+      :scope.tight .avatar + .avatar {
+        margin-left: calc(var(--avatar-size) * -0.45);
+      }
+    }
+  }
+}

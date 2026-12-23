@@ -1,0 +1,122 @@
+@layer components {
+  @scope (.icon) {
+    @layer defaults {
+      :scope {
+        --icon-width: 24px;
+        --icon-height: 24px;
+        --mask-image: url("data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=");
+        width: var(--icon-width);
+        height: var(--icon-height);
+        background: var(--color-text);
+        mask-image: var(--mask-image);
+
+        mask-repeat: no-repeat;
+        mask-position: 50% 50%;
+      }
+    }
+
+    @layer modifiers {
+      :scope.fill {
+        --icon-height: 100%;
+        --icon-width: 100%;
+      }
+
+      :scope.lg {
+        --icon-height: 32px;
+        --icon-width: 32px;
+      }
+
+      :scope.md {
+        --icon-height: 20px;
+        --icon-width: 20px;
+      }
+
+      :scope.sm {
+        --icon-height: 16px;
+        --icon-width: 16px;
+      }
+
+      :scope.accent {
+        background: var(--color-accent);
+      }
+
+      :scope.danger {
+        background: var(--color-danger);
+      }
+
+      :scope.primary {
+        background: var(--color-primary);
+      }
+
+      :scope.success {
+        background: var(--color-success);
+      }
+
+      :scope.warning {
+        background: var(--color-warning);
+      }
+
+      :scope.link {
+        background: var(--color-link);
+        transition: background 0.2s ease-out;
+      }
+    }
+
+    @layer states {
+      @media (forced-colors: active) {
+        :scope {
+          color: var(--color-forced-control);
+          forced-color-adjust: none;
+          background: currentColor;
+        }
+      }
+
+      :scope.link:hover {
+        background: var(--color-link-hover);
+      }
+    }
+
+    @layer variants {
+      /* Light */
+      :scope.fa-light-xmark {
+        --mask-image: url("../../icons/fontawesome/light/xmark.svg");
+      }
+      :scope.fa-light-check {
+        --mask-image: url("../../icons/fontawesome/light/check.svg");
+      }
+      :scope.fa-light-chevron-circle-down {
+        --mask-image: url("../../icons/fontawesome/light/chevron-circle-down.svg");
+      }
+      :scope.fa-light-chevron-circle-left {
+        --mask-image: url("../../icons/fontawesome/light/chevron-circle-left.svg");
+      }
+      :scope.fa-light-chevron-circle-right {
+        --mask-image: url("../../icons/fontawesome/light/chevron-circle-right.svg");
+      }
+      :scope.fa-light-chevron-circle-up {
+        --mask-image: url("../../icons/fontawesome/light/chevron-circle-up.svg");
+      }
+      :scope.fa-light-chevron-down {
+        --mask-image: url("../../icons/fontawesome/light/chevron-down.svg");
+      }
+      :scope.fa-light-chevron-left {
+        --mask-image: url("../../icons/fontawesome/light/chevron-left.svg");
+      }
+      :scope.fa-light-chevron-right {
+        --mask-image: url("../../icons/fontawesome/light/chevron-right.svg");
+      }
+      :scope.fa-light-chevron-up {
+        --mask-image: url("../../icons/fontawesome/light/chevron-up.svg");
+      }
+      :scope.fa-light-circle-info {
+        --mask-image: url("../../icons/fontawesome/light/circle-info.svg");
+      }
+      :scope.fa-light-circle-plus {
+        --mask-image: url("../../icons/fontawesome/light/circle-plus.svg");
+      }
+      :scope.fa-light-circle-xmark {
+        --mask-image: url("../../icons/fontawesome/light/circle-xmark.svg");
+      }
+    }
+  }
+}

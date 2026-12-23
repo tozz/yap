@@ -1,0 +1,50 @@
+@layer components {
+  @scope (.spinner) {
+    @layer defaults {
+      :scope {
+        display: inline-block;
+        width: 1.25rem;
+        height: 1.25rem;
+        border: 2px solid var(--color-control-border);
+        border-top-color: var(--color-primary);
+        border-radius: var(--radius-full);
+        corner-shape: round;
+        animation: spinner-rotate 1s linear infinite;
+      }
+    }
+
+    @layer modifiers {
+      :scope.sm {
+        width: 1rem;
+        height: 1rem;
+      }
+
+      :scope.lg {
+        width: 2rem;
+        height: 2rem;
+        border-width: 3px;
+      }
+    }
+
+    @layer states {
+      @media (prefers-reduced-motion: reduce) {
+        :scope {
+          animation: none;
+        }
+      }
+
+      @media (forced-colors: active) {
+        :scope {
+          border-color: var(--color-forced-control);
+          border-top-color: var(--color-forced-highlight);
+        }
+      }
+    }
+  }
+}
+
+@keyframes spinner-rotate {
+  to {
+    rotate: 1turn;
+  }
+}

@@ -1,0 +1,77 @@
+/*
+ * Application shell. Page structure, not components.
+ *
+ * Rendered by `YapWeb.Layouts.app/1`, not by the root layout, so a page
+ * can render without the shell by simply not calling that component. For a
+ * LiveView the shell sits inside LiveView's own container, but base.css gives
+ * `[data-phx-session]` `display: contents`, so `.app` is still a body child.
+ */
+@layer base {
+  .app {
+    display: grid;
+    grid-template-rows: auto 1fr;
+    min-height: 100dvh;
+    background: var(--color-background);
+  }
+
+  .app-header {
+    position: sticky;
+    top: 0;
+    z-index: 10;
+    container-type: scroll-state;
+    background: var(--color-background);
+  }
+
+  .app-header-inner {
+    display: flex;
+    gap: calc(var(--spacing) * 4);
+    align-items: center;
+    justify-content: space-between;
+    padding: calc(var(--spacing) * 3) calc(var(--spacing) * 4);
+  }
+
+  .app-authed-navigation {
+    margin-left: auto;
+  }
+
+  /*
+   * Hidden until focused — the skip-to-content link. Part of the shell rather
+   * than a utility: it exists for exactly one element in one place.
+   */
+  .skip-link {
+    position: absolute;
+    top: 0;
+    left: 0;
+    z-index: 100;
+    padding: calc(var(--spacing) * 2) calc(var(--spacing) * 4);
+    color: var(--color-on-primary);
+    background: var(--color-primary);
+    border-radius: 0 0 var(--radius-md) 0;
+    corner-shape: var(--control-corner-shape);
+    translate: 0 -100%;
+    transition: translate 0.2s ease-out;
+
+    &:focus-visible {
+      translate: 0 0;
+    }
+
+    @media (prefers-reduced-motion: reduce) {
+      transition: none;
+    }
+  }
+
+  .app-main {
+    min-width: 0;
+  }
+
+  /* Reserved for the full-page overlay treatments */
+  .app-effects {
+    position: fixed;
+    inset: 0;
+    pointer-events: none;
+    background: transparent;
+    transition:
+      backdrop-filter 0.4s,
+      background 0.4s;
+  }
+}

@@ -1,0 +1,301 @@
+@layer components {
+  @scope (.dialog) {
+    @layer defaults {
+      :scope {
+        --animation-duration: 0.3s;
+        --backdrop-blur: 2px;
+        overflow: visible;
+        background: transparent;
+        opacity: 0;
+
+        &::backdrop {
+          background: light-dark(
+            color-mix(in oklch, var(--color-surface) 60%, transparent),
+            color-mix(in oklch, var(--color-surface-sunken) 75%, transparent)
+          );
+          opacity: 0;
+          backdrop-filter: blur(var(--backdrop-blur));
+        }
+      }
+
+      @media (max-height: 700px) {
+        :scope {
+          padding-bottom: 10vh;
+        }
+      }
+
+      @media (max-height: 500px) {
+        :scope {
+          padding-bottom: 1rem;
+        }
+      }
+    }
+
+    @layer variants {
+      /* Mobile bottom sheet used by compact, modal menus and option panels. */
+      :scope.bottom-sheet {
+        inset: auto 0 0;
+        width: 100%;
+        max-width: var(--container-2xl);
+        max-height: none;
+        padding: calc(var(--spacing) * 2) calc(var(--spacing) * 2 + env(safe-area-inset-right, 0px))
+          calc(var(--spacing) * 2 + env(safe-area-inset-bottom, 0px)) calc(var(--spacing) * 2 + env(safe-area-inset-left, 0px));
+        margin: 0 auto;
+
+        > .dialog-panel {
+          width: 100%;
+          max-width: none;
+          max-height: min(75svh, 36rem);
+          margin: 0;
+        }
+
+        > .dialog-panel > .dialog-header {
+          gap: calc(var(--spacing) * 2);
+          padding: calc(var(--spacing) * 2) calc(var(--spacing) * 4);
+        }
+
+        > .dialog-panel > .dialog-header > .dialog-close {
+          position: static;
+          min-inline-size: calc(var(--spacing) * 11);
+          min-block-size: calc(var(--spacing) * 11);
+          padding: var(--spacing);
+          margin-left: 0;
+        }
+
+        > .dialog-panel > .dialog-header > .dialog-close > .icon {
+          --icon-width: 24px;
+          --icon-height: 24px;
+        }
+
+        > .dialog-panel > .dialog-body {
+          padding-top: calc(var(--spacing) * 2);
+        }
+      }
+    }
+
+    @layer states {
+      :scope[open] {
+        animation: dialog-enter var(--animation-duration) ease-out forwards;
+
+        &::backdrop {
+          animation: dialog-enter var(--animation-duration) ease-out forwards;
+        }
+      }
+
+      :scope.closing {
+        animation: dialog-exit var(--animation-duration) ease-out forwards;
+
+        &::backdrop {
+          animation: dialog-exit var(--animation-duration) ease-out forwards;
+        }
+      }
+
+      :scope.bottom-sheet[open] {
+        animation: bottom-sheet-enter var(--animation-duration) ease-out forwards;
+      }
+
+      :scope.bottom-sheet.closing {
+        animation: bottom-sheet-exit var(--animation-duration) ease-out forwards;
+      }
+
+      @media (prefers-reduced-motion: reduce) {
+        :scope[open] {
+          opacity: 1;
+          animation: none;
+
+          &::backdrop {
+            opacity: 1;
+            animation: none;
+          }
+        }
+
+        :scope.closing {
+          opacity: 0;
+          animation: none;
+
+          &::backdrop {
+            opacity: 0;
+            animation: none;
+          }
+        }
+
+        :scope.bottom-sheet[open] {
+          opacity: 1;
+          translate: 0;
+          animation: none;
+        }
+
+        :scope.bottom-sheet.closing {
+          opacity: 0;
+          translate: 0;
+          animation: none;
+        }
+      }
+
+      @media (prefers-reduced-transparency: reduce) {
+        :scope::backdrop {
+          background: var(--color-overlay-scrim);
+          backdrop-filter: none;
+        }
+      }
+    }
+  }
+
+  @scope (.dialog-panel) {
+    @layer defaults {
+      :scope {
+        display: flex;
+        flex-direction: column;
+        width: 90dvw;
+        max-width: var(--container-lg);
+        max-height: 90dvh;
+        margin-inline: auto;
+        overflow: hidden;
+        background: var(--color-surface-raised);
+        border: 1px solid var(--color-border);
+        border-radius: var(--radius-lg);
+        corner-shape: var(--control-corner-shape);
+        box-shadow: 0 6px 50px var(--color-shadow-strong);
+      }
+    }
+
+    @layer variants {
+      :scope.sm {
+        max-width: var(--container-sm);
+      }
+      :scope.md {
+        max-width: var(--container-3xl);
+      }
+      :scope.lg {
+        max-width: var(--container-5xl);
+      }
+      :scope.full {
+        max-width: calc(100% - calc(var(--spacing) * 8));
+      }
+    }
+  }
+
+  @scope (.dialog-header) {
+    @layer defaults {
+      :scope {
+        position: relative;
+        display: flex;
+        flex: 0 0 auto;
+        gap: calc(var(--spacing) * 2);
+        align-items: center;
+        padding: calc(var(--spacing) * 4);
+      }
+    }
+
+    @layer elements {
+      > .actions {
+        display: flex;
+        gap: calc(var(--spacing) * 2);
+        align-items: center;
+        margin-inline-start: auto;
+      }
+    }
+  }
+
+  @scope (.dialog-title) {
+    @layer defaults {
+      :scope {
+        font-size: var(--text-lg);
+        font-weight: var(--font-weight-semibold);
+        line-height: var(--text-lg--line-height);
+        color: var(--color-text);
+      }
+    }
+  }
+
+  @scope (.dialog-close) {
+    @layer defaults {
+      :scope {
+        display: flex;
+        flex: 0 0 auto;
+        align-items: center;
+        justify-content: center;
+        min-inline-size: calc(var(--spacing) * 11);
+        min-block-size: calc(var(--spacing) * 11);
+        padding: var(--spacing);
+        margin-inline-start: auto;
+        cursor: pointer;
+        border-radius: 50%;
+        corner-shape: var(--control-corner-shape);
+        transition: background 0.2s ease-out;
+      }
+    }
+
+    @layer states {
+      :scope:hover {
+        background: var(--color-surface-overlay);
+      }
+    }
+  }
+
+  @scope (.dialog-body) {
+    @layer defaults {
+      :scope {
+        flex: 1;
+        min-height: 0;
+        padding: 0 calc(var(--spacing) * 4) calc(var(--spacing) * 4);
+        overflow-y: auto;
+        overscroll-behavior: contain;
+      }
+    }
+  }
+
+  @scope (.dialog-footer) {
+    @layer defaults {
+      :scope {
+        display: flex;
+        flex: 0 0 auto;
+        gap: calc(var(--spacing) * 4);
+        align-items: center;
+        justify-content: space-between;
+        padding: calc(var(--spacing) * 4);
+        background: var(--color-surface-overlay);
+      }
+    }
+  }
+}
+
+@keyframes dialog-enter {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+@keyframes dialog-exit {
+  from {
+    opacity: 1;
+  }
+  to {
+    opacity: 0;
+  }
+}
+
+@keyframes bottom-sheet-enter {
+  from {
+    opacity: 0;
+    translate: 0 100%;
+  }
+  to {
+    opacity: 1;
+    translate: 0;
+  }
+}
+
+@keyframes bottom-sheet-exit {
+  from {
+    opacity: 1;
+    translate: 0;
+  }
+  to {
+    opacity: 0;
+    translate: 0 100%;
+  }
+}

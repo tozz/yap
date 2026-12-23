@@ -1,0 +1,35 @@
+@layer utilities {
+  .grid {
+    @layer defaults {
+      display: grid;
+    }
+
+    @layer variants {
+      &.cols-2 {
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+      }
+
+      &.cols-3 {
+        grid-template-columns: repeat(3, minmax(0, 1fr));
+      }
+
+      &.cols-4 {
+        grid-template-columns: repeat(4, minmax(0, 1fr));
+      }
+
+      /*
+       * Responsive without media queries: columns wrap once they can no longer
+       * hold --grid-min. Override --grid-min per instance to tune it.
+       */
+      &.auto-fit {
+        --grid-min: var(--container-3xs);
+        grid-template-columns: repeat(auto-fit, minmax(min(100%, var(--grid-min)), 1fr));
+      }
+    }
+  }
+
+  /* Applied to the grid item, not the container */
+  .col-span-full {
+    grid-column: 1 / -1;
+  }
+}

@@ -1,0 +1,75 @@
+@layer utilities {
+  /*
+   * Enough to arrange things on a page. A component that needs a specific
+   * layout should declare it in its own CSS rather than assembling it from
+   * these at the call site.
+   */
+  .flex,
+  .inline-flex {
+    @layer variants {
+      &.col {
+        flex-direction: column;
+      }
+    }
+
+    @layer modifiers {
+      &.center {
+        align-items: center;
+        justify-content: center;
+      }
+
+      &.align-start {
+        align-items: flex-start;
+      }
+
+      &.align-center {
+        align-items: center;
+      }
+
+      &.align-baseline {
+        align-items: baseline;
+      }
+
+      &.justify-center {
+        justify-content: center;
+      }
+
+      &.justify-end {
+        justify-content: flex-end;
+      }
+
+      &.justify-between {
+        justify-content: space-between;
+      }
+
+      &.wrap {
+        flex-wrap: wrap;
+      }
+    }
+  }
+
+  .flex {
+    @layer defaults {
+      display: flex;
+    }
+  }
+
+  .inline-flex {
+    @layer defaults {
+      display: inline-flex;
+    }
+  }
+
+  /* Applied to the flex item, not the container */
+  .flex-1 {
+    flex: 1;
+  }
+
+  .grow {
+    flex-grow: 1;
+  }
+
+  .shrink {
+    flex-shrink: 1;
+  }
+}

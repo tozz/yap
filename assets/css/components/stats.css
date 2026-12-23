@@ -1,0 +1,107 @@
+@layer components {
+  /*
+   * Single headline metric with an optional trend. Group several in a
+   * `.grid auto-fit` for a summary row.
+   *
+   *   <div class="stat">
+   *     <p class="label">Active listings</p>
+   *     <p class="value">1,284</p>
+   *     <p class="delta up">+12.4% <span class="period">vs last month</span></p>
+   *   </div>
+   */
+  @scope (.stat) {
+    @layer defaults {
+      :scope {
+        display: flex;
+        flex-direction: column;
+        gap: var(--spacing);
+        min-width: 0;
+        padding: calc(var(--spacing) * 4);
+        background: var(--color-surface-raised);
+        border: 1px solid var(--color-border);
+        border-radius: var(--radius-lg);
+        corner-shape: var(--control-corner-shape);
+      }
+    }
+
+    @layer elements {
+      .label {
+        font-size: var(--text-sm);
+        font-weight: var(--font-weight-medium);
+        color: var(--color-text-muted);
+      }
+
+      .value {
+        font-size: var(--text-3xl);
+        font-weight: var(--font-weight-bold);
+        font-variant-numeric: tabular-nums;
+        line-height: var(--leading-tight);
+        letter-spacing: var(--tracking-tight);
+      }
+
+      /* Unit or currency riding smaller alongside the number */
+      .unit {
+        font-size: var(--text-lg);
+        font-weight: var(--font-weight-medium);
+        color: var(--color-text-muted);
+      }
+
+      .delta {
+        display: inline-flex;
+        gap: var(--spacing);
+        align-items: center;
+        font-size: var(--text-sm);
+        font-weight: var(--font-weight-medium);
+        font-variant-numeric: tabular-nums;
+        color: var(--color-text-muted);
+
+        &.up {
+          color: var(--color-success-text);
+        }
+
+        &.down {
+          color: var(--color-danger-text);
+        }
+
+        .period {
+          font-weight: var(--font-weight-normal);
+          color: var(--color-text-muted);
+        }
+
+        .icon {
+          --icon-width: 14px;
+          --icon-height: 14px;
+          background: currentColor;
+        }
+      }
+
+      .description {
+        font-size: var(--text-sm);
+        color: var(--color-text-muted);
+        text-wrap: pretty;
+      }
+    }
+
+    @layer variants {
+      /* Bare metric with no surface of its own, for use inside a card */
+      :scope.plain {
+        padding: 0;
+        background: transparent;
+        border: 0;
+      }
+
+      :scope.compact {
+        padding: calc(var(--spacing) * 3);
+
+        .value {
+          font-size: var(--text-xl);
+        }
+      }
+
+      :scope.center {
+        align-items: center;
+        text-align: center;
+      }
+    }
+  }
+}

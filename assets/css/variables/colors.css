@@ -1,0 +1,190 @@
+@layer variables {
+  :root {
+    /*
+     * ─── Semantic tokens ───
+     *
+     * Components reference these tokens; raw colors come from the palette files.
+     * Select a palette on <html data-palette="…"> so these aliases resolve
+     * against the same element as the palette. Three naming rules:
+     *
+     *   --color-<role>            the solid fill  (--color-primary)
+     *   --color-on-<role>         content resting on that fill (--color-on-primary)
+     *   --color-<role>-soft…      the tinted, low-emphasis treatment of the
+     *                             same role: -soft is its background,
+     *                             -soft-border its edge, and -text the ink
+     *                             that sits on it.
+     *
+     * Anything ending in -hover is the same token under pointer hover.
+     */
+
+    /* Page canvas — the backdrop everything else sits on */
+    --color-background: light-dark(var(--color-white), var(--color-black));
+
+    /*
+     * Neutral surfaces, ordered by elevation. `sunken` recedes below the page,
+     * `raised` sits above it, `overlay` is the tint used for headers and rows.
+     */
+    --color-surface-sunken: light-dark(var(--color-gray-50), color-mix(in oklch, var(--color-gray-950) 55%, var(--color-black)));
+    --color-surface: light-dark(color-mix(in oklch, var(--color-white) 80%, var(--color-gray-50)), var(--color-gray-950));
+    --color-surface-raised: light-dark(var(--color-white), var(--color-gray-900));
+    --color-surface-overlay: light-dark(var(--color-gray-50), var(--color-gray-800));
+
+    /* Flips with the scheme — tooltips and other chrome that must stand apart */
+    --color-surface-inverse: light-dark(var(--color-gray-900), var(--color-gray-100));
+    --color-on-surface-inverse: light-dark(var(--color-gray-50), var(--color-gray-950));
+
+    /* Dimming layer behind dialogs and loading states */
+    --color-overlay-scrim: light-dark(
+      color-mix(in oklch, var(--color-white) 60%, transparent),
+      color-mix(in oklch, color-mix(in oklch, var(--color-gray-950) 55%, var(--color-black)) 65%, transparent)
+    );
+
+    /* Text — muted is secondary copy, faint is placeholders and hints */
+    --color-text: light-dark(var(--color-gray-950), var(--color-gray-50));
+    --color-text-muted: light-dark(var(--color-gray-600), var(--color-gray-400));
+    --color-text-faint: light-dark(var(--color-gray-500), var(--color-gray-500));
+    --color-link: light-dark(var(--color-blue-700), var(--color-blue-300));
+    --color-link-hover: light-dark(var(--color-blue-800), var(--color-blue-200));
+
+    /* Borders */
+    --color-border: light-dark(var(--color-gray-200), var(--color-gray-700));
+    --color-border-strong: light-dark(var(--color-gray-300), var(--color-gray-600));
+
+    /* Shadows */
+    --color-shadow: light-dark(oklch(from var(--color-gray-950) l c h / 8%), oklch(from var(--color-black) l c h / 24%));
+    --color-shadow-strong: light-dark(oklch(from var(--color-gray-950) l c h / 16%), oklch(from var(--color-black) l c h / 40%));
+
+    /* Neutral controls — unstyled buttons, switch tracks, segmented tracks */
+    --color-control: light-dark(var(--color-gray-100), var(--color-gray-800));
+    --color-control-hover: light-dark(var(--color-gray-200), var(--color-gray-700));
+    --color-control-border: light-dark(var(--color-gray-300), var(--color-gray-600));
+    --color-control-border-hover: light-dark(var(--color-gray-400), var(--color-gray-500));
+
+    /* Primary — the brand role */
+    --color-primary: light-dark(var(--color-blue-700), var(--color-blue-300));
+    --color-primary-hover: light-dark(var(--color-blue-800), var(--color-blue-200));
+    --color-on-primary: light-dark(var(--color-white), var(--color-blue-950));
+    --color-primary-border: light-dark(var(--color-blue-800), var(--color-blue-300));
+    --color-primary-border-hover: light-dark(var(--color-blue-900), var(--color-blue-200));
+    --color-primary-soft: light-dark(var(--color-blue-50), var(--color-blue-950));
+    --color-primary-soft-hover: light-dark(var(--color-blue-100), var(--color-blue-800));
+    --color-primary-soft-border: light-dark(var(--color-blue-200), var(--color-blue-900));
+    --color-primary-soft-border-hover: light-dark(var(--color-blue-300), var(--color-blue-700));
+    --color-primary-text: light-dark(var(--color-blue-800), var(--color-blue-300));
+    --color-primary-icon: light-dark(var(--color-blue-600), var(--color-blue-400));
+
+    /* Success */
+    --color-success: light-dark(var(--color-green-700), var(--color-green-300));
+    --color-success-hover: light-dark(var(--color-green-800), var(--color-green-200));
+    --color-on-success: light-dark(var(--color-white), var(--color-green-950));
+    --color-success-border: light-dark(var(--color-green-700), var(--color-green-500));
+    --color-success-border-hover: light-dark(var(--color-green-800), var(--color-green-400));
+    --color-success-soft: light-dark(var(--color-green-50), var(--color-green-950));
+    --color-success-soft-hover: light-dark(var(--color-green-100), var(--color-green-800));
+    --color-success-soft-border: light-dark(var(--color-green-200), var(--color-green-800));
+    --color-success-soft-border-hover: light-dark(var(--color-green-300), var(--color-green-700));
+    --color-success-text: light-dark(var(--color-green-800), var(--color-green-300));
+    --color-success-icon: light-dark(var(--color-green-600), var(--color-green-400));
+
+    /*
+     * Warning — amber carries dark ink in both schemes. Darkening the fill far
+     * enough to seat white text turns yellow brown and stops reading as a
+     * warning at all, so the fill stays light and the ink goes dark instead.
+     */
+    --color-warning: light-dark(var(--color-yellow-300), var(--color-yellow-300));
+    --color-warning-hover: light-dark(var(--color-yellow-400), var(--color-yellow-200));
+    --color-on-warning: var(--color-yellow-950);
+    --color-warning-border: light-dark(var(--color-yellow-500), var(--color-yellow-500));
+    --color-warning-border-hover: light-dark(var(--color-yellow-600), var(--color-yellow-400));
+    --color-warning-soft: light-dark(var(--color-yellow-50), var(--color-yellow-950));
+    --color-warning-soft-hover: light-dark(var(--color-yellow-100), var(--color-yellow-800));
+    --color-warning-soft-border: light-dark(var(--color-yellow-200), var(--color-yellow-800));
+    --color-warning-soft-border-hover: light-dark(var(--color-yellow-300), var(--color-yellow-700));
+    --color-warning-text: light-dark(var(--color-yellow-800), var(--color-yellow-300));
+    --color-warning-icon: light-dark(var(--color-yellow-600), var(--color-yellow-400));
+
+    /* Danger */
+    --color-danger: light-dark(var(--color-red-700), var(--color-red-300));
+    --color-danger-hover: light-dark(var(--color-red-800), var(--color-red-200));
+    --color-on-danger: light-dark(var(--color-white), var(--color-red-950));
+    --color-danger-border: light-dark(var(--color-red-700), var(--color-red-500));
+    --color-danger-border-hover: light-dark(var(--color-red-800), var(--color-red-400));
+    --color-danger-soft: light-dark(var(--color-red-50), var(--color-red-950));
+    --color-danger-soft-hover: light-dark(var(--color-red-100), var(--color-red-800));
+    --color-danger-soft-border: light-dark(var(--color-red-200), var(--color-red-800));
+    --color-danger-soft-border-hover: light-dark(var(--color-red-300), var(--color-red-700));
+    --color-danger-text: light-dark(var(--color-red-700), var(--color-red-300));
+    --color-danger-icon: light-dark(var(--color-red-500), var(--color-red-400));
+
+    /* Accent — orange, for emphasis that is not a primary action */
+    --color-accent: light-dark(var(--color-orange-600), var(--color-orange-400));
+    --color-accent-hover: light-dark(var(--color-orange-700), var(--color-orange-300));
+    --color-on-accent: light-dark(var(--color-white), var(--color-orange-950));
+    --color-accent-soft: light-dark(var(--color-orange-50), var(--color-orange-950));
+    --color-accent-soft-border: light-dark(var(--color-orange-200), var(--color-orange-800));
+    --color-accent-text: light-dark(var(--color-orange-700), var(--color-orange-300));
+
+    --color-focus-border: var(--color-focus-ring);
+
+    /* Focus — the ring itself, plus the softer halo inputs use outside it */
+    --color-focus-ring: light-dark(var(--color-blue-500), var(--color-blue-400));
+    --color-focus-ring-soft: light-dark(oklch(from var(--color-blue-500) l c h / 45%), oklch(from var(--color-blue-400) l c h / 55%));
+
+    /*
+     * ─── Component tokens ───
+     *
+     * Named for the component that owns them. Each points at a semantic token
+     * so a component can be retuned in one place without touching the scale.
+     */
+
+    --color-form-control: var(--color-surface-raised);
+    --color-on-form-control: var(--color-text);
+    --color-form-control-border: var(--color-border-strong);
+    --color-form-control-placeholder: var(--color-text-muted);
+    --color-select-picker-surface: var(--color-dropdown-surface);
+    --color-select-option-hover: var(--color-control-hover);
+
+    --color-tabs-track: var(--color-surface-sunken);
+    --color-tabs-border: var(--color-border);
+    --color-tabs-selected: var(--color-surface-raised);
+    --color-tabs-selected-border: var(--color-border);
+
+    /* System colors preserve the user's forced-colors palette. */
+    --color-forced-canvas: Canvas;
+    --color-forced-control: ButtonText;
+    --color-forced-disabled: GrayText;
+    --color-forced-highlight: Highlight;
+    --color-on-forced-highlight: HighlightText;
+
+    --color-table-header: var(--color-surface-overlay);
+    --color-table-row-striped: var(--color-surface-overlay);
+    --color-table-row-hover: var(--color-control-hover);
+
+    --color-progress-track: var(--color-surface-overlay);
+    --color-progress-fill: var(--color-primary);
+
+    --color-avatar-surface: light-dark(var(--color-indigo-100), var(--color-indigo-800));
+    --color-avatar-text: light-dark(var(--color-indigo-800), var(--color-indigo-100));
+    --color-avatar-ring: var(--color-surface-raised);
+
+    --color-code-surface: light-dark(var(--color-gray-100), var(--color-gray-900));
+    --color-code-text: var(--color-accent-text);
+    --color-code-block-surface: var(--color-surface-sunken);
+    --color-kbd-surface: var(--color-surface-raised);
+    --color-kbd-border: var(--color-border-strong);
+
+    --color-skeleton: light-dark(var(--color-gray-200), var(--color-gray-800));
+    --color-skeleton-sheen: light-dark(var(--color-gray-100), var(--color-gray-700));
+
+    --color-switch-track: var(--color-control-border);
+    --color-switch-track-checked: var(--color-primary);
+    --color-switch-thumb: light-dark(var(--color-white), var(--color-gray-50));
+
+    --color-dropdown-surface: var(--color-surface-raised);
+    --color-dropdown-item-hover: var(--color-control-hover);
+    --color-dropdown-item-active: var(--color-primary-soft);
+
+    --color-tooltip-surface: var(--color-surface-inverse);
+    --color-tooltip-text: var(--color-on-surface-inverse);
+  }
+}

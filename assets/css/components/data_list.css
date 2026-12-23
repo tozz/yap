@@ -1,0 +1,82 @@
+@layer components {
+  /*
+   * Label/value pairs for a detail view. Built for a real <dl>, so the
+   * term-to-value association survives into the accessibility tree:
+   *
+   *   <dl class="data-list">
+   *     <div class="item">
+   *       <dt class="term">Host</dt>
+   *       <dd class="value">Erik Johansson</dd>
+   *     </div>
+   *   </dl>
+   *
+   * The wrapping div is what lets a <dl> use flex or grid per row; it is
+   * permitted between dl and its dt/dd children.
+   */
+  @scope (.data-list) {
+    @layer defaults {
+      :scope {
+        display: flex;
+        flex-direction: column;
+        container-type: inline-size;
+      }
+    }
+
+    @layer elements {
+      .item {
+        display: grid;
+        grid-template-columns: minmax(0, 1fr);
+        gap: var(--spacing);
+        padding-block: calc(var(--spacing) * 3);
+
+        & + .item {
+          border-top: 1px solid var(--color-border);
+        }
+      }
+
+      .term {
+        font-size: var(--text-sm);
+        font-weight: var(--font-weight-medium);
+        color: var(--color-text-muted);
+      }
+
+      .value {
+        min-width: 0;
+        font-size: var(--text-sm);
+        font-variant-numeric: tabular-nums;
+        line-height: var(--text-sm--line-height);
+        overflow-wrap: anywhere;
+      }
+    }
+
+    @layer variants {
+      /* Two columns once there is room, term beside value */
+      :scope.columns .item {
+        @container (width >= 40rem) {
+          grid-template-columns: minmax(0, 12rem) minmax(0, 1fr);
+          gap: calc(var(--spacing) * 4);
+          align-items: baseline;
+        }
+      }
+
+      /* Term and value on one line with a leader between them */
+      :scope.inline .item {
+        grid-template-columns: auto minmax(0, 1fr);
+        gap: calc(var(--spacing) * 4);
+        align-items: baseline;
+
+        .value {
+          text-align: right;
+        }
+      }
+
+      :scope.compact .item {
+        padding-block: calc(var(--spacing) * 2);
+      }
+
+      :scope.plain .item + .item {
+        border-top: 0;
+      }
+    }
+  }
+}

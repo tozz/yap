@@ -1,0 +1,45 @@
+# Build artifacts
+/_build/
+/deps/
+.expert/
+.impeccable/
+
+# Node
+/assets/node_modules/
+
+# Generated on deploy
+/priv/static/assets/
+
+# Docker
+.dockerignore
+Dockerfile
+
+# Git
+.git/
+.githooks/
+.github/
+.gitignore
+
+# Dev/test config
+/config/*.secret.exs
+/.fetch
+
+# IDE
+.elixir_ls/
+.vscode/
+.idea/
+
+# OS
+.DS_Store
+*.swp
+*~
+
+# Test
+/cover/
+/test/
+
+# Docs
+/doc/
+
+# Tmp
+/tmp/

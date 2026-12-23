@@ -1,0 +1,112 @@
+@layer components {
+  /*
+   * Page controls. Wrap in a <nav aria-label="Pagination"> and mark the current
+   * page with aria-current="page"; disabled arrows should be <span>s or
+   * aria-disabled links so focus does not land on a dead control.
+   */
+  @scope (.pagination) {
+    @layer defaults {
+      :scope {
+        display: flex;
+        flex-wrap: wrap;
+        gap: var(--spacing);
+        align-items: center;
+        justify-content: center;
+      }
+    }
+
+    @layer elements {
+      .page {
+        display: inline-flex;
+        gap: var(--spacing);
+        align-items: center;
+        justify-content: center;
+        min-width: calc(var(--spacing) * 9);
+        height: calc(var(--spacing) * 9);
+        padding-inline: calc(var(--spacing) * 2);
+        font-size: var(--text-sm);
+        font-weight: var(--font-weight-medium);
+        font-variant-numeric: tabular-nums;
+        color: var(--color-text);
+        text-decoration: none;
+        cursor: pointer;
+        background: transparent;
+        border: 1px solid transparent;
+        border-radius: var(--radius-md);
+        corner-shape: var(--control-corner-shape);
+        transition:
+          background 0.2s ease-out,
+          border-color 0.2s ease-out;
+
+        .icon {
+          --icon-width: 16px;
+          --icon-height: 16px;
+        }
+      }
+
+      /* Non-interactive gap marker between page ranges */
+      .ellipsis {
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        min-width: calc(var(--spacing) * 9);
+        height: calc(var(--spacing) * 9);
+        color: var(--color-text-faint);
+        user-select: none;
+      }
+
+      /* "Showing 1–20 of 340" — pair with the controls, not inside them */
+      .summary {
+        font-size: var(--text-sm);
+        color: var(--color-text-muted);
+      }
+    }
+
+    @layer variants {
+      :scope.between {
+        justify-content: space-between;
+      }
+
+      :scope.end {
+        justify-content: flex-end;
+      }
+
+      /* Bordered buttons rather than bare text */
+      :scope.bordered .page {
+        background: var(--color-surface-raised);
+        border-color: var(--color-border);
+      }
+    }
+
+    @layer states {
+      .page:hover {
+        color: var(--color-text);
+        text-decoration: none;
+        background: var(--color-control-hover);
+        border-color: var(--color-control-border);
+      }
+
+      .page[aria-current="page"] {
+        color: var(--color-on-primary);
+        background: var(--color-primary);
+        border-color: var(--color-primary-border);
+
+        .icon {
+          background: var(--color-on-primary);
+        }
+      }
+
+      .page:focus-visible {
+        outline: 2px solid var(--color-focus-ring);
+        outline-offset: 2px;
+      }
+
+      .page[aria-disabled="true"],
+      .page:disabled {
+        pointer-events: none;
+        cursor: not-allowed;
+        opacity: 0.4;
+      }
+    }
+  }
+}

@@ -1,0 +1,97 @@
+@layer components {
+  /*
+   * Loading placeholder that keeps layout stable while data is in flight.
+   * Mark the container `aria-hidden="true"` and announce loading separately —
+   * a screen reader has nothing useful to say about a grey box.
+   */
+  @scope (.skeleton) {
+    @layer defaults {
+      :scope {
+        position: relative;
+        overflow: hidden;
+        background: var(--color-skeleton);
+        border-radius: var(--radius-md);
+        corner-shape: var(--control-corner-shape);
+
+        /* The sheen, rather than pulsing opacity, so stacked skeletons stay legible */
+        &::after {
+          position: absolute;
+          inset: 0;
+          content: "";
+          background: linear-gradient(90deg, transparent, var(--color-skeleton-sheen), transparent);
+          translate: -100% 0;
+          animation: skeleton-sheen 1.4s ease-in-out infinite;
+        }
+      }
+    }
+
+    @layer variants {
+      /* Matches a line of body copy, including its line-height */
+      :scope.text {
+        width: 100%;
+        height: 1em;
+        border-radius: var(--radius-sm);
+      }
+
+      :scope.title {
+        width: 60%;
+        height: 1.5em;
+      }
+
+      :scope.circle {
+        width: calc(var(--spacing) * 10);
+        aspect-ratio: 1;
+        border-radius: var(--radius-full);
+        corner-shape: round;
+      }
+
+      :scope.block {
+        width: 100%;
+        height: calc(var(--spacing) * 24);
+        border-radius: var(--radius-lg);
+      }
+
+      :scope.button {
+        width: calc(var(--spacing) * 24);
+        height: calc(var(--spacing) * 9);
+      }
+    }
+
+    @layer modifiers {
+      /* Ragged final line, so a paragraph placeholder reads as prose */
+      :scope.short {
+        width: 40%;
+      }
+
+      :scope.medium {
+        width: 70%;
+      }
+    }
+
+    @layer states {
+      @media (prefers-reduced-motion: reduce) {
+        :scope::after {
+          animation: none;
+        }
+      }
+    }
+  }
+
+  /* Convenience wrapper for a stack of line skeletons */
+  @scope (.skeleton-lines) {
+    @layer defaults {
+      :scope {
+        display: flex;
+        flex-direction: column;
+        gap: calc(var(--spacing) * 2);
+        width: 100%;
+      }
+    }
+  }
+}
+
+@keyframes skeleton-sheen {
+  to {
+    translate: 100% 0;
+  }
+}

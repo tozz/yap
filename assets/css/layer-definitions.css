@@ -1,0 +1,7 @@
+@layer preflight, variables, base, components, utilities;
+@layer components {
+  @layer defaults, elements, variants, modifiers, states;
+}
+@layer utilities {
+  @layer defaults, variants, modifiers;
+}
