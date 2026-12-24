@@ -33,7 +33,8 @@ export function bindTooltips(root = document) {
     if (!target?.dataset.tooltip) return;
     trigger = target;
     bubble.textContent = target.dataset.tooltip;
-    bubble.className = ["tooltip-bubble", ...["bottom", "left", "right"].filter((side) => target.classList.contains(side))].join(" ");
+    const variants = ["bottom", "left", "right", "definition"].filter((name) => target.classList.contains(name));
+    bubble.className = ["tooltip-bubble", ...variants].join(" ");
     observer.observe(root.body, { attributeFilter: ["data-tooltip"], attributes: true, childList: true, subtree: true });
     showTimer = setTimeout(
       () => {
@@ -67,12 +68,15 @@ export function bindTooltips(root = document) {
   root.addEventListener("focusin", (event) => show(event.target.closest?.(selector)));
   root.addEventListener("focusout", leave);
   root.addEventListener("keydown", (event) => {
-    if (event.key === "Escape") hide();
+    if (event.key !== "Escape") return;
+    if (open && trigger.classList.contains("definition")) event.preventDefault();
+    hide();
   });
   root.addEventListener("click", hide);
   root.addEventListener(
     "scroll",
-    () => {
+    (event) => {
+      if (event.target === bubble) return;
       // Focusing an offscreen control scrolls it into view before the delay ends.
       if (!open && trigger?.matches(":focus-visible")) return;
       hide();

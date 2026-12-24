@@ -17,7 +17,7 @@ defmodule YapWeb do
   those modules here.
   """
 
-  def static_paths, do: ~w(assets fonts images favicon.ico robots.txt manifest.json sw.js)
+  def static_paths, do: ~w(assets fonts glossary images favicon.ico robots.txt)
 
   def router do
     quote do

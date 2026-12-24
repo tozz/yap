@@ -20,8 +20,12 @@ defmodule YapWeb.Router do
   scope "/", YapWeb do
     pipe_through :browser
 
-    get "/", PageController, :home
     get "/health-check", HealthCheckController, :index
+  end
+
+  # Cacheable, public exports, independent of sessions and build ownership.
+  scope "/trees", YapWeb do
+    get "/:revision/:file", TreeController, :show
   end
 
   # Other scopes may use custom stacks.
@@ -71,6 +75,10 @@ defmodule YapWeb.Router do
 
     live_session :current_user,
       on_mount: [{YapWeb.UserAuth, :mount_current_scope}] do
+      live "/", PlannerLive, :choose
+      live "/builds", PlannerLive, :library
+      live "/builds/:id", PlannerLive, :edit
+
       if Application.compile_env(:yap, :dev_routes) do
         live "/dev/ui", DevLive.UI, :index
       end

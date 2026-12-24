@@ -5,7 +5,7 @@ defmodule Yap.Users do
 
   import Ecto.Query, warn: false
   require Logger
-  alias Yap.Repo
+  alias Yap.{Mailer, Repo}
 
   alias Yap.Users.{Scope, User, UserToken, UserNotifier}
 
@@ -383,12 +383,16 @@ defmodule Yap.Users do
   # For requests that could reveal membership, keep both the account lookup
   # and token creation inside the task along with delivery.
   defp start_email_task(fun) do
-    Task.Supervisor.start_child(Yap.AuthEmailSupervisor, fn ->
-      case fun.() do
-        {:error, _reason} -> Logger.error("Failed to deliver account email")
-        _ -> :ok
-      end
-    end)
+    if Mailer.enabled?() do
+      Task.Supervisor.start_child(Yap.AuthEmailSupervisor, fn ->
+        case fun.() do
+          {:error, _reason} -> Logger.error("Failed to deliver account email")
+          _ -> :ok
+        end
+      end)
+    else
+      {:error, :email_unavailable}
+    end
   end
 
   @doc """

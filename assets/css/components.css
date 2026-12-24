@@ -22,3 +22,6 @@
 @import "components/tables.css";
 @import "components/tabs.css";
 @import "components/tooltips.css";
+@import "components/planner/selection.css";
+@import "components/planner/inspector.css";
+@import "components/planner/tree.css";

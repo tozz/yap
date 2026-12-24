@@ -2,19 +2,15 @@
 <html lang="en">
   <head>
     <meta charset="utf-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
     <meta name="color-scheme" content="light dark" />
     <meta name="csrf-token" content={get_csrf_token()} />
-    <.live_title default="Yap">
+    <link rel="icon" type="image/svg+xml" href={~p"/images/yap/compass.svg"} />
+    <.live_title default="YAP · Yet Another Planner" suffix=" · YAP">
       {assigns[:page_title]}
     </.live_title>
     <link phx-track-static rel="stylesheet" href={~p"/assets/css/main.css"} />
     <script defer phx-track-static type="text/javascript" src={~p"/assets/js/app.js"} />
-    <script type="text/javascript">
-      if ('serviceWorker' in navigator) {
-        navigator.serviceWorker.register("<%= ~p"/sw.js" %>");
-      }
-    </script>
   </head>
   <body>
     {@inner_content}

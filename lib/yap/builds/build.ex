@@ -1,0 +1,10 @@
+defmodule Yap.Builds.Build do
+  use Ecto.Schema
+  @primary_key {:id, :binary_id, autogenerate: false}
+  schema "builds" do
+    belongs_to :user, Yap.Users.User, type: :binary_id
+    field :revision, :string
+    field :sequence, :integer
+    timestamps(type: :utc_datetime_usec)
+  end
+end

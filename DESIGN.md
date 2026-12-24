@@ -1,0 +1,179 @@
+---
+name: YAP · Yet Another Planner
+description: A dark, illustrated passive tree planner for Path of Exile 2.
+colors:
+  primary: "oklch(84.4% 0.092 86)"
+  primary-hover: "oklch(90% 0.09 86)"
+  on-primary: "oklch(20% 0.02 74)"
+  path-allocated: "oklch(83% 0.124 77)"
+  path-preview: "oklch(89% 0.047 210)"
+  focus-ring: "oklch(90% 0.08 211)"
+  node-rim: "oklch(63% 0.046 78)"
+  map-ground: "oklch(16% 0.007 258)"
+  header: "oklch(19% 0.007 258)"
+  control: "oklch(17% 0.005 248)"
+  surface-overlay: "oklch(17% 0.005 248)"
+  text: "oklch(97% 0.021 94)"
+  text-muted: "oklch(77% 0.012 90)"
+  danger: "oklch(76.801% 0.13322 20.052)"
+  on-danger: "oklch(19.016% 0.06394 13.71)"
+typography:
+  display:
+    fontFamily: "Spectral, Georgia, serif"
+    fontSize: "3.75rem"
+    fontWeight: 400
+    lineHeight: 1.25
+    letterSpacing: "0.01em"
+  headline:
+    fontFamily: "Spectral, Georgia, serif"
+    fontSize: "2.75rem"
+    fontWeight: 600
+    lineHeight: 1.17
+    letterSpacing: "-0.025em"
+  build-title:
+    fontFamily: "Spectral, Georgia, serif"
+    fontSize: "2rem"
+    fontWeight: 600
+    lineHeight: 1.16
+    letterSpacing: "-0.025em"
+  node-title:
+    fontFamily: "Spectral, Georgia, serif"
+    fontSize: "1.5rem"
+    fontWeight: 600
+    lineHeight: 1.2
+    letterSpacing: "-0.025em"
+  body:
+    fontFamily: '"Source Sans 3", system-ui, sans-serif'
+    fontSize: "1rem"
+    fontWeight: 400
+    lineHeight: 1.5
+  control:
+    fontFamily: '"Source Sans 3", system-ui, sans-serif'
+    fontSize: "1rem"
+    fontWeight: 600
+    lineHeight: "1.5rem"
+rounded:
+  control: "0.375rem"
+  panel: "0.5rem"
+  full: "9999px"
+spacing:
+  base: "0.25rem"
+  map-inset: "1.25rem"
+components:
+  button-primary:
+    backgroundColor: "{colors.primary}"
+    textColor: "{colors.on-primary}"
+    rounded: "{rounded.control}"
+    typography: "{typography.control}"
+  button-primary-hover:
+    backgroundColor: "{colors.primary-hover}"
+  button:
+    backgroundColor: "{colors.control}"
+    textColor: "{colors.text}"
+    rounded: "{rounded.control}"
+    typography: "{typography.control}"
+  button-soft:
+    backgroundColor: "{colors.surface-overlay}"
+    textColor: "{colors.text}"
+    rounded: "{rounded.control}"
+  button-danger:
+    backgroundColor: "{colors.danger}"
+    textColor: "{colors.on-danger}"
+    rounded: "{rounded.control}"
+  button-ghost:
+    textColor: "{colors.text}"
+    rounded: "{rounded.control}"
+  tree-search:
+    backgroundColor: "{colors.surface-overlay}"
+    textColor: "{colors.text}"
+    rounded: "{rounded.control}"
+  planner-navigation:
+    backgroundColor: "{colors.header}"
+    height: "3.75rem"
+  node-details:
+    backgroundColor: "{colors.surface-overlay}"
+    rounded: "{rounded.panel}"
+    padding: "1rem 1.125rem"
+  passive-map:
+    backgroundColor: "{colors.map-ground}"
+---
+
+# YAP · Yet Another Planner
+
+## Overview
+
+**The passive tree**
+
+The class picker pairs original painted portraits with a compact roster. The same portrait identifies the build in the inspector, the library and the centre of the tree. Choosing an ascendancy shows the same character in a new scene. Place the nodes over the painting with a clear margin inside the bronze rim. Six clasps mark the class starts. Align each bronze emblem with its clasp so its top points away from the centre of the tree. Shared starts show the selected class’s emblem. A glowing diamond marks the start of the displayed ascendancy.
+
+The map uses a plain charcoal background. Leave the space inside passive clusters clear. Fine lines follow the circles of the tree and connect groups. At overview zoom, unspent nodes keep their muted gold and the allocated route stays bright. The selected route and its point cost stay together so the player can judge a change before spending points.
+
+**Key Characteristics**
+
+- Painted class portraits and a stone mural confined to the class picker.
+- Dashed ice previews and solid gold allocations.
+- Persistent totals on wide screens and controls along the map edges.
+
+## Colors
+
+The planner uses the dark roles in [colors.css](assets/css/variables/colors.css) under `:root:has(.app.yap)`. The OKLCH values above describe this theme. Use the semantic custom properties in CSS and read the same properties in the [canvas renderer](assets/js/planner/renderer.js).
+
+### Primary
+
+Champagne marks actions, selected classes and spent points. Pair `--color-primary` with `--color-on-primary` for filled buttons. The warmer `--color-path-allocated` surrounds a pale `--color-path-core`.
+
+### Secondary
+
+Ice identifies previews and stat values. Focus has its own brighter ring. Ruby, jade and azure gems accompany STR, DEX and INT. Use the danger role for errors and branch refund confirmation.
+
+### Neutral
+
+Charcoal separates the map, header, inspector and overlays. Use warm ivory for names and muted ash for explanatory text.
+
+**The Route Rule.** Draw proposed links with a 6px dash and a 5px gap. Draw allocated links as continuous gold lines with a bright core.
+
+## Typography
+
+Both families are [served locally](assets/css/fonts.css). Spectral sets class, build and node names. Source Sans 3 carries actions, effects and numbers. Tabular figures keep totals aligned as points change.
+
+The scale above describes wide screens. Below 48rem the class name shrinks to 2rem and the picker heading to 1.875rem. Let long build and node names wrap.
+
+## Layout
+
+- The [shell](assets/css/app.css) reserves a sticky header and gives the workspace the remaining dynamic viewport height. Respect safe area insets at the edges.
+- The [picker](assets/css/components/planner/selection.css) keeps a two-column roster up to 32rem wide. Below 68rem it tightens the choices. Below 48rem the portrait moves above the roster.
+- The [inspector](assets/css/components/planner/inspector.css) spans `clamp(20rem, 22.25vw, 24rem)`. Below 75rem it opens as a drawer. Map insets step down to 1rem there and 0.75rem below 48rem.
+- [Node details](assets/js/planner/details.js) open beside the socket, leaving the incoming link visible. Use a bottom sheet when the map is under 768px wide or 390px tall.
+
+## Elevation & Depth
+
+Thin borders separate inspector sections and frame map controls. The node panel uses a brass rim. As the map zooms out, narrow the gold path and soften the glow around allocated paths and sockets. Dialogs use the stronger shared shadow (`0 6px 50px var(--color-shadow-strong)`).
+
+## Shapes
+
+Pair control and panel radii with `corner-shape: var(--control-corner-shape)`. Children inheriting a radius also inherit the corner shape. Keep circular sockets and both ends of progress tracks and fills round.
+
+## Components
+
+Keep shell structure in `@layer base`. Give each planner component its own `@scope` inside `@layer components`. Put the root in `defaults`, short part selectors in `elements` and interaction feedback in `states`.
+
+- **Class choices** pair a portrait with a name and affinities. A pressed choice gains a champagne edge, tint and checkmark. The example build stays a secondary action.
+- **Buttons** use the shared [button styles](assets/css/components/buttons.css). Primary actions brighten on hover. Neutral squares hold map tools. Give each icon button an accessible name. Disabled buttons dim to 60% opacity.
+- **Search** accepts names and effects. Enter focuses the tree unless an arrow key has selected a result. A continuous ice-blue ring marks each match while the other sockets and paths dim. The [map styles](assets/css/components/planner/tree.css) give search a full row below 48rem.
+- **Map scale** keeps the tree and the central ascendancy in frame at the widest view. At small scales, socket artwork and rims become a single dot. Use a softer gold for idle dots and preserve the brightness of allocations and highlights. Hide the inscription when it becomes too small to read.
+- **Attribute totals** in the inspector double as buttons for choosing the travel attribute. Mark the pressed button with a gold border and tint. The class picker shows the same stats as read-only values.
+- **Effect text** uses a solid underline for expandable granted skills and a dotted underline for terms that find related passives. Hover and keyboard focus show a concise definition. Clicking a term starts a search.
+- **Node details** show effects, cost and the resulting total, then close after allocation or refund. If a change is unavailable, show its reason. Ctrl-click and Cmd-click skip details. Always list dependent nodes before confirming a branch refund.
+- **Point meters** show passive points as a continuous track and ascendancy points as segments. Keep the numeric totals visible beside each label.
+
+## Do's and Don'ts
+
+### Do
+
+- **Do** keep keyboard focus distinct from the selected socket with a dashed outer ring.
+- **Do** use the planner’s feedback and panel durations, which fall to zero with reduced motion.
+
+### Don't
+
+- **Don't** spend points when a player pans, searches or opens node details.
+- **Don't** reference raw palette entries from a component or the canvas renderer.

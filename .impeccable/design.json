@@ -1,0 +1,417 @@
+{
+  "schemaVersion": 2,
+  "generatedAt": "2026-12-23T22:08:55Z",
+  "title": "Design System: YAP · Yet Another Planner",
+  "extensions": {
+    "colorMeta": {
+      "primary": {
+        "role": "primary",
+        "displayName": "Champagne",
+        "canonical": "oklch(84.4% 0.092 86)",
+        "tonalRamp": [
+          "oklch(20% 0.02 74)",
+          "oklch(23% 0.018 77)",
+          "oklch(54% 0.029 79)",
+          "oklch(63% 0.046 78)",
+          "oklch(78% 0.143 68)",
+          "oklch(83% 0.124 77)",
+          "oklch(84.4% 0.092 86)",
+          "oklch(96% 0.052 90)"
+        ]
+      },
+      "primary-hover": {
+        "role": "primary",
+        "displayName": "Pale champagne",
+        "canonical": "oklch(90% 0.09 86)",
+        "tonalRamp": [
+          "oklch(20% 0.02 74)",
+          "oklch(23% 0.018 77)",
+          "oklch(54% 0.029 79)",
+          "oklch(63% 0.046 78)",
+          "oklch(78% 0.143 68)",
+          "oklch(83% 0.124 77)",
+          "oklch(84.4% 0.092 86)",
+          "oklch(96% 0.052 90)"
+        ]
+      },
+      "on-primary": {
+        "role": "primary",
+        "displayName": "Dark brass",
+        "canonical": "oklch(20% 0.02 74)",
+        "tonalRamp": [
+          "oklch(20% 0.02 74)",
+          "oklch(23% 0.018 77)",
+          "oklch(54% 0.029 79)",
+          "oklch(63% 0.046 78)",
+          "oklch(78% 0.143 68)",
+          "oklch(83% 0.124 77)",
+          "oklch(84.4% 0.092 86)",
+          "oklch(96% 0.052 90)"
+        ]
+      },
+      "path-allocated": {
+        "role": "primary",
+        "displayName": "Allocated gold",
+        "canonical": "oklch(83% 0.124 77)",
+        "tonalRamp": [
+          "oklch(20% 0.02 74)",
+          "oklch(23% 0.018 77)",
+          "oklch(54% 0.029 79)",
+          "oklch(63% 0.046 78)",
+          "oklch(78% 0.143 68)",
+          "oklch(83% 0.124 77)",
+          "oklch(84.4% 0.092 86)",
+          "oklch(96% 0.052 90)"
+        ]
+      },
+      "path-preview": {
+        "role": "secondary",
+        "displayName": "Preview ice",
+        "canonical": "oklch(89% 0.047 210)",
+        "tonalRamp": [
+          "oklch(18.055% 0.03231 217.31)",
+          "oklch(22.851% 0.04085 217.17)",
+          "oklch(38.419% 0.06817 216.88)",
+          "oklch(45.735% 0.08074 216.18)",
+          "oklch(55.379% 0.09774 217.32)",
+          "oklch(74.18% 0.12169 215.86)",
+          "oklch(89% 0.047 210)",
+          "oklch(96.063% 0.02111 215.26)"
+        ]
+      },
+      "focus-ring": {
+        "role": "secondary",
+        "displayName": "Focus ice",
+        "canonical": "oklch(90% 0.08 211)",
+        "tonalRamp": [
+          "oklch(18.055% 0.03231 217.31)",
+          "oklch(22.851% 0.04085 217.17)",
+          "oklch(38.419% 0.06817 216.88)",
+          "oklch(45.735% 0.08074 216.18)",
+          "oklch(55.379% 0.09774 217.32)",
+          "oklch(74.18% 0.12169 215.86)",
+          "oklch(89% 0.047 210)",
+          "oklch(96.063% 0.02111 215.26)"
+        ]
+      },
+      "node-rim": {
+        "role": "primary",
+        "displayName": "Socket brass",
+        "canonical": "oklch(63% 0.046 78)",
+        "tonalRamp": [
+          "oklch(20% 0.02 74)",
+          "oklch(23% 0.018 77)",
+          "oklch(54% 0.029 79)",
+          "oklch(63% 0.046 78)",
+          "oklch(78% 0.143 68)",
+          "oklch(83% 0.124 77)",
+          "oklch(84.4% 0.092 86)",
+          "oklch(96% 0.052 90)"
+        ]
+      },
+      "map-ground": {
+        "role": "neutral",
+        "displayName": "Charcoal",
+        "canonical": "oklch(16% 0.007 258)",
+        "tonalRamp": [
+          "oklch(16% 0.007 258)",
+          "oklch(20% 0.006 271)",
+          "oklch(28% 0.009 265)",
+          "oklch(33% 0.005 86)",
+          "oklch(42% 0.005 86)",
+          "oklch(58% 0.012 86)",
+          "oklch(77% 0.012 90)",
+          "oklch(97% 0.021 94)"
+        ]
+      },
+      "header": {
+        "role": "neutral",
+        "displayName": "Header slate",
+        "canonical": "oklch(19% 0.007 258)",
+        "tonalRamp": [
+          "oklch(16% 0.007 258)",
+          "oklch(20% 0.006 271)",
+          "oklch(28% 0.009 265)",
+          "oklch(33% 0.005 86)",
+          "oklch(42% 0.005 86)",
+          "oklch(58% 0.012 86)",
+          "oklch(77% 0.012 90)",
+          "oklch(97% 0.021 94)"
+        ]
+      },
+      "control": {
+        "role": "neutral",
+        "displayName": "Control slate",
+        "canonical": "oklch(17% 0.005 248)",
+        "tonalRamp": [
+          "oklch(16% 0.007 258)",
+          "oklch(20% 0.006 271)",
+          "oklch(28% 0.009 265)",
+          "oklch(33% 0.005 86)",
+          "oklch(42% 0.005 86)",
+          "oklch(58% 0.012 86)",
+          "oklch(77% 0.012 90)",
+          "oklch(97% 0.021 94)"
+        ]
+      },
+      "surface-overlay": {
+        "role": "neutral",
+        "displayName": "Overlay slate",
+        "canonical": "oklch(17% 0.005 248)",
+        "tonalRamp": [
+          "oklch(16% 0.007 258)",
+          "oklch(20% 0.006 271)",
+          "oklch(28% 0.009 265)",
+          "oklch(33% 0.005 86)",
+          "oklch(42% 0.005 86)",
+          "oklch(58% 0.012 86)",
+          "oklch(77% 0.012 90)",
+          "oklch(97% 0.021 94)"
+        ]
+      },
+      "text": {
+        "role": "neutral",
+        "displayName": "Ivory",
+        "canonical": "oklch(97% 0.021 94)",
+        "tonalRamp": [
+          "oklch(16% 0.007 258)",
+          "oklch(20% 0.006 271)",
+          "oklch(28% 0.009 265)",
+          "oklch(33% 0.005 86)",
+          "oklch(42% 0.005 86)",
+          "oklch(58% 0.012 86)",
+          "oklch(77% 0.012 90)",
+          "oklch(97% 0.021 94)"
+        ]
+      },
+      "text-muted": {
+        "role": "neutral",
+        "displayName": "Ash",
+        "canonical": "oklch(77% 0.012 90)",
+        "tonalRamp": [
+          "oklch(16% 0.007 258)",
+          "oklch(20% 0.006 271)",
+          "oklch(28% 0.009 265)",
+          "oklch(33% 0.005 86)",
+          "oklch(42% 0.005 86)",
+          "oklch(58% 0.012 86)",
+          "oklch(77% 0.012 90)",
+          "oklch(97% 0.021 94)"
+        ]
+      },
+      "danger": {
+        "role": "danger",
+        "displayName": "Refund red",
+        "canonical": "oklch(76.801% 0.13322 20.052)",
+        "tonalRamp": [
+          "oklch(19.016% 0.06394 13.71)",
+          "oklch(24.329% 0.08074 15.207)",
+          "oklch(33.297% 0.11208 14.847)",
+          "oklch(41.17% 0.1512 16.771)",
+          "oklch(58.857% 0.20512 20.223)",
+          "oklch(68.914% 0.17256 20.646)",
+          "oklch(76.801% 0.13322 20.052)",
+          "oklch(96.667% 0.01632 22.08)"
+        ]
+      },
+      "on-danger": {
+        "role": "danger",
+        "displayName": "Dark red",
+        "canonical": "oklch(19.016% 0.06394 13.71)",
+        "tonalRamp": [
+          "oklch(19.016% 0.06394 13.71)",
+          "oklch(24.329% 0.08074 15.207)",
+          "oklch(33.297% 0.11208 14.847)",
+          "oklch(41.17% 0.1512 16.771)",
+          "oklch(58.857% 0.20512 20.223)",
+          "oklch(68.914% 0.17256 20.646)",
+          "oklch(76.801% 0.13322 20.052)",
+          "oklch(96.667% 0.01632 22.08)"
+        ]
+      }
+    },
+    "typographyMeta": {
+      "display": {
+        "displayName": "Class name",
+        "purpose": "Name the selected class below its portrait."
+      },
+      "headline": {
+        "displayName": "Page heading",
+        "purpose": "Introduce the roster."
+      },
+      "build-title": {
+        "displayName": "Build name",
+        "purpose": "Identify the current plan in the inspector."
+      },
+      "node-title": {
+        "displayName": "Node name",
+        "purpose": "Identify the socket under inspection."
+      },
+      "body": {
+        "displayName": "Body",
+        "purpose": "Read effects and compare point costs."
+      },
+      "control": {
+        "displayName": "Control",
+        "purpose": "Label actions in forms and on the map."
+      }
+    },
+    "shadows": [
+      {
+        "name": "button-hover",
+        "value": "0 3px 2px -2px var(--color-shadow)",
+        "purpose": "Lift an enabled button on hover."
+      },
+      {
+        "name": "dialog",
+        "value": "0 6px 50px var(--color-shadow-strong)",
+        "purpose": "Separate a modal from its backdrop."
+      },
+      {
+        "name": "build-title",
+        "value": "0 1px 5px var(--color-map-ground)",
+        "purpose": "Keep the build name readable over the portrait."
+      }
+    ],
+    "motion": [
+      {
+        "name": "duration-feedback",
+        "value": "120ms",
+        "purpose": "Change the class choice border and background. Reduced motion uses 0ms."
+      },
+      {
+        "name": "duration-panel",
+        "value": "180ms",
+        "purpose": "Fade in node details. Reduced motion uses 0ms."
+      }
+    ],
+    "breakpoints": [
+      {
+        "name": "inspector-drawer",
+        "value": "75rem"
+      },
+      {
+        "name": "compact-roster",
+        "value": "68rem"
+      },
+      {
+        "name": "stacked-picker",
+        "value": "48rem"
+      },
+      {
+        "name": "compact-header",
+        "value": "24rem"
+      },
+      {
+        "name": "narrow-roster",
+        "value": "23rem"
+      },
+      {
+        "name": "node-sheet-width",
+        "value": "768px"
+      },
+      {
+        "name": "node-sheet-height",
+        "value": "390px"
+      }
+    ]
+  },
+  "components": [
+    {
+      "name": "Primary action",
+      "kind": "button",
+      "refersTo": "button-primary",
+      "description": "Commit a change after reviewing the cost.",
+      "html": "<button class=\"ds-button-primary\" type=\"button\">Allocate path</button>",
+      "css": "@layer variables { :host { --control-height: 2.5rem; --font-sans: \"Source Sans 3\", system-ui, sans-serif; --color-on-primary: oklch(20% 0.02 74); --color-primary: oklch(84.4% 0.092 86); --color-primary-border: oklch(84.4% 0.092 86); --control-radius: 0.375rem; --control-corner-shape: round; --color-primary-hover: oklch(90% 0.09 86); --color-primary-border-hover: oklch(90% 0.09 86); --color-shadow: oklch(0 0 0 / 24%); --color-focus-ring: oklch(90% 0.08 211); } @supports (corner-shape: squircle) { :host { --control-corner-shape: squircle; } } @media (pointer: coarse) { :host { --control-height: 2.75rem; } } } @layer components { @scope (.ds-button-primary) { @layer defaults, elements, variants, modifiers, states; @layer defaults { :scope { box-sizing: border-box; display: inline-flex; gap: .5rem; align-items: center; justify-content: center; min-height: var(--control-height); padding: calc((var(--control-height) - 1lh) / 2 - 1px) 1rem; font: 600 1rem/1.5rem var(--font-sans); cursor: pointer; color: var(--color-on-primary); background: var(--color-primary); border: 1px solid var(--color-primary-border); border-radius: var(--control-radius); corner-shape: var(--control-corner-shape); transition: background .2s ease-out, border-color .2s ease-out, box-shadow .2s ease-out; } } @layer states { :scope:enabled:is(:hover, :active) { background: var(--color-primary-hover); border-color: var(--color-primary-border-hover); box-shadow: 0 3px 2px -2px var(--color-shadow); } :scope:focus-visible { outline: 2px solid var(--color-focus-ring); outline-offset: 2px; } :scope:disabled { opacity: .6; pointer-events: none; } } } }"
+    },
+    {
+      "name": "Neutral action",
+      "kind": "button",
+      "refersTo": "button",
+      "description": "Leave a confirmation dialog without changing the build.",
+      "html": "<button class=\"ds-button\" type=\"button\">Cancel</button>",
+      "css": "@layer variables { :host { --control-height: 2.5rem; --font-sans: \"Source Sans 3\", system-ui, sans-serif; --color-text: oklch(97% 0.021 94); --color-control: oklch(17% 0.005 248); --color-control-border: oklch(58% 0.012 86); --control-radius: 0.375rem; --control-corner-shape: round; --color-control-hover: oklch(28% 0.009 265); --color-control-border-hover: oklch(84.4% 0.092 86); --color-shadow: oklch(0 0 0 / 24%); --color-focus-ring: oklch(90% 0.08 211); } @supports (corner-shape: squircle) { :host { --control-corner-shape: squircle; } } @media (pointer: coarse) { :host { --control-height: 2.75rem; } } } @layer components { @scope (.ds-button) { @layer defaults, elements, variants, modifiers, states; @layer defaults { :scope { box-sizing: border-box; display: inline-flex; gap: .5rem; align-items: center; justify-content: center; min-height: var(--control-height); padding: calc((var(--control-height) - 1lh) / 2 - 1px) 1rem; font: 600 1rem/1.5rem var(--font-sans); cursor: pointer; color: var(--color-text); background: var(--color-control); border: 1px solid var(--color-control-border); border-radius: var(--control-radius); corner-shape: var(--control-corner-shape); transition: background .2s ease-out, border-color .2s ease-out, box-shadow .2s ease-out; } } @layer states { :scope:enabled:is(:hover, :active) { background: var(--color-control-hover); border-color: var(--color-control-border-hover); box-shadow: 0 3px 2px -2px var(--color-shadow); } :scope:focus-visible { outline: 2px solid var(--color-focus-ring); outline-offset: 2px; } :scope:disabled { opacity: .6; pointer-events: none; } } } }"
+    },
+    {
+      "name": "Soft action",
+      "kind": "button",
+      "refersTo": "button-soft",
+      "description": "Preview changes to a saved tree version.",
+      "html": "<button class=\"ds-button-soft\" type=\"button\">Preview upgrade</button>",
+      "css": "@layer variables { :host { --control-height: 2.5rem; --font-sans: \"Source Sans 3\", system-ui, sans-serif; --color-text: oklch(97% 0.021 94); --color-surface-overlay: oklch(17% 0.005 248); --color-border: oklch(33% 0.005 86); --control-radius: 0.375rem; --control-corner-shape: round; --color-control-hover: oklch(28% 0.009 265); --color-control-border-hover: oklch(84.4% 0.092 86); --color-shadow: oklch(0 0 0 / 24%); --color-focus-ring: oklch(90% 0.08 211); } @supports (corner-shape: squircle) { :host { --control-corner-shape: squircle; } } @media (pointer: coarse) { :host { --control-height: 2.75rem; } } } @layer components { @scope (.ds-button-soft) { @layer defaults, elements, variants, modifiers, states; @layer defaults { :scope { box-sizing: border-box; display: inline-flex; gap: .5rem; align-items: center; justify-content: center; min-height: var(--control-height); padding: calc((var(--control-height) - 1lh) / 2 - 1px) 1rem; font: 600 1rem/1.5rem var(--font-sans); cursor: pointer; color: var(--color-text); background: var(--color-surface-overlay); border: 1px solid var(--color-border); border-radius: var(--control-radius); corner-shape: var(--control-corner-shape); transition: background .2s ease-out, border-color .2s ease-out, box-shadow .2s ease-out; } } @layer states { :scope:enabled:is(:hover, :active) { background: var(--color-control-hover); border-color: var(--color-control-border-hover); box-shadow: 0 3px 2px -2px var(--color-shadow); } :scope:focus-visible { outline: 2px solid var(--color-focus-ring); outline-offset: 2px; } :scope:disabled { opacity: .6; pointer-events: none; } } } }"
+    },
+    {
+      "name": "Branch refund",
+      "kind": "button",
+      "refersTo": "button-danger",
+      "description": "Confirm removal after checking dependent nodes.",
+      "html": "<button class=\"ds-button-danger\" type=\"button\">Refund branch</button>",
+      "css": "@layer variables { :host { --control-height: 2.5rem; --font-sans: \"Source Sans 3\", system-ui, sans-serif; --color-on-danger: oklch(19.016% 0.06394 13.71); --color-danger: oklch(76.801% 0.13322 20.052); --control-radius: 0.375rem; --control-corner-shape: round; --color-danger-hover: oklch(84.803% 0.08289 20.771); --color-shadow: oklch(0 0 0 / 24%); --color-focus-ring: oklch(90% 0.08 211); } @supports (corner-shape: squircle) { :host { --control-corner-shape: squircle; } } @media (pointer: coarse) { :host { --control-height: 2.75rem; } } } @layer components { @scope (.ds-button-danger) { @layer defaults, elements, variants, modifiers, states; @layer defaults { :scope { box-sizing: border-box; display: inline-flex; gap: .5rem; align-items: center; justify-content: center; min-height: var(--control-height); padding: calc((var(--control-height) - 1lh) / 2 - 1px) 1rem; font: 600 1rem/1.5rem var(--font-sans); cursor: pointer; color: var(--color-on-danger); background: var(--color-danger); border: 1px solid var(--color-danger); border-radius: var(--control-radius); corner-shape: var(--control-corner-shape); transition: background .2s ease-out, border-color .2s ease-out, box-shadow .2s ease-out; } } @layer states { :scope:enabled:is(:hover, :active) { background: var(--color-danger-hover); border-color: var(--color-danger-hover); box-shadow: 0 3px 2px -2px var(--color-shadow); } :scope:focus-visible { outline: 2px solid var(--color-focus-ring); outline-offset: 2px; } :scope:disabled { opacity: .6; pointer-events: none; } } } }"
+    },
+    {
+      "name": "Panel close",
+      "kind": "button",
+      "refersTo": "button-ghost",
+      "description": "Dismiss details without spending points.",
+      "html": "<button class=\"ds-button-ghost\" type=\"button\" aria-label=\"Close node details\"><svg width=\"20\" height=\"20\" aria-hidden=\"true\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-linecap=\"round\"><path d=\"M5 5L19 19M19 5L5 19\"/></svg></button>",
+      "css": "@layer variables { :host { --color-text: oklch(97% 0.021 94); --color-clear: oklch(from var(--color-map-ground) l c h / 0%); --color-map-ground: oklch(16% 0.007 258); --control-radius: 0.375rem; --control-corner-shape: round; --color-control-hover: oklch(28% 0.009 265); --color-control-border-hover: oklch(84.4% 0.092 86); --color-shadow: oklch(0 0 0 / 24%); --color-focus-ring: oklch(90% 0.08 211); } @supports (corner-shape: squircle) { :host { --control-corner-shape: squircle; } } } @layer components { @scope (.ds-button-ghost) { @layer defaults, elements, variants, modifiers, states; @layer defaults { :scope { box-sizing: border-box; display: inline-grid; place-items: center; aspect-ratio: 1; min-height: 2rem; padding: .25rem; cursor: pointer; color: var(--color-text); background: var(--color-clear); border: 1px solid var(--color-clear); border-radius: var(--control-radius); corner-shape: var(--control-corner-shape); transition: background .2s ease-out, border-color .2s ease-out, box-shadow .2s ease-out; } } @layer modifiers { @media (pointer: coarse) { :scope { width: 2.75rem; height: 2.75rem; } } } @layer states { :scope:enabled:is(:hover, :active) { background: var(--color-control-hover); border-color: var(--color-control-border-hover); box-shadow: 0 3px 2px -2px var(--color-shadow); } :scope:focus-visible { outline: 2px solid var(--color-focus-ring); outline-offset: 2px; } :scope:disabled { opacity: .6; pointer-events: none; } } } }"
+    },
+    {
+      "name": "Passive search",
+      "kind": "input",
+      "refersTo": "tree-search",
+      "description": "Search by node name or effect.",
+      "html": "<div class=\"ds-tree-search\"><svg width=\"20\" height=\"20\" aria-hidden=\"true\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.7\" stroke-linecap=\"round\" stroke-linejoin=\"round\"><path d=\"M17 10a7 7 0 1 1-14 0 7 7 0 0 1 14 0Zm-2 5 6 6\"/></svg><input type=\"search\" aria-label=\"Search passives or effects\" placeholder=\"Search passives or effects\"><kbd>/</kbd></div>",
+      "css": "@layer variables { :host { --color-text-muted: oklch(77% 0.012 90); --font-sans: \"Source Sans 3\", system-ui, sans-serif; --color-border-strong: oklch(42% 0.005 86); --control-corner-shape: round; --control-height: 2.5rem; --color-text: oklch(97% 0.021 94); --color-surface-overlay: oklch(17% 0.005 248); --color-control-border: oklch(58% 0.012 86); --control-radius: 0.375rem; --color-focus-ring-soft: oklch(from var(--color-focus-ring) l c h / 36%); --color-focus-ring: oklch(90% 0.08 211); } @supports (corner-shape: squircle) { :host { --control-corner-shape: squircle; } } @media (pointer: coarse) { :host { --control-height: 2.75rem; } } } @layer components { @scope (.ds-tree-search) { @layer defaults, elements, variants, modifiers, states; @layer defaults { :scope { position: relative; width: min(21.25rem, 100%); color: var(--color-text-muted); } } @layer elements { svg, kbd { position: absolute; top: 50%; pointer-events: none; translate: 0 -50%; } svg { left: .75rem; } kbd { right: .75rem; min-width: 1.25rem; font: 400 .875rem/1.25rem var(--font-sans); text-align: center; border: 1px solid var(--color-border-strong); border-radius: .25rem; corner-shape: var(--control-corner-shape); } input { appearance: none; box-sizing: border-box; width: 100%; min-height: max(2.625rem, var(--control-height)); padding: calc((var(--control-height) - 1lh) / 2 - 1px) 2.625rem; color: var(--color-text); font: 400 1rem/1.5rem var(--font-sans); background: var(--color-surface-overlay); border: 1px solid var(--color-control-border); border-radius: var(--control-radius); corner-shape: var(--control-corner-shape); } input::placeholder { color: var(--color-text-muted); } } @layer states { input:is(:hover, :active) { cursor: text; } input:focus-visible { outline: 3px solid var(--color-focus-ring-soft); border-color: var(--color-focus-ring); } input:not(:placeholder-shown) { padding-right: .875rem; } input:not(:placeholder-shown) + kbd { display: none; } input:disabled { opacity: .6; } } } }"
+    },
+    {
+      "name": "Planner navigation",
+      "kind": "nav",
+      "refersTo": "planner-navigation",
+      "description": "Keep the active workspace and saved builds in the header.",
+      "html": "<nav class=\"ds-planner-navigation\" aria-label=\"Planner\"><span aria-current=\"page\">Passive tree</span><a href=\"/builds\"><svg width=\"20\" height=\"20\" aria-hidden=\"true\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.7\" stroke-linecap=\"round\" stroke-linejoin=\"round\"><path d=\"M5 4q0-2 2-2h10q2 0 2 2v18l-7-5-7 5z\"/></svg>My builds</a></nav>",
+      "css": "@layer variables { :host { --color-text: oklch(97% 0.021 94); --color-header: oklch(19% 0.007 258); --color-border: oklch(33% 0.005 86); --font-sans: \"Source Sans 3\", system-ui, sans-serif; --font-serif: Spectral, Georgia, serif; --color-primary: oklch(84.4% 0.092 86); --color-focus-ring: oklch(90% 0.08 211); } } @layer components { @scope (.ds-planner-navigation) { @layer defaults, elements, variants, modifiers, states; @layer defaults { :scope { display: flex; gap: 1.25rem; align-items: center; height: 3.75rem; padding-inline: 1.6rem; color: var(--color-text); background: var(--color-header); border-bottom: 1px solid var(--color-border); font: 400 1rem/1.5 var(--font-sans); } } @layer elements { span { box-sizing: border-box; display: grid; align-items: center; height: 100%; margin-inline: auto; font: 400 1.125rem var(--font-serif); color: var(--color-primary); border-bottom: 2px solid; } a { display: inline-flex; gap: .5rem; align-items: center; min-height: 2.75rem; font-weight: 600; color: inherit; text-decoration: none; } } @layer modifiers { @media (width < 48rem) { :scope { height: 3.5rem; gap: .75rem; padding-inline: .75rem; } span { font-size: 1rem; } } } @layer states { a:is(:hover, :active, [aria-current]) { color: var(--color-primary); } a:focus-visible { outline: 2px solid var(--color-focus-ring); outline-offset: 3px; } } } }"
+    },
+    {
+      "name": "Node details",
+      "kind": "card",
+      "refersTo": "node-details",
+      "description": "Show the point cost and resulting total beside a socket.",
+      "html": "<section class=\"ds-node-details\"><h2>Attack and Spell Damage</h2><p>8% increased Spell Damage<br>8% increased Attack Damage</p><p class=\"ds-cost\">Allocate 1 point · 3 / 10 → 4 / 10</p><button type=\"button\">Allocate path</button></section>",
+      "css": "@layer variables { :host { --font-sans: \"Source Sans 3\", system-ui, sans-serif; --color-surface-overlay: oklch(17% 0.005 248); --color-node-rim: oklch(63% 0.046 78); --panel-radius: 0.5rem; --control-corner-shape: round; --color-text: oklch(97% 0.021 94); --font-serif: Spectral, Georgia, serif; --color-stat-value: oklch(89% 0.047 210); --color-text-muted: oklch(77% 0.012 90); --color-border-strong: oklch(42% 0.005 86); --control-height: 2.5rem; --color-on-primary: oklch(20% 0.02 74); --color-primary: oklch(84.4% 0.092 86); --color-primary-border: oklch(84.4% 0.092 86); --control-radius: 0.375rem; --color-primary-hover: oklch(90% 0.09 86); --color-primary-border-hover: oklch(90% 0.09 86); --color-shadow: oklch(0 0 0 / 24%); --color-focus-ring: oklch(90% 0.08 211); } @supports (corner-shape: squircle) { :host { --control-corner-shape: squircle; } } @media (pointer: coarse) { :host { --control-height: 2.75rem; } } } @layer components { @scope (.ds-node-details) { @layer defaults, elements, variants, modifiers, states; @layer defaults { :scope { box-sizing: border-box; width: min(21rem, 100%); padding: 1rem 1.125rem; font: 400 1rem/1.5 var(--font-sans); font-variant-numeric: tabular-nums; background: var(--color-surface-overlay); border: 1px solid var(--color-node-rim); border-radius: var(--panel-radius); corner-shape: var(--control-corner-shape); } } @layer elements { h2 { margin: .25rem 0 .5rem; color: var(--color-text); font: 600 1.5rem/1.2 var(--font-serif); letter-spacing: -.025em; } p { margin: 0; color: var(--color-stat-value); line-height: 1.35; } .ds-cost { margin-top: .75rem; padding-top: .75rem; color: var(--color-text-muted); border-top: 1px solid var(--color-border-strong); line-height: 1.5; } button { box-sizing: border-box; display: inline-flex; gap: .5rem; align-items: center; justify-content: center; min-height: var(--control-height); padding: calc((var(--control-height) - 1lh) / 2 - 1px) 1rem; font: 600 1rem/1.5rem var(--font-sans); cursor: pointer; color: var(--color-on-primary); background: var(--color-primary); border: 1px solid var(--color-primary-border); border-radius: var(--control-radius); corner-shape: var(--control-corner-shape); transition: background .2s ease-out, border-color .2s ease-out, box-shadow .2s ease-out; width: 100%; margin-top: .75rem; } } @layer states { button:enabled:is(:hover, :active) { background: var(--color-primary-hover); border-color: var(--color-primary-border-hover); box-shadow: 0 3px 2px -2px var(--color-shadow); } button:focus-visible { outline: 2px solid var(--color-focus-ring); outline-offset: 2px; } button:disabled { opacity: .6; pointer-events: none; } } } }"
+    },
+    {
+      "name": "Route preview",
+      "kind": "custom",
+      "refersTo": "passive-map",
+      "description": "Read a committed segment and a proposed extension at the same zoom.",
+      "html": "<svg class=\"ds-passive-map\" role=\"img\" aria-label=\"A gold allocated link followed by a dashed proposed link.\" viewBox=\"0 0 300 92\"><path class=\"ds-allocated\" d=\"M37 60 150 32\"/><path class=\"ds-core\" d=\"M37 60 150 32\"/><path class=\"ds-preview\" d=\"M150 32 263 60\"/><circle cx=\"37\" cy=\"60\" r=\"13\"/><circle cx=\"150\" cy=\"32\" r=\"13\"/><circle class=\"ds-next\" cx=\"263\" cy=\"60\" r=\"13\"/></svg>",
+      "css": "@layer variables { :host { --color-map-ground: oklch(16% 0.007 258); --color-path-allocated: oklch(83% 0.124 77); --color-path-glow: oklch(78% 0.143 68 / 46%); --color-path-core: oklch(96% 0.052 90); --color-path-preview: oklch(89% 0.047 210); } } @layer components { @scope (.ds-passive-map) { @layer defaults, elements, variants, modifiers, states; @layer defaults { :scope { display: block; width: 100%; max-width: 21rem; background: var(--color-map-ground); } } @layer elements { path { fill: none; } .ds-allocated { stroke: var(--color-path-allocated); stroke-width: 4; filter: drop-shadow(0 0 5px var(--color-path-glow)); } .ds-core { stroke: var(--color-path-core); stroke-width: 1.36; } .ds-preview { stroke: var(--color-path-preview); stroke-width: 3; stroke-dasharray: 6 5; } circle { fill: var(--color-map-ground); stroke: var(--color-path-allocated); stroke-width: 2; } .ds-next { stroke: var(--color-path-preview); } } } }"
+    }
+  ],
+  "narrative": {
+    "northStar": "The passive tree",
+    "overview": "The class picker pairs original painted portraits with a compact roster. The same portrait identifies the build in the inspector, the library and the tree’s starting socket.\n\nOn the map, a dark wash subdues the stone mural. Fine lines show where the player can go. The selected route and its point cost stay together so the player can judge a change before spending points.",
+    "keyCharacteristics": [
+      "Painted class portraits and a charcoal mural.",
+      "Dashed ice previews and solid gold allocations.",
+      "Persistent totals on wide screens and controls along the map edges."
+    ],
+    "rules": [
+      {
+        "name": "The Route Rule",
+        "body": "Draw proposed links with a 6px dash and a 5px gap. Draw allocated links as continuous gold lines with a bright core.",
+        "section": "colors"
+      }
+    ],
+    "dos": [
+      "Do keep keyboard focus distinct from the selected socket with a dashed outer ring.",
+      "Do use the planner’s feedback and panel durations, which fall to zero with reduced motion."
+    ],
+    "donts": [
+      "Don't spend points when a player pans, searches or opens node details.",
+      "Don't reference raw palette entries from a component or the canvas renderer."
+    ]
+  }
+}

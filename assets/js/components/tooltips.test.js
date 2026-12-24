@@ -35,9 +35,9 @@ test("tooltips survive focus scrolling and bubble hover, but dismiss on Escape, 
   root.createElement = () => bubble;
   bindTooltips(root);
   const emit = (type, properties = {}, target = root) => {
-    const event = new Event(type);
+    const event = new Event(type, { cancelable: true });
     for (const [key, value] of Object.entries(properties)) Object.defineProperty(event, key, { value });
-    target.dispatchEvent(event);
+    return target.dispatchEvent(event);
   };
   let focused = true;
   const control = {
@@ -55,7 +55,7 @@ test("tooltips survive focus scrolling and bubble hover, but dismiss on Escape, 
   t.mock.timers.tick(400);
   assert.equal(visible, true);
   assert.equal(source, control);
-  emit("keydown", { key: "Escape" });
+  assert.equal(emit("keydown", { key: "Escape" }), true);
   assert.equal(visible, false);
   t.mock.timers.tick(400);
   assert.equal(visible, false);
@@ -87,4 +87,16 @@ test("tooltips survive focus scrolling and bubble hover, but dismiss on Escape, 
   emit("phx:page-loading-start", {}, root.defaultView);
   t.mock.timers.tick(400);
   assert.equal(visible, false);
+
+  // Escape should first dismiss a definition, then reach the node panel.
+  control.classList.contains = (name) => name === "definition";
+  control.dataset.tooltip = "Stealth\nEnemies lose track of you.";
+  emit("pointerover", { target: control });
+  t.mock.timers.tick(400);
+  assert.equal(bubble.className, "tooltip-bubble definition");
+  emit("scroll", { target: bubble });
+  assert.equal(visible, true);
+  assert.equal(emit("keydown", { key: "Escape" }), false);
+  assert.equal(visible, false);
+  assert.equal(emit("keydown", { key: "Escape" }), true);
 });

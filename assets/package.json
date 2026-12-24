@@ -1,7 +1,7 @@
 {
-  "name": "phoenix-start-template",
+  "name": "yap",
   "version": "1.0.0",
-  "description": "Yap",
+  "description": "YAP · Yet Another Planner",
   "main": "js/app.js",
   "private": true,
   "keywords": [],

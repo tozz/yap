@@ -1,0 +1,167 @@
+defmodule YapWeb.PlannerLive do
+  use YapWeb, :live_view
+
+  alias Yap.{Builds, Trees}
+  alias Yap.Builds.Plan
+  require Logger
+
+  @portraits ~w(Sorceress Warrior Ranger Monk Witch Mercenary Huntress Druid Duelist Shadow)
+  @attributes [{"Strength", "str"}, {"Dexterity", "dex"}, {"Intelligence", "int"}]
+
+  @impl true
+  def mount(_params, _session, socket) do
+    if connected?(socket), do: Trees.subscribe()
+
+    {:ok,
+     socket
+     |> catalog()
+     |> assign(pending: nil, attributes: @attributes)
+     |> stream_configure(:classes, dom_id: &("class-" <> String.downcase(&1["name"])))}
+  end
+
+  defp catalog(socket) do
+    versions = Trees.versions()
+    assign(socket, latest: hd(versions), versions: Map.new(versions, &{&1.revision, &1}))
+  end
+
+  @impl true
+  def handle_info(:trees_changed, socket) do
+    follow_latest? = socket.assigns.live_action == :choose and socket.assigns.revision == socket.assigns.latest.revision
+    socket = catalog(socket)
+
+    if follow_latest? and socket.assigns.revision != socket.assigns.latest.revision do
+      {:noreply, choose(socket, socket.assigns.latest.revision, socket.assigns.selected["name"])}
+    else
+      {:noreply, socket}
+    end
+  end
+
+  @impl true
+  def handle_params(_, _, %{assigns: %{live_action: :choose}} = socket) do
+    {:noreply,
+     socket
+     |> assign(page_title: "Yet Another Planner", pending: nil)
+     |> choose(socket.assigns.latest.revision, "Sorceress")}
+  end
+
+  def handle_params(_, _, %{assigns: %{live_action: :library}} = socket) do
+    plans = Builds.list(socket.assigns.current_scope)
+
+    {:noreply,
+     socket
+     |> assign(page_title: "My builds", pending: nil, empty?: plans == [])
+     |> stream(:builds, plans, reset: true)}
+  end
+
+  def handle_params(%{"id" => id}, _, socket) do
+    plan =
+      case socket.assigns.pending do
+        %{"id" => ^id} = draft -> draft
+        _ -> Builds.load(socket.assigns.current_scope, id)
+      end
+
+    {:noreply,
+     assign(socket,
+       plan: plan,
+       build_id: id,
+       pending: nil,
+       page_title: if(plan, do: plan["name"], else: "Passive tree")
+     )}
+  end
+
+  @impl true
+  def handle_event("version", %{"revision" => revision}, %{assigns: %{live_action: :choose}} = socket) do
+    if Map.has_key?(socket.assigns.versions, revision) do
+      {:noreply, choose(socket, revision, socket.assigns.selected["name"])}
+    else
+      {:noreply, put_flash(socket, :error, "That tree is unavailable. Try another version.")}
+    end
+  end
+
+  def handle_event("choose", %{"name" => name}, %{assigns: %{live_action: :choose}} = socket) do
+    {:noreply, choose(socket, socket.assigns.revision, name)}
+  end
+
+  def handle_event(
+        "start",
+        %{"example" => "true"},
+        %{assigns: %{live_action: :choose, example_available?: false}} = socket
+      ) do
+    {:noreply, put_flash(socket, :error, "Arc Stormweaver is unavailable on this tree. Choose another version.")}
+  end
+
+  def handle_event("start", params, %{assigns: %{live_action: :choose}} = socket) do
+    {:ok, tree} = Trees.fetch(socket.assigns.revision)
+    example? = params["example"] == "true"
+    name = if example?, do: "Sorceress", else: socket.assigns.selected["name"]
+    draft = Plan.new(tree, name, example?)
+    {:noreply, socket |> assign(pending: draft) |> push_patch(to: ~p"/builds/#{draft["id"]}")}
+  end
+
+  def handle_event("save", %{"id" => id} = plan, %{assigns: %{build_id: id, live_action: :edit}} = socket) do
+    {:reply, save(socket.assigns.current_scope, plan), socket}
+  end
+
+  def handle_event("copy", plan, socket) when is_map(plan) do
+    draft = Map.merge(plan, %{"id" => Ecto.UUID.generate(), "sequence" => 0})
+    {:reply, save(socket.assigns.current_scope, draft), socket}
+  end
+
+  def handle_event(_, _, socket), do: {:reply, %{error: :invalid}, socket}
+
+  defp save(scope, plan) do
+    case Builds.save(scope, plan) do
+      {:ok, seq} -> %{sequence: seq, id: plan["id"]}
+      {:error, reason} -> %{error: reason}
+    end
+  rescue
+    error in [DBConnection.ConnectionError, Postgrex.Error] ->
+      Logger.warning("Build write failed (#{inspect(error.__struct__)})")
+      %{error: :unavailable}
+  end
+
+  defp choose(socket, revision, name) do
+    {:ok, tree} = Trees.fetch(revision)
+
+    roster =
+      tree.classes
+      |> Map.values()
+      |> Enum.sort_by(fn c ->
+        Enum.find_index(@portraits, &(&1 == c["name"])) || length(@portraits)
+      end)
+
+    selected = tree.classes[name] || tree.classes["Sorceress"] || hd(roster)
+    sorceress = get_in(tree.classes, ["Sorceress", "ascendancies"]) || []
+    example_available? = Enum.any?(sorceress, &(&1["id"] == "Sorceress1" and &1["name"] == "Stormweaver"))
+
+    socket
+    |> assign(revision: revision, selected: selected, example_available?: example_available?)
+    |> stream(:classes, roster, reset: true)
+  end
+
+  defp version_options(versions, latest) do
+    labels = Enum.frequencies_by(Map.values(versions), & &1.version)
+
+    versions
+    |> Map.values()
+    |> Enum.sort_by(& &1.published_at, {:desc, DateTime})
+    |> Enum.map(fn v ->
+      title =
+        if labels[v.version] > 1 do
+          "#{v.version} · #{String.slice(v.revision, 0, 8)}"
+        else
+          v.version
+        end
+
+      label = if v.revision == latest.revision, do: "#{title} · Latest", else: title
+      {label, v.revision}
+    end)
+  end
+
+  defp portrait(name) when name in @portraits, do: ~p"/images/yap/#{String.downcase(name) <> ".webp"}"
+  defp portrait(_), do: ~p"/images/yap/mural.webp"
+
+  defp affinities(character) do
+    for {label, key} <- @attributes, character["base"][key] > 7, do: String.slice(label, 0, 3) |> String.upcase()
+  end
+end

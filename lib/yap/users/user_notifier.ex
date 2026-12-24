@@ -9,7 +9,7 @@ defmodule Yap.Users.UserNotifier do
     email =
       new()
       |> to(recipient)
-      |> from({"Yap", "contact@example.com"})
+      |> from({"YAP", Application.get_env(:yap, :mail_from, "contact@example.com")})
       |> subject(subject)
       |> text_body(body)
 
@@ -43,7 +43,7 @@ defmodule Yap.Users.UserNotifier do
   """
   def deliver_email_changed_notification(previous_email) do
     deliver(previous_email, "Your sign-in email changed", """
-    The sign-in email address for your Yap account has changed.
+    The sign-in email address for your YAP account has changed.
 
     If you made this change, you're all set. If you didn't, contact the site administrator.
     """)

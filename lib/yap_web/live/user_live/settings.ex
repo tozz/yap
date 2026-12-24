@@ -3,7 +3,7 @@ defmodule YapWeb.UserLive.Settings do
 
   on_mount {YapWeb.UserAuth, :require_sudo_mode}
 
-  alias Yap.Users
+  alias Yap.{Mailer, Users}
 
   @impl true
   def render(assigns) do
@@ -16,7 +16,11 @@ defmodule YapWeb.UserLive.Settings do
           </h1>
 
           <div class="card stack">
+            <p :if={!@email_enabled?} id="email-change-unavailable">
+              Email changes are unavailable. Your current email is {@current_scope.user.email}.
+            </p>
             <.form
+              :if={@email_enabled?}
               for={@email_form}
               id="email_form"
               phx-submit="update_email"
@@ -31,7 +35,7 @@ defmodule YapWeb.UserLive.Settings do
                 spellcheck="false"
                 required
               />
-              <div class="cluster">
+              <div class="form-actions">
                 <button class="btn primary" phx-disable-with="Changing...">Change Email</button>
               </div>
             </.form>
@@ -97,6 +101,7 @@ defmodule YapWeb.UserLive.Settings do
 
     socket =
       socket
+      |> assign(:email_enabled?, Mailer.enabled?())
       |> assign(:email_form, to_form(email_changeset))
       |> assign(:password_form, to_form(password_changeset))
       |> assign(:logout_form, to_form(%{}))
@@ -127,6 +132,9 @@ defmodule YapWeb.UserLive.Settings do
       {:ok, _pid} ->
         info = "If you can use that address, you’ll receive a link there to confirm the change."
         {:noreply, put_flash(socket, :info, info)}
+
+      {:error, :email_unavailable} ->
+        {:noreply, assign(socket, :email_enabled?, false)}
 
       {:error, changeset} ->
         {:noreply, assign(socket, :email_form, to_form(changeset))}

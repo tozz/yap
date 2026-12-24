@@ -117,6 +117,51 @@
       :scope.fa-light-circle-xmark {
         --mask-image: url("../../icons/fontawesome/light/circle-xmark.svg");
       }
+      :scope.compass {
+        --mask-image: url("/images/yap/compass.svg");
+        --icon-width: 1.25em;
+        --icon-height: 1.25em;
+        background: currentColor;
+      }
+      :scope.fa-light-user {
+        --mask-image: url("../../icons/fontawesome/light/user.svg");
+      }
+      :scope.fa-light-bookmark {
+        --mask-image: url("../../icons/fontawesome/light/bookmark.svg");
+      }
+      :scope.fa-light-sliders {
+        --mask-image: url("../../icons/fontawesome/light/sliders.svg");
+      }
+      :scope.fa-light-arrow-right {
+        --mask-image: url("../../icons/fontawesome/light/arrow-right.svg");
+      }
+      :scope.fa-light-bolt {
+        --mask-image: url("../../icons/fontawesome/light/bolt.svg");
+      }
+      :scope.fa-light-plus {
+        --mask-image: url("../../icons/fontawesome/light/plus.svg");
+      }
+      :scope.fa-light-minus {
+        --mask-image: url("../../icons/fontawesome/light/minus.svg");
+      }
+      :scope.fa-light-pencil {
+        --mask-image: url("../../icons/fontawesome/light/pencil.svg");
+      }
+      :scope.fa-light-magnifying-glass {
+        --mask-image: url("../../icons/fontawesome/light/magnifying-glass.svg");
+      }
+      :scope.fa-light-rotate-left {
+        --mask-image: url("../../icons/fontawesome/light/rotate-left.svg");
+      }
+      :scope.fa-light-rotate-right {
+        --mask-image: url("../../icons/fontawesome/light/rotate-right.svg");
+      }
+      :scope.fa-light-expand {
+        --mask-image: url("../../icons/fontawesome/light/expand.svg");
+      }
+      :scope.fa-light-crosshairs {
+        --mask-image: url("../../icons/fontawesome/light/crosshairs.svg");
+      }
     }
   }
 }

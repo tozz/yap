@@ -1,7 +1,7 @@
 defmodule YapWeb.UserLive.Registration do
   use YapWeb, :live_view
 
-  alias Yap.Users
+  alias Yap.{Mailer, Users}
   alias Yap.Users.User
 
   @impl true
@@ -17,7 +17,13 @@ defmodule YapWeb.UserLive.Registration do
             </span>
           </h1>
 
+          <p :if={!@email_enabled?} id="registration-unavailable">
+            Registration is unavailable because email delivery is disabled.
+            <.link navigate={~p"/"}>Continue as a guest</.link>
+          </p>
+
           <.form
+            :if={@email_enabled?}
             for={@form}
             id="registration_form"
             phx-submit="save"
@@ -34,9 +40,11 @@ defmodule YapWeb.UserLive.Registration do
               phx-mounted={JS.focus()}
             />
 
-            <button phx-disable-with="Creating account..." class="btn primary block">
-              Create an account
-            </button>
+            <div class="form-actions">
+              <button phx-disable-with="Creating account..." class="btn primary block">
+                Create an account
+              </button>
+            </div>
           </.form>
         </div>
       </div>
@@ -53,7 +61,8 @@ defmodule YapWeb.UserLive.Registration do
   def mount(_params, _session, socket) do
     changeset = Users.change_user_email(%User{})
 
-    {:ok, assign_form(socket, changeset), temporary_assigns: [form: nil]}
+    socket = socket |> assign(:email_enabled?, Mailer.enabled?()) |> assign_form(changeset)
+    {:ok, socket, temporary_assigns: [form: nil]}
   end
 
   @impl true
@@ -67,6 +76,9 @@ defmodule YapWeb.UserLive.Registration do
 
       {:error, %Ecto.Changeset{} = changeset} ->
         {:noreply, assign_form(socket, changeset)}
+
+      {:error, :email_unavailable} ->
+        {:noreply, assign(socket, :email_enabled?, false)}
     end
   end
 

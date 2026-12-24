@@ -30,30 +30,55 @@ defmodule YapWeb.Layouts do
     default: nil,
     doc: "the current [scope](https://hexdocs.pm/phoenix/scopes.html)"
 
+  slot :planner_bar
   slot :inner_block, required: true
 
   def app(assigns) do
     ~H"""
     <a class="skip-link" href="#main-content">{gettext("Skip to content")}</a>
 
-    <div class="app">
+    <div class={["app", @planner_bar != [] && "yap"]}>
       <header class="app-header">
-        <div class="app-header-inner">
-          <.link navigate={~p"/"} class="font-semibold no-underline">Yap</.link>
-
-          <nav class="app-authed-navigation cluster" aria-label={gettext("Account")}>
+        <%= if @planner_bar != [] do %>
+          <div class="app-header-inner">
+            <.link navigate={~p"/"} class="app-brand" aria-label="YAP · Yet Another Planner">
+              <span class="icon compass" aria-hidden="true" /> YAP
+            </.link>
+            <span class="app-game">Path of Exile 2</span>
+            {render_slot(@planner_bar)}
             <%= if @current_scope do %>
-              <span class="text-sm text-muted">{@current_scope.user.email}</span>
-              <.link navigate={~p"/users/settings"} class="text-sm">{gettext("Settings")}</.link>
-              <.link href={~p"/users/log-out"} method="delete" class="text-sm">
-                {gettext("Log out")}
-              </.link>
+              <button id="account-menu-toggle" class="btn ghost icon-only" popovertarget="account-menu" aria-label="Account">
+                <span class="icon fa-light-user" aria-hidden="true" />
+              </button>
+              <nav popover id="account-menu" class="app-account" aria-label="Account">
+                <span>{@current_scope.user.email}</span>
+                <.link navigate={~p"/users/settings"}>Settings</.link>
+                <.link href={~p"/users/log-out"} method="delete">Log out</.link>
+              </nav>
             <% else %>
-              <.link navigate={~p"/users/register"} class="text-sm">{gettext("Register")}</.link>
-              <.link navigate={~p"/users/log-in"} class="text-sm">{gettext("Log in")}</.link>
+              <.link id="planner-login" navigate={~p"/users/log-in"} class="btn soft app-login" aria-label="Log in">
+                <span class="icon fa-light-user" aria-hidden="true" /><span>Log in</span>
+              </.link>
             <% end %>
-          </nav>
-        </div>
+          </div>
+        <% else %>
+          <div class="app-header-inner">
+            <.link navigate={~p"/"} class="font-semibold no-underline">YAP</.link>
+
+            <nav class="app-authed-navigation cluster" aria-label={gettext("Account")}>
+              <%= if @current_scope do %>
+                <span class="text-sm text-muted">{@current_scope.user.email}</span>
+                <.link navigate={~p"/users/settings"} class="text-sm">{gettext("Settings")}</.link>
+                <.link href={~p"/users/log-out"} method="delete" class="text-sm">
+                  {gettext("Log out")}
+                </.link>
+              <% else %>
+                <.link :if={Yap.Mailer.enabled?()} navigate={~p"/users/register"} class="text-sm">{gettext("Register")}</.link>
+                <.link navigate={~p"/users/log-in"} class="text-sm">{gettext("Log in")}</.link>
+              <% end %>
+            </nav>
+          </div>
+        <% end %>
       </header>
 
       <main id="main-content" class="app-main" tabindex="-1">

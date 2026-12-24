@@ -1,0 +1,322 @@
+<Layouts.app flash={@flash} current_scope={@current_scope}>
+  <:planner_bar>
+    <nav class="app-planner-nav" aria-label="Planner">
+      <%= if @live_action == :edit do %>
+        <button id="open-build" aria-expanded="false" aria-controls="build-inspector" phx-update="ignore" disabled>
+          <span class="icon fa-light-sliders" aria-hidden="true" /> Build
+        </button>
+        <span class="app-current">
+          <span class="app-section" aria-current="page">Passive tree</span>
+          <span id="save-status" phx-update="ignore" role="status"></span>
+        </span>
+      <% end %>
+      <.link
+        id="my-builds"
+        navigate={~p"/builds"}
+        aria-current={@live_action == :library && "page"}
+        aria-label="My builds"
+      >
+        <span class="icon fa-light-bookmark" aria-hidden="true" /><span>My builds</span>
+      </.link>
+    </nav>
+  </:planner_bar>
+  <%= case @live_action do %>
+    <% :choose -> %>
+      <section id="class-picker" class="class-picker" aria-labelledby="choose-heading">
+        <div class="roster">
+          <h1 id="choose-heading">Choose your class</h1>
+          <.form for={%{}} id="tree-version" phx-change="version">
+            <label for="revision">Tree version</label>
+            <.input type="select" name="revision" value={@revision} options={version_options(@versions, @latest)} />
+          </.form>
+          <div class="choices" id="class-choices" phx-update="stream">
+            <button
+              :for={{id, character} <- @streams.classes}
+              id={id}
+              type="button"
+              class="choice"
+              aria-pressed={to_string(@selected["name"] == character["name"])}
+              phx-click="choose"
+              phx-value-name={character["name"]}
+            >
+              <img src={portrait(character["name"])} alt="" width="68" height="68" />
+              <span>{character["name"]}<small>{Enum.join(affinities(character), " / ")}</small></span>
+              <span class="icon fa-light-check" aria-hidden="true"></span>
+            </button>
+          </div>
+          <button id="start-build" class="btn primary lg" type="button" phx-click="start">
+            Start planning <span class="icon fa-light-arrow-right" aria-hidden="true" />
+          </button>
+          <button :if={@example_available?} id="open-example" type="button" phx-click="start" phx-value-example="true">
+            <span class="icon fa-light-bolt" aria-hidden="true" /> Explore Arc Stormweaver
+          </button>
+        </div>
+        <div class="illustration" aria-live="polite">
+          <img class="portrait" src={portrait(@selected["name"])} alt="" fetchpriority="high" />
+          <div class="identity">
+            <h2>{@selected["name"]}</h2>
+            <div class="attributes">
+              <span :for={{label, key} <- @attributes}>
+                <span class={["gem", key]} aria-hidden="true"></span>
+                <strong>{@selected["base"][key]}</strong>
+                <abbr title={label}>{String.upcase(key)}</abbr>
+              </span>
+            </div>
+            <p>{Enum.map_join(@selected["ascendancies"], "   ·   ", & &1["name"])}</p>
+          </div>
+        </div>
+        <footer class="disclaimer">
+          <span>YAP · Yet Another Planner</span>
+          <span>Independent fan tool. Unaffiliated with and not endorsed by Grinding Gear Games.</span>
+        </footer>
+      </section>
+    <% :library -> %>
+      <section class="build-library" id="build-library" aria-labelledby="library-title">
+        <header>
+          <h1 id="library-title">My builds</h1>
+          <.link navigate={~p"/"} id="new-build" class="btn primary">
+            <span class="icon fa-light-plus" aria-hidden="true" /> New build
+          </.link>
+        </header>
+        <%= if @current_scope do %>
+          <h2>Saved to your account</h2>
+          <p :if={@empty?}>Your first build will appear here when you start planning.</p>
+          <ul id="account-builds" phx-update="stream">
+            <li :for={{dom_id, build} <- @streams.builds} id={dom_id}>
+              <.link navigate={~p"/builds/#{build.id}"}>
+                <img src={portrait(build.class)} width="60" height="60" alt="" />
+                <span><strong>{build.name}</strong>Level {build.level} · {build.class} · {build.version}</span>
+                <span class="icon fa-light-chevron-right" aria-hidden="true" />
+              </.link>
+            </li>
+          </ul>
+        <% end %>
+        <h2>On this device</h2>
+        <div
+          phx-hook="LocalBuilds"
+          id="device-builds"
+          phx-update="ignore"
+          data-account={to_string(@current_scope != nil)}
+        >
+          <p role="status">Loading local builds…</p>
+          <ul></ul>
+        </div>
+      </section>
+    <% :edit -> %>
+      <section
+        class="tree-workspace"
+        id={"workspace-#{@build_id}"}
+        phx-update="ignore"
+        phx-hook="Planner"
+        data-id={@build_id}
+        data-plan={JSON.encode!(@plan)}
+        data-user-id={@current_scope && @current_scope.user.id}
+        data-latest={@latest.revision}
+        data-version={@latest.version}
+        aria-label="Passive tree planner"
+      >
+        <button id="dismiss-build" aria-label="Close build inspector" tabindex="-1"></button>
+        <aside id="build-inspector" class="build-inspector" aria-label="Build" inert>
+          <div class="identity">
+            <img id="portrait" alt="" />
+            <button id="close-build" class="btn icon-only" aria-label="Close build inspector">
+              <span class="icon fa-light-xmark" aria-hidden="true" />
+            </button>
+            <div class="heading">
+              <h1 id="build-title">Loading build…</h1>
+              <button id="rename-build" aria-label="Rename build">
+                <span class="icon fa-light-pencil" aria-hidden="true" />
+              </button>
+            </div>
+            <.form id="rename-form" for={%{}} hidden>
+              <.input name="name" id="build-name" aria-label="Build name" maxlength="60" required value="" />
+              <div class="form-actions">
+                <button class="btn icon-only" aria-label="Save name"><span
+                  class="icon fa-light-check"
+                  aria-hidden="true"
+                /></button>
+                <button class="btn icon-only" id="cancel-rename" type="button" aria-label="Cancel rename"><span
+                  class="icon fa-light-xmark"
+                  aria-hidden="true"
+                /></button>
+              </div>
+            </.form>
+            <div class="class-line">
+              <span id="class-name"></span>
+              <.input type="select" name="ascendancy" aria-label="Ascendancy" options={[]} value="" />
+            </div>
+            <p id="asc-help" hidden>Refund ascendancy points to switch.</p>
+          </div>
+          <div class="section">
+            <div class="row"><button id="to-passives" aria-label="Show class start">Passive points</button>
+              <span><b id="used"></b> / <span id="available"></span></span></div>
+            <progress id="passive-meter" aria-label="Passive points used"></progress>
+            <div class="row"><button id="to-ascendancy" aria-label="Show ascendancy start">Ascendancy points</button>
+              <span><b id="asc-used"></b> / <span id="asc-available"></span></span></div>
+            <div id="asc-meter" aria-hidden="true"></div>
+            <button id="edit-budget" type="button">
+              <span class="icon fa-light-sliders" aria-hidden="true" /> <span id="budget-label">Point budget</span>
+            </button>
+          </div>
+          <section class="section">
+            <h2>Attributes</h2>
+            <div class="attributes selectable" role="group" aria-label="Travel attribute for new nodes">
+              <button
+                :for={{label, key} <- @attributes}
+                type="button"
+                id={"travel-#{key}"}
+                aria-pressed="false"
+                title={"Use #{label} for new travel nodes"}
+              >
+                <span class={["gem", key]} aria-hidden="true" /><strong id={"stat-#{key}"}></strong>
+                <span aria-hidden="true">{String.upcase(key)}</span><span class="sr-only">{label}</span>
+              </button>
+            </div>
+          </section>
+          <section class="section">
+            <div class="row">
+              <h2>Tree bonuses</h2>
+              <.input
+                name="category"
+                aria-label="Filter bonuses"
+                type="select"
+                value="All"
+                options={~w(All Offence Defence Other)}
+              />
+            </div>
+            <ul id="bonuses" class="bonus-list"></ul>
+            <button id="view-stats" type="button">
+              View all stats <span class="icon fa-light-chevron-right" aria-hidden="true" />
+            </button>
+          </section>
+          <div class="section">
+            <p id="snapshot-label"></p>
+            <button id="compare-tree" class="btn soft block" hidden>Preview upgrade</button>
+            <p class="notice">Independent fan tool. Unaffiliated with and not endorsed by Grinding Gear Games.</p>
+          </div>
+        </aside>
+
+        <div class="tree-map" id="tree-map">
+          <div id="tree-search" class="tree-search" inert>
+            <span class="icon fa-light-magnifying-glass" aria-hidden="true" />
+            <.input
+              name="query"
+              id="node-search"
+              type="search"
+              value=""
+              placeholder="Search passives or effects"
+              aria-label="Search passives or effects"
+              autocomplete="off"
+              role="combobox"
+              aria-expanded="false"
+              aria-autocomplete="list"
+              aria-controls="search-results"
+            />
+            <kbd>/</kbd>
+            <button type="button" id="clear-search" aria-label="Clear search" title="Clear search">
+              <span class="icon fa-light-circle-xmark" aria-hidden="true" />
+            </button>
+            <div class="matches" hidden>
+              <div id="result-count" role="status"></div>
+              <ul id="search-results" role="listbox" aria-label="Passive search results"></ul>
+            </div>
+          </div>
+          <canvas id="passive-map" tabindex="-1" aria-label="Passive skill tree" aria-describedby="map-hint" inert></canvas>
+          <span class="sr-only" id="map-hint">Use the arrow keys to inspect nearby passives and Enter to open details. Control-click or Command-click to allocate or refund. Press slash to search. Plus and minus zoom.</span>
+          <div class="history" inert>
+            <button class="btn icon-only" id="undo" aria-label="Undo" title="Undo" disabled><span
+              class="icon fa-light-rotate-left"
+              aria-hidden="true"
+            /></button>
+            <button class="btn icon-only" id="redo" aria-label="Redo" title="Redo" disabled><span
+              class="icon fa-light-rotate-right"
+              aria-hidden="true"
+            /></button>
+            <button class="btn icon-only" id="expand" aria-label="Expand map" aria-pressed="false" title="Fullscreen"><span
+              class="icon fa-light-expand"
+              aria-hidden="true"
+            /></button>
+          </div>
+          <div class="camera" inert>
+            <button class="btn icon-only" id="zoom-in" aria-label="Zoom in" title="Zoom in"><span
+              class="icon fa-light-plus"
+              aria-hidden="true"
+            /></button>
+            <button class="btn icon-only" id="zoom-out" aria-label="Zoom out" title="Zoom out"><span
+              class="icon fa-light-minus"
+              aria-hidden="true"
+            /></button>
+            <button class="btn icon-only" id="recenter" aria-label="Recenter build" title="Recenter build"><span
+              class="icon fa-light-crosshairs"
+              aria-hidden="true"
+            /></button>
+          </div>
+          <button class="btn" id="map-level" inert><span class="icon fa-light-sliders" aria-hidden="true" /><span></span></button>
+          <div id="save-error" role="alert" hidden>
+            <span></span><button id="retry-save" class="btn sm">Retry</button>
+            <button id="save-copy" class="btn sm">Save a copy</button>
+          </div>
+          <div id="tree-loading" role="status">
+            <span>Loading passive tree…</span><button class="btn" id="retry-tree" hidden>Retry</button>
+          </div>
+          <div id="hover" class="node-details" hidden></div>
+          <span id="node-tip" aria-hidden="true" hidden></span>
+          <section id="node-panel" class="node-details" aria-labelledby="node-name" hidden>
+            <button type="button" class="btn sm ghost icon-only close" id="close-node" aria-label="Close node details"><span
+              class="icon fa-light-xmark"
+              aria-hidden="true"
+            /></button>
+            <h2 id="node-name" tabindex="-1"></h2>
+            <p id="node-type"></p>
+            <div id="node-effects"></div>
+            <p id="node-state"></p>
+            <.input name="attribute" label="Travel attribute" type="select" value={nil} options={@attributes} />
+            <button id="node-action" class="btn primary block"></button>
+            <details id="variants" hidden>
+              <summary>Other choices at this position</summary>
+              <ul></ul>
+            </details>
+            <details id="neighbours">
+              <summary>Connected nodes</summary>
+              <ul></ul>
+            </details>
+          </section>
+          <div id="announcement" class="sr-only" role="status"></div>
+        </div>
+
+        <.dialog id="budget" size="sm">
+          <:title>Point budget</:title>
+          <.form id="budget-form" for={%{}}>
+            <.input name="level" type="number" label="Character level" min="1" max="100" required value="" />
+            <.input name="quests" type="number" label="Campaign points" min="0" max="24" required value="" />
+            <p id="budget-error" role="alert"></p>
+            <div class="form-actions"><button class="btn primary">Apply budget</button></div>
+          </.form>
+        </.dialog>
+        <.dialog id="refund" size="sm">
+          <:title>Refund branch?</:title>
+          <p id="refund-summary"></p>
+          <ul id="refund-nodes"></ul>
+          <:footer>
+            <button class="btn" id="cancel-refund" phx-click={close_dialog("refund")}>Cancel</button>
+            <button class="btn danger" id="confirm-refund">Refund branch</button>
+          </:footer>
+        </.dialog>
+        <.dialog id="stats">
+          <:title>Tree bonuses</:title>
+          <ul id="all-bonuses" class="bonus-list"></ul>
+        </.dialog>
+        <.dialog id="upgrade">
+          <:title>Upgrade a copy</:title>
+          <div id="comparison" role="status"></div>
+          <.input type="checkbox" name="repair" label="Reconnect detached branches" checked={false} />
+          <p id="repair-hint"></p>
+          <ul id="changes"></ul>
+          <:footer>
+            <button class="btn" phx-click={close_dialog("upgrade")}>Cancel</button>
+            <button class="btn primary" id="apply-upgrade">Create updated copy</button>
+          </:footer>
+        </.dialog>
+      </section>
+  <% end %>
+</Layouts.app>

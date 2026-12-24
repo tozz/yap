@@ -1,0 +1,482 @@
+@layer components {
+  @scope (.class-picker) {
+    @layer defaults {
+      :scope {
+        position: relative;
+        display: grid;
+        grid-template-rows: 1fr auto;
+        grid-template-columns: minmax(30rem, 43%) 1fr;
+        min-height: calc(100dvh - var(--bar-height) - env(safe-area-inset-top));
+        padding-inline-start: clamp(2rem, 7vw, 10rem);
+        background:
+          linear-gradient(90deg, var(--color-wash), var(--color-scrim)),
+          url("/images/yap/mural.webp") left center / cover;
+        isolation: isolate;
+      }
+    }
+    @layer elements {
+      .roster {
+        z-index: 1;
+        display: grid;
+        align-self: center;
+        max-width: 32rem;
+        padding-block: 2rem;
+      }
+      h1 {
+        font-size: 2.75rem;
+        line-height: 1.17;
+      }
+      #tree-version {
+        display: flex;
+        gap: 0.75rem;
+        align-items: center;
+        margin-block: 0.375rem 1.375rem;
+        color: var(--color-text-muted);
+      }
+      select {
+        min-height: 2rem;
+        padding: 0.125rem 0.5rem;
+        font-weight: 600;
+        color: var(--color-primary);
+        background: var(--color-surface-overlay);
+      }
+      .choices {
+        display: grid;
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+        gap: 0.625rem;
+      }
+      .choice {
+        display: flex;
+        gap: 0.875rem;
+        align-items: center;
+        min-height: clamp(4.125rem, 8.5dvh, 5rem);
+        padding-inline-end: 0.875rem;
+        overflow: clip;
+        font: 600 1.1875rem / 1.35 var(--font-serif);
+        text-align: left;
+        background-color: var(--color-surface);
+        border: 1px solid var(--color-border-strong);
+        border-radius: var(--control-radius);
+        corner-shape: var(--control-corner-shape);
+        transition:
+          background-color var(--duration-feedback),
+          border-color var(--duration-feedback);
+        img {
+          align-self: stretch;
+          width: clamp(4.125rem, 8.5dvh, 5rem);
+          aspect-ratio: 1;
+          object-fit: cover;
+          mask-image: linear-gradient(90deg, var(--color-text) 69%, var(--color-clear));
+        }
+        small {
+          display: block;
+          font: 600 0.75rem / 1.35 var(--font-sans);
+          color: var(--color-text-muted);
+          letter-spacing: 0.12em;
+        }
+        .icon {
+          --icon-width: 1rem;
+          --icon-height: 1rem;
+          display: none;
+          margin-left: auto;
+          background: var(--color-primary);
+        }
+      }
+      #start-build {
+        gap: 0.75rem;
+        margin-top: 1.625rem;
+      }
+      #open-example {
+        display: flex;
+        gap: 0.375rem;
+        align-items: center;
+        justify-self: center;
+        min-height: 2.75rem;
+        margin-top: 0.5rem;
+        color: var(--color-primary);
+        .icon {
+          --icon-width: 1.125rem;
+          --icon-height: 1.125rem;
+          background: currentColor;
+        }
+      }
+      .illustration {
+        display: grid;
+        align-items: end;
+        justify-items: center;
+      }
+      .portrait {
+        position: absolute;
+        inset: 0 0 0 auto;
+        z-index: -2;
+        width: 63%;
+        height: 100%;
+        object-fit: cover;
+        object-position: 50% 26%;
+        mask-image: linear-gradient(90deg, var(--color-clear), var(--color-text) 39%);
+      }
+      .illustration::before {
+        position: absolute;
+        inset: 0;
+        z-index: -1;
+        content: "";
+        background: linear-gradient(0deg, var(--color-map-ground) 1%, var(--color-wash) 9%, var(--color-scrim) 24%, var(--color-clear) 52%);
+      }
+      .identity {
+        padding-bottom: 4dvh;
+        text-align: center;
+      }
+      h2 {
+        display: flex;
+        gap: 1rem;
+        align-items: center;
+        justify-content: center;
+        font-size: 3.75rem;
+        font-weight: 400;
+        letter-spacing: 0.01em;
+        &::before,
+        &::after {
+          width: clamp(1.75rem, 5vw, 6rem);
+          height: 1px;
+          content: "";
+          background: linear-gradient(90deg, var(--color-clear), var(--color-primary));
+        }
+        &::after {
+          rotate: 180deg;
+        }
+      }
+      .identity p {
+        font: 400 1.125rem var(--font-serif);
+        color: var(--color-primary);
+        white-space: pre-wrap;
+      }
+      .attributes {
+        gap: 2rem;
+        justify-content: center;
+        margin-block: 1.125rem 0.875rem;
+      }
+      .disclaimer {
+        display: flex;
+        grid-column: 1 / -1;
+        gap: 1rem;
+        justify-content: space-between;
+        padding-block: 1rem max(1.125rem, env(safe-area-inset-bottom));
+        margin-inline: -4vw 3vw;
+        font-size: 0.875rem;
+        color: var(--color-text-muted);
+      }
+    }
+    @layer states {
+      .choice:hover {
+        background-color: var(--color-control-hover);
+        border-color: var(--color-primary-soft-border);
+      }
+      .choice[aria-pressed="true"] {
+        color: var(--color-primary);
+        background: linear-gradient(100deg, var(--color-control-tint), var(--color-primary-soft));
+        border-color: var(--color-primary);
+        .icon {
+          display: block;
+        }
+      }
+      #open-example:hover {
+        color: var(--color-primary-hover);
+        text-decoration: underline;
+        text-underline-offset: 0.25rem;
+      }
+    }
+
+    @layer modifiers {
+      @media (pointer: coarse) {
+        select {
+          min-height: 2.75rem;
+        }
+      }
+      @media (width >= 48rem) and (height <= 49rem) {
+        .roster {
+          padding-block: 1rem 0.5rem;
+        }
+        #tree-version {
+          margin-block: 0.25rem 0.875rem;
+        }
+        .choice {
+          min-height: 3.625rem;
+        }
+        .choice img {
+          width: 3.625rem;
+        }
+        #start-build {
+          margin-top: 1rem;
+        }
+        .disclaimer {
+          padding-block: 0.625rem max(0.75rem, env(safe-area-inset-bottom));
+        }
+      }
+      @media (width < 68rem) {
+        :scope {
+          grid-template-columns: minmax(22rem, 45%) 1fr;
+          padding-inline-start: 2rem;
+        }
+        .choice {
+          gap: 0.5rem;
+          padding-right: 0.5rem;
+          font-size: 1.0625rem;
+        }
+        .choice img {
+          width: 3.25rem;
+        }
+        h1 {
+          font-size: 2.25rem;
+        }
+        h2 {
+          font-size: 2.75rem;
+        }
+        .identity {
+          padding-inline: 1rem;
+        }
+        .disclaimer {
+          margin-inline: 0 2rem;
+        }
+      }
+      @media (width < 48rem) {
+        :scope {
+          grid-template-rows: auto auto 1fr;
+          grid-template-columns: minmax(0, 1fr);
+          padding-inline: max(1rem, env(safe-area-inset-left)) max(1rem, env(safe-area-inset-right));
+        }
+        .roster {
+          justify-self: center;
+          width: 100%;
+          padding-block: 1.25rem 0.25rem;
+        }
+        h1 {
+          font-size: 1.875rem;
+        }
+        #tree-version {
+          margin-block: 0.125rem 0.75rem;
+        }
+        .illustration {
+          position: relative;
+          grid-row: 1;
+          height: clamp(15rem, 34dvh, 23rem);
+          margin-inline: -1rem;
+        }
+        .portrait {
+          width: 100%;
+          object-position: center 18%;
+          mask-image: none;
+        }
+        .illustration::before {
+          background: linear-gradient(0deg, var(--color-wash), var(--color-scrim) 26%, var(--color-clear) 64%);
+        }
+        .identity {
+          padding-bottom: 0.5rem;
+        }
+        h2 {
+          font-size: 2rem;
+        }
+        .identity p {
+          font-size: 0.9375rem;
+          text-wrap: balance;
+          white-space: normal;
+        }
+        .attributes {
+          gap: 1rem;
+          margin-block: 0.375rem;
+        }
+        .choices {
+          gap: 0.5rem;
+        }
+        .choice {
+          min-height: 3.125rem;
+          font-size: 1rem;
+        }
+        .choice img {
+          width: 3rem;
+        }
+        .choice small {
+          font-size: 0.6875rem;
+        }
+        #start-build {
+          margin-top: 1rem;
+        }
+        .disclaimer {
+          display: block;
+          max-width: 32rem;
+          margin: auto;
+          font-size: 0.8125rem;
+          text-align: center;
+        }
+        .disclaimer span {
+          display: block;
+        }
+      }
+      @media (width < 23rem) {
+        .choice {
+          gap: 0.25rem;
+          padding-right: 0.25rem;
+          font-size: 0.9375rem;
+        }
+        .choice img {
+          width: 2rem;
+        }
+        .choice small {
+          letter-spacing: 0.025em;
+        }
+      }
+    }
+  }
+
+  @scope (.attributes) {
+    @layer defaults {
+      :scope {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 0.75rem;
+        align-items: center;
+        justify-content: space-between;
+      }
+    }
+    @layer elements {
+      > span,
+      > button {
+        display: flex;
+        gap: 0.375rem;
+        align-items: center;
+        font-size: 0.8125rem;
+        color: var(--color-text-muted);
+      }
+      > button {
+        flex-wrap: wrap;
+        gap: 0.25rem;
+        justify-content: center;
+        min-height: 2.5rem;
+        border: 1px solid var(--color-clear);
+        border-radius: var(--control-radius);
+        corner-shape: var(--control-corner-shape);
+      }
+      strong {
+        font-size: 1.25rem;
+        font-weight: 600;
+        color: var(--color-text);
+      }
+      abbr {
+        text-decoration: none;
+      }
+      .gem {
+        width: 0.875rem;
+        height: 1.125rem;
+        background: conic-gradient(
+          from 25deg,
+          var(--gem),
+          var(--color-surface),
+          var(--gem),
+          var(--color-text),
+          var(--gem),
+          var(--color-surface),
+          var(--gem)
+        );
+        clip-path: polygon(50% 0, 95% 27%, 95% 73%, 50% 100%, 5% 73%, 5% 27%);
+      }
+      .str {
+        --gem: var(--color-gem-strength);
+      }
+      .dex {
+        --gem: var(--color-gem-dexterity);
+      }
+      .int {
+        --gem: var(--color-gem-intelligence);
+      }
+    }
+    @layer variants {
+      :scope.selectable {
+        display: grid;
+        grid-template-columns: repeat(3, minmax(0, 1fr));
+        gap: 0.25rem;
+      }
+    }
+    @layer states {
+      > button:hover {
+        background: var(--color-surface-raised);
+        border-color: var(--color-control-border);
+      }
+      > button[aria-pressed="true"] {
+        color: var(--color-primary-text);
+        background: var(--color-primary-soft);
+        border-color: var(--color-primary);
+        strong {
+          color: inherit;
+        }
+      }
+    }
+  }
+
+  @scope (.build-library) {
+    @layer defaults {
+      :scope {
+        max-width: 48rem;
+        padding: 3rem 1rem;
+        margin: 0 auto;
+      }
+    }
+    @layer elements {
+      header {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 1rem;
+        justify-content: space-between;
+      }
+      h1 {
+        font-size: 2.25rem;
+      }
+      h2 {
+        margin: 2.5rem 0 1rem;
+        font-size: 1.375rem;
+      }
+      p,
+      li {
+        color: var(--color-text-muted);
+      }
+      ul {
+        padding-inline-start: 0;
+      }
+      li {
+        display: flex;
+        gap: 0.75rem;
+        align-items: center;
+        border-bottom: 1px solid var(--color-border);
+      }
+      li a {
+        display: flex;
+        flex: 1;
+        gap: 0.875rem;
+        align-items: center;
+        min-width: 0;
+        padding: 0.75rem 0;
+        color: inherit;
+        text-decoration: none;
+      }
+      strong {
+        display: block;
+        font-size: 1.25rem;
+        font-weight: 600;
+        color: var(--color-text);
+        overflow-wrap: anywhere;
+      }
+      img {
+        flex: none;
+        border-radius: var(--control-radius);
+        corner-shape: var(--control-corner-shape);
+      }
+      .icon {
+        flex: none;
+        margin-left: auto;
+      }
+    }
+    @layer states {
+      li a:hover strong {
+        color: var(--color-primary);
+      }
+    }
+  }
+}

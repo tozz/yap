@@ -1,0 +1,29 @@
+@layer variables {
+  :root:has(.app.yap) {
+    --color-yap-slate-950: oklch(16% 0.007 258);
+    --color-yap-slate-925: oklch(17% 0.005 248);
+    --color-yap-slate-900: oklch(19% 0.007 258);
+    --color-yap-slate-875: oklch(20% 0.006 271);
+    --color-yap-slate-850: oklch(23% 0.008 265);
+    --color-yap-slate-800: oklch(28% 0.009 265);
+    --color-yap-ash-50: oklch(97% 0.021 94);
+    --color-yap-ash-300: oklch(77% 0.012 90);
+    --color-yap-ash-500: oklch(58% 0.012 86);
+    --color-yap-ash-700: oklch(42% 0.005 86);
+    --color-yap-ash-800: oklch(33% 0.005 86);
+    --color-yap-brass-50: oklch(96% 0.052 90);
+    --color-yap-brass-100: oklch(90% 0.09 86);
+    --color-yap-brass-200: oklch(84.4% 0.092 86);
+    --color-yap-brass-300: oklch(83% 0.124 77);
+    --color-yap-brass-400: oklch(78% 0.143 68);
+    --color-yap-brass-500: oklch(63% 0.046 78);
+    --color-yap-brass-600: oklch(54% 0.029 79);
+    --color-yap-brass-900: oklch(23% 0.018 77);
+    --color-yap-brass-950: oklch(20% 0.02 74);
+    --color-yap-ice-100: oklch(90% 0.08 211);
+    --color-yap-ice-200: oklch(89% 0.047 210);
+    --color-yap-ruby-400: oklch(65% 0.184 28);
+    --color-yap-jade-400: oklch(69% 0.15 158);
+    --color-yap-azure-400: oklch(66% 0.156 259);
+  }
+}

@@ -1,0 +1,415 @@
+import { Camera, Gesture } from "./camera.js";
+import { illustrationPath, paintMedallion, paintStart, paintStarterRim, rosettePath } from "./medallion.js";
+import { branchScale, roots, visibleTree } from "./tree.js";
+
+const palette = [
+  "path-idle",
+  "path-allocated",
+  "path-core",
+  "path-preview",
+  "path-glow",
+  "map-ground",
+  "clear",
+  "scrim",
+  "map-shade",
+  "medallion-recess",
+  "medallion-metal",
+  "medallion-relief",
+  "medallion-edge",
+  "medallion-inlay",
+  "node-rim",
+  "node-idle-dot",
+  "node-selected",
+  "focus-ring",
+  "text-muted",
+  "danger-text",
+  "gem-strength",
+  "gem-intelligence",
+  "gem-dexterity",
+  "border",
+];
+
+export function radius(node, scale) {
+  // Outer radii in tree coordinates, including the metal stroke. The
+  // tightest distinct pairs are 101 (small), 117 (mixed) and 163 (notable).
+  const unit = node.ascendancyId ? scale * branchScale : scale;
+  if (node.classStartIndex) return 40 * unit;
+  if (node.isAscendancyStart) return 36 * unit;
+  if (node.isKeystone) return 105 * unit;
+  return (node.isNotable ? 66 : 42) * unit;
+}
+
+function arc(ctx, x, y, r, color, width = 0) {
+  ctx.beginPath();
+  ctx.arc(x, y, r, 0, Math.PI * 2);
+  if (width) {
+    ctx.strokeStyle = color;
+    ctx.lineWidth = width;
+    ctx.stroke();
+  } else {
+    ctx.fillStyle = color;
+    ctx.fill();
+  }
+}
+
+function metal(ctx, hit, rim, highlight, shade) {
+  const { x, y, r } = hit;
+  const edge = ctx.createLinearGradient(x - r * 0.35, y - r, x + r * 0.35, y + r);
+  edge.addColorStop(0, highlight);
+  edge.addColorStop(0.33, rim);
+  edge.addColorStop(0.76, shade);
+  edge.addColorStop(1, rim);
+  return edge;
+}
+
+function edgeLine(ctx, camera, edge) {
+  const a = camera.position(edge.from);
+  ctx.moveTo(a.x, a.y);
+  if (edge.center) {
+    const [x, y] = edge.center;
+    const c = camera.position({ x, y });
+    ctx.arc(c.x, c.y, edge.radius * camera.scale, edge.start, edge.end, edge.counterclockwise);
+  } else {
+    const b = camera.position(edge.to);
+    ctx.lineTo(b.x, b.y);
+  }
+}
+
+export class Renderer {
+  gesture = new Gesture();
+  marks = null;
+  images = {};
+  visible = [];
+  active = new Set();
+
+  constructor(canvas, tree, plan, callbacks, signal, portrait) {
+    this.canvas = canvas;
+    this.ctx = canvas.getContext("2d");
+    this.tree = tree;
+    this.camera = new Camera(tree.sockets);
+    this.events = callbacks;
+    this.portrait = portrait;
+    this.signal = signal;
+    portrait.addEventListener("load", () => this.draw(), { signal });
+    document.fonts.addEventListener("loadingdone", () => this.draw(), { signal });
+    this.update(plan);
+    const { camera } = this;
+    const resize = () => {
+      if (!canvas.clientWidth || !canvas.clientHeight) return;
+      const dpr = window.devicePixelRatio || 1;
+      camera.resize(canvas.clientWidth, canvas.clientHeight);
+      canvas.width = Math.round(camera.width * dpr);
+      canvas.height = Math.round(camera.height * dpr);
+      this.ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      this.draw();
+    };
+    resize();
+    const observer = new ResizeObserver(resize);
+    observer.observe(canvas);
+    this.bind(signal);
+    this.recenter();
+    const sources = [
+      ["skills", `/trees/${tree.revision}/skills.webp`],
+      ["clasp", "/images/yap/clasp.webp"],
+    ];
+    for (const { startClass, ring } of tree.gates) {
+      if (ring && startClass) sources.push([startClass, rosettePath(startClass)]);
+    }
+    for (const [name, url] of sources) {
+      const img = new Image();
+      img.onload = () => {
+        if (signal.aborted) return;
+        this.images[name] = img;
+        this.draw();
+      };
+      img.src = url;
+    }
+    signal.addEventListener("abort", () => {
+      observer.disconnect();
+      cancelAnimationFrame(this.frame);
+    });
+  }
+
+  update(plan) {
+    if (this.plan?.ascendancy !== plan.ascendancy) this.showAscendancy(plan.ascendancy);
+    this.plan = plan;
+    this.active = new Set([...roots(this.tree, plan), ...Object.keys(plan.allocated)]);
+    this.draw();
+  }
+
+  showAscendancy(id) {
+    if (id === this.ascendancy) return;
+    this.ascendancy = id;
+    this.layer = visibleTree(this.tree, id);
+    this.visible = [];
+    this.illustration = null;
+    const asc = this.tree.ascendancies.get(id);
+    if (asc) {
+      const image = new Image();
+      this.illustration = image;
+      image.onload = () => {
+        if (!this.signal.aborted && image === this.illustration) this.draw();
+      };
+      image.src = illustrationPath(asc);
+    }
+    this.draw();
+  }
+
+  recenter() {
+    const nodes = Array.from(this.active, (key) => this.tree.nodes.get(key));
+    const { camera } = this;
+    if (nodes.every((node) => node.classStartIndex || node.ascendancyId)) {
+      this.goTo(this.tree.starts.get(this.plan.ascendancy));
+    } else {
+      camera.frame(nodes);
+      this.draw();
+    }
+  }
+
+  goTo(key) {
+    const node = this.tree.nodes.get(key);
+    const { camera } = this;
+    if (node.isAscendancyStart) camera.centerAscendancy();
+    else {
+      camera.scale = 0.237;
+      camera.focus(node);
+      if (node.classStartIndex) camera.pan(-node.x * 0.06, -node.y * 0.06);
+    }
+    this.draw();
+  }
+
+  draw() {
+    if (this.frame) return;
+    this.frame = requestAnimationFrame(() => {
+      this.frame = null;
+      this.paint();
+      this.events.reposition();
+    });
+  }
+
+  paint() {
+    const { ctx, camera, layer, active, selected, route, marks } = this;
+    const style = getComputedStyle(this.canvas);
+    const colors = Object.fromEntries(palette.map((name) => [name, style.getPropertyValue(`--color-${name}`).trim()]));
+    const { width: w, height: h, scale } = camera;
+    ctx.clearRect(0, 0, w, h);
+    if (this.portrait) paintMedallion(this, colors);
+    const visible = [];
+    for (const socket of layer.sockets) {
+      // Disconnected campaign rewards and item sockets are stored around
+      // the portrait. Only reveal these references for a matching search.
+      if (socket.referenceOnly && socket.key !== selected && !marks?.has(socket.key)) continue;
+      const { x, y } = camera.position(socket);
+      const margin = socket.classStartIndex ? 355 * scale : 180;
+      if (x < -margin || y < -margin || x > w + margin || y > h + margin) continue;
+      const node =
+        socket.variants?.find((n) => n.key === selected || n.key === this.focus) ??
+        socket.variants?.find((n) => marks?.has(n.key)) ??
+        socket;
+      const match = marks?.has(node.searchKey ?? node.key) || socket.variants?.some((n) => marks?.has(n.key));
+      visible.push({ match, node, r: radius(node, scale), x, y });
+    }
+    this.visible = visible;
+    const affected = new Set(route?.ids);
+    const proposed = new Set(affected);
+    if (route?.from) proposed.add(route.from);
+    const allocated = [],
+      branches = [],
+      preview = [];
+    // Both endpoints can be offscreen on a phone. Keep any path crossing
+    // the viewport, with a little room outside for stroke and glow.
+    const halfWidth = (w / 2 + 16) / scale;
+    const halfHeight = (h / 2 + 16) / scale;
+    const left = camera.x - halfWidth;
+    const right = camera.x + halfWidth;
+    const top = camera.y - halfHeight;
+    const bottom = camera.y + halfHeight;
+    ctx.beginPath();
+    for (const edge of layer.edges) {
+      if (edge.right < left || edge.left > right || edge.bottom < top || edge.top > bottom) continue;
+      const a = edge.from.key,
+        b = edge.to.key;
+      if (active.has(a) && active.has(b)) allocated.push(edge);
+      else if (proposed.has(a) && proposed.has(b)) preview.push(edge);
+      else if (edge.from.ascendancyId) branches.push(edge);
+      else if (!edge.from.ring && !edge.to.ring) edgeLine(ctx, camera, edge);
+    }
+    const weight = Math.max(0.55, scale * 9);
+    ctx.lineWidth = weight;
+    ctx.strokeStyle = colors["path-idle"];
+    ctx.globalAlpha = marks ? 0.3 : 0.78;
+    ctx.stroke();
+    if (branches.length) {
+      ctx.beginPath();
+      for (const edge of branches) edgeLine(ctx, camera, edge);
+      ctx.lineWidth = weight * 1.8;
+      ctx.strokeStyle = colors["map-ground"];
+      ctx.stroke();
+      ctx.lineWidth = weight * 0.7;
+      ctx.strokeStyle = colors["node-rim"];
+      ctx.stroke();
+    }
+    ctx.globalAlpha = marks ? 0.34 : 1;
+    ctx.beginPath();
+    for (const edge of allocated) edgeLine(ctx, camera, edge);
+    // Let the gold rim and halo shrink with the sockets at overview zoom.
+    const glow = Math.min(7, scale * 30);
+    ctx.shadowColor = colors["path-glow"];
+    ctx.shadowBlur = glow;
+    ctx.lineWidth = Math.max(1.1, weight * 0.85 + Math.min(1.35, scale * 18));
+    ctx.strokeStyle = colors["path-allocated"];
+    ctx.stroke();
+    ctx.shadowBlur = 0;
+    ctx.lineWidth = weight * 0.6;
+    ctx.strokeStyle = colors["path-core"];
+    ctx.stroke();
+    ctx.beginPath();
+    for (const edge of preview) edgeLine(ctx, camera, edge);
+    ctx.strokeStyle = colors["path-preview"];
+    ctx.lineWidth = weight + 1;
+    ctx.setLineDash([6, 5]);
+    ctx.stroke();
+    ctx.setLineDash([]);
+
+    // Draw the route last so it stays legible at whole-tree zoom.
+    for (const pass of [false, true]) {
+      for (const hit of visible) {
+        const { node, x, y, r, match } = hit;
+        if (active.has(node.key) !== pass) continue;
+        ctx.globalAlpha = marks && !match ? 0.31 : 1;
+        const allocated = pass;
+        const onPath = affected.has(node.key);
+        if (node.classStartIndex || node.isAscendancyStart) {
+          paintStart(ctx, hit, colors, allocated, this.images.clasp);
+          continue;
+        }
+        const rim = onPath && !allocated ? colors["path-preview"] : colors[allocated ? "path-allocated" : "node-rim"];
+        // Keep idle dots opaque so the links underneath cannot show through.
+        if (r <= 5) {
+          const highlighted = match || onPath || node.key === selected || node.key === this.hover || node.key === this.focus;
+          const dot = allocated ? colors["path-core"] : highlighted ? rim : colors["node-idle-dot"];
+          arc(ctx, x, y, Math.max(0.55, r), dot);
+          continue;
+        }
+        if (node.isStarter) paintStarterRim(ctx, hit, colors);
+        if (allocated) {
+          ctx.shadowColor = colors["path-glow"];
+          ctx.shadowBlur = glow;
+        }
+        arc(ctx, x, y, r, colors["map-ground"]);
+        const edge =
+          r > 9 && !onPath
+            ? metal(ctx, hit, rim, colors[allocated ? "path-core" : "text-muted"], colors[allocated ? "node-rim" : "border"])
+            : rim;
+        const stroke = Math.max(1, r * 0.115);
+        arc(ctx, x, y, r - stroke / 2, edge, stroke);
+        ctx.shadowBlur = 0;
+        if (onPath && allocated && affected.size > 1) {
+          ctx.setLineDash([3, 3]);
+          arc(ctx, x, y, r + 3, colors["danger-text"], 1.5);
+          ctx.setLineDash([]);
+        }
+        if (r > 9) arc(ctx, x, y, r * 0.82, colors[allocated ? "path-core" : "border"], Math.max(1, r * 0.06));
+        if (!this.icon(hit, allocated || match)) {
+          arc(ctx, x, y, r * 0.38, rim, Math.max(1, r * 0.1));
+          arc(ctx, x, y, r * 0.14, rim);
+        }
+        if (node.isGenericAttribute && allocated) {
+          const token = { dex: "dexterity", int: "intelligence", str: "strength" }[this.plan.allocated[node.key]];
+          arc(ctx, x, y, r * 0.53, colors[`gem-${token}`]);
+        }
+      }
+    }
+
+    ctx.globalAlpha = 1;
+    for (const { node, x, y, r, match } of visible) {
+      const key = node.key;
+      const inspecting = key === selected || key === this.hover;
+      if (match) {
+        // Stay inside half the smallest gap between adjacent rims. Keep a
+        // visible target even when the map has collapsed to subpixel dots.
+        const stroke = Math.max(1.3, Math.min(2.4, r * 0.23));
+        arc(ctx, x, y, Math.max(2, r + scale * 4 - stroke / 2), colors["path-preview"], stroke);
+      }
+      if (inspecting) arc(ctx, x, y, r + 4, colors[marks ? "path-core" : "node-selected"], 2);
+      if (key === this.focus) {
+        ctx.setLineDash([3, 3]);
+        arc(ctx, x, y, r + 8, colors["focus-ring"], 2);
+        ctx.setLineDash([]);
+      }
+    }
+  }
+
+  icon({ x, y, r, node }, bright) {
+    const { ctx, images } = this;
+    if (!node.sprite || !images.skills) return false;
+    const side = r * 1.6;
+    ctx.save();
+    if (!bright) ctx.globalAlpha *= 0.79;
+    ctx.beginPath();
+    ctx.arc(x, y, side / 2, 0, Math.PI * 2);
+    ctx.clip();
+    ctx.drawImage(images.skills, ...node.sprite, x - side / 2, y - side / 2, side, side);
+    ctx.restore();
+    return true;
+  }
+
+  hits(point, touch) {
+    return this.visible
+      .map((h) => ({ ...h, d: Math.hypot(h.x - point.x, h.y - point.y) }))
+      .filter((h) => h.d <= Math.max(h.r + 3, touch ? 22 : 7))
+      .sort((a, b) => a.d - b.d);
+  }
+
+  bind(signal) {
+    const { gesture, camera, canvas, events } = this;
+    let quickEdit = false;
+    const on = (type, fn) => canvas.addEventListener(type, fn, { passive: false, signal });
+    function position(event) {
+      const rect = canvas.getBoundingClientRect();
+      return { x: event.clientX - rect.left, y: event.clientY - rect.top };
+    }
+    on("wheel", (e) => {
+      if (e.metaKey) return;
+      e.preventDefault();
+      const p = position(e);
+      const delta = e.deltaMode === 1 ? e.deltaY * 16 : e.deltaY;
+      camera.zoom(Math.exp(-delta * (e.ctrlKey ? 0.009 : 0.0016)), p.x, p.y);
+      events.hover(null);
+      this.draw();
+    });
+    // macOS can report Control-click as a secondary button press.
+    on("contextmenu", (e) => {
+      if (e.ctrlKey) e.preventDefault();
+    });
+    on("pointerdown", (e) => {
+      if (e.button !== 0 && !(e.button === 2 && e.ctrlKey)) return;
+      quickEdit = e.ctrlKey || e.metaKey;
+      canvas.setPointerCapture(e.pointerId);
+      gesture.start(e.pointerId, position(e));
+      events.hover(null);
+    });
+    on("pointermove", (e) => {
+      const p = position(e);
+      if (gesture.active.size) {
+        if (gesture.move(e.pointerId, p, camera)) this.draw();
+      } else if (e.pointerType === "mouse") {
+        events.hover(this.hits(p, false)[0]?.node || null);
+      }
+    });
+    on("pointerleave", () => events.hover(null));
+    on("lostpointercapture", (e) => gesture.end(e.pointerId));
+    on("pointercancel", (e) => gesture.end(e.pointerId));
+    on("pointerup", (e) => {
+      const p = position(e);
+      if (!gesture.end(e.pointerId, p)) return;
+      const hits = this.hits(p, e.pointerType !== "mouse");
+      if (!hits.length) events.select(null);
+      else if (hits.length > 1 && hits[1].d - hits[0].d < 8 && camera.scale < 0.4) {
+        camera.zoom(2.5, p.x, p.y);
+        this.draw();
+      } else if (quickEdit || e.ctrlKey || e.metaKey) events.quickEdit(hits[0].node);
+      else events.select(hits[0].node);
+    });
+  }
+}

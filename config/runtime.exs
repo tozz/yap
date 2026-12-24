@@ -20,8 +20,7 @@ if System.get_env("PHX_SERVER") do
   config :yap, YapWeb.Endpoint, server: true
 end
 
-config :yap, YapWeb.Endpoint,
-  http: [port: String.to_integer(System.get_env("PORT", "4001"))]
+config :yap, YapWeb.Endpoint, http: [port: String.to_integer(System.get_env("PORT", "4001"))]
 
 app_version =
   case System.get_env("APP_VERSION") do
@@ -30,6 +29,8 @@ app_version =
   end
 
 config :yap, :app_version, app_version
+
+config :yap, :refresh_trees, config_env() != :test and System.get_env("YAP_REFRESH_TREES", "true") == "true"
 
 if config_env() == :prod do
   database_url =
@@ -61,7 +62,11 @@ if config_env() == :prod do
       You can generate one by calling: mix phx.gen.secret
       """
 
-  host = System.get_env("PHX_HOST") || "example.com"
+  host =
+    case String.trim(System.get_env("PHX_HOST", "")) do
+      "" -> "example.com"
+      host -> host
+    end
 
   config :yap, :dns_cluster_query, System.get_env("DNS_CLUSTER_QUERY")
 
@@ -108,21 +113,16 @@ if config_env() == :prod do
   #
   # Check `Plug.SSL` for all available options in `force_ssl`.
 
-  # ## Configuring the mailer
-  #
-  # In production you need to configure the mailer to use a different adapter.
-  # Here is an example configuration for Mailgun:
-  #
-  #     config :yap, Yap.Mailer,
-  #       adapter: Swoosh.Adapters.Mailgun,
-  #       api_key: System.get_env("MAILGUN_API_KEY"),
-  #       domain: System.get_env("MAILGUN_DOMAIN")
-  #
-  # Most non-SMTP adapters require an API client. Swoosh supports Req, Hackney,
-  # and Finch out-of-the-box. This configuration is typically done at
-  # compile-time in your config/prod.exs:
-  #
-  #     config :swoosh, :api_client, Swoosh.ApiClient.Req
-  #
-  # See https://hexdocs.pm/swoosh/Swoosh.html#module-installation for details.
+  # Production has no local mailbox. Guest planning and password login
+  # remain available when account emails have not been configured.
+  api_key = String.trim(System.get_env("RESEND_API_KEY", ""))
+  sender = String.trim(System.get_env("YAP_MAIL_FROM", ""))
+
+  # Never send account links to the endpoint's placeholder hostname.
+  if api_key != "" and sender != "" and String.downcase(host) != "example.com" do
+    config :yap, Yap.Mailer, adapter: Swoosh.Adapters.Resend, api_key: api_key
+    config :yap, :mail_from, sender
+  else
+    config :yap, Yap.Mailer, adapter: nil
+  end
 end

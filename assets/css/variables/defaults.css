@@ -108,3 +108,32 @@
     }
   }
 }
+
+@layer variables {
+  :root:has(.app.yap) {
+    --font-sans: "Source Sans 3", system-ui, sans-serif;
+    --font-serif: Spectral, Georgia, serif;
+    --control-radius: 0.375rem;
+    --panel-radius: 0.5rem;
+    --bar-height: 3.75rem;
+    --inspector-width: clamp(20rem, 22.25vw, 24rem);
+    --map-inset: 1.25rem;
+    --duration-feedback: 120ms;
+    --duration-panel: 180ms;
+    @media (pointer: coarse) {
+      --control-height: 2.75rem;
+      --control-height-sm: 2.75rem;
+    }
+    @media (width < 75rem) {
+      --map-inset: 1rem;
+    }
+    @media (width < 48rem) {
+      --bar-height: 3.5rem;
+      --map-inset: 0.75rem;
+    }
+    @media (prefers-reduced-motion: reduce) {
+      --duration-feedback: 0ms;
+      --duration-panel: 0ms;
+    }
+  }
+}

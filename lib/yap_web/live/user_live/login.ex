@@ -1,7 +1,7 @@
 defmodule YapWeb.UserLive.Login do
   use YapWeb, :live_view
 
-  alias Yap.Users
+  alias Yap.{Mailer, Users}
 
   @impl true
   def render(assigns) do
@@ -11,7 +11,7 @@ defmodule YapWeb.UserLive.Login do
         <div class="card stack mx-auto max-w-md">
           <h1>
             Log in
-            <span class="subtitle">
+            <span :if={@current_scope || @mail_adapter} class="subtitle">
               <%= if @current_scope do %>
                 You need to reauthenticate to perform sensitive actions on your account.
               <% else %>
@@ -20,7 +20,11 @@ defmodule YapWeb.UserLive.Login do
             </span>
           </h1>
 
-          <div :if={local_mail_adapter?()} class="alert info">
+          <p :if={!@mail_adapter} id="login-email-unavailable">
+            Email login and registration are unavailable. Use your password to log in.
+          </p>
+
+          <div :if={@mail_adapter == Swoosh.Adapters.Local} class="alert info">
             <span class="icon fa-light-circle-info" aria-hidden="true" />
             <div class="body">
               <p class="title">You are running the local mail adapter.</p>
@@ -32,6 +36,7 @@ defmodule YapWeb.UserLive.Login do
 
           <.form
             :let={f}
+            :if={@mail_adapter}
             for={@form}
             id="login_form_magic"
             action={~p"/users/log-in"}
@@ -48,10 +53,12 @@ defmodule YapWeb.UserLive.Login do
               required
               phx-mounted={JS.focus()}
             />
-            <button class="btn primary block">Log in with email</button>
+            <div class="form-actions">
+              <button class="btn primary block">Log in with email</button>
+            </div>
           </.form>
 
-          <div class="divider">
+          <div :if={@mail_adapter} class="divider">
             <span class="line"></span>
             <span class="text">or</span>
             <span class="line"></span>
@@ -101,23 +108,22 @@ defmodule YapWeb.UserLive.Login do
 
     form = to_form(%{"email" => email}, as: "user")
 
-    {:ok, assign(socket, :form, form)}
+    {:ok, assign(socket, form: form, mail_adapter: Mailer.adapter())}
   end
 
   @impl true
   def handle_event("submit_magic", %{"user" => %{"email" => email}}, socket) do
-    {:ok, _pid} = Users.request_login_instructions(email, &url(~p"/users/log-in/#{&1}"))
+    case Users.request_login_instructions(email, &url(~p"/users/log-in/#{&1}")) do
+      {:ok, _pid} ->
+        info = "If your email is in our system, you will receive instructions for logging in shortly."
 
-    info =
-      "If your email is in our system, you will receive instructions for logging in shortly."
+        {:noreply,
+         socket
+         |> put_flash(:info, info)
+         |> push_navigate(to: ~p"/users/log-in")}
 
-    {:noreply,
-     socket
-     |> put_flash(:info, info)
-     |> push_navigate(to: ~p"/users/log-in")}
-  end
-
-  defp local_mail_adapter? do
-    Application.get_env(:yap, Yap.Mailer)[:adapter] == Swoosh.Adapters.Local
+      {:error, :email_unavailable} ->
+        {:noreply, assign(socket, :mail_adapter, nil)}
+    end
   end
 end

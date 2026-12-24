@@ -1,23 +1,3 @@
-// If you want to use Phoenix channels, run `mix help phx.gen.channel`
-// to get started and then uncomment the line below.
-// import "./user_socket.js"
-
-// You can include dependencies in two ways.
-//
-// The simplest option is to put them in assets/vendor and
-// import them using relative paths:
-//
-//     import "../vendor/some-package.js"
-//
-// Alternatively, install a package from the assets directory and import it
-// using its package name:
-//
-//     cd assets && pnpm add some-package
-//     import "some-package"
-//
-// If you have dependencies that try to import CSS, esbuild will generate a separate `app.css` file.
-// To load it, simply add a second `<link>` to your `root.html.heex` file.
-
 // Include phoenix_html to handle method=PUT/DELETE in forms and buttons.
 import "phoenix_html";
 // Establish Phoenix Socket and LiveView configuration.
@@ -25,14 +5,18 @@ import { Socket } from "phoenix";
 import { LiveSocket } from "phoenix_live_view";
 import { hooks as colocatedHooks } from "phoenix-colocated/yap";
 import { guardDisabledControls } from "./components/disabled_controls";
+import { liveSocketStorage } from "./components/live_socket_storage";
 import { bindPageLoadingEvents, pageLoadingBar } from "./components/page_loading_bar";
 import { bindTooltips } from "./components/tooltips";
 // Hooks
 import { DialogHook } from "./hooks/dialog";
+import { Planner } from "./hooks/planner";
+import { LocalBuilds } from "./planner/saves";
 
 const csrfToken = document.querySelector("meta[name='csrf-token']").getAttribute("content");
 const liveSocket = new LiveSocket("/live", Socket, {
-  hooks: { ...colocatedHooks, Dialog: DialogHook },
+  ...liveSocketStorage(),
+  hooks: { ...colocatedHooks, Dialog: DialogHook, LocalBuilds, Planner },
   params: { _csrf_token: csrfToken },
 });
 

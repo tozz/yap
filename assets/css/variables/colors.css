@@ -188,3 +188,61 @@
     --color-tooltip-text: var(--color-on-surface-inverse);
   }
 }
+
+@layer variables {
+  :root:has(.app.yap) {
+    --color-background: var(--color-yap-slate-950);
+    --color-map-ground: var(--color-yap-slate-950);
+    --color-map-shade: oklch(from var(--color-map-ground) l c h / 20%);
+    --color-medallion-recess: var(--color-yap-brass-950);
+    --color-medallion-metal: oklch(from var(--color-yap-brass-600) calc(l * 0.66) c calc(h - 14));
+    --color-medallion-relief: oklch(from var(--color-yap-brass-500) calc(l * 0.83) c calc(h - 13));
+    --color-medallion-edge: oklch(from var(--color-yap-brass-500) l c calc(h - 9));
+    --color-medallion-inlay: oklch(from var(--color-yap-brass-200) calc(l * 0.85) calc(c * 0.8) h);
+    --color-header: var(--color-yap-slate-900);
+    --color-surface: var(--color-yap-slate-875);
+    --color-surface-overlay: var(--color-yap-slate-925);
+    --color-surface-raised: var(--color-yap-slate-850);
+    --color-surface-sunken: var(--color-yap-slate-950);
+    --color-text: var(--color-yap-ash-50);
+    --color-text-muted: var(--color-yap-ash-300);
+    --color-text-faint: var(--color-yap-ash-300);
+    --color-border: var(--color-yap-ash-800);
+    --color-border-strong: var(--color-yap-ash-700);
+    --color-control-border: var(--color-yap-ash-500);
+    --color-control-border-hover: var(--color-yap-brass-200);
+    --color-control: var(--color-yap-slate-925);
+    --color-control-hover: var(--color-yap-slate-800);
+    --color-primary: var(--color-yap-brass-200);
+    --color-primary-hover: var(--color-yap-brass-100);
+    --color-primary-border: var(--color-yap-brass-200);
+    --color-primary-border-hover: var(--color-yap-brass-100);
+    --color-primary-soft: var(--color-yap-brass-900);
+    --color-primary-soft-hover: var(--color-yap-slate-800);
+    --color-primary-soft-border: var(--color-yap-brass-500);
+    --color-primary-soft-border-hover: var(--color-yap-brass-200);
+    --color-primary-text: var(--color-yap-brass-200);
+    --color-primary-icon: var(--color-yap-brass-200);
+    --color-on-primary: var(--color-yap-brass-950);
+    --color-focus-ring: var(--color-yap-ice-100);
+    --color-stat-value: var(--color-yap-ice-200);
+    --color-path-idle: var(--color-yap-brass-600);
+    --color-path-allocated: var(--color-yap-brass-300);
+    --color-path-core: var(--color-yap-brass-50);
+    --color-node-rim: var(--color-yap-brass-500);
+    --color-node-idle-dot: oklch(from var(--color-node-rim) calc(l * 0.9) calc(c * 0.9) h);
+    --color-gem-strength: var(--color-yap-ruby-400);
+    --color-gem-dexterity: var(--color-yap-jade-400);
+    --color-gem-intelligence: var(--color-yap-azure-400);
+    --color-path-preview: var(--color-stat-value);
+    --color-path-glow: oklch(from var(--color-yap-brass-400) l c h / 32%);
+    --color-node-selected: var(--color-focus-ring);
+    --color-link: var(--color-primary);
+    --color-link-hover: var(--color-primary-hover);
+    --color-scrim: oklch(from var(--color-map-ground) l c h / 76%);
+    --color-wash: oklch(from var(--color-map-ground) l c h / 94%);
+    --color-clear: oklch(from var(--color-map-ground) l c h / 0%);
+    --color-control-tint: oklch(from var(--color-primary) l c h / 12%);
+    --color-focus-ring-soft: oklch(from var(--color-focus-ring) l c h / 36%);
+  }
+}
