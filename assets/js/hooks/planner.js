@@ -1,6 +1,8 @@
 import { setCount } from "../planner/allocations.js";
 import { showComparison } from "../planner/comparison.js";
 import { details } from "../planner/details.js";
+import { bindExport } from "../planner/export.js";
+import { latestGems, loadGems, usesGems } from "../planner/gems.js";
 import { History } from "../planner/history.js";
 import { bindInspector } from "../planner/inspector.js";
 import { withSnapshot } from "../planner/milestones.js";
@@ -8,6 +10,7 @@ import { Renderer } from "../planner/renderer.js";
 import { portraitUrl, readBuild, SaveQueue, saveCopy, saveLocal } from "../planner/saves.js";
 import { bindSearch } from "../planner/search.js";
 import { bindSharing } from "../planner/sharing.js";
+import { bindSkills } from "../planner/skills.js";
 import { bindTimeline } from "../planner/timeline.js";
 import { exampleBuild, makeTree, validPlan } from "../planner/tree.js";
 
@@ -83,6 +86,8 @@ class Editor {
     this.inspector = bindInspector(this);
     this.search = bindSearch($("tree-search"), this.map, this.details.select, signal);
     this.sharing = bindSharing(this);
+    this.exporter = bindExport(this);
+    this.skills = bindSkills(this);
     this.bind();
     this.render();
     if (this.shared) document.getElementById("save-status").textContent = "Read-only";
@@ -125,6 +130,8 @@ class Editor {
     this.details.refresh();
     this.timeline.render();
     this.sharing.render();
+    this.exporter.render();
+    this.skills.render();
     if (this.queue?.failed) this.showSaveFailure();
     this.$("undo").disabled = this.readOnly || !this.history.past.length;
     this.$("redo").disabled = this.readOnly || !this.history.future.length;
@@ -146,6 +153,10 @@ class Editor {
   }
 
   #commit(plan, { closeDetails = false } = {}) {
+    if (plan.gem_revision && !usesGems(plan)) {
+      plan = { ...plan };
+      delete plan.gem_revision;
+    }
     if (!validPlan(this.tree, plan, this.history.current)) {
       this.announce("This edit is unavailable on the current tree.");
       return false;
@@ -168,6 +179,7 @@ class Editor {
     if (this.signal.aborted) return;
     this.saveState = state;
     this.sharing.render();
+    this.exporter.render();
     const label = document.getElementById("save-status");
     const error = this.$("save-error");
     error.hidden = state === "saving" || state === "saved";
@@ -212,6 +224,14 @@ class Editor {
     $("upgrade").dispatchEvent(new CustomEvent("dialog:open"));
     try {
       const next = await loadTree(latest, this.plan.class, signal);
+      if (this.plan.gem_revision) {
+        const revision = latestGems(hook.el.dataset, next.version);
+        if (!revision) {
+          if (!signal.aborted) $("comparison").textContent = `Waiting for gem data for ${version}. Your original build is unchanged.`;
+          return;
+        }
+        next.catalogue = await loadGems(next, revision, signal);
+      }
       if (!signal.aborted) showComparison(this, next);
     } catch {
       if (signal.aborted) return;
@@ -312,7 +332,8 @@ class Editor {
         } else if (!editing && event.key === "/" && !event.ctrlKey && !event.metaKey) {
           event.preventDefault();
           this.inspector.drawer(false);
-          this.search.input.select();
+          if (this.skills.active()) this.skills.browse();
+          else this.search.input.select();
         } else if (historyKey) {
           event.preventDefault();
           overlay?.hidePopover();
@@ -366,6 +387,7 @@ export const Planner = {
     const load = async () => {
       retry.hidden = true;
       let draft;
+      let loadingGems = false;
       try {
         const { account, initial, pending, recovering } = readBuild(this.recoveryKey, this.el.dataset);
         draft = initial;
@@ -379,10 +401,23 @@ export const Planner = {
         };
         portrait.src = portraitUrl(draft.class);
         const tree = await loadTree(draft.revision, draft.class, signal);
-        if (signal.aborted) return;
-        const restored = pending && validPlan(tree, pending);
+        // Two tabs may have added their first skill on opposite sides of
+        // a refresh. Recover a pending setup against its own catalogue.
+        const validate = async (plan) => {
+          if (plan.class !== tree.character.name || plan.revision !== tree.revision) return false;
+          if (plan.gem_revision && plan.gem_revision !== tree.catalogue?.revision) {
+            if (typeof plan.gem_revision !== "string" || !/^[0-9a-f]{40}$/.test(plan.gem_revision)) return false;
+            loadingGems = true;
+            loading.querySelector("span").textContent = "Loading saved gems…";
+            tree.catalogue = await loadGems(tree, plan.gem_revision, signal);
+          }
+          return validPlan(tree, plan);
+        };
+        const restored = pending && (await validate(pending));
         if (restored) draft = pending;
-        else if (!validPlan(tree, draft)) throw new Error("Invalid build");
+        else if (!(await validate(draft))) throw new Error("Invalid build");
+        if (signal.aborted) return;
+        if (!draft.gem_revision) delete tree.catalogue;
         this.editor = new Editor(this, tree, draft, { account, restored, signal });
         if (recovering) {
           try {
@@ -397,7 +432,7 @@ export const Planner = {
       } catch (error) {
         if (signal.aborted) return;
         loading.querySelector("span").textContent = draft
-          ? `Unable to open tree ${draft.version}. Your build is unchanged.`
+          ? `Unable to open ${loadingGems ? "the saved gems and " : ""}tree ${draft.version}. Your build is unchanged.`
           : "This build isn’t available on this device or account.";
         retry.hidden = false;
         console.warn("Planner load failed", error);
@@ -407,10 +442,13 @@ export const Planner = {
     return load();
   },
   reconnected() {
+    this.editor?.skills.retryIcons();
     const queue = this.editor?.queue;
     if (queue && queue.failed !== "interrupted") queue.flush();
   },
   updated() {
     this.editor?.inspector.render();
+    this.editor?.exporter.render();
+    this.editor?.skills.refresh();
   },
 };

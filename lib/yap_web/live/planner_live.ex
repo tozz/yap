@@ -1,7 +1,7 @@
 defmodule YapWeb.PlannerLive do
   use YapWeb, :live_view
 
-  alias Yap.{Builds, Trees}
+  alias Yap.{Builds, Gems, Trees}
   alias Yap.Builds.Plan
   alias YapWeb.PlannerComponents
   require Logger
@@ -22,10 +22,18 @@ defmodule YapWeb.PlannerLive do
 
   defp catalog(socket) do
     versions = Trees.versions()
-    assign(socket, latest: hd(versions), versions: Map.new(versions, &{&1.revision, &1}))
+    assign(socket, latest: hd(versions), versions: Map.new(versions, &{&1.revision, &1}), gems: Gems.latest())
   end
 
   @impl true
+  def handle_info({:gem_icons, revision}, socket) do
+    if socket.assigns.live_action in [:edit, :shared] do
+      {:noreply, push_event(socket, "gem-icons", %{revision: revision})}
+    else
+      {:noreply, socket}
+    end
+  end
+
   def handle_info(:trees_changed, socket) do
     follow_latest? = socket.assigns.live_action == :choose and socket.assigns.revision == socket.assigns.latest.revision
     socket = catalog(socket)

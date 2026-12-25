@@ -1,0 +1,244 @@
+@layer components {
+  @scope (#gem-picker) {
+    @layer elements {
+      .dialog-footer {
+        flex-wrap: wrap;
+        gap: 0.5rem;
+        justify-content: flex-end;
+      }
+      #remove-support {
+        margin-right: auto;
+        color: var(--color-danger-text);
+      }
+    }
+    @layer modifiers {
+      @media (width < 32rem), (height < 37rem) {
+        :scope {
+          width: calc(100dvw - 1rem);
+          max-width: none;
+          max-height: calc(100dvh - 1rem);
+          padding: 0;
+        }
+        .dialog-panel {
+          width: 100%;
+          max-height: calc(100dvh - 1rem);
+        }
+        .dialog-header,
+        .dialog-footer {
+          padding: 0.75rem;
+        }
+        .dialog-body {
+          padding: 0 0.75rem 0.75rem;
+        }
+        .dialog-footer .btn {
+          min-height: 2.75rem;
+          padding-inline: 0.5rem;
+        }
+      }
+      @media (width < 32rem) {
+        .dialog-footer:has(#remove-support:not([hidden])) #cancel-gem {
+          display: none;
+        }
+      }
+      @media (height < 37rem) {
+        .dialog-panel:has(#gem-search:not([hidden])) {
+          height: calc(100dvh - 1rem);
+        }
+        .dialog-header,
+        .dialog-footer {
+          padding-block: 0.25rem;
+        }
+        .dialog-body {
+          padding-bottom: 0.375rem;
+        }
+      }
+    }
+  }
+
+  @scope (.gem-browser) {
+    @layer defaults {
+      :scope {
+        display: grid;
+        grid-template-rows: auto minmax(0, 1fr);
+        grid-template-columns: minmax(0, 1.45fr) minmax(0, 1fr);
+        gap: 0.75rem 1rem;
+        height: clamp(17rem, 90dvh - 11.5rem, 34rem);
+      }
+    }
+    @layer elements {
+      #gem-search {
+        grid-column: 1 / -1;
+      }
+      .filters {
+        display: flex;
+        gap: 0.75rem;
+        align-items: center;
+        margin-top: 0.375rem;
+        color: var(--color-text-muted);
+        button {
+          flex: none;
+          min-width: 2.75rem;
+          min-height: 2.75rem;
+          font-weight: 600;
+          border-bottom: 2px solid var(--color-clear);
+        }
+      }
+      #gem-count {
+        margin-left: auto;
+        font-size: 0.875rem;
+        text-align: right;
+      }
+      .options {
+        min-height: 0;
+        overflow: hidden;
+        background: var(--color-surface-sunken);
+        border: 1px solid var(--color-border-strong);
+        border-radius: var(--control-radius);
+        corner-shape: var(--control-corner-shape);
+      }
+      #gem-results {
+        max-height: 100%;
+        padding: 0;
+        overflow-y: auto;
+        scrollbar-gutter: stable;
+        overscroll-behavior: contain;
+        list-style: none;
+      }
+      [role="option"] {
+        --gem-size: 2.5rem;
+        display: grid;
+        grid-template-columns: auto minmax(0, 1fr) auto;
+        gap: 0.75rem;
+        align-items: center;
+        padding: 0.75rem;
+        cursor: pointer;
+        border-left: 3px solid var(--color-clear);
+        > small {
+          font-size: 0.875rem;
+          color: var(--color-text-muted);
+        }
+      }
+      #gem-empty {
+        padding: 1rem;
+        color: var(--color-text-muted);
+      }
+      #gem-preview {
+        --gem-size: 4rem;
+        min-height: 0;
+        padding: 0.25rem 0.25rem 0.75rem;
+        overflow-y: auto;
+        overscroll-behavior: contain;
+        overflow-wrap: anywhere;
+        h3 {
+          margin-top: 0.5rem;
+          font-size: 1.5rem;
+          line-height: 1.2;
+          color: var(--color-primary);
+        }
+        p {
+          margin-top: 0.625rem;
+        }
+        strong {
+          display: block;
+          margin-top: 1rem;
+          font-weight: 600;
+          color: var(--color-primary);
+        }
+        .type {
+          font-size: 0.9375rem;
+          color: var(--color-stat-value);
+        }
+        [role="alert"] {
+          margin-bottom: 0.75rem;
+          color: var(--color-danger-text);
+        }
+      }
+    }
+    @layer modifiers {
+      @media (width < 32rem), (width < 42rem) and (height >= 37rem) {
+        :scope {
+          grid-template-rows: auto minmax(8rem, 1.5fr) minmax(0, 1fr);
+          grid-template-columns: minmax(0, 1fr);
+          gap: 0.375rem;
+          height: clamp(22rem, 90dvh - 11rem, 40rem);
+        }
+      }
+      @media (width < 42rem), (height < 37rem) {
+        #gem-preview {
+          --gem-size: 2.75rem;
+          font-size: 0.9375rem;
+          .gem-icon {
+            float: left;
+            margin: 0.25rem 0.75rem 0.375rem 0;
+          }
+          h3 {
+            margin-top: 0;
+            font-size: 1.25rem;
+          }
+          p {
+            margin-top: 0.25rem;
+          }
+          .type + p {
+            clear: both;
+          }
+        }
+        [role="option"] {
+          gap: 0.5rem;
+          padding: 0.5rem;
+        }
+        .filters {
+          gap: clamp(0.375rem, 2.5vw, 0.75rem);
+          font-size: 0.9375rem;
+        }
+        #gem-count {
+          max-width: 5rem;
+          font-size: 0.8125rem;
+          line-height: 1.1;
+        }
+      }
+      @media (height < 37rem) {
+        :scope {
+          gap: 0.375rem 0.75rem;
+          height: 100%;
+        }
+      }
+      @media (height < 37rem) and (width < 32rem) {
+        :scope {
+          grid-template-rows: auto minmax(5rem, 1.5fr) minmax(5rem, 1fr);
+        }
+      }
+      @media (height < 32rem) and (width >= 36rem) {
+        #gem-search {
+          display: grid;
+          grid-template-columns: minmax(0, 1fr) auto;
+          gap: 0.875rem;
+          align-items: center;
+        }
+        .filters {
+          margin-top: 0;
+        }
+        #gem-count {
+          width: 5rem;
+        }
+      }
+    }
+    @layer states {
+      :scope:has(#gem-search[hidden]) {
+        display: block;
+        height: auto;
+      }
+      .filters button:is(:hover, [aria-pressed="true"]) {
+        color: var(--color-primary);
+        border-color: currentColor;
+      }
+      [role="option"]:hover {
+        background: var(--color-control-hover);
+      }
+      [role="option"][aria-selected="true"] {
+        color: var(--color-primary);
+        background: var(--color-primary-soft);
+        border-color: var(--color-primary);
+      }
+    }
+  }
+}

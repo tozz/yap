@@ -1,0 +1,389 @@
+@layer components {
+  @scope (.gem-icon) {
+    @layer defaults {
+      :scope {
+        --gem-tone: var(--color-node-rim);
+        position: relative;
+        display: inline-grid;
+        flex: none;
+        place-items: center;
+        width: var(--gem-size, 2.75rem);
+        aspect-ratio: 1;
+        overflow: hidden;
+        font: 600 0.9375rem / 1 var(--font-serif);
+        color: var(--color-text);
+        text-shadow: 0 1px 3px var(--color-map-ground);
+        background:
+          radial-gradient(circle at 38% 23%, var(--color-gem-glint), var(--color-clear) 42%),
+          repeating-conic-gradient(from 25deg, var(--color-clear) 0deg 30deg, var(--color-gem-shadow) 30deg 60deg),
+          radial-gradient(var(--gem-tone), var(--color-map-ground) 70%);
+        border: 2px solid var(--gem-tone);
+        border-radius: 50%;
+        corner-shape: round;
+        box-shadow:
+          inset 0 0 0 2px var(--color-map-ground),
+          0 0 0 2px var(--color-surface-sunken);
+      }
+    }
+    @layer elements {
+      img {
+        display: block;
+        width: 100%;
+        min-width: 0;
+        height: 100%;
+        min-height: 0;
+        object-fit: contain;
+      }
+    }
+    @layer variants {
+      :scope[data-color="r"] {
+        --gem-tone: var(--color-gem-strength);
+      }
+      :scope[data-color="g"] {
+        --gem-tone: var(--color-gem-dexterity);
+      }
+      :scope[data-color="b"] {
+        --gem-tone: var(--color-gem-intelligence);
+      }
+      :scope:has(> img) {
+        background: var(--color-map-ground);
+      }
+    }
+  }
+
+  @scope (.skill-loadout, .gem-browser) {
+    @layer elements {
+      .info {
+        display: grid;
+        gap: 0.125rem;
+        min-width: 0;
+        text-align: left;
+        overflow-wrap: anywhere;
+        strong {
+          font-size: 1.0625rem;
+          font-weight: 600;
+          line-height: 1.2;
+        }
+        small {
+          font-size: 0.875rem;
+          font-weight: 400;
+          line-height: 1.25;
+          color: var(--color-text-muted);
+        }
+      }
+    }
+  }
+
+  @scope (.skill-loadout) {
+    @layer defaults {
+      :scope {
+        display: grid;
+        grid-template-rows: auto minmax(0, 1fr);
+        min-height: 0;
+        container-type: inline-size;
+        background: var(--color-map-ground);
+      }
+    }
+    @layer elements {
+      .toolbar {
+        display: flex;
+        gap: 0.875rem;
+        align-items: center;
+        min-height: calc(2.75rem + var(--map-inset) * 2);
+        padding: 0.5rem calc(var(--map-inset) + 6.5rem) 0.5rem max(var(--map-inset), env(safe-area-inset-left));
+        border-bottom: 1px solid var(--color-border);
+        h2 {
+          font-size: 1.5rem;
+        }
+      }
+      #skill-count {
+        color: var(--color-text-muted);
+        white-space: nowrap;
+      }
+      #add-skill {
+        margin-left: 0.5rem;
+      }
+      .scroll {
+        overflow-y: auto;
+        overscroll-behavior: contain;
+        scroll-padding-block: 1rem;
+      }
+      .setup {
+        width: min(100%, 64rem);
+        padding: 0 max(var(--map-inset), env(safe-area-inset-right)) 1.5rem max(var(--map-inset), env(safe-area-inset-left));
+        margin: 0 auto;
+      }
+      #skill-status:not(:empty) {
+        margin-block: 1.5rem 1rem;
+      }
+      #gem-version:not(:empty) {
+        margin-top: 1.25rem;
+        font-size: 0.875rem;
+        color: var(--color-text-muted);
+        text-align: center;
+      }
+      #skill-rows,
+      #starter-gems {
+        padding-inline-start: 0;
+        list-style: none;
+      }
+      :where(.start) {
+        width: min(100%, 32rem);
+        margin: clamp(1.5rem, 5dvh, 4rem) auto 0;
+        h3 {
+          margin-bottom: 0.25rem;
+          font-size: clamp(1.5rem, 3.5cqi, 2rem);
+          line-height: 1.25;
+        }
+        p {
+          color: var(--color-text-muted);
+        }
+        ul {
+          margin-block: 1.25rem;
+          border-top: 1px solid var(--color-border);
+        }
+        li button {
+          --gem-size: 3rem;
+          display: flex;
+          gap: 0.875rem;
+          align-items: center;
+          width: 100%;
+          padding: 0.875rem 0.625rem;
+          border-bottom: 1px solid var(--color-border);
+        }
+        li .icon {
+          flex: none;
+          margin-left: auto;
+          color: var(--color-primary);
+        }
+      }
+      #skill-rows > li {
+        display: grid;
+        gap: 1.25rem;
+        padding-block: 1.375rem;
+        border-bottom: 1px solid var(--color-border-strong);
+      }
+      .heading {
+        display: flex;
+        gap: 0.875rem;
+        align-items: flex-start;
+        justify-content: space-between;
+      }
+      details {
+        flex: 1;
+        min-width: 0;
+        overflow-wrap: anywhere;
+        > strong,
+        > p {
+          display: block;
+          max-width: 68ch;
+          margin-top: 0.5rem;
+        }
+        > strong {
+          font-weight: 600;
+          color: var(--color-stat-value);
+        }
+      }
+      summary {
+        --gem-size: 3.625rem;
+        display: flex;
+        gap: 0.875rem;
+        align-items: center;
+        width: fit-content;
+        cursor: pointer;
+        strong {
+          font: 600 1.375rem / 1.25 var(--font-serif);
+        }
+        .icon {
+          --icon-width: 1rem;
+          --icon-height: 1rem;
+          flex: none;
+          color: var(--color-text-muted);
+        }
+      }
+      .tools,
+      .weapons {
+        display: flex;
+        flex: none;
+        align-items: center;
+        margin-block: 0.375rem;
+        font-size: 0.9375rem;
+        color: var(--color-text-muted);
+        button {
+          display: grid;
+          place-items: center;
+          min-width: 2.75rem;
+          min-height: 2.75rem;
+          border-radius: var(--control-radius);
+          corner-shape: var(--control-corner-shape);
+        }
+      }
+      .weapons {
+        --set-color: var(--color-primary);
+        --set-fill: var(--color-primary-soft);
+        span {
+          margin-right: 0.625rem;
+        }
+        button {
+          font-weight: 600;
+          border: 1px solid var(--color-border-strong);
+        }
+        button:where(:not(:last-child)) {
+          border-start-end-radius: 0;
+          border-end-end-radius: 0;
+        }
+        :where(button) + button {
+          margin-left: -1px;
+          border-start-start-radius: 0;
+          border-end-start-radius: 0;
+        }
+        [data-set="1"] {
+          --set-color: var(--color-weapon-1);
+          --set-fill: var(--color-weapon-1-tint);
+        }
+        [data-set="2"] {
+          --set-color: var(--color-weapon-2);
+          --set-fill: var(--color-weapon-2-tint);
+        }
+        [data-set="3"] {
+          --set-color: var(--color-weapon-3);
+          --set-fill: var(--color-weapon-3-tint);
+        }
+      }
+      .links {
+        position: relative;
+        display: grid;
+        grid-template-columns: repeat(5, minmax(0, 1fr));
+        isolation: isolate;
+        .names {
+          display: none;
+        }
+        &::before {
+          position: absolute;
+          inset: calc(var(--gem-size, 2.75rem) / 2 - 2px) 10% auto;
+          z-index: -1;
+          height: 4px;
+          content: "";
+          background: var(--color-medallion-metal);
+          border-block: 1px solid var(--color-node-rim);
+        }
+        button {
+          display: flex;
+          flex-direction: column;
+          gap: 0.5rem;
+          align-items: center;
+          min-width: 0;
+          padding-inline: 0.1875rem;
+          font-size: 0.9375rem;
+          line-height: 1.2;
+          text-align: center;
+          overflow-wrap: anywhere;
+        }
+      }
+      .socket {
+        display: grid;
+        flex: none;
+        place-items: center;
+        width: 2.75rem;
+        height: 2.75rem;
+        color: var(--color-text-muted);
+        background: var(--color-surface);
+        border: 2px solid var(--color-border-strong);
+        border-radius: 50%;
+        corner-shape: round;
+        box-shadow:
+          inset 0 0 0 3px var(--color-map-ground),
+          0 0 0 2px var(--color-map-ground);
+        .icon {
+          --icon-width: 1rem;
+          --icon-height: 1rem;
+        }
+      }
+    }
+    @layer modifiers {
+      @container (width < 50rem) {
+        .weapons span {
+          display: none;
+        }
+      }
+      @container (width < 40rem) {
+        .heading {
+          flex-wrap: wrap;
+          gap: 0.75rem 0.25rem;
+          align-items: center;
+        }
+        details {
+          flex-basis: 100%;
+        }
+        .tools,
+        .weapons {
+          margin-block: 0;
+        }
+        .links button {
+          padding-inline: 0.0625rem;
+          font-size: 0.8125rem;
+          hyphens: auto;
+        }
+        .toolbar {
+          gap: 0.5rem;
+        }
+        #add-skill {
+          padding-inline: 0.625rem;
+          margin: 0;
+        }
+      }
+      @container (width < 24rem) {
+        #add-skill > .icon {
+          display: none;
+        }
+        .toolbar h2 {
+          font-size: 1.25rem;
+        }
+      }
+      @container (width < 31rem) {
+        .links:has(.names) button > span + span {
+          display: none;
+        }
+        .links .names {
+          display: block;
+          grid-column: 1 / -1;
+          margin-top: 0.75rem;
+          font-size: 0.9375rem;
+          text-align: center;
+          text-wrap: balance;
+        }
+      }
+    }
+    @layer states {
+      summary:hover,
+      .start :where(li) button:hover,
+      .links button:where(:enabled):hover,
+      .socket + span {
+        color: var(--color-primary);
+      }
+      .start :where(li) button:hover,
+      .tools button:where(:enabled):hover {
+        background: var(--color-surface-raised);
+      }
+      .tools .remove:hover {
+        color: var(--color-danger-text);
+      }
+      .tools button:disabled {
+        opacity: 0.45;
+      }
+      details[open] .icon {
+        rotate: 180deg;
+      }
+      .links button:enabled:is(:hover, :focus-visible) :is(.gem-icon, .socket) {
+        color: var(--color-primary);
+        border-color: var(--color-primary);
+      }
+      .weapons button:is(:hover, [aria-pressed="true"]) {
+        z-index: 1;
+        color: var(--set-color);
+        background: var(--set-fill);
+        border-color: var(--set-color);
+      }
+    }
+  }
+}

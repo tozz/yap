@@ -1,7 +1,9 @@
 import assert from "node:assert/strict";
+import { resolveObjectURL } from "node:buffer";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import { gunzipSync } from "node:zlib";
+import { DialogHook } from "../hooks/dialog.js";
 import { Planner } from "../hooks/planner.js";
 import { nodeAt } from "./ascendancies.js";
 import { Camera } from "./camera.js";
@@ -54,7 +56,12 @@ test("missing atlas images and absent frame data fall back without invoking draw
 
 class ElementStub extends EventTarget {
   children = [];
-  style = {};
+  textContent = "";
+  style = {
+    setProperty(name, value) {
+      this[name] = value;
+    },
+  };
   parentElement = {};
   dataset = {};
   value = "";
@@ -67,6 +74,12 @@ class ElementStub extends EventTarget {
   }
   append(...items) {
     this.children.push(...items);
+  }
+  prepend(...items) {
+    this.children.unshift(...items);
+  }
+  contains(child) {
+    return this === child || this.children.some((item) => item.contains?.(child));
   }
   replaceChildren(...items) {
     this.children = items;
@@ -318,9 +331,30 @@ test("a search preview survives a phone-to-desktop resize and returns to the ori
 
 // Mount the real planner hook and exercise its listeners without depending on
 // a browser's LiveView connection, animation clock or canvas hit positions.
+const gemRevision = "a81cb43314612d1f577f0ad08f413cc8a6f92f64";
+const gemData = JSON.parse(gunzipSync(readFileSync(new URL(`../../../priv/gems/${gemRevision}.json.gz`, import.meta.url))));
+
+function rowControl(container, id) {
+  for (const child of container.children ?? []) {
+    if (child.id === id) return child;
+    const found = rowControl(child, id);
+    if (found) return found;
+  }
+}
+
 async function mountPlanner(
   t,
-  { id = "spark", storage, ascendancy = null, character = "Sorceress", account = true, shared = false, build = {}, session } = {},
+  {
+    id = "spark",
+    storage,
+    ascendancy = null,
+    character = "Sorceress",
+    account = true,
+    shared = false,
+    build = {},
+    session,
+    extraGems = {},
+  } = {},
 ) {
   const $ = detailControls();
   const revision = "1a72b08b75823aae3110523a81f164a99511e7e7";
@@ -338,6 +372,7 @@ async function mountPlanner(
   };
   const el = $("workspace");
   el.dataset = { id: plan.id, latest: revision, plan: JSON.stringify(plan), shared: String(shared), userId: account ? "owner" : undefined };
+  el.dataset.gems = JSON.stringify({ "1.0.1": gemRevision });
   $("planner-more").matches = () => false;
   const picker = $("milestone-picker");
   picker.showPopover = () => {
@@ -357,7 +392,7 @@ async function mountPlanner(
   dialog.addEventListener("close", () => {
     dialog.open = false;
   });
-  el.querySelector = (selector) => $(selector.slice(1));
+  el.querySelector = (selector) => rowControl($("skill-rows"), selector.slice(1)) ?? $(selector.slice(1));
   el.querySelectorAll = () => [];
   $("node-panel").hidden = $("hover").hidden = true;
   const canvas = Object.assign($("passive-map"), {
@@ -391,7 +426,14 @@ async function mountPlanner(
   $("attribute").replaceChildren(new Option("Strength", "str"), new Option("Dexterity", "dex"), new Option("Intelligence", "int"));
   const extra = JSON.parse(readFileSync(new URL(`${revision}-choices.json`, snapshot)));
   t.mock.method(globalThis, "fetch", async (url) => ({
-    json: async () => (url.endsWith("passives.json") ? data : url.endsWith("choices.json?v=2") ? extra : {}),
+    json: async () =>
+      url.endsWith("passives.json")
+        ? data
+        : url.endsWith("choices.json?v=2")
+          ? extra
+          : url === `/gems/${gemRevision}`
+            ? gemData
+            : (extraGems[url] ?? {}),
     ok: true,
   }));
   const hook = { ...Planner, el, pushEvent: (_, draft) => ({ sequence: draft.sequence + 1 }) };
@@ -413,6 +455,494 @@ async function mountPlanner(
   }
   return { $, canvas, click, editor: hook.editor, map, pointer, tree };
 }
+
+const settle = () => new Promise((resolve) => setImmediate(resolve));
+const sparkRow = { id: "SkillGemSpark", set: "all", supports: ["SupportGemAcceleration"] };
+
+async function openSkills(t, options) {
+  const instance = await mountPlanner(t, options);
+  const { $ } = instance;
+  const dialog = $("gem-picker");
+  const classes = new Set();
+  dialog.classList = { add: (name) => classes.add(name), contains: (name) => classes.has(name), remove: (name) => classes.delete(name) };
+  dialog.getAttribute = (key) => dialog.attrs[key];
+  dialog.showModal = () => {
+    dialog.open = true;
+  };
+  dialog.close = () => {
+    dialog.open = false;
+    dialog.dispatchEvent(new Event("close"));
+  };
+  const driver = { ...DialogHook, el: dialog };
+  driver.mounted();
+  t.after(() => driver.destroyed());
+  document.getAnimations = () => [];
+  document.createElement = (tag) => {
+    const control = new ElementStub();
+    control.tag = tag;
+    control.focus = () => {
+      document.activeElement = control;
+    };
+    return control;
+  };
+  const find = (id) => rowControl($("skill-rows"), id);
+  $("skill-start").append($("starter-gems"), $("browse-gems"));
+  for (const id of ["gem-query", "browse-gems", "add-skill"]) {
+    $(id).focus = () => {
+      document.activeElement = $(id);
+    };
+  }
+  const search = (value) => {
+    const input = $("gem-query");
+    input.value = value;
+    input.dispatchEvent(new Event("input"));
+    return input;
+  };
+  $("view-skills").click();
+  await settle();
+  return { ...instance, dialog, find, search };
+}
+
+test("sockets, result rows and previews use local art and a failed image keeps the link usable", async (t) => {
+  const { $, find, editor } = await openSkills(t, { build: { gem_revision: gemRevision, skills: [sparkRow] } });
+  const picture = (element, key) => {
+    const icon = element.children[0];
+    const img = icon.children[0];
+    assert.equal(icon.attrs["aria-hidden"], "true");
+    assert.equal(img.tag, "img");
+    assert.equal(img.alt, "");
+    assert.equal(img.loading, "lazy");
+    assert.equal(img.src, `/gems/${gemRevision}/icons/${key}.webp`);
+    return img;
+  };
+  picture(find("skill-0"), sparkRow.id);
+  const socket = find("support-0-0");
+  picture(socket, sparkRow.supports[0]).onerror();
+  assert.equal(socket.children[0].textContent, "PA");
+  assert.match(socket.attrs["aria-label"], /Projectile Acceleration/);
+  socket.onclick();
+  picture($("gem-preview"), sparkRow.supports[0]);
+  const selected = $("gem-results").children.find((option) => option.attrs["aria-selected"] === "true");
+  picture(selected, sparkRow.supports[0]);
+  const failed = socket.children[0];
+  assert.equal(failed.dataset.missing, sparkRow.supports[0]);
+  failed.replaceWith = (icon) => {
+    socket.children[0] = icon;
+  };
+  $("workspace").querySelectorAll = (selector) => (selector === ".gem-icon[data-missing]" ? [failed] : []);
+  window.dispatchEvent(new CustomEvent("phx:gem-icons", { detail: { revision: "a".repeat(40) } }));
+  assert.equal(socket.children[0], failed);
+  window.dispatchEvent(new CustomEvent("phx:gem-icons", { detail: { revision: gemRevision } }));
+  assert.notEqual(socket.children[0], failed);
+  picture(socket, sparkRow.supports[0]);
+  assert.equal(selected.attrs["aria-selected"], "true");
+  assert.equal($("gem-picker").open, true);
+  assert.deepEqual(editor.plan.skills, [sparkRow]);
+});
+
+test("artwork published during an outstanding request retries a late error just once", async (t) => {
+  const { $, find } = await openSkills(t, { build: { gem_revision: gemRevision, skills: [sparkRow] } });
+  const socket = find("support-0-0");
+  const original = socket.children[0];
+  const image = original.children[0];
+  image.naturalWidth = 0;
+  original.replaceWith = (replacement) => {
+    socket.children[0] = replacement;
+  };
+  $("workspace").querySelectorAll = (selector) => (selector === ".gem-icon img" ? [image] : []);
+  window.dispatchEvent(new CustomEvent("phx:gem-icons", { detail: { revision: gemRevision } }));
+  assert.equal(socket.children[0], original);
+  image.onerror();
+  const retry = socket.children[0];
+  assert.notEqual(retry, original);
+  assert.equal(retry.children[0].src, image.src);
+  retry.children[0].onerror();
+  assert.equal(retry.textContent, "PA");
+});
+
+test("reconnecting the planner or returning to Skills retries artwork after a missed notification", async (t) => {
+  const { $, find, editor } = await openSkills(t, { build: { gem_revision: gemRevision, skills: [sparkRow] } });
+  const socket = find("support-0-0");
+  const failed = socket.children[0];
+  failed.children[0].onerror();
+  failed.replaceWith = (icon) => {
+    socket.children[0] = icon;
+  };
+  $("workspace").querySelectorAll = (selector) => (selector === ".gem-icon[data-missing]" ? [failed] : []);
+  $("view-tree").click();
+  $("view-skills").click();
+  assert.notEqual(socket.children[0], failed);
+  assert.equal(socket.children[0].children[0].src, `/gems/${gemRevision}/icons/${sparkRow.supports[0]}.webp`);
+  socket.children[0] = failed;
+  editor.hook.reconnected();
+  assert.notEqual(socket.children[0], failed);
+});
+
+test("Enter links the exact support name ahead of other token matches", async (t) => {
+  const { $, editor, find, search } = await openSkills(t);
+  $("browse-gems").click();
+  search("Flicker Strike").key("Enter");
+  find("support-0-0").onclick();
+  search("  rage   I  ").key("Enter");
+  assert.deepEqual(editor.plan.skills[0].supports, ["SupportGemRage"]);
+});
+
+test("Blink stays active across all weapon sets when added from a single set", async (t) => {
+  const { $, editor, find, search } = await openSkills(t);
+  editor.set = "2";
+  $("browse-gems").click();
+  const input = search("Blink");
+  assert.ok($("gem-preview").children.some((el) => el.textContent === "Must be active in all weapon sets."));
+  input.key("Enter");
+  assert.deepEqual(editor.plan.skills, [{ id: "SkillGemBlink", set: "all", supports: [] }]);
+  assert.equal(find("weapon-0-2"), undefined);
+  $("add-skill").click();
+  search("Spark").key("Enter");
+  assert.equal(editor.plan.skills[1].set, "2");
+});
+
+test("the Skills picker links and replaces compatible supports and preserves the camera", async (t) => {
+  const { $, editor, dialog, find, search, map } = await openSkills(t);
+  const camera = map.camera.view();
+  assert.equal($("skills-view").hidden, false);
+  assert.equal($("passive-map").inert, true);
+  assert.equal($("view-skills").attrs["aria-current"], "page");
+  assert.ok($("starter-gems").children.some((li) => li.children[0].title === "Add Spark"));
+  assert.equal(editor.plan.gem_revision, undefined);
+  $("browse-gems").click();
+  assert.ok(dialog.open);
+  $("filter-spirit").click();
+  assert.equal($("gem-results").children.length, 60);
+  $("filter-skill").click();
+  search("zzzzzzzz").key("Enter");
+  assert.ok(dialog.open);
+  assert.ok($("choose-gem").disabled);
+  search("Spark").key("Enter");
+  assert.equal(dialog.open, false);
+  assert.equal(editor.plan.gem_revision, gemRevision);
+  assert.equal(editor.plan.skills[0].id, sparkRow.id);
+  find("support-0-4").onclick();
+  $("filter-recommended").click();
+  search("Aftershock");
+  assert.equal($("gem-results").children.length, 0);
+  search("Projectile Acceleration").key("Enter");
+  assert.deepEqual(editor.plan.skills, [sparkRow]);
+  assert.equal(document.activeElement.id, "support-0-0");
+  find("support-0-0").onclick();
+  assert.ok($("choose-gem").disabled);
+  search("Rapid Casting I").key("Enter");
+  assert.deepEqual(editor.plan.skills[0].supports, ["SupportGemArcaneTempo"]);
+  find("support-0-1").onclick();
+  search("Rapid Casting II");
+  assert.equal($("gem-results").children.length, 0);
+  dialog.dispatchEvent(new Event("cancel"));
+  find("support-0-0").onclick();
+  $("remove-support").click();
+  assert.deepEqual(editor.plan.skills[0].supports, []);
+  editor.step(false);
+  assert.deepEqual(editor.plan.skills[0].supports, ["SupportGemArcaneTempo"]);
+  assert.equal(document.activeElement, find("support-0-0"));
+  $("view-tree").click();
+  assert.equal($("skills-view").hidden, true);
+  assert.equal($("passive-map").inert, false);
+  assert.deepEqual(map.camera.view(), camera);
+});
+
+test("undo and redo of the first row keep focus on a visible Skills control", async (t) => {
+  const { $, editor, find, search } = await openSkills(t);
+  $("browse-gems").click();
+  search("Spark").key("Enter");
+  assert.equal(document.activeElement, find("support-0-0"));
+  editor.step(false);
+  assert.equal(document.activeElement, $("browse-gems"));
+  editor.step(true);
+  assert.equal(document.activeElement, find("skill-0"));
+  $("add-skill").focus();
+  editor.step(false);
+  assert.equal(document.activeElement, $("browse-gems"));
+});
+
+test("a mouse selection preserves arrow key navigation in the gem combobox", async (t) => {
+  const { $, find } = await openSkills(t, { build: { gem_revision: gemRevision, skills: [sparkRow] } });
+  find("support-0-0").onclick();
+  const list = $("gem-results");
+  const input = $("gem-query");
+  assert.equal(document.activeElement, input);
+  const mouse = new Event("mousedown", { cancelable: true });
+  list.dispatchEvent(mouse);
+  assert.ok(mouse.defaultPrevented);
+  list.children[1].onclick();
+  input.key("ArrowDown");
+  assert.equal(input.attrs["aria-activedescendant"], list.children[2].id);
+});
+
+test("support filters only offer groups with compatible gems", async (t) => {
+  const { $, dialog, find, search } = await openSkills(t);
+  $("browse-gems").click();
+  search("Bind Spectre").key("Enter");
+  find("support-0-0").onclick();
+  assert.ok($("gem-results").children.length > 0);
+  assert.equal($("filter-recommended").hidden, true);
+  dialog.dispatchEvent(new Event("cancel"));
+  $("add-skill").click();
+  search("Spark").key("Enter");
+  find("support-1-0").onclick();
+  assert.equal($("filter-recommended").hidden, false);
+  $("filter-recommended").click();
+  assert.match($("gem-count").textContent, /^[1-9]\d* suggested$/);
+  search("Aftershock");
+  assert.equal($("gem-count").textContent, "0 matches");
+});
+
+test("reopening and resizing the picker keeps the selected gem visible", async (t) => {
+  const { $, dialog, find } = await openSkills(t, { build: { gem_revision: gemRevision, skills: [sparkRow] } });
+  find("support-0-0").onclick();
+  const list = $("gem-results");
+  const preview = $("gem-preview");
+  // Browsers ignore scrollTop assignments on descendants of closed dialogs.
+  for (const control of [list, preview]) {
+    let offset = 1000;
+    Object.defineProperty(control, "scrollTop", {
+      get: () => offset,
+      set(value) {
+        if (dialog.open) offset = value;
+      },
+    });
+  }
+  dialog.dispatchEvent(new Event("cancel"));
+  await settle();
+  $("add-skill").click();
+  assert.equal(list.scrollTop, 0);
+  assert.equal(preview.scrollTop, 0);
+  const first = list.children[0];
+  assert.equal(first.attrs["aria-selected"], "true");
+  first.scrollIntoView = t.mock.fn();
+  window.dispatchEvent(new Event("resize"));
+  assert.equal(first.scrollIntoView.mock.callCount(), 1);
+  assert.equal(first.scrollIntoView.mock.calls[0].arguments[0].container, "nearest");
+});
+
+test("the picker flags player-only wording when a minion alone meets the support requirements", async (t) => {
+  const build = {
+    gem_revision: gemRevision,
+    skills: ["SkillGemSkeletalBrute", "SkillGemBoneshatter", "SkillGemSkeletalCleric"].map((id) => ({ id, set: "all", supports: [] })),
+  };
+  const { $, dialog, find, search } = await openSkills(t, { build });
+  for (const [index, name, warn] of [
+    [0, "Stunforged", true],
+    [1, "Stunforged", false],
+    [2, "Uhtred's Constellation", true],
+  ]) {
+    find(`support-${index}-0`).onclick();
+    search(name);
+    const preview = $("gem-preview");
+    assert.equal(preview.children[1].textContent, name);
+    assert.equal(
+      preview.children.some((el) => el.textContent.includes("Only the minion matches")),
+      warn,
+    );
+    dialog.dispatchEvent(new Event("cancel"));
+    await settle();
+  }
+});
+
+test("the closing picker ignores activation and exposes dependency errors without switching the replacement", async (t) => {
+  const build = {
+    gem_revision: gemRevision,
+    skills: [{ id: "SkillGemEarthquake", set: "all", supports: ["SupportGemHourglass", "SupportGemUhtredsRite"] }],
+  };
+  const { $, editor, dialog, find, search } = await openSkills(t, { build });
+  find("support-0-0").onclick();
+  const query = search("Expanse");
+  $("remove-support").click();
+  const preview = $("gem-preview");
+  assert.equal(preview.children[0].attrs.role, "alert");
+  assert.equal(preview.children.find((el) => el.tag === "h3").textContent, "Expanse");
+  assert.deepEqual(editor.plan.skills, build.skills);
+  const exit = pendingReply();
+  document.getAnimations = () => [{ effect: { target: dialog }, finished: exit.promise }];
+  dialog.dispatchEvent(new Event("cancel"));
+  assert.ok(dialog.classList.contains("closing"));
+  query.key("Enter");
+  $("gem-results").children[0].onclick();
+  $("choose-gem").click();
+  assert.deepEqual(editor.plan.skills, build.skills);
+  exit.resolve();
+  await settle();
+  assert.equal(dialog.open, false);
+  document.getAnimations = () => [];
+  find("support-0-0").onclick();
+  search("Expanse").key("Enter");
+  assert.equal(editor.tree.catalogue.gems.get(editor.plan.skills[0].supports[0]).name, "Expanse");
+});
+
+test("skills, ordered links and weapon assignments follow each milestone, the last skill releases its pin", async (t) => {
+  const { $, editor, find, search } = await openSkills(t);
+  $("add-milestone").click();
+  $("starter-gems")
+    .children.find((li) => li.children[0].title === "Add Spark")
+    .children[0].onclick();
+  find("support-0-0").onclick();
+  search("Projectile Acceleration").key("Enter");
+  find("weapon-0-2").onclick();
+  $("add-milestone").click();
+  const prior = [{ ...sparkRow, set: "2" }];
+  assert.deepEqual(editor.plan.milestones[1].skills, prior);
+  $("add-skill").click();
+  $("filter-spirit").click();
+  search("Herald of Ice").key("Enter");
+  find("move-1-up").onclick();
+  assert.equal(editor.plan.skills[0].id, "SkillGemHeraldOfIce");
+  $("milestone-list").children[0].children[0].onclick();
+  assert.equal($("skill-rows").children.length, 0);
+  assert.ok($("skill-start").hidden);
+  assert.match($("skill-status").textContent, /no skills/);
+  $("next-milestone").click();
+  assert.deepEqual(editor.plan.skills, prior);
+  assert.equal(find("remove-skill-0"), undefined);
+  $("use-milestone").click();
+  assert.deepEqual(editor.plan.skills, prior);
+  editor.step(false);
+  assert.equal(editor.plan.skills.length, 2);
+  editor.step(true);
+  find("remove-skill-0").onclick();
+  assert.equal(editor.plan.skills, undefined);
+  assert.equal(editor.plan.gem_revision, gemRevision);
+  $("milestone-list").children[1].children[2].onclick();
+  assert.equal(editor.plan.gem_revision, undefined);
+  editor.step(false);
+  assert.equal(editor.plan.gem_revision, gemRevision);
+  assert.deepEqual(editor.plan.milestones[1].skills, prior);
+});
+
+test("shared skill rows can be inspected and exported but never changed", async (t) => {
+  const { $, editor, find, dialog } = await openSkills(t, { build: { gem_revision: gemRevision, skills: [sparkRow] }, shared: true });
+  assert.equal(find("remove-skill-0"), undefined);
+  assert.equal(find("weapon-0-all"), undefined);
+  assert.ok(find("support-0-1").disabled);
+  find("support-0-0").onclick();
+  assert.ok(dialog.open);
+  assert.ok($("gem-search").hidden);
+  assert.ok($("choose-gem").hidden);
+  assert.ok($("remove-support").hidden);
+  assert.equal($("gem-preview").children[1].textContent, "Projectile Acceleration");
+  $("remove-support").click();
+  dialog.dispatchEvent(new Event("cancel"));
+  $("export-build").click();
+  const file = JSON.parse(await resolveObjectURL($("export-download").href).text());
+  assert.equal(file.skills[0].id, "Metadata/Items/Gems/SkillGemSpark");
+  assert.deepEqual(file.skills[0].support_skills, ["Metadata/Items/Gems/SupportGemAcceleration"]);
+  assert.deepEqual(editor.plan.skills, [sparkRow]);
+  assert.equal(editor.history.past.length, 0);
+});
+
+test("viewing a passive-only milestone never replaces a shared build's pinned gems on a live update", async (t) => {
+  const build = {
+    gem_revision: gemRevision,
+    milestones: [{ allocated: { 4739: true }, ascendancy: null, title: "Early" }],
+    skills: [sparkRow],
+  };
+  const { $, editor, tree } = await mountPlanner(t, { build, shared: true });
+  const original = tree.catalogue;
+  assert.equal(original.revision, gemRevision);
+  $("milestone-list").children[0].children[0].onclick();
+  editor.hook.el.dataset.gems = JSON.stringify({ "1.0.1": "a".repeat(40) });
+  $("view-skills").click();
+  editor.hook.updated();
+  await settle();
+  assert.equal(tree.catalogue?.revision, original.revision);
+  assert.equal($("skill-rows").children.length, 0);
+  $("return-current").click();
+  assert.equal($("skill-rows").children.length, 1);
+  assert.equal(editor.plan.gem_revision, gemRevision);
+});
+
+test("export reports updated catalogues for the selected snapshot without changing the saved file", async (t) => {
+  const build = {
+    gem_revision: gemRevision,
+    milestones: [{ allocated: { 4739: true }, ascendancy: null, title: "Early" }],
+    skills: [sparkRow],
+  };
+  const { $, editor } = await mountPlanner(t, { build });
+  const warning = $("export-warning");
+  $("export-build").click();
+  const url = $("export-download").href;
+  assert.ok(warning.hidden);
+  editor.hook.el.dataset.gems = JSON.stringify({ "1.0.1": "b".repeat(40) });
+  editor.hook.updated();
+  assert.equal(warning.hidden, false);
+  assert.match(warning.textContent, /newer gem/i);
+  assert.equal($("export-download").href, url);
+  assert.match($("export-version").textContent, new RegExp(gemRevision.slice(0, 8)));
+  $("export-snapshot").change("0");
+  assert.ok(warning.hidden);
+  assert.doesNotMatch($("export-version").textContent, /Gems/);
+  editor.hook.el.dataset.latest = "c".repeat(40);
+  editor.hook.updated();
+  assert.equal(warning.hidden, false);
+  assert.match(warning.textContent, /passives/i);
+  assert.doesNotMatch(warning.textContent, /gems/i);
+  $("export-snapshot").change("-1");
+  assert.match(warning.textContent, /gems/i);
+  assert.equal(editor.plan.gem_revision, gemRevision);
+});
+
+test("exporting a preview uses the milestone's own skills, ordered supports and weapon tips", async (t) => {
+  const build = {
+    gem_revision: gemRevision,
+    milestones: [
+      {
+        allocated: { 4739: true },
+        ascendancy: null,
+        skills: [{ ...sparkRow, set: "2", supports: ["SupportGemAcceleration", "SupportGemArcaneTempo"] }],
+        title: "Act 2",
+      },
+    ],
+    skills: [sparkRow, { id: "SkillGemHeraldOfIce", set: "all", supports: [] }],
+  };
+  const { $, editor } = await mountPlanner(t, { build });
+  $("milestone-list").children[0].children[0].onclick();
+  $("export-build-mobile").click();
+  assert.equal($("export-snapshot").value, "0");
+  assert.match($("export-summary").textContent, /1 skill$/);
+  const readFile = async () => JSON.parse(await resolveObjectURL($("export-download").href).text());
+  const file = await readFile();
+  assert.equal(file.name, "Spark — 1. Act 2");
+  assert.equal(file.passives.length, 1);
+  assert.deepEqual(file.skills, [
+    {
+      additional_text: "Use with Set II.",
+      id: "Metadata/Items/Gems/SkillGemSpark",
+      support_skills: ["Metadata/Items/Gems/SupportGemAcceleration", "Metadata/Items/Gems/SupportGemArcaneTempo"],
+    },
+  ]);
+  $("export-snapshot").change("-1");
+  assert.equal((await readFile()).skills.length, 2);
+  assert.ok(editor.readOnly);
+  assert.equal(editor.history.current.skills.length, 2);
+});
+
+test("a delayed gem catalogue leaves the passive tree available and live publication enables the picker", async (t) => {
+  const { $, editor, tree } = await mountPlanner(t);
+  assert.equal(tree.catalogue, undefined);
+  const workspace = editor.hook.el.dataset;
+  workspace.gems = "{}";
+  $("view-skills").click();
+  await settle();
+  assert.match($("skill-status").textContent, /Waiting for gem data/);
+  assert.equal($("retry-gems").hidden, false);
+  $("view-tree").click();
+  assert.ok(editor.change({ ...editor.plan, allocated: { 4739: true } }));
+  $("view-skills").click();
+  workspace.gems = JSON.stringify({ "1.0.1": gemRevision });
+  editor.hook.updated();
+  await settle();
+  assert.equal(tree.catalogue.revision, gemRevision);
+  assert.equal($("skill-start").hidden, false);
+  assert.equal($("retry-gems").hidden, true);
+  assert.equal(editor.plan.gem_revision, undefined);
+  assert.deepEqual(editor.plan.allocated, { 4739: true });
+});
 
 test("Lich can change forms with points spent, updating effects, search, neighbours and undo together", async (t) => {
   const { $, click, editor, map } = await mountPlanner(t, { ascendancy: "Witch3", character: "Witch" });
@@ -496,6 +1026,100 @@ function pendingReply() {
   });
   return { promise, resolve };
 }
+
+test("the native download contains exactly the chosen snapshot and revokes older links", async (t) => {
+  const entry = { allocated: { 4739: true }, ascendancy: null, title: "Act 2" };
+  const build = { allocated: { ...entry.allocated, 18845: true }, milestones: [entry, entry] };
+  const { $, editor } = await mountPlanner(t, { build });
+  const source = editor.plan;
+  const link = $("export-download");
+  assert.equal($("export-build").disabled, false);
+  $("export-build").click();
+  assert.equal(link.hidden, false);
+  assert.equal(link.download, "Spark.build");
+  const current = link.href;
+  const read = async () => JSON.parse(await resolveObjectURL(link.href).text());
+  assert.equal((await read()).passives.length, 2);
+  $("export-snapshot").change("1");
+  assert.equal(resolveObjectURL(current), undefined);
+  assert.equal(link.download, "Spark — 2. Act 2.build");
+  assert.deepEqual(await read(), { name: "Spark — 2. Act 2", passives: [editor.tree.nodes.get("4739").passiveId] });
+  assert.equal(editor.plan, source);
+  assert.equal(editor.history.past.length, 0);
+  const url = link.href;
+  $("export-dialog").dispatchEvent(new Event("close"));
+  assert.equal(resolveObjectURL(url), undefined);
+  assert.equal(link.hidden, true);
+  $("export-build-mobile").click();
+  const active = link.href;
+  editor.status("saving");
+  assert.equal(resolveObjectURL(active), undefined);
+  assert.equal(link.hidden, true);
+  assert.ok($("export-build").disabled);
+  assert.ok($("export-build-mobile").disabled);
+});
+
+test("export keeps snapshots distinct and an old close cannot revoke a reopened download", async (t) => {
+  const milestones = ["Act 1", "Act 1", "1. Act 1", "Current build"].map((title) => ({
+    allocated: { 4739: true },
+    ascendancy: null,
+    title,
+  }));
+  const { $, editor } = await mountPlanner(t, { build: { allocated: { 4739: true }, milestones } });
+  const dialog = $("export-dialog");
+  const link = $("export-download");
+  $("export-build").click();
+  const first = link.href;
+  $("export-build-mobile").click();
+  dialog.open = true;
+  dialog.dispatchEvent(new Event("close"));
+  assert.equal(resolveObjectURL(first), undefined);
+  assert.ok(resolveObjectURL(link.href));
+  assert.deepEqual(
+    $("export-snapshot").children.map((o) => o.textContent),
+    ["Current build", "1. Act 1", "2. Act 1", "3. 1. Act 1", "4. Current build"],
+  );
+  assert.match($("export-summary").textContent, /1 passive point · 0 ascendancy points/);
+  assert.equal($("export-warning").hidden, true);
+  editor.status("saving");
+  editor.status("saved");
+  $("export-snapshot").change("0");
+  assert.ok(link.hidden);
+  assert.match($("export-error").textContent, /Reopen/);
+  editor.hook.el.dataset.latest = "b".repeat(40);
+  $("export-build").click();
+  assert.equal($("export-warning").hidden, false);
+  assert.ok(resolveObjectURL(link.href));
+  editor.hook.destroyed();
+  assert.ok($("export-build").disabled);
+  assert.equal(resolveObjectURL(link.href), undefined);
+});
+
+test("an empty editable build explains how to make an export", async (t) => {
+  const { $ } = await mountPlanner(t);
+  $("export-build").click();
+  assert.match($("export-error").textContent, /Allocate a passive/);
+  assert.doesNotMatch($("export-error").textContent, /another snapshot|Save a copy/);
+  assert.equal($("export-download").hidden, true);
+});
+
+test("a shared build exports locally and empty milestones have an actionable explanation", async (t) => {
+  const entry = { allocated: {}, ascendancy: null, title: "Start" };
+  const build = { allocated: { 4739: true }, milestones: [entry] };
+  const { $, editor } = await mountPlanner(t, { build, shared: true });
+  const send = t.mock.fn();
+  editor.hook.pushEvent = send;
+  $("export-build-mobile").click();
+  assert.match($("export-version").textContent, /Revision 1 · Tree 1.0.1/);
+  assert.equal($("export-download").hidden, false);
+  $("export-snapshot").change("0");
+  assert.match($("export-error").textContent, /no allocated passives.*another snapshot.*Save a copy/);
+  assert.equal($("export-download").hidden, true);
+  $("export-snapshot").change("-1");
+  assert.equal($("export-error").textContent, "");
+  assert.equal($("export-download").hidden, false);
+  assert.equal(send.mock.callCount(), 0);
+});
 
 test("closing and reopening the upgrade dialog ignores late results from an older catalog", async (t) => {
   const { $, editor } = await mountPlanner(t);
@@ -655,6 +1279,37 @@ test("a forced reload restores the latest edit only to its owner and retries aga
   assert.equal($("retry-save").hidden, true);
   assert.match($("save-error").textContent, /another tab/);
   reloaded.destroyed();
+});
+
+test("recovery validates the interrupted build's own catalogue when another tab pinned a different release", async (t) => {
+  const other = "a".repeat(40);
+  const extraGems = { [`/gems/${other}`]: { ...gemData, revision: other } };
+  const { $, editor } = await mountPlanner(t, { build: { gem_revision: gemRevision, skills: [sparkRow] }, extraGems });
+  const { el, recoveryKey } = editor.hook;
+  editor.hook.destroyed();
+  window.sessionStorage = tabStorage();
+  for (const id of ["SkillGemArc", "MissingSkill"]) {
+    const pending = { ...editor.plan, gem_revision: other, sequence: 0, skills: [{ ...sparkRow, id }] };
+    window.sessionStorage.setItem(recoveryKey, JSON.stringify({ account: true, plan: pending }));
+    const reloaded = { ...Planner, el, pushEvent: t.mock.fn(() => ({ error: "conflict" })) };
+    await reloaded.mounted();
+    const draft = reloaded.editor;
+    if (id === "SkillGemArc") {
+      assert.equal(draft.plan.gem_revision, other);
+      assert.equal(draft.tree.catalogue.revision, other);
+      assert.equal(draft.queue.pending[0].skills[0].id, id);
+      assert.ok(draft.unsaved);
+      $("retry-save").click();
+      await settle();
+      assert.match($("save-error").textContent, /another tab/);
+    } else {
+      assert.equal(draft.plan.gem_revision, gemRevision);
+      assert.equal(draft.tree.catalogue.revision, gemRevision);
+      assert.deepEqual(draft.plan.skills, [sparkRow]);
+      assert.ok(!draft.unsaved);
+    }
+    reloaded.destroyed();
+  }
 });
 
 test("a first save interrupted before acknowledgement keeps its account or device destination", async (t) => {
@@ -1872,7 +2527,7 @@ test("a single click captures the allocation and later edits never get stuck in 
   assert.equal(editor.plan.milestones.length, 2);
 });
 
-test("Use this tree restores only captured choices, ascendancy and sets, and a single undo restores the build", async (t) => {
+test("Use milestone restores only captured choices, ascendancy and sets, and a single undo restores the build", async (t) => {
   const { $, editor, click } = await mountPlanner(t);
   click("4739", { metaKey: true });
   $("add-milestone").click();

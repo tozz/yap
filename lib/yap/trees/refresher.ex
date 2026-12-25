@@ -17,13 +17,19 @@ defmodule Yap.Trees.Refresher do
 
   @impl true
   def handle_info(:refresh, state) do
-    try do
-      for tree <- Yap.Trees.sync!(history: true), do: Logger.info("Imported tree #{tree.version} (#{tree.revision})")
-    rescue
-      error -> Logger.warning("Tree refresh failed, keeping published snapshots. #{Exception.message(error)}")
-    end
+    # Upstreams publish independently. Retry incomplete artwork even on
+    # cycles with no new catalogue or an unrelated tree import failure.
+    refresh("Tree", fn -> Yap.Trees.sync!(history: true) end)
+    refresh("Gem", &Yap.Gems.sync!/0)
+    refresh("Gem artwork", &Yap.Gems.Icons.sync!/0)
 
     Process.send_after(self(), :refresh, :timer.hours(6))
     {:noreply, state}
+  end
+
+  defp refresh(label, sync) do
+    for record <- sync.(), do: Logger.info("#{label} imported #{record.version} (#{record.revision})")
+  rescue
+    error -> Logger.warning("#{label} refresh failed, keeping published snapshots. #{Exception.message(error)}")
   end
 end

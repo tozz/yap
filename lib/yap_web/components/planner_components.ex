@@ -5,6 +5,123 @@ defmodule YapWeb.PlannerComponents do
   # and truncates names with emoji before they reach the planner.
   def name_pattern, do: ~S|(?=.*[^\p{White_Space}\uFEFF\u180E]).{1,60}|
 
+  def skills(assigns) do
+    ~H"""
+    <section class="skill-loadout" id="skills-view" aria-labelledby="skills-heading" hidden>
+      <header class="toolbar">
+        <h2 id="skills-heading">Skills</h2>
+        <span id="skill-count"></span>
+        <button id="add-skill" class="btn soft" type="button" aria-haspopup="dialog" hidden>
+          <span class="icon fa-light-plus" aria-hidden="true" /> Add skill
+        </button>
+      </header>
+      <div id="skill-scroll" class="scroll">
+        <div class="setup">
+          <p id="skill-status" role="status"></p>
+          <button id="retry-gems" class="btn" type="button" hidden>Retry</button>
+          <section id="skill-start" class="start" hidden>
+            <h3>Choose your first skill</h3>
+            <p id="skill-start-hint"></p>
+            <ul id="starter-gems"></ul>
+            <button id="browse-gems" type="button" class="btn soft" aria-haspopup="dialog">
+              <span class="icon fa-light-magnifying-glass" aria-hidden="true" /> Browse all gems
+            </button>
+          </section>
+          <ol id="skill-rows" aria-label="Skill gems"></ol>
+          <p id="gem-version"></p>
+        </div>
+      </div>
+    </section>
+    """
+  end
+
+  def gem_picker(assigns) do
+    ~H"""
+    <.dialog id="gem-picker" size="md">
+      <:title>Choose a gem</:title>
+      <div class="gem-browser">
+        <div id="gem-search">
+          <.input
+            type="search"
+            name="gem-query"
+            value=""
+            placeholder="Search names, tags or effects"
+            aria-label="Search names, tags or effects"
+            autocomplete="off"
+            role="combobox"
+            aria-expanded="true"
+            aria-autocomplete="list"
+            aria-controls="gem-results"
+          />
+          <div class="filters" role="group" aria-label="Gem type">
+            <button
+              :for={
+                {id, label} <- [
+                  {"all", "All"},
+                  {"skill", "Skill"},
+                  {"spirit", "Spirit"},
+                  {"recommended", "Suggested"},
+                  {"lineage", "Lineage"}
+                ]
+              }
+              type="button"
+              id={"filter-#{id}"}
+              aria-pressed="false"
+            >{label}</button>
+            <span id="gem-count" role="status"></span>
+          </div>
+        </div>
+        <div id="gem-options" class="options">
+          <ul id="gem-results" role="listbox" aria-label="Available gems"></ul>
+          <p id="gem-empty" hidden>No gems match. Try another name, tag or effect.</p>
+        </div>
+        <section id="gem-preview" aria-label="Gem details"></section>
+      </div>
+      <:footer>
+        <button type="button" class="btn" id="remove-support" hidden>Remove support</button>
+        <button type="button" class="btn" id="cancel-gem" phx-click={close_dialog("gem-picker")}>Cancel</button>
+        <button type="button" class="btn primary" id="choose-gem">Add skill</button>
+      </:footer>
+    </.dialog>
+    """
+  end
+
+  def export_dialog(assigns) do
+    ~H"""
+    <.dialog id="export-dialog" size="sm">
+      <:title>Export build</:title>
+      <div class="build-export">
+        <div>
+          <strong id="export-name"></strong>
+          <p id="export-version"></p>
+        </div>
+        <div id="export-snapshots" hidden>
+          <.input type="select" name="export-snapshot" value={nil} label="Snapshot to export" options={[]} />
+        </div>
+        <p id="export-summary" role="status"></p>
+        <p id="export-error" role="alert"></p>
+        <p id="export-warning" role="status" hidden></p>
+        <details id="export-tips" hidden>
+          <summary>Choices to make in-game</summary>
+          <p>Look for in-game tips and make these choices manually.</p>
+          <ul id="export-list"></ul>
+        </details>
+        <p class="hint">
+          Save this file in Path of Exile 2’s <strong>BuildPlanner</strong>
+          folder.
+          <a href="https://www.pathofexile.com/developer/docs/game#buildplanner" target="_blank" rel="noopener noreferrer">
+            Installation guide
+          </a>
+        </p>
+      </div>
+      <:footer>
+        <button class="btn" type="button" phx-click={close_dialog("export-dialog")}>Close</button>
+        <a id="export-download" class="btn primary" download hidden>Download .build</a>
+      </:footer>
+    </.dialog>
+    """
+  end
+
   attr :shared, :boolean, required: true
   attr :account, :boolean, required: true
 
@@ -78,8 +195,13 @@ defmodule YapWeb.PlannerComponents do
       </button>
       <div class="actions" id="preview-actions" hidden>
         <button id="return-current" type="button">Back to build</button>
-        <button :if={!@shared} id="use-milestone" type="button" title="Replace the current tree. You can undo this.">
-          Use this tree
+        <button
+          :if={!@shared}
+          id="use-milestone"
+          type="button"
+          title="Replace the current tree and skills. You can undo this."
+        >
+          Use milestone
         </button>
       </div>
       <div class="picker" id="milestone-picker" popover>

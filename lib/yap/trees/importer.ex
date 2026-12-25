@@ -1,6 +1,5 @@
 defmodule Yap.Trees.Importer do
   @moduledoc "Builds a self-contained passive tree and icon index from a single GGG commit."
-  import Bitwise, only: [band: 2, bsr: 2]
   alias Yap.Trees.{Choices, Graph, Snapshot}
 
   defmodule InvalidExportError do
@@ -58,7 +57,7 @@ defmodule Yap.Trees.Importer do
   def decode!(meta, data, metadata, skills) do
     %{"frames" => frames, "meta" => %{"size" => %{"w" => width, "h" => height}}} = JSON.decode!(metadata)
     check!(map_size(frames) > 0, "Incomplete skills atlas")
-    check!(webp_size!(skills) === {width, height}, "Mismatched skills atlas dimensions")
+    check!(Yap.WebP.size!(skills) === {width, height}, "Mismatched skills atlas dimensions")
 
     for {name, frame} <- frames do
       [x, y, w, h] = rect(frame)
@@ -76,47 +75,6 @@ defmodule Yap.Trees.Importer do
     struct!(Snapshot, Map.merge(meta, %{graph: graph, skills: skills}))
   rescue
     error -> raise InvalidExportError, Exception.message(error)
-  end
-
-  # Read dimensions without decoding pixels. RIFF pads odd chunk sizes.
-  # VP8 and VP8L store 14 bits per axis. VP8L and VP8X store dimensions minus one.
-  defp webp_size!(<<"RIFF", size::little-32, "WEBP", chunks::binary>>) when size == byte_size(chunks) + 4,
-    do: image_size!(chunks, nil)
-
-  defp webp_size!(_), do: raise(ArgumentError, "Invalid WebP header")
-
-  defp image_size!(
-         <<type::binary-4, size::little-32, data::binary-size(size), _::binary-size(rem(size, 2)), rest::binary>>,
-         canvas
-       ) do
-    case {type, data} do
-      {"VP8X", <<_::32, w::little-24, h::little-24>>} when is_nil(canvas) ->
-        image_size!(rest, {w + 1, h + 1})
-
-      {"VP8 ", <<tag::little-24, 0x9D, 1, 0x2A, w::little-16, h::little-16, _::8, _::binary>>} when band(tag, 1) == 0 ->
-        frame_size!(canvas, {band(w, 0x3FFF), band(h, 0x3FFF)})
-
-      {"VP8L", <<0x2F, bits::little-32, _::8, _::binary>>} when bsr(bits, 29) == 0 ->
-        frame_size!(canvas, {band(bits, 0x3FFF) + 1, band(bsr(bits, 14), 0x3FFF) + 1})
-
-      {"ANMF", <<_::48, w::little-24, h::little-24, _::32, frame::binary>>} when not is_nil(canvas) ->
-        # Animated frames may occupy only part of the canvas.
-        image_size!(frame, {w + 1, h + 1})
-        canvas
-
-      {kind, _} when kind not in ["VP8X", "VP8 ", "VP8L", "ANMF"] ->
-        image_size!(rest, canvas)
-
-      _ ->
-        raise ArgumentError, "Invalid WebP frame"
-    end
-  end
-
-  defp image_size!(_, _), do: raise(ArgumentError, "Incomplete WebP image")
-
-  defp frame_size!(canvas, size) do
-    check!(is_nil(canvas) or canvas == size, "Mismatched WebP canvas and frame dimensions")
-    size
   end
 
   defp get!(url, opts \\ []) do

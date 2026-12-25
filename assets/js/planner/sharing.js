@@ -1,3 +1,4 @@
+import { skillCount } from "./gems.js";
 import { pointLabel } from "./milestones.js";
 import { persistedPlan, readLocal, saveCopy } from "./saves.js";
 
@@ -59,7 +60,7 @@ export function bindSharing(editor) {
     const count = plan.milestones?.length ?? 0;
     $("share-name").textContent = plan.name;
     $("share-summary").textContent =
-      `${pointLabel(tree, plan)} · ${count} ${count === 1 ? "milestone" : "milestones"} · Revision ${viewing} · Tree ${tree.version} (${tree.revision.slice(0, 8)})`;
+      `${pointLabel(tree, plan)}${plan.skills ? ` · ${skillCount(plan)}` : ""} · ${count} ${count === 1 ? "milestone" : "milestones"} · Revision ${viewing} · Tree ${tree.version} (${tree.revision.slice(0, 8)})`;
     message.textContent = "";
     error.textContent = "";
     if (!shared) result();

@@ -114,6 +114,41 @@
         color: var(--color-primary);
         border-color: currentColor;
       }
+      :scope:has(#skills-view:not([hidden])) {
+        display: grid;
+        grid-template-rows: minmax(0, 1fr) auto auto;
+        grid-template-columns: minmax(0, 1fr);
+        canvas {
+          visibility: hidden;
+        }
+        .camera,
+        #expand {
+          display: none;
+        }
+        .history {
+          top: var(--map-inset);
+        }
+        #save-error,
+        .milestones {
+          position: relative;
+          inset: auto;
+          justify-self: center;
+          max-width: calc(100% - var(--map-inset) * 2 - env(safe-area-inset-left) - env(safe-area-inset-right));
+          translate: none;
+        }
+        #save-error {
+          gap: 0.5rem;
+          max-height: 25dvh;
+          padding: 0.5rem 0.75rem;
+          overflow-y: auto;
+          span {
+            flex: 1 1 11rem;
+          }
+        }
+        .milestones {
+          margin-block: 0.5rem max(var(--map-inset), env(safe-area-inset-bottom));
+        }
+      }
       :scope:has(#node-panel[data-sheet]:not([hidden])) :is(.milestones, .camera) {
         display: none;
       }

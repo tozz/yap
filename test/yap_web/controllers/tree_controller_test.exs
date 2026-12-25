@@ -1,6 +1,51 @@
 defmodule YapWeb.TreeControllerTest do
   use YapWeb.ConnCase, async: true
 
+  test "gem artwork is local, immutable and bound to the exact gem revision", %{conn: conn} do
+    %{"1.0.0" => first, "1.0.1" => latest} = Yap.Gems.latest()
+
+    for key <-
+          ~w(SkillGemSpark SkillGemHeraldOfIce SupportGemAcceleration SupportGemRakiatasFlow SupportGemToxicResidue) do
+      file = key <> ".webp"
+      img = get(conn, ~p"/gems/#{latest}/icons/#{file}")
+      assert get_resp_header(img, "content-type") == ["image/webp"]
+      assert get_resp_header(img, "cache-control") == ["public, max-age=31536000, immutable"]
+      assert get_resp_header(img, "x-content-type-options") == ["nosniff"]
+      assert get_resp_header(img, "set-cookie") == []
+      assert <<"RIFF", _::32, "WEBP", _::binary>> = response(img, 200)
+      assert img.resp_body == Yap.Gems.Icons.asset(latest, key)
+    end
+
+    for {version, file} <- [
+          {first, "SupportGemToxicResidue.webp"},
+          {latest, "SkillGemSpark.jpg"},
+          {latest, "SkillGemSpark.webp.webp"},
+          {String.duplicate("0", 40), "SkillGemSpark.webp"},
+          {"invalid", "SkillGemSpark.webp"}
+        ] do
+      img = get(conn, ~p"/gems/#{version}/icons/#{file}")
+      assert response(img, 404) == "Gem image unavailable"
+      assert get_resp_header(img, "cache-control") == ["no-store"]
+    end
+  end
+
+  test "gem URLs are public, revision-specific and immutable with or without gzip", %{conn: conn} do
+    for {patch, revision} <- Yap.Gems.latest() do
+      zipped = conn |> put_req_header("accept-encoding", "gzip") |> get(~p"/gems/#{revision}")
+      assert get_resp_header(zipped, "content-encoding") == ["gzip"]
+      assert get_resp_header(zipped, "cache-control") == ["public, max-age=31536000, immutable"]
+      assert get_resp_header(zipped, "vary") == ["accept-encoding"]
+      assert get_resp_header(zipped, "set-cookie") == []
+      raw = conn |> get(~p"/gems/#{revision}") |> json_response(200)
+      assert raw == zipped |> response(200) |> :zlib.gunzip() |> JSON.decode!()
+      assert %{"revision" => ^revision, "patch" => ^patch, "gems" => %{"SkillGemSpark" => _}} = raw
+    end
+
+    for invalid <- ["invalid", String.duplicate("0", 40)] do
+      assert conn |> get(~p"/gems/#{invalid}") |> response(404)
+    end
+  end
+
   test "a public URL identifies one immutable graph with matching local sprites", %{conn: conn} do
     for v <- Yap.Trees.versions() do
       response = conn |> put_req_header("accept-encoding", "gzip") |> get(~p"/trees/#{v.revision}/passives.json")

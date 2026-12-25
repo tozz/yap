@@ -5,10 +5,10 @@ defmodule Yap.Builds.Plan do
   the chosen effect ID. Weapon sets contain only their own allocations.
   """
 
-  alias Yap.Builds.Allocation
+  alias Yap.Builds.{Allocation, Skills}
 
-  @allocation ~w(ascendancy allocated sets)
-  @keys ~w(class name milestones) ++ @allocation
+  @allocation ~w(ascendancy allocated sets skills)
+  @keys ~w(class name milestones gem_revision) ++ @allocation
   @milestone_keys ["title" | @allocation]
   @max_milestones 100
 
@@ -30,7 +30,9 @@ defmodule Yap.Builds.Plan do
     with true <- valid_name?(name),
          {:ok, character} <- Map.fetch(tree.classes, class),
          true <- Allocation.valid?(tree, character, plan),
-         true <- milestones?(tree, character, plan) do
+         {:ok, gems} <- Skills.catalogue(tree, plan),
+         true <- Skills.valid?(tree, gems, plan),
+         true <- milestones?(tree, character, plan, gems) do
       {:ok, Map.take(plan, @keys)}
     else
       _ -> {:error, :invalid}
@@ -41,14 +43,14 @@ defmodule Yap.Builds.Plan do
 
   # Captures inherit the class and tree pin. Their order is the author's,
   # including after a respec, and titles need not be unique.
-  defp milestones?(tree, character, plan) do
+  defp milestones?(tree, character, plan, gems) do
     milestones = Map.get(plan, "milestones", [])
 
     is_list(milestones) and length(milestones) <= @max_milestones and
       Enum.all?(milestones, fn
         %{"title" => title} = entry ->
           valid_name?(title) and Enum.all?(Map.keys(entry), &(&1 in @milestone_keys)) and
-            Allocation.valid?(tree, character, entry)
+            Allocation.valid?(tree, character, entry) and Skills.valid?(tree, gems, entry)
 
         _ ->
           false

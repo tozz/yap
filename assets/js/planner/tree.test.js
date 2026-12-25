@@ -4,6 +4,7 @@ import { test } from "node:test";
 import { gunzipSync } from "node:zlib";
 import { nodeAt } from "./ascendancies.js";
 import { parseEffect } from "./effects.js";
+import { gameFile } from "./game_file.js";
 import { History } from "./history.js";
 import { illustrationPath, medallionBounds, medallionRadius, rimWidth, rosettePath } from "./medallion.js";
 import { radius } from "./renderer.js";
@@ -610,7 +611,15 @@ test("all 45 inline effects and five exclusive children resolve as a single choi
           assert.equal(points(t, updated).ascendancy, route.cost);
           const invalid = { ...updated, allocated: { ...updated.allocated, [key]: true } };
           assert.ok(!validPlan(t, invalid));
-          const effects = node.options.get(option.key).effects;
+          const choice = node.options.get(option.key);
+          const { passives } = gameFile(t, updated).file;
+          if (choice.child) {
+            assert.ok(passives.includes(node.passiveId));
+            assert.ok(passives.includes(t.nodes.get(choice.key).passiveId));
+          } else {
+            assert.equal(passives.find((p) => p.id === node.passiveId).additional_text, `Choose ${choice.stats.join(" · ")}`);
+          }
+          const effects = choice.effects;
           for (const effect of effects) {
             assert.doesNotMatch(effect.text, /[<>{}[\]]/);
             if (effect.description) assert.ok(findNodes(t, effect.skill, start.ascendancy).some((n) => n.key === key));
@@ -949,6 +958,98 @@ test("weapon sets reserve the largest branch, never act as shared roots, and los
     Array.from(tree.nodes.values()).find((n) => n.isJewelSocket),
   ])
     assert.match(preview(tree, plan, node.key, null, { set: "1" }).reason, /Shared/);
+});
+
+test("native .build files use the original socket IDs and only game fields on both patches", () => {
+  for (const graph of exportsByVersion.values()) {
+    const t = makeTree(graph, "Sorceress");
+    const plan = exampleBuild(t, { ...blank(t), ascendancy: "Sorceress1", id: "private", sequence: 12 });
+    const report = gameFile(t, plan);
+    assert.deepEqual(report.errors, []);
+    assert.equal(report.filename, "Spark.build");
+    assert.deepEqual(Object.keys(report.file).sort(), ["ascendancy", "name", "passives"]);
+    assert.equal(report.file.passives.length, 41);
+    const ids = report.file.passives.map((p) => p.id ?? p);
+    assert.deepEqual(
+      ids,
+      Object.keys(plan.allocated).map((key) => graph.nodes[key].id),
+    );
+    assert.equal(report.file.passives.filter((p) => p.additional_text?.includes("Intelligence")).length, 18);
+    const warrior = makeTree(graph, "Warrior");
+    const start = take(warrior, blank(warrior), "3936");
+    assert.notEqual(warrior.nodes.get("3936").id, "melee17");
+    assert.ok(gameFile(warrior, start).file.passives.includes("melee17"));
+    const witch = makeTree(graph, "Witch");
+    const alternate = take(witch, { ...blank(witch), ascendancy: "Witch3b" }, "2516");
+    const file = gameFile(witch, alternate).file;
+    assert.equal(file.ascendancy, "Witch3b");
+    assert.ok(file.passives.includes(graph.nodes["2516"].id));
+  }
+});
+
+test("game files distinguish inline options, child skills, Wisdom and both sets on one socket", () => {
+  const t = makeTree(latest, "Ranger");
+  const deadeye = take(t, { ...blank(t), ascendancy: "Ranger1" }, "12033", { 42416: "41875" });
+  const tip = gameFile(t, deadeye).file.passives.find((p) => p.id === latest.nodes["42416"].id);
+  assert.match(tip.additional_text, /scaling down/);
+  assert.doesNotMatch(tip.additional_text, /scaling up|\[|<underline>/);
+  const path = take(t, { ...blank(t), ascendancy: "Ranger3" }, "46454", { 16433: "12795" });
+  const sets = { 1: { 22419: "damage" }, 2: { 22419: "efficiency" } };
+  const plan = { ...take(t, path, "4739"), sets };
+  const { file } = gameFile(t, plan);
+  for (const key of ["16433", "12795"]) assert.ok(file.passives.includes(latest.nodes[key].id));
+  const id = latest.nodes["22419"].id;
+  assert.deepEqual(
+    file.passives.filter((p) => p.id === id),
+    [
+      { additional_text: "Choose 5% increased Damage", id, weapon_set: 1 },
+      { additional_text: "Choose 5% increased Cost Efficiency", id, weapon_set: 2 },
+    ],
+  );
+  const druid = makeTree(latest, "Druid");
+  assert.ok(gameFile(druid, take(druid, oracle(druid), "13468")).file.passives.includes(latest.nodes["13468"].id));
+});
+
+test("unsupported, missing and invalid allocations never yield a partial game file", () => {
+  const t = makeTree(latest, "Duelist");
+  const base = take(t, { ...blank(t), ascendancy: "Duelist1" }, "50042");
+  const firstSet = take(t, base, "8478", {}, "1");
+  assert.ok(gameFile(t, firstSet).file.passives.some((p) => p.weapon_set === 1 && p.additional_text.includes("weapon set 1")));
+  const third = take(t, firstSet, "32805", {}, "3");
+  const result = gameFile(t, third);
+  assert.equal(result.file, undefined);
+  assert.match(result.errors.join(" "), /third weapon set.*Weapon Mastery/);
+  for (const plan of [blank(t), { ...base, revision: first.revision }, { ...base, allocated: { 9999999: true } }]) {
+    assert.ok(gameFile(t, plan).errors.length);
+    assert.equal(gameFile(t, plan).file, undefined);
+  }
+  assert.equal(gameFile(t, firstSet, 2).file, undefined);
+  t.nodes.get("50042").passiveId = null;
+  assert.match(gameFile(t, firstSet).errors[0], /no game ID/);
+});
+
+test("game filenames are local safe suggestions even with a long Unicode title", () => {
+  const plan = take(tree, blank(tree), "4739");
+  for (const name of ["CON", "😊".repeat(60), '.../a\\b:"*?<>| .', " ... "]) {
+    const entry = { allocated: plan.allocated, ascendancy: null, title: name };
+    const report = gameFile(tree, { ...plan, milestones: [entry], name }, 0);
+    assert.ok(report.filename.endsWith(".build"));
+    assert.ok(Buffer.byteLength(report.filename) <= 255);
+    assert.doesNotMatch(report.filename, /[\\/:*?"<>|]|^\./);
+  }
+  for (const name of ["CON", "COM¹", "LPT².example", "aux .act", "CONIN$", "conout$.more"]) {
+    assert.equal(gameFile(tree, { ...plan, name }).filename, `YAP - ${name}.build`);
+  }
+  const reserved = gameFile(tree, { ...plan, name: "AUX?.act" });
+  assert.equal(reserved.filename, "YAP - AUX .act.build");
+  assert.equal(reserved.file.name, "AUX?.act");
+  const build = {
+    ...plan,
+    milestones: ["One", "Two"].map((title) => ({ allocated: plan.allocated, ascendancy: null, title })),
+    name: "😊".repeat(60),
+  };
+  assert.match(gameFile(tree, build, 0).filename, /1\. One\.build$/);
+  assert.match(gameFile(tree, build, 1).filename, /2\. Two\.build$/);
 });
 
 test("Manifold Master grants one free mastery per set, a third set and six conversions, Weapon Master converts up to 100", () => {

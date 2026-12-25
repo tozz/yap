@@ -52,7 +52,7 @@ defmodule Yap.Builds do
       next = seq + 1
 
       Repo.transact(fn ->
-        case advance(scope, id, sha, seq, plan["class"]) do
+        case advance(scope, id, sha, seq, plan) do
           1 ->
             Repo.insert!(%Revision{build_id: id, sequence: next, plan: plan})
             {:ok, next}
@@ -158,12 +158,25 @@ defmodule Yap.Builds do
     count
   end
 
-  defp advance(scope, id, sha, seq, class) do
+  defp advance(scope, id, sha, seq, plan) do
+    class = plan["class"]
+
     query =
       from [b, r] in current(scope),
         where:
           b.id == ^id and b.sequence == ^seq and
             b.revision == ^sha and r.plan["class"] == ^class
+
+    # A passive-only plan can acquire or drop its pin. While any snapshot
+    # uses gems, changing the catalogue requires a separate upgraded copy.
+    query =
+      case plan["gem_revision"] do
+        nil ->
+          query
+
+        revision ->
+          from [_, r] in query, where: is_nil(r.plan["gem_revision"]) or r.plan["gem_revision"] == ^revision
+      end
 
     {count, _} = Repo.update_all(query, inc: [sequence: 1], set: [updated_at: DateTime.utc_now(:microsecond)])
     count

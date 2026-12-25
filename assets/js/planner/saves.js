@@ -8,6 +8,7 @@ const prefix = "yap:plan:1:";
 export function persistedPlan(plan, sequence) {
   const { id, revision, name, class: character, milestones } = plan;
   const result = { class: character, id, name, revision, sequence, ...snapshot(plan) };
+  if (plan.gem_revision) result.gem_revision = plan.gem_revision;
   if (milestones) result.milestones = milestones.map((entry) => ({ ...snapshot(entry), title: entry.title }));
   return result;
 }
@@ -45,7 +46,11 @@ function listLocal(storage) {
 
 export function writeLocal(storage, plan) {
   const current = readLocal(storage, plan.id);
-  if ((current?.sequence ?? 0) !== plan.sequence || (current && (current.revision !== plan.revision || current.class !== plan.class)))
+  if (
+    (current?.sequence ?? 0) !== plan.sequence ||
+    (current && (current.revision !== plan.revision || current.class !== plan.class)) ||
+    (current?.gem_revision && plan.gem_revision && current.gem_revision !== plan.gem_revision)
+  )
     return { error: "conflict" };
   const next = { ...plan, sequence: plan.sequence + 1, updatedAt: Date.now() };
   try {

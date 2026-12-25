@@ -12,6 +12,7 @@ import {
 } from "./allocations.js";
 import { alternateBranches, nodeAt, pointPool } from "./ascendancies.js";
 import { readEffects } from "./effects.js";
+import { compareSkills, validGemRevision, validSkills } from "./gems.js";
 import { milestoneLabels, snapshot, validMilestones, validName, withSnapshot } from "./milestones.js";
 import { applyRoute, preview } from "./routes.js";
 
@@ -96,7 +97,9 @@ export function makeTree(data, name, glossary) {
   const nodes = new Map();
   for (const [key, raw] of Object.entries(data.nodes)) {
     const override = character.overrides[key];
-    const node = { ...raw, ...override, key, links: [] };
+    // The game file addresses the original socket even when a class
+    // replaces the effect ID used for cross-patch comparisons.
+    const node = { ...raw, ...override, key, links: [], passiveId: raw.id };
     if (node.isGenericAttribute) node.travel = travel;
     const offset = ascendancies.get(node.ascendancyId);
     if (offset) {
@@ -222,6 +225,8 @@ export function validPlan(tree, plan, previous) {
     plan.revision === tree.revision &&
     validName(plan.name) &&
     validAllocation(tree, plan) &&
+    validGemRevision(tree, plan) &&
+    validSkills(tree, plan) &&
     (plan.milestones === previous?.milestones || validMilestones(tree, plan))
   );
 }
@@ -328,6 +333,7 @@ export function compare(tree, plan, latest) {
   delete current.milestones;
   const result = compareAllocation(tree, current, latest, indexes);
   if (!plan.milestones?.length) return result;
+  let gemsAvailable = result.gemsAvailable;
   const entries = [];
   const repaired = [];
   const additions = [...(result.repair?.additions ?? [])];
@@ -337,6 +343,7 @@ export function compare(tree, plan, latest) {
   const labels = milestoneLabels(plan.milestones);
   for (const [index, entry] of plan.milestones.entries()) {
     const step = compareAllocation(tree, withSnapshot(current, entry), latest, indexes);
+    gemsAvailable &&= step.gemsAvailable;
     const prefix = `${labels[index]} · `;
     entries.push({ ...snapshot(step.candidate), title: entry.title });
     repaired.push({ ...snapshot(step.repair?.plan ?? step.candidate), title: entry.title });
@@ -348,8 +355,10 @@ export function compare(tree, plan, latest) {
   }
   const candidate = { ...result.candidate, milestones: entries };
   const fixed = { ...(result.repair?.plan ?? result.candidate), milestones: repaired };
-  const repair = additions.length && validPlan(latest, fixed) ? { ...fixedReport, additions, plan: fixed, remaining } : null;
-  return { ...result, candidate, repair, valid: validPlan(latest, candidate) };
+  if (plan.gem_revision) candidate.gem_revision = fixed.gem_revision = latest.catalogue?.revision;
+  const repair =
+    gemsAvailable && additions.length && validPlan(latest, fixed) ? { ...fixedReport, additions, plan: fixed, remaining } : null;
+  return { ...result, candidate, gemsAvailable, repair, valid: gemsAvailable && validPlan(latest, candidate) };
 }
 
 function appendReport(report, step, prefix) {
@@ -359,6 +368,8 @@ function appendReport(report, step, prefix) {
 
 function compareAllocation(tree, plan, latest, indexes) {
   const draft = { ...plan, allocated: {}, revision: latest.revision, version: latest.version };
+  if (plan.skills) draft.gem_revision = latest.catalogue?.revision;
+  else delete draft.gem_revision;
   delete draft.sets;
   const changes = [];
   const mapped = [];
@@ -404,11 +415,15 @@ function compareAllocation(tree, plan, latest, indexes) {
     }
   }
   const { plan: candidate, removed } = prune(latest, draft);
-  const detached = removed.map(({ key, set }) => (set ? `Set ${set} · ` : "") + nodeAt(latest, key, draft.ascendancy).name);
-  const repair = removed.length ? reconnect(latest, draft) : null;
   const report = upgradeReport(candidate, mapped, changes);
-  if (repair) Object.assign(repair, upgradeReport(repair.plan, mapped, changes));
-  return { ...report, candidate, detached, repair, valid: validPlan(latest, candidate) };
+  const gemsAvailable = compareSkills(tree, latest, candidate, report.changes);
+  const detached = removed.map(({ key, set }) => (set ? `Set ${set} · ` : "") + nodeAt(latest, key, draft.ascendancy).name);
+  const repair = gemsAvailable && removed.length ? reconnect(latest, draft) : null;
+  if (repair) {
+    Object.assign(repair, upgradeReport(repair.plan, mapped, changes));
+    compareSkills(tree, latest, repair.plan, repair.changes);
+  }
+  return { ...report, candidate, detached, gemsAvailable, repair, valid: gemsAvailable && validPlan(latest, candidate) };
 }
 
 // A repair can restore the path to Wisdom. Compare only the effects kept

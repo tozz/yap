@@ -40,8 +40,12 @@ export function showComparison(editor, next) {
       `Keep ${rescued} more ${rescued === 1 ? "allocation" : "allocations"} by adding ${counted(repair.additions).join(", ")}.`;
   }
 
-  const version =
+  let version =
     tree.version === next.version ? `${tree.revision.slice(0, 8)} → ${next.revision.slice(0, 8)}` : `${tree.version} → ${next.version}`;
+  if (plan.gem_revision) {
+    const gems = `Gems ${tree.catalogue.version} → ${next.catalogue.version}`;
+    version = tree.revision === next.revision ? gems : `${version} · ${gems}`;
+  }
   checkbox.onchange = () => {
     const repairing = repair && checkbox.checked;
     const { changes, effects } = repairing ? repair : result;
@@ -57,7 +61,10 @@ export function showComparison(editor, next) {
         `${version} · ${kept} of ${allocations(plan)} allocations retained${plan.milestones?.length ? " across the build and milestones" : ""}`,
       ),
       element("p", `${p.passive} / ${p.available} passive points · ${p.ascendancy} / ${p.ascLimit} ascendancy points`),
-      element("p", button.disabled ? "Resolve the point or class conflict before upgrading." : "Your original stays on its current tree."),
+      element(
+        "p",
+        button.disabled ? "Resolve any point, class or gem conflicts before upgrading." : "Your original stays on its current tree.",
+      ),
     );
     $("changes").replaceChildren(...rows, ...detachedNames.map((name) => element("li", `Disconnected · ${name}`)));
   };

@@ -249,6 +249,8 @@
     --color-gem-damage: var(--color-yap-brass-400);
     --color-gem-defences: var(--color-yap-ice-100);
     --color-gem-efficiency: var(--color-yap-violet-300);
+    --color-gem-glint: oklch(from var(--color-text) l c h / 24%);
+    --color-gem-shadow: oklch(from var(--color-map-ground) l c h / 35%);
     --color-entwined-edge: oklch(from var(--color-yap-violet-300) l c h / 55%);
     --color-entwined-area: oklch(from var(--color-yap-violet-300) l c h / 6%);
     --color-path-preview: var(--color-stat-value);

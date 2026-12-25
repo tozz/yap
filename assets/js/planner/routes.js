@@ -103,6 +103,13 @@ export function preview(tree, plan, key, branch = plan.ascendancy, { set = null,
     const after = meter(tree, result.plan, node, set).used;
     const route = { ...result, after, choices: node.options ? [node] : [], cost: used - after, limit, picks, set, used };
     if (!withinBudget(tree, result.plan)) route.reason = "Refund the extra passive or weapon set points granted by this branch first.";
+    if (setCount(tree, result.plan) < setCount(tree, plan)) {
+      const affected = plan.skills?.filter((row) => !["all", "1", "2"].includes(row.set));
+      if (affected?.length) {
+        const names = affected.map((row) => tree.catalogue.gems.get(row.id).name);
+        route.reason = `In Skills, switch ${names.join(", ")} to All sets, I or II before refunding Manifold Master.`;
+      }
+    }
     return route;
   }
   const path = pathTo(tree, plan, node, set, nodes, specialized);

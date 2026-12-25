@@ -16,7 +16,9 @@ Let players see an entire path and its cost before committing points. Preserve t
 
 ## Capabilities and constraints
 
-Guests keep plans on their device. Signed-in players can keep private revisions in PostgreSQL. The planner supports choice passives, conditional unlocks and separate weapon sets. Players build with the full passive allowance. They can capture named milestones as they go, preview any of them and restore a snapshot in one undoable edit. Players can explicitly share a read-only snapshot pinned to its saved build revision and game tree. Recipients can explore all milestones and save an independent copy. Game-file export and other build sections are future work. Only expose implemented actions.
+Guests keep plans on their device. Signed-in players can keep private revisions in PostgreSQL. The planner supports choice passives, conditional unlocks and separate weapon sets. Players build with the full passive allowance. They can search skill and Spirit gems, link supports and assign skills to weapon sets. Named milestones capture passives and skills together. Players can preview any milestone and restore it in one undoable edit.
+
+Players can share a read-only snapshot pinned to its saved revision, game tree and gem data. Recipients can explore all milestones and save an independent copy. Players can download a local game file for one saved snapshot after reviewing any limitations. Only expose implemented actions.
 
 ## Accessibility
 

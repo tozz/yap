@@ -28,6 +28,11 @@ defmodule YapWeb.Router do
     get "/:revision/:file", TreeController, :show
   end
 
+  scope "/gems", YapWeb do
+    get "/:revision", TreeController, :gems
+    get "/:revision/icons/:file", TreeController, :gem_icon
+  end
+
   # Other scopes may use custom stacks.
   # scope "/api", YapWeb do
   #   pipe_through :api

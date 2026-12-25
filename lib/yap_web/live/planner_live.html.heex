@@ -2,17 +2,56 @@
   <:planner_bar>
     <nav class="app-planner-nav" aria-label="Planner">
       <%= if @live_action == :edit or (@live_action == :shared and @plan != nil) do %>
-        <button id="open-build" aria-expanded="false" aria-controls="build-inspector" phx-update="ignore" disabled>
-          <span class="icon fa-light-sliders" aria-hidden="true" /> Build
+        <button
+          id="open-build"
+          aria-label="Build"
+          aria-expanded="false"
+          aria-controls="build-inspector"
+          phx-update="ignore"
+          disabled
+        >
+          <span class="icon fa-light-sliders" aria-hidden="true" /><span>Build</span>
         </button>
         <span class="app-current">
-          <span class="app-section" aria-current="page">Passive tree</span>
+          <span class="app-sections">
+            <button
+              type="button"
+              class="app-section"
+              id="view-tree"
+              aria-current="page"
+              aria-controls="passive-map"
+              phx-update="ignore"
+              disabled
+            >
+              Passive tree
+            </button>
+            <button
+              type="button"
+              class="app-section"
+              id="view-skills"
+              aria-controls="skills-view"
+              phx-update="ignore"
+              disabled
+            >
+              Skills
+            </button>
+          </span>
           <span id="save-status" phx-update="ignore" role="status">{if @live_action == :shared, do: "Read-only"}</span>
         </span>
         <% {action, label, icon} = share_action(@live_action) %>
         <div class="app-planner-action">
           <button type="button" class="btn soft" id={action} aria-haspopup="dialog" phx-update="ignore" disabled>
             <span class={["icon", icon]} aria-hidden="true" /> {label}
+          </button>
+          <button
+            type="button"
+            class="btn primary"
+            id="export-build"
+            aria-haspopup="dialog"
+            phx-update="ignore"
+            disabled
+          >
+            Export build
           </button>
         </div>
         <div class="app-planner-more">
@@ -36,6 +75,16 @@
               disabled
             >
               <span class={["icon", icon]} aria-hidden="true" /> {label}
+            </button>
+            <button
+              type="button"
+              class="item"
+              id="export-build-mobile"
+              aria-haspopup="dialog"
+              phx-update="ignore"
+              disabled
+            >
+              <span class="icon fa-light-arrow-right" aria-hidden="true" /> Export build
             </button>
             <.link navigate={~p"/builds"} class="item">
               <span class="icon fa-light-bookmark" aria-hidden="true" /> My builds
@@ -160,7 +209,8 @@
         data-user-id={@current_scope && @current_scope.user.id}
         data-latest={@latest.revision}
         data-version={@latest.version}
-        aria-label="Passive tree planner"
+        data-gems={JSON.encode!(@gems)}
+        aria-label="Build planner"
       >
         <button id="dismiss-build" aria-label="Close build inspector" tabindex="-1"></button>
         <aside id="build-inspector" class="build-inspector" aria-label="Build" inert>
@@ -315,6 +365,7 @@
           <span class="sr-only" id="map-hint">Use the arrow keys to inspect nearby passives and Enter to open details.
           <span :if={@live_action == :edit} id="map-edit-hint">Control-click or Command-click to allocate or refund.</span>
           Press slash to search. Plus and minus zoom.</span>
+          <PlannerComponents.skills />
           <div class="history" inert>
             <button
               class="btn icon-only"
@@ -357,11 +408,11 @@
               aria-hidden="true"
             /></button>
           </div>
-          <PlannerComponents.milestones shared={@live_action == :shared} />
           <div id="save-error" role="alert" hidden>
             <span></span><button id="retry-save" class="btn sm">Retry</button>
             <button id="save-copy" class="btn sm">Save a copy</button>
           </div>
+          <PlannerComponents.milestones shared={@live_action == :shared} />
           <div id="tree-loading" role="status">
             <span>Loading passive tree…</span><button class="btn" id="retry-tree" hidden>Retry</button>
           </div>
@@ -398,6 +449,8 @@
         </div>
 
         <PlannerComponents.sharing shared={@live_action == :shared} account={@current_scope != nil} />
+        <PlannerComponents.export_dialog />
+        <PlannerComponents.gem_picker />
         <.dialog id="refund" size="sm">
           <:title>Refund branch?</:title>
           <p id="refund-summary"></p>

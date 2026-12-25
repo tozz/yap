@@ -9,6 +9,7 @@ defmodule Yap.Trees do
   @first_release ~U[2026-12-17 03:02:03Z]
 
   def subscribe, do: Phoenix.PubSub.subscribe(Yap.PubSub, @topic)
+  def publish_catalog(event \\ :trees_changed), do: Phoenix.PubSub.broadcast(Yap.PubSub, @topic, event)
 
   def versions do
     Repo.all(
@@ -113,7 +114,7 @@ defmodule Yap.Trees do
 
     case Repo.insert_all(Snapshot, [fields], on_conflict: :nothing, conflict_target: :revision) do
       {1, _} ->
-        Phoenix.PubSub.broadcast(Yap.PubSub, @topic, :trees_changed)
+        publish_catalog()
         :installed
 
       {0, _} ->

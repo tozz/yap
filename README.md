@@ -1,6 +1,6 @@
 # YAP · Yet Another Planner
 
-YAP is an independent Path of Exile 2 passive tree planner built with Phoenix LiveView and PostgreSQL. Choose a class or open **Explore Arc Stormweaver**, search by name or effect, and inspect the cost of a route before selecting **Allocate path**. Refund previews show disconnected nodes. One undo restores an entire branch.
+YAP is an independent Path of Exile 2 build planner built with Phoenix LiveView and PostgreSQL. Choose a class or open **Explore Arc Stormweaver**, plan a route on the passive tree, then open **Skills** to link gems. Save milestones as you go or export a snapshot for the game.
 
 ## Planning and saving
 
@@ -29,19 +29,40 @@ YAP is an independent Path of Exile 2 passive tree planner built with Phoenix Li
 
 **Entwined Realities** lets an Oracle spend one point on an eligible passive inside a connected keystone’s circle. Hover a keystone in Shared to preview its range. Solid circles show active areas. Keystones and jewel sockets still need a connected path. An isolated passive can satisfy a prerequisite, but a path can only continue from it once connected. Removing a circle keeps passives that have another circle or a path supporting them.
 
+## Skills
+
+Open **Skills** beside **Passive tree**. Pick a level 1 suggestion for your class or choose **Browse all gems**. Use **Add skill** or `/` to search by name, group, tag or effect. Filter for **Skill** or **Spirit** gems, preview with the arrow keys and press Enter to add a gem. Escape cancels. Switching views preserves the map position.
+
+- A build has room for nine distinct skills. Expand a row to read its description and Spirit cost where available. Move a row with its arrows or remove it with the trash can. Undo restores the whole row.
+- Select an empty socket to link a support. **Suggested** appears when the game data recommends at least one compatible support. Select an occupied socket to replace or remove its support. If another link relies on a type it grants, remove the dependent support first.
+- Each skill can have five supports, with one per known family. Lineage supports and supports with a Spirit reservation are limited to one copy each across the build. Compatibility follows the published type rules. Check conditional effects in game, especially when only a minion meets a player-only requirement.
+- New skills inherit the selected weapon set. Skills that reserve Spirit across every set, such as Blink, always use **All**. Other skills can use **All**, **I**, **II** or combinations with **III** when Manifold Master is allocated. Reassign skills that need a third set before refunding Manifold Master.
+
+The planner shows gem cutting levels and tiers. It does not simulate equipment requirements, total Spirit usage, triggered skills inside Meta gems or damage.
+
 ## Milestones
 
-**Add milestone** saves a snapshot of the current tree, including its ascendancy, choices and weapon sets. Keep allocating on the same build. The title starts with the spent passive count, such as **33 points**. Choose the pencil to name it **Act 2**, or the trash can to delete it. You can save up to 100 milestones in creation order, including ones with fewer points after a respec.
+**Add milestone** saves the current tree, ascendancy, choices, weapon sets, skills and linked supports. Keep editing the same build. The title starts with the spent passive count, such as **33 points**. Choose the pencil to name it **Act 2**, or the trash can to delete it. You can save up to 100 milestones in creation order, including ones with fewer points after a respec.
 
-Open **Milestones** and choose a title to preview that tree. Repeated titles show their position in the list. Use the arrows to compare snapshots. **Back to build** returns to the latest editable tree, including the previous map view and selected weapon set. **Use this tree** replaces the current allocation and keeps the build name and all milestones. Each change takes one undo step. Restoring a matching tree keeps your redo history.
+Open **Milestones** and choose a title to preview that snapshot in either view. Repeated titles show their position in the list. Use the arrows to compare snapshots. **Back to build** returns to the latest editable build, including the previous map view and selected weapon set. **Use milestone** restores both passives and skills in one undoable edit. It keeps the build name and all milestones. Restoring an identical snapshot keeps your redo history.
 
 ## Sharing a revision
 
 Choose **Share → Create link** after the build saves. On a phone, open **More → Share**. The dialog identifies the spent points, milestone count, revision and tree. The link only appears after YAP stores the snapshot. Use **Copy link** or select the field and copy it manually.
 
-Device builds stay on your device until you ask YAP to upload a snapshot or copy the build to your account. For account builds, the server publishes the acknowledged revision it has on file. The link includes the saved name, class, allocations, weapon sets and milestones. It omits private drafts, previous revisions, account information and the original build ID.
+Device builds stay on your device until you ask YAP to upload a snapshot or copy the build to your account. For account builds, the server publishes the acknowledged revision it has on file. The link includes the saved name, class, allocations, weapon sets, skills, supports and milestones. It omits private drafts, previous revisions, account information and the original build ID.
 
 Anyone with the link can explore the snapshot and **Save a copy**. Copies always include the current tree and all milestones, even from a preview. Guests save on their device. Signed-in players save to their own account. Reusing the same saved revision returns the same link. Later edits leave that link unchanged. Links have no expiry or revocation controls.
+
+## Native game export
+
+Choose **Export build** beside Share or under More on a small screen. Select the current build or a single named milestone, then choose **Download .build**. When you open Export build during a preview, that milestone is selected. Export works locally for saved device builds, account builds and read-only links. It never publishes a link or changes the build.
+
+The [game's experimental v1 format](https://www.pathofexile.com/developer/docs/game#buildplanner) guides players through a build. Move the file to the game's `BuildPlanner` directory. The file uses the original passive IDs from the pinned export, including when a class replaces the effect. Follow the in-game tips to pick attributes, Traveller’s Wisdom bonuses and other inline effects. Choices with separate child nodes include the child as well. Level ranges are omitted because milestones can have any title.
+
+Shared passives omit `weapon_set`. Sets I and II use 1 and 2, following [existing planner exports](https://github.com/cvenzin/poe2-skilltree/blob/main/docs/weapon-set-support.md). The file includes skill gems and their supports in order. Skill weapon assignments appear as in-game tips because the format has no set field for skills. Lineage gems also get a drop-only reminder.
+
+The format currently excludes Meta gems and has no documented set III marker. If the selected snapshot uses either, YAP identifies the affected skills or passives and blocks the download. You can still choose a compatible milestone. Path of Building uses a separate format.
 
 ## Tree history
 
@@ -59,16 +80,30 @@ YAP derives the Oracle radius from the wording in each export. Applying the [tre
 
 Hover definitions are short English summaries of [RePoE’s PoE 2 keywords](https://github.com/repoe-fork/poe2). The planner loads [the local glossary](priv/static/glossary/en.json) alongside the graph. [The generator](scripts/glossary.exs) matches tree releases to separate RePoE revisions, preserves changed definitions for older patches and supplies the missing description for Fists of Stone. To update the glossary, add the new mapping at the top of the list and run `mix run scripts/glossary.exs` after syncing tree history. Unmapped releases use the most recent bundled definitions for known terms. Missing definitions leave linked searches available.
 
-Back up tree snapshots, builds, revisions and `build_shares` together. Guest browser storage holds allocations and the pinned SHA, so even local plans depend on the server retaining old graphs. Each public tree URL includes its SHA. Never replace the content served for an existing revision.
+## Gem data and automatic refresh
+
+The migration seeds [two local catalogues](priv/gems) for the bundled patches. [RePoE](https://github.com/repoe-fork/poe2) supplies gem IDs, names, descriptions, tags, recommendations and support requirements. [Path of Building Community](https://github.com/PathOfBuildingCommunity/PathOfBuilding-PoE2) supplies support families and minion exclusions. The importer reads its data files as text. See the [RePoE](priv/static/glossary/LICENSE.txt) and [Path of Building](priv/gems/PATH_OF_BUILDING_LICENSE.txt) notices.
+
+On startup and every six hours, Phoenix checks GGG for trees and RePoE for gem releases matching the first three numbers of each installed patch. Each new gem release imports the matching Path of Building data. The two bundled patches reuse [their pinned support rules](lib/yap/gems/importer.ex) for hotfixes. Later patches look up the matching export. Changes to Path of Building alone do not trigger a new catalogue. If an export is missing or incomplete, Phoenix keeps the last valid data and retries on the next run. A new tree can be used for passives while its first catalogue is pending.
+
+After each check Phoenix fills missing gem artwork, even when the catalogue has not changed. The [icon importer](lib/yap/gems/icon_importer.ex) checks the pinned RePoE file list and reuses unchanged images by their Git blob IDs. For textures missing from that export it looks up the game’s image path on [PoE2DB](https://poe2db.tw/us/Stunforged). Those fallback URLs are unversioned, so YAP reuses the same URL only within a patch and fetches it again for a new patch. Existing assignments stay unchanged.
+
+The importer checks WebP structure and dimensions before saving images. It keeps successful downloads if others fail, then retries missing files on the next run. Open planners retry missing images when the server publishes artwork for their revision, when they reconnect or when you return to Skills.
+
+`YAP_REFRESH_TREES=false` disables automatic tree, gem and artwork checks. `mix yap.trees.sync` runs all three immediately.
+
+The first saved skill pins a catalogue to the build. The build and all its milestones use that revision, even if only one milestone contains skills. The browser reads it from `/gems/:revision`. Upgrade previews compare gems and flag missing or incompatible links before a new copy can be saved.
+
+Back up `tree_snapshots`, `gem_snapshots`, `gem_icons`, `gem_icon_links`, builds, revisions and `build_shares` together. Even device builds depend on the server retaining their pinned data. Never replace the content served for an existing revision.
 
 ## Current scope
 
-The planner includes the main passive tree and all 27 playable ascendancies. Multiple-choice passives, special unlocks and weapon sets are included. Item-specific anointments, item sockets and campaign reward effects are references only. Attribute totals include base values, flat bonuses and travel choices. The bonus list combines compatible additive lines and keeps conditional and multiplicative effects separate. It does not simulate final damage. Native game-file export, skills, gear and notes remain future work.
+The planner includes the main passive tree and all 27 playable ascendancies. Multiple-choice passives, special unlocks and weapon sets are included. Item-specific anointments, item sockets and campaign reward effects are references only. Attribute totals include base values, flat bonuses and travel choices. The bonus list combines compatible additive lines and keeps conditional and multiplicative effects separate. Gear and notes remain future work.
 
 ## Development
 
 - Start PostgreSQL with `docker compose up -d postgres`.
-- Run `mix setup` with Elixir, Node and pnpm installed. For an existing checkout, run `mix ecto.migrate` and restart the Phoenix server to load the tree refresher.
+- Run `mix setup` with Elixir, Node and pnpm installed. For an existing checkout, run `mix ecto.migrate` and restart the Phoenix server to load the tree and gem refresher.
 - Start the app with `mix phx.server` or `iex -S mix phx.server` and open [YAP](http://localhost:4001).
 - Run `mix precommit` for compilation, formatting, ExUnit, Biome and the JavaScript tests. The tests use frozen snapshots and do not call GitHub.
 
@@ -95,6 +130,8 @@ The tree has a plain charcoal background. Inside the central ring the renderer s
 The importer keeps decorative mastery records out of the allocation graph and skips their artwork. It centers the shield in both sizes of the Energy Shield icon by excluding the empty top margin when indexing the sheet. At overview zoom, idle dots use a softer gold so allocated paths stand out.
 
 The importer uses explicit connection centres first. A zero orbit without a centre means a straight line. Otherwise nodes on the same nonzero orbit in the same group follow its circle. Each of the six class starts has a fitted bronze mount. Its emblem and winged clasp face out from the centre of the tree. Shared starts show the selected class’s emblem or the first class listed for that position when inactive. The renderer draws the two outgoing links along the circle through the start and its two neighbouring passives.
+
+The [offline seed](priv/gems/artwork.zip) contains 722 original WebPs covering all skills, Spirit gems and supports in the two bundled catalogues. Its `manifest.json` records each image’s source URL and gem assignments. The browser requests images from `/gems/:revision/icons/:key.webp` as they approach the viewport. Supports use their socket icons. Lineage supports use individual item illustrations because many of their socket icons are blank. A missing image shows initials without affecting the link.
 
 The compass is a local SVG. Planner controls use local Font Awesome Light icons. [Spectral](https://fonts.google.com/specimen/Spectral) and [Source Sans 3](https://fonts.google.com/specimen/Source+Sans+3) are served locally. The font licenses are in `priv/static/fonts`.
 

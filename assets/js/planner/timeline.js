@@ -1,4 +1,5 @@
 import { budget } from "./allocations.js";
+import { skillCount } from "./gems.js";
 import { maxMilestones, milestoneLabels, pointLabel, snapshot, validName, withSnapshot } from "./milestones.js";
 import { element } from "./search.js";
 
@@ -46,7 +47,8 @@ export function bindTimeline(editor) {
     open.className = "view";
     open.append(element("span", label));
     const points = pointLabel(tree, entry);
-    if (points !== entry.title) open.append(element("small", points));
+    const summary = [points !== entry.title && points, entry.skills && skillCount(entry)].filter(Boolean);
+    if (summary.length) open.append(element("small", summary.join(" · ")));
     open.onclick = () => show(index);
     item.append(open);
     if (shared) return { item, label, open };
@@ -91,7 +93,9 @@ export function bindTimeline(editor) {
       $("map-edit-hint").hidden = !!preview;
       add.hidden = !!preview;
       add.disabled = steps.length >= maxMilestones;
-      add.title = add.disabled ? `Delete a milestone to add another (limit ${maxMilestones}).` : "Save the current tree as a milestone";
+      add.title = add.disabled
+        ? `Delete a milestone to add another (limit ${maxMilestones}).`
+        : "Save the current tree and skills as a milestone";
     }
     $("previous-milestone").hidden = $("next-milestone").hidden = !preview || steps.length < 2;
     $("previous-milestone").disabled = selected <= 0;
@@ -120,7 +124,9 @@ export function bindTimeline(editor) {
     selected = index;
     editor.render();
     browse.focus({ preventScroll: true });
-    editor.announce(`Previewing ${rows[index].label}. ${pointLabel(tree, entry)}. Your build is unchanged.`);
+    const points = pointLabel(tree, entry);
+    const info = [rows[index].label, points !== entry.title && points, entry.skills && skillCount(entry)].filter(Boolean);
+    editor.announce(`Previewing ${info.join(" · ")}. Your build is unchanged.`);
   }
 
   function exit() {
@@ -167,7 +173,7 @@ export function bindTimeline(editor) {
         editor.render();
         editor.announce("Back to the build. It already matches this milestone.");
       } else if (editor.change(withSnapshot(current(), entry))) {
-        editor.announce(`Using ${entry.title}. Undo to return to your previous tree.`);
+        editor.announce(`Using ${entry.title}. Undo to return to your previous build.`);
       }
       browse.focus({ preventScroll: true });
     });

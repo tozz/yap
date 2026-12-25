@@ -1,0 +1,121 @@
+import { exportLabel, gameFile } from "./game_file.js";
+import { latestGems } from "./gems.js";
+import { element } from "./search.js";
+
+export function bindExport(editor) {
+  const { $, on, signal, tree } = editor;
+  const dialog = $("export-dialog");
+  const snapshots = $("export-snapshot");
+  const download = $("export-download");
+  const buttons = ["export-build", "export-build-mobile"].map((id) => document.getElementById(id));
+  let source;
+  let url;
+
+  function available() {
+    return editor.shared || (editor.saveState === "saved" && !editor.unsaved);
+  }
+
+  function discard() {
+    if (url) URL.revokeObjectURL(url);
+    url = null;
+    download.removeAttribute("href");
+    download.hidden = true;
+  }
+
+  function render() {
+    for (const button of buttons) {
+      button.disabled = !available();
+      button.title = button.disabled ? "Finish saving before exporting." : "";
+    }
+    if (source && (source !== editor.history.current || !available())) {
+      source = null;
+      discard();
+      $("export-error").textContent = "The build changed. Reopen Export build to review the saved revision.";
+    }
+    if (source) updateVersions();
+  }
+
+  // Catalogue notifications may arrive during review. Update the warning
+  // independently of the selected snapshot, open tips and download URL.
+  function updateVersions() {
+    const snapshot = snapshots.value === "-1" ? source : source.milestones?.[snapshots.value];
+    const version = editor.shared ? source.sequence : editor.queue.sequence;
+    const gems = snapshot?.skills ? ` · Gems ${tree.catalogue.version} (${source.gem_revision.slice(0, 8)})` : "";
+    $("export-version").textContent = `Revision ${version} · Tree ${tree.version} (${tree.revision.slice(0, 8)})${gems}`;
+    const { dataset } = editor.hook.el;
+    const latest = latestGems(dataset, tree.version);
+    const warning = $("export-warning");
+    if (tree.revision !== dataset.latest) {
+      const affected = snapshot?.skills ? "passives and gems" : "passives";
+      warning.textContent = `This snapshot uses an older tree. Changed or removed ${affected} may be missing in the current game.`;
+    } else if (snapshot?.skills && latest && latest !== source.gem_revision) {
+      warning.textContent = "A newer gem catalogue is available. Changed or removed gems may be missing in the current game.";
+    } else warning.textContent = "";
+    warning.hidden = !warning.textContent;
+  }
+
+  function review() {
+    discard();
+    if (!source || source !== editor.history.current || !available()) return;
+    const error = $("export-error");
+    const tips = $("export-tips");
+    tips.open = false;
+    tips.hidden = true;
+    error.textContent = "";
+    $("export-summary").textContent = "";
+    try {
+      updateVersions();
+      const report = gameFile(tree, source, snapshots.value === "" ? NaN : Number(snapshots.value));
+      $("export-summary").textContent = report.summary ?? "";
+      const items = Array.from(report.tips, ([text, count]) => element("li", count === 1 ? text : `${text} × ${count}`));
+      $("export-list").replaceChildren(...items);
+      tips.hidden = items.length === 0;
+      if (!report.file) {
+        const actions = [...report.errors];
+        if (source.milestones?.length) actions.push("Choose another snapshot to export.");
+        if (editor.shared) actions.push("Save a copy to edit this build.");
+        error.textContent = actions.join(" ");
+        return;
+      }
+      const blob = new Blob([JSON.stringify(report.file, null, 2)], { type: "application/json" });
+      url = URL.createObjectURL(blob);
+      download.download = report.filename;
+      download.href = url;
+      download.hidden = false;
+    } catch {
+      error.textContent = "Could not prepare this file. Reopen the build and try again.";
+    }
+  }
+
+  function open() {
+    if (!available()) return;
+    const menu = document.getElementById("planner-more");
+    if (menu.matches(":popover-open")) menu.hidePopover();
+    source = editor.history.current;
+    $("export-name").textContent = source.name;
+    const entries = source.milestones ?? [];
+    const options = entries.map((entry, index) => new Option(exportLabel(entry, index), String(index)));
+    snapshots.replaceChildren(new Option("Current build", "-1"), ...options);
+    snapshots.value = String(entries.indexOf(editor.timeline.preview));
+    $("export-snapshots").hidden = !entries.length;
+    review();
+    dialog.dispatchEvent(new CustomEvent("dialog:open"));
+  }
+
+  for (const button of buttons) button.addEventListener("click", open, { signal });
+  on("export-snapshot", "change", review);
+  on("export-dialog", "close", () => {
+    if (dialog.open) return;
+    source = null;
+    discard();
+  });
+  signal.addEventListener(
+    "abort",
+    () => {
+      discard();
+      for (const button of buttons) button.disabled = true;
+    },
+    { once: true },
+  );
+  return { render };
+}

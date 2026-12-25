@@ -1,5 +1,5 @@
 @layer components {
-  @scope (.build-sharing) {
+  @scope (.build-sharing, .build-export) {
     @layer defaults {
       :scope {
         display: grid;
@@ -8,25 +8,81 @@
       }
     }
     @layer elements {
-      #share-name {
+      #share-name,
+      #export-name {
         font: 600 1.25rem / 1.25 var(--font-serif);
         color: var(--color-primary);
       }
-      #share-summary {
+      #share-summary,
+      #export-version {
         margin-top: 0.25rem;
         font-size: 0.9375rem;
         color: var(--color-text-muted);
       }
-      #share-message {
+      #share-message,
+      #export-summary {
         color: var(--color-stat-value);
       }
-      #share-error {
+      #share-error,
+      #export-error {
         color: var(--color-danger-text);
       }
     }
     @layer states {
-      :is(#share-error, #share-message):empty {
+      :is(#share-error, #share-message, #export-error, #export-summary):empty {
         display: none;
+      }
+    }
+  }
+  @scope (.build-export) {
+    @layer elements {
+      > * {
+        min-width: 0;
+      }
+      select {
+        max-width: 100%;
+        text-overflow: ellipsis;
+      }
+      summary {
+        font-weight: 600;
+        cursor: pointer;
+      }
+      #export-warning {
+        color: var(--color-warning-text);
+      }
+      details p,
+      .hint {
+        font-size: 0.9375rem;
+        color: var(--color-text-muted);
+      }
+      details p {
+        margin-block: 0.5rem;
+      }
+      li {
+        padding-block: 0.375rem;
+        border-top: 1px solid var(--color-border);
+      }
+      a {
+        color: var(--color-primary);
+        text-decoration: underline;
+        text-underline-offset: 0.16em;
+      }
+      @media (any-pointer: coarse) {
+        summary,
+        a {
+          min-block-size: 2.75rem;
+          padding-block: 0.625rem;
+        }
+        a {
+          display: block;
+          width: fit-content;
+        }
+      }
+    }
+    @layer states {
+      summary:hover,
+      details[open] summary {
+        color: var(--color-primary);
       }
     }
   }

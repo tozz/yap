@@ -1,5 +1,6 @@
 import { budget, setCount } from "./allocations.js";
 import { pointPool } from "./ascendancies.js";
+import { latestGems } from "./gems.js";
 import { element } from "./search.js";
 import { totals } from "./stats.js";
 
@@ -67,6 +68,7 @@ export function bindInspector(editor) {
 
   function travel(key) {
     drawer(false);
+    editor.skills.showTree();
     editor.details.goTo(key);
   }
   on("to-passives", "click", () => travel(tree.character.start));
@@ -145,7 +147,9 @@ export function bindInspector(editor) {
     $("view-stats").hidden = !entries.length;
     $("snapshot-label").textContent =
       `${editor.shared ? `Revision ${plan.sequence} · ` : ""}Tree ${tree.version} · ${tree.revision.slice(0, 8)}`;
-    $("compare-tree").hidden = editor.readOnly || tree.revision === workspace.dataset.latest;
+    const latest = latestGems(workspace.dataset, tree.version);
+    const changed = plan.gem_revision && latest && latest !== plan.gem_revision;
+    $("compare-tree").hidden = editor.readOnly || (tree.revision === workspace.dataset.latest && !changed);
   }
   return { drawer, endRename, render };
 }

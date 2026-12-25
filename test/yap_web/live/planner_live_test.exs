@@ -18,6 +18,17 @@ defmodule YapWeb.PlannerLiveTest do
     refute opts[:compress]
   end
 
+  test "an open workspace receives newly available artwork without replacing its build", %{conn: conn} do
+    {:ok, view, _} = live(conn, ~p"/")
+    view |> element("#start-build") |> render_click()
+    assert "/builds/" <> id = assert_patch(view)
+    draft = plan(view, id)
+    revision = Yap.Gems.latest()["1.0.1"]
+    send(view.pid, {:gem_icons, revision})
+    assert_push_event view, "gem-icons", %{revision: ^revision}
+    assert plan(view, id) == draft
+  end
+
   test "a full milestone list with three weapon sets survives saving, sharing and copying", %{conn: conn} do
     %{conn: conn} = register_and_log_in_user(%{conn: conn})
     {:ok, view, _} = live(conn, ~p"/")
@@ -31,8 +42,14 @@ defmodule YapWeb.PlannerLiveTest do
       "sets" => %{"1" => %{"8478" => true}, "2" => %{"13437" => true}, "3" => %{"18262" => true}}
     }
 
+    gem_revision = Yap.Gems.latest()["1.0.1"]
+    skills = [%{"id" => "SkillGemSpark", "set" => "13", "supports" => ["SupportGemAcceleration"]}]
+    allocation = Map.put(allocation, "skills", skills)
     entries = List.duplicate(Map.put(allocation, "title", String.duplicate("🌟", 60)), 100)
-    draft = plan(view, id) |> Map.merge(allocation) |> Map.put("milestones", entries)
+
+    draft =
+      plan(view, id) |> Map.merge(allocation) |> Map.merge(%{"milestones" => entries, "gem_revision" => gem_revision})
+
     render_hook(view, "save", draft)
     assert_reply view, %{sequence: 1}
     render_hook(view, "share", %{source: "account", sequence: 1})
@@ -42,7 +59,10 @@ defmodule YapWeb.PlannerLiveTest do
     render_hook(reader, "copy", %{copy_id: copy})
     assert_reply reader, %{id: ^copy, sequence: 1}
     {:ok, reopened, _} = live(conn, ~p"/builds/#{copy}")
-    assert %{"milestones" => ^entries, "sets" => sets} = plan(reopened, copy)
+
+    assert %{"milestones" => ^entries, "sets" => sets, "skills" => ^skills, "gem_revision" => ^gem_revision} =
+             plan(reopened, copy)
+
     assert sets == allocation["sets"]
   end
 
@@ -181,6 +201,15 @@ defmodule YapWeb.PlannerLiveTest do
     entry = %{"allocated" => %{}, "title" => "Intro", "ascendancy" => nil}
     draft = Map.put(draft, "milestones", [entry])
     assert has_element?(editor, "#share-build")
+    assert has_element?(editor, "#export-build[disabled]", "Export build")
+    assert has_element?(editor, "#view-skills[aria-controls='skills-view']", "Skills")
+    assert has_element?(editor, "#skills-view[hidden] #skill-rows")
+    assert has_element?(editor, "#gem-picker #gem-query[aria-controls='gem-results']")
+    assert has_element?(editor, "#gem-results[role='listbox']")
+    assert has_element?(editor, "[data-gems*='#{Yap.Gems.latest()["1.0.1"]}']")
+    assert has_element?(editor, "#planner-more #export-build-mobile")
+    assert has_element?(editor, "#export-dialog select#export-snapshot")
+    assert has_element?(editor, "#export-dialog #export-download[download][hidden]")
     assert has_element?(editor, "#planner-more #share-build-mobile")
     assert has_element?(editor, "#share-result[hidden] #share-url[readonly]")
     render_hook(editor, "save", draft)
@@ -200,6 +229,9 @@ defmodule YapWeb.PlannerLiveTest do
     {:ok, reader, html} = live(build_conn(), path)
     assert has_element?(reader, "#workspace-share-#{token}[data-shared=true]")
     assert has_element?(reader, "#copy-shared")
+    assert has_element?(reader, "#export-build")
+    assert has_element?(reader, "#view-skills")
+    assert has_element?(reader, "#export-dialog")
     assert has_element?(reader, "#milestones #browse-milestones")
     refute has_element?(reader, "#add-milestone, #milestone-form, #use-milestone")
     assert has_element?(reader, "#save-status", "Read-only")
