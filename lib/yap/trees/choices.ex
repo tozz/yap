@@ -10,8 +10,17 @@ defmodule Yap.Trees.Choices do
   @paths %{"AscendancyRanger3Notable8_1" => "Sorceress", "AscendancyRanger3Notable8_3" => "Warrior"}
   @manifold "AscendancyDuelist1ThreeWeaponSetsNode_"
   @weapon_master "AscendancyMercenary2Notable8"
+  @wisdom "AscendancyRanger3Notable9"
+  @entwined "AscendancyDruid1Notable1"
+  @entwined_condition " of allocated Keystone Passive Skills can be allocated without being connected to your tree"
+  @travel_effects %{
+    "Damage" => "damage",
+    "[Armour], [Evasion] and [EnergyShield|Energy Shield]" => "defences",
+    "Cost [Efficiency]" => "efficiency"
+  }
 
   def extract!(nodes, roster) do
+    check_rule_overrides!(nodes, roster)
     links = Graph.links(nodes)
     starts = Map.new(roster, &{&1.name, &1.start})
     ascendancies = for c <- roster, a <- c.ascendancies, into: MapSet.new(), do: a.id
@@ -112,10 +121,57 @@ defmodule Yap.Trees.Choices do
       "owners" => owners,
       "conversions" => conversions,
       "manifold" => manifold,
+      "wisdom" => rule(nodes, @wisdom, &wisdom!/1),
+      "entwined" => rule(nodes, @entwined, &entwined!/1),
       "masteries" => Enum.sort(masteries),
       "placeholders" => Enum.sort(placeholders)
     }
   end
+
+  # Both validators use a single unlock socket for the whole export. An
+  # override may change its artwork, but changing the rule needs branch data.
+  defp check_rule_overrides!(nodes, roster) do
+    for character <- roster,
+        branch <- [character | character.ascendancies],
+        {key, replacement} <- Map.get(branch, :overrides, %{}),
+        original = nodes[key],
+        original["id"] in [@wisdom, @entwined] or replacement["id"] in [@wisdom, @entwined],
+        original["id"] != replacement["id"] or original["stats"] != replacement["stats"] do
+      raise ArgumentError, "Unsupported allocation rule override at #{key}"
+    end
+  end
+
+  defp rule(nodes, id, extract) do
+    Enum.find_value(nodes, fn
+      {key, %{"id" => ^id, "stats" => stats}} -> Map.put(extract.(stats), "key", key)
+      _ -> nil
+    end)
+  end
+
+  # The export describes the extra travel effects in prose rather than as
+  # variantEffects. Keep their markup and values from the pinned release.
+  defp wisdom!(stats) do
+    lines = Enum.flat_map(stats, &String.split(&1, "\n"))
+
+    effects =
+      for "Attribute Passive Skills can instead grant " <> effect <- lines,
+          [_, subject] <- [Regex.run(~r/^\d+% increased (.+)$/, effect)],
+          id = @travel_effects[subject],
+          into: %{},
+          do: {id, effect}
+
+    unless map_size(effects) == map_size(@travel_effects) and map_size(effects) == length(lines) do
+      raise ArgumentError, "Unknown Traveller's Wisdom effects"
+    end
+
+    %{"effects" => effects}
+  end
+
+  # Base radii in tree coordinates × 0.84. The 1.0.1 export still lists
+  # Medium neighbours and only one keystone per node even in overlapping areas.
+  defp entwined!(["Non-Keystone Passive Skills in Medium Radius" <> @entwined_condition]), do: %{"radius" => 966}
+  defp entwined!(["Non-Keystone Passive Skills in Very Large Radius" <> @entwined_condition]), do: %{"radius" => 1260}
+  defp entwined!(_), do: raise(ArgumentError, "Unknown Entwined Realities effect")
 
   defp same_position?(a, %{"unlockConstraint" => _} = b) do
     (a["x"] - b["x"]) ** 2 + (a["y"] - b["y"]) ** 2 < 4

@@ -47,6 +47,76 @@ defmodule Yap.AllocationTest do
     assert {:error, :invalid} = Plan.validate(tree, put_in(draft, ["allocated", "16433"], "37"))
   end
 
+  test "Traveller's Wisdom is a shared unlock for travel effects in each saved allocation" do
+    scope = user_scope_fixture()
+
+    for version <- Trees.versions() do
+      {:ok, tree} = Trees.fetch(version.revision)
+
+      path = %{
+        "12183" => true,
+        "16433" => "12795",
+        "36676" => true,
+        "46454" => true,
+        "4739" => true,
+        "22419" => "damage"
+      }
+
+      sets = %{"1" => %{"18407" => "defences"}, "2" => %{"18407" => "efficiency"}}
+      draft = plan(tree, "Ranger", "Ranger3", path) |> Map.put("sets", sets)
+      entry = draft |> Map.take(~w(ascendancy allocated sets)) |> Map.put("title", "Pathfinder")
+      draft = Map.put(draft, "milestones", [entry])
+      assert {:ok, 1} = Builds.save(scope, draft)
+      assert Builds.load(scope, draft["id"])["milestones"] == [entry]
+
+      base = Map.delete(path, "46454")
+      assert {:error, :invalid} = Plan.validate(tree, %{draft | "allocated" => base})
+      assert {:error, :invalid} = Plan.validate(tree, %{draft | "allocated" => %{base | "22419" => "str"}})
+      assert {:error, :invalid} = Plan.validate(tree, put_in(draft, ["milestones", Access.at(0), "allocated"], base))
+      assert {:error, :invalid} = Plan.validate(tree, put_in(draft, ["allocated", "4739"], "damage"))
+      assert {:error, :invalid} = Plan.validate(tree, put_in(draft, ["allocated", "22419"], "speed"))
+    end
+  end
+
+  test "Entwined Realities uses the pinned radius and only physically connected keystones" do
+    for version <- Trees.versions() do
+      {:ok, tree} = Trees.fetch(version.revision)
+      travel = Map.new(~w(28002 32194 37629 45923 48305 52319 55933), &{&1, "int"})
+      passives = Map.new(~w(5571 11335 32905 47190 49547 50084 13468), &{&1, true})
+      path = Map.merge(travel, passives)
+      draft = plan(tree, "Druid", "Druid1", path) |> Map.put("sets", %{"1" => %{"16940" => true}})
+      assert {:ok, _} = Plan.validate(tree, draft)
+
+      # Scarred Faith, its only neighbour, the Oracle unlock and The Unseen Path.
+      for key <- ~w(49547 28002 32905 5571) do
+        assert {:error, :invalid} = Plan.validate(tree, %{draft | "allocated" => Map.delete(path, key)})
+      end
+
+      # Bear's Roar is 1024 units away. Damage and Minion Damage is just outside 1260.
+      wider = put_in(draft, ["sets", "1", "41620"], true)
+      assert match?({:ok, _}, Plan.validate(tree, wider)) == (version.version == "1.0.1")
+      assert {:error, :invalid} = Plan.validate(tree, put_in(draft, ["allocated", "15580"], true))
+
+      # Move a socket and a second keystone into both circles, without adding any paths.
+      for key <- ~w(6230 41861) do
+        positioned = update_in(tree.nodes[key], &Map.merge(&1, Map.take(tree.nodes["49547"], ~w(x y))))
+        assert {:error, :invalid} = Plan.validate(positioned, put_in(draft, ["allocated", key], true))
+      end
+    end
+  end
+
+  test "Oasis covers the three Chalices and their gated notable in the same weapon set", %{tree: tree} do
+    travel = ~w(6015 7526 7628 8406 13241 14340 16484 16725 18923 22928 26786 27373 28370
+                35426 36629 38323 41646 42250 45923 48305 48670 49657 51921 52319 58109 61976 63526)
+    passives = Map.new(~w(5571 11335 25100 32905 47190 50084 19195 4914), &{&1, true})
+    path = Map.merge(passives, Map.new(travel, &{&1, "int"}))
+    sets = %{"1" => %{"56156" => true, "60267" => true}}
+    draft = plan(tree, "Druid", "Druid1", path) |> Map.put("sets", sets)
+    assert {:ok, _} = Plan.validate(tree, draft)
+    assert {:error, :invalid} = Plan.validate(tree, put_in(draft, ["sets", "2"], %{"60267" => true}))
+    assert {:error, :invalid} = Plan.validate(tree, %{draft | "allocated" => Map.delete(path, "4914")})
+  end
+
   test "a Warband requires its matching effect and a locked placeholder is never a skill", %{tree: tree} do
     draft = plan(tree, "Duelist", "Duelist1", %{"42459" => true, "635" => "20051", "5252" => true})
     assert {:ok, _} = Plan.validate(tree, draft)

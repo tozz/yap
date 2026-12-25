@@ -1,3 +1,4 @@
+import { hasWisdom } from "./allocations.js";
 import { referenceParts } from "./effects.js";
 import { findNodes } from "./tree.js";
 
@@ -32,11 +33,15 @@ export function bindSearch(root, map, select, signal) {
     } else input.removeAttribute("aria-activedescendant");
   }
 
-  function update() {
-    results = findNodes(map.tree, input.value, map.plan?.ascendancy, term);
+  function match() {
+    results = findNodes(map.tree, input.value, map.plan?.ascendancy, term, map.nodes);
     // An empty match set dims every node. No query restores the full map.
     map.marks = input.value.trim() ? new Set(results.map((node) => node.searchKey ?? node.key)) : null;
     map.draw();
+  }
+
+  function update() {
+    match();
     if (!map.marks) {
       list.replaceChildren();
       index = -1;
@@ -44,6 +49,7 @@ export function bindSearch(root, map, select, signal) {
       return;
     }
     const query = input.value.trim().toLowerCase();
+    const wisdom = hasWisdom(map.tree, map.plan);
     const items = results.map((node, i) => {
       const item = element("li", node.name);
       item.id = `result-${node.searchKey ?? node.key}`;
@@ -52,6 +58,16 @@ export function bindSearch(root, map, select, signal) {
       item.setAttribute("aria-selected", "false");
       const asc = map.tree.ascendancies?.get(node.ascendancyId);
       if (asc && !node.isAscendancyStart && asc.id !== map.plan.ascendancy) item.append(` · ${asc.name}`);
+      const travel = node.travel?.get(map.nodes?.[node.key]);
+      if (travel) {
+        const text = travel.shortText?.toLowerCase().includes(query) ? travel.shortText : travel.text;
+        item.append(element("small", `Allocated · ${text}`));
+        return item;
+      }
+      if (wisdom && node.isGenericAttribute) {
+        item.append(element("small", "Attribute or Traveller’s Wisdom effect"));
+        return item;
+      }
       const effects = node.options
         ? [...node.effects, ...Array.from(node.options.values()).flatMap((option) => option.effects)]
         : node.effects;
@@ -152,9 +168,8 @@ export function bindSearch(root, map, select, signal) {
   );
   function refresh() {
     if (!input.value.trim()) return;
-    const hidden = popup.hidden;
-    update();
-    if (hidden) close();
+    if (popup.hidden) match();
+    else update();
   }
   return { clear, close, input, open: () => !popup.hidden, reference, refresh };
 }

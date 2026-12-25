@@ -1,5 +1,5 @@
 import { budget } from "./allocations.js";
-import { maxMilestones, pointLabel, snapshot, validName, withSnapshot } from "./milestones.js";
+import { maxMilestones, milestoneLabels, pointLabel, snapshot, validName, withSnapshot } from "./milestones.js";
 import { element } from "./search.js";
 
 function action(label, icon, handle) {
@@ -101,12 +101,8 @@ export function bindTimeline(editor) {
     if (listed !== current().milestones) {
       endRename();
       listed = current().milestones;
-      const byTitle = new Map();
-      for (const step of steps) byTitle.set(step.title, (byTitle.get(step.title) ?? 0) + 1);
-      rows = steps.map((step, index) => {
-        const label = byTitle.get(step.title) > 1 ? `${index + 1}. ${step.title}` : step.title;
-        return row(step, index, label);
-      });
+      const labels = milestoneLabels(steps);
+      rows = steps.map((step, index) => row(step, index, labels[index]));
       list.replaceChildren(...rows.map(({ item }) => item));
     }
     const label = preview ? rows[selected].label : `Milestones (${steps.length})`;

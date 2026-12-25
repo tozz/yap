@@ -1,9 +1,10 @@
-import { allocations, chosen, replaceAllocations, socketVariant } from "./allocations.js";
+import { attributes, chosen, socketVariant } from "./allocations.js";
 import { nodeAt } from "./ascendancies.js";
 import { clamp } from "./camera.js";
 import { effectLine } from "./effects.js";
 import { radius as nodeRadius } from "./renderer.js";
 import { element } from "./search.js";
+import { bindTravel } from "./travel.js";
 import { applyRoute, nodeType, preview } from "./tree.js";
 
 function describe(route) {
@@ -12,6 +13,13 @@ function describe(route) {
   const prefix = route.refund ? "Allocated · Refund " : "Allocate ";
   const cost = route.cost === 1 ? "1 point" : `${route.cost} points`;
   return `${route.set ? `Set ${route.set} · ` : ""}${prefix}${cost} · ${route.used}\u00a0/\u00a0${route.limit} → ${route.after}\u00a0/\u00a0${route.limit}`;
+}
+
+function actionLabel(route) {
+  if (route.change) return route.removed.length ? "Review change" : "Change choice";
+  if (!route.refund) return route.via ? "Allocate" : "Allocate path";
+  if (route.reassigned.length) return "Review refund";
+  return route.ids.length > 1 ? `Review refund (${route.ids.length})` : "Refund";
 }
 
 function showDialog(dialog) {
@@ -53,8 +61,7 @@ export function details(editor) {
   const panel = $("node-panel");
   const hover = $("hover");
   const action = $("node-action");
-  const attr = $("attribute");
-  const attrField = attr.closest(".form-element");
+  const travel = bindTravel(editor, refresh);
   const camera = map.camera;
   const home = tree.character.start;
   const shown = (key) => nodeAt(tree, key, map.ascendancy);
@@ -69,45 +76,6 @@ export function details(editor) {
   const viewStart = () => (map.ascendancy && camera.ascendancyCentered ? tree.starts.get(map.ascendancy) : home);
   let keyboardKey = viewStart();
 
-  // The sidebar owns the default for new paths. An allocated socket can
-  // have a different attribute without changing the next shortcut.
-  const travelKey = `yap:travel:1:${editor.plan.id}`;
-  const attributes = ["str", "dex", "int"];
-  let travel = tree.defaultAttribute;
-  try {
-    const saved = !editor.shared && window.localStorage.getItem(travelKey);
-    if (attributes.includes(saved)) travel = saved;
-  } catch {
-    // Signed-in builds can still be edited with browser storage disabled.
-  }
-
-  function syncTravel() {
-    $("travel-options").setAttribute("aria-label", editor.readOnly ? "Attributes" : "Travel attribute for new nodes");
-    for (const key of attributes) {
-      const button = $(`travel-${key}`);
-      button.disabled = !!editor.readOnly;
-      if (editor.readOnly) {
-        button.removeAttribute("aria-pressed");
-        button.removeAttribute("title");
-      } else {
-        button.setAttribute("aria-pressed", String(key === travel));
-        button.title = `Use ${key.toUpperCase()} for new travel nodes`;
-      }
-    }
-    if (!map.route?.refund) attr.value = travel;
-  }
-
-  function chooseTravel(value) {
-    if (editor.readOnly || travel === value) return;
-    travel = value;
-    syncTravel();
-    try {
-      window.localStorage.setItem(travelKey, value);
-    } catch {
-      // The choice still applies while this editor is open.
-    }
-  }
-
   function rememberCamera() {
     previousCamera ??= camera.view();
   }
@@ -119,9 +87,7 @@ export function details(editor) {
   }
 
   function arrivesFromRight(node, route) {
-    const key = route.refund
-      ? node.links.find((n) => map.active.has(n.key) && !route.ids.includes(n.key))?.key
-      : route.ids.at(-2) || route.from;
+    const key = route.refund ? node.links.find((n) => map.active.has(n.key) && !route.ids.includes(n.key))?.key : route.previous;
     return key && tree.nodes.get(key).x > node.x;
   }
 
@@ -210,9 +176,11 @@ export function details(editor) {
     map.canvas.toggleAttribute("data-hover", !!node);
     hover.hidden = !node;
     if (node) {
-      const current = chosen(node, editor.plan.allocated?.[node.key]);
+      const current = chosen(node, travel.choice(node));
       const lines = reason ? [element("p", reason)] : current.effects.map((effect) => effectLine(effect));
       if (!reason && current.options && current === node) lines.push(element("p", `Choose 1 of ${node.options.size} effects`));
+      const anchor = map.entwined?.via(node);
+      if (!reason && anchor) lines.push(element("p", `Entwined Realities · ${anchor.name}`));
       hover.replaceChildren(element("strong", node.name), ...lines);
       place(hover, node, true);
     }
@@ -286,8 +254,10 @@ export function details(editor) {
   }
 
   function refresh() {
-    syncTravel();
-    if (!selected) return hint(null);
+    if (!selected) {
+      travel.render();
+      return hint(null);
+    }
     const { plan } = editor;
     if (choicePlan !== plan) {
       choicePlan = plan;
@@ -295,41 +265,32 @@ export function details(editor) {
     }
     const route = preview(tree, plan, selected.key, map.ascendancy, { choices: picks, set: editor.set });
     map.route = editor.readOnly ? { ids: [], refund: false } : route;
+    travel.render(selected, route);
     const asc = tree.ascendancies.get(selected.ascendancyId);
     const subject = !editor.readOnly && selected.parent && route.choices?.length ? selected.parent : selected;
     $("node-type").textContent = asc && asc.id !== plan.ascendancy ? `${asc.name} · Preview` : nodeType(subject);
     $("node-name").textContent = subject.name;
-    $("node-effects").replaceChildren(...subject.effects.map((effect) => effectLine(effect, tree)));
+    const value = map.nodes?.[selected.key];
+    const display = subject.isGenericAttribute ? chosen(subject, travel.choice(subject)) : subject;
+    $("node-effects").replaceChildren(...display.effects.map((effect) => effectLine(effect, tree)));
     showChoices(route);
     $("node-state").textContent = describe(route) + (route.unresolved && !route.reason ? " · Choose an effect first." : "");
     action.disabled = !!route.unresolved;
     if (editor.readOnly) {
-      const value = allocations(plan, editor.set)[selected.key];
-      const attribute = selected.isGenericAttribute && value ? ` · ${value.toUpperCase()}` : "";
+      const attribute = selected.isGenericAttribute && attributes.includes(value) ? ` · ${value.toUpperCase()}` : "";
       const state = map.active.has(selected.key) ? `Allocated${attribute}` : "Unallocated";
       $("node-state").textContent = `${state} · ${editor.shared ? "Read-only build" : "Preview only"}`;
     }
+    const anchor = route.via ?? (value && map.entwined?.via(selected)?.name);
+    if (anchor) $("node-state").textContent += ` · Entwined Realities · ${anchor}`;
     action.hidden = !!route.reason || !!editor.readOnly;
-    action.textContent = route.change
-      ? route.removed.length
-        ? "Review change"
-        : "Change choice"
-      : route.refund
-        ? route.ids.length > 1
-          ? `Review refund (${route.ids.length})`
-          : "Refund"
-        : "Allocate path";
-    attrField.hidden = route.refund ? !selected.isGenericAttribute : !route.attributes || !!route.reason;
-    if (editor.readOnly) attrField.hidden = true;
-    if (!attrField.hidden) {
-      attrField.querySelector("label").textContent = route.refund ? "Attribute for this node" : "Travel attribute";
-      attr.value = route.refund ? allocations(plan, editor.set)[selected.key] : travel;
-    }
+    action.textContent = actionLabel(route);
     linkedNodes("requirements", route.requirements || []);
     $("requirements").open = !!route.requirements?.length;
     linkedNodes("variants", selected.variants?.filter((n) => n !== selected) || []);
     linkedNodes("neighbours", neighbours(selected, map));
-    editor.announce(`${selected.name}. ${$("node-state").textContent}`);
+    const travelEffect = subject.isGenericAttribute ? ` ${display.stats[0]}.` : "";
+    editor.announce(`${selected.name}.${travelEffect} ${$("node-state").textContent}`);
     reposition();
     map.draw();
   }
@@ -394,7 +355,7 @@ export function details(editor) {
   }
 
   function commit(route) {
-    const plan = applyRoute(tree, editor.plan, route, travel);
+    const plan = applyRoute(tree, editor.plan, route, travel.value());
     if (!editor.change(plan, { closeDetails: true })) return;
     if (route.change) return editor.announce("Choice updated.");
     const count = route.ids.length;
@@ -411,14 +372,28 @@ export function details(editor) {
     }
     const { ids } = route;
     if (route.unresolved) return select(node);
-    if ((route.refund && ids.length > 1) || (route.change && ids.length)) {
-      $("confirm-refund").textContent = route.change ? "Change and refund" : "Refund branch";
-      $("refund-summary").textContent = route.change
-        ? "Changing this choice will also refund these passives."
-        : `This will remove ${node.name} and ${ids.length - 1} dependent ${ids.length === 2 ? "node." : "nodes."}`;
-      $("refund-nodes").replaceChildren(
-        ...route.removed.map(({ key, set }) => element("li", (set ? `Set ${set} · ` : "") + shown(key).name)),
-      );
+    const count = route.reassigned?.length;
+    if (count || (route.refund && ids.length > 1) || (route.change && ids.length)) {
+      $("confirm-refund").textContent = count ? "Refund and switch" : route.change ? "Change and refund" : "Refund branch";
+      const single = route.refund && ids.length === 1;
+      $("refund-title").textContent = single ? `Refund ${node.name}?` : "Refund branch?";
+      const summary = [];
+      if (route.change) summary.push("Changing this choice will also refund these passives.");
+      else if (!single)
+        summary.push(`This will remove ${node.name} and ${ids.length - 1} dependent ${ids.length === 2 ? "node." : "nodes."}`);
+      if (count) {
+        const subject = count === 1 ? "1 travel node" : `${count} travel nodes`;
+        summary.push(`${subject} will stay allocated and switch to ${tree.defaultAttribute.toUpperCase()}.`);
+      }
+      $("refund-summary").textContent = summary.join(" ");
+      const rows = single ? [] : route.removed.map(({ key, set }) => (set ? `Set ${set} · ` : "") + shown(key).name);
+      const switches = new Map();
+      for (const { set, value } of route.reassigned) {
+        const effect = (set ? `Set ${set} · ` : "") + tree.travel.get(value).text;
+        switches.set(effect, (switches.get(effect) ?? 0) + 1);
+      }
+      for (const [effect, n] of switches) rows.push(`${effect} × ${n}`);
+      $("refund-nodes").replaceChildren(...rows.map((row) => element("li", row)));
       pendingRefund = { plan: editor.plan, route };
       showDialog($("refund"));
     } else commit(route);
@@ -451,15 +426,6 @@ export function details(editor) {
   });
   on("refund", "close", () => {
     pendingRefund = null;
-  });
-  syncTravel();
-  for (const key of attributes) on(`travel-${key}`, "click", () => chooseTravel(key));
-  on("attribute", "change", () => {
-    if (editor.readOnly) return;
-    if (selected?.isGenericAttribute && map.route.refund) {
-      const nodes = editor.set ? editor.plan.sets[editor.set] : editor.plan.allocated;
-      editor.change(replaceAllocations(editor.plan, editor.set, { ...nodes, [selected.key]: attr.value }));
-    } else if (map.route?.attributes && !map.route.refund) chooseTravel(attr.value);
   });
   for (const id of ["neighbours", "variants", "requirements"]) {
     on(id, "click", (event) => {
@@ -523,7 +489,8 @@ export function details(editor) {
       keyboardKey = next.key;
       camera.focus(next);
       hint(next);
-      editor.announce(`${next.name}. ${next.stats.join(". ")}`);
+      const current = chosen(next, travel.choice(next));
+      editor.announce(`${current.name}. ${current.stats.join(". ")}`);
       map.draw();
     }
   });

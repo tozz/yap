@@ -1,12 +1,26 @@
-import { allocations, budget, missing, prune, replaceAllocations, restriction, roots, setCount, withinBudget } from "./allocations.js";
+import {
+  access,
+  allocations,
+  budget,
+  missing,
+  prune,
+  replaceAllocations,
+  restriction,
+  roots,
+  setCount,
+  withinBudget,
+} from "./allocations.js";
 import { nodeAt } from "./ascendancies.js";
 
-// Multi-source shortest path. Free ascendancy nodes stay in the current
-// frontier. All other nodes advance by one point.
+// Multi-source shortest path. Free nodes and already-paid sockets along
+// the route stay in the current frontier. Other nodes cost one point.
 function pathTo(tree, plan, target, set, nodes, specialized) {
   const pool = target.ascendancyId || null;
+  const { connected, via } = access(tree, plan, set);
+  const anchor = via(target);
+  if (anchor) return { ids: [target.key], via: anchor.name };
   let frontier = [...roots(tree, plan), ...Object.keys(nodes)].filter(
-    (k) => (nodeAt(tree, k, plan.ascendancy).ascendancyId || null) === pool,
+    (k) => connected.has(k) && (nodeAt(tree, k, plan.ascendancy).ascendancyId || null) === pool,
   );
   const parents = new Map(frontier.map((k) => [k, null]));
   while (frontier.length) {
@@ -14,17 +28,19 @@ function pathTo(tree, plan, target, set, nodes, specialized) {
     for (const key of frontier) {
       if (key === target.key) {
         const ids = [];
+        const connections = [];
         let from = key;
         while (parents.get(from) !== null) {
-          ids.unshift(from);
+          if (nodes[from]) connections.push(from);
+          else ids.unshift(from);
           from = parents.get(from);
         }
-        return { from, ids };
+        return { connections, from, ids, previous: parents.get(key) };
       }
       for (const node of nodeAt(tree, key, plan.ascendancy).links) {
         if (parents.has(node.key) || specialized.has(node.key) || restriction(node, plan, set) || missing(node, nodes).length) continue;
         parents.set(node.key, key);
-        if (node.isFree) frontier.push(node.key);
+        if (node.isFree || nodes[node.key]) frontier.push(node.key);
         else later.push(node.key);
       }
     }
@@ -99,11 +115,13 @@ export function preview(tree, plan, key, branch = plan.ascendancy, { set = null,
     after: used + cost,
     attributes: routeNodes.filter((n) => n.isGenericAttribute).length,
     choices: pending,
-    connections: routeNodes.flatMap((n) => {
-      if (n.variants) return [n.variants[0].key];
-      const option = n.options?.get(picks[n.key]);
-      return option?.child ? [option.key] : [];
-    }),
+    connections: (path.connections ?? []).concat(
+      routeNodes.flatMap((n) => {
+        if (n.variants) return [n.variants[0].key];
+        const option = n.options?.get(picks[n.key]);
+        return option?.child ? [option.key] : [];
+      }),
+    ),
     cost,
     limit,
     picks,

@@ -21,6 +21,8 @@ defmodule YapWeb.TreeControllerTest do
       assert map_size(choices["choices"]["options"]) == 16
       assert Enum.map(choices["choices"]["options"]["42416"], & &1["key"]) == ~w(59542 41875)
       assert choices["choices"]["owners"]["20051"] == "635"
+      assert choices["choices"]["wisdom"]["effects"]["damage"] == "5% increased Damage"
+      assert choices["choices"]["entwined"]["radius"] == %{"1.0.0c" => 966, "1.0.1" => 1260}[v.version]
 
       assert <<"RIFF", _::32, "WEBP", _::binary>> =
                conn |> get(~p"/trees/#{v.revision}/skills.webp") |> response(200)

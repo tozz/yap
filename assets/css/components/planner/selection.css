@@ -387,6 +387,19 @@
       .int {
         --gem: var(--color-gem-intelligence);
       }
+      .damage {
+        --gem: var(--color-gem-damage);
+      }
+      .defences {
+        --gem: var(--color-gem-defences);
+      }
+      .efficiency {
+        --gem: var(--color-gem-efficiency);
+      }
+      .label {
+        flex-basis: 100%;
+        text-align: center;
+      }
     }
     @layer variants {
       :scope.selectable {

@@ -58,7 +58,7 @@ defmodule YapWeb.PlannerLiveTest do
     assert original["revision"] == latest.revision
 
     next = String.duplicate("e", 40)
-    on_exit(fn -> :persistent_term.erase({Trees, :planner, next}) end)
+    on_exit(fn -> :persistent_term.erase({Trees, :planner, 2, next}) end)
     {:ok, tree} = Trees.fetch(latest.revision)
     snapshot = Yap.Repo.get!(Trees.Snapshot, latest.revision)
 
@@ -126,6 +126,10 @@ defmodule YapWeb.PlannerLiveTest do
     assert has_element?(view, "#passive-map[tabindex='-1'][aria-describedby=map-hint]")
     assert has_element?(view, "#build-inspector [role=group][aria-label='Travel attribute for new nodes']")
     refute has_element?(view, "#build-inspector select#travel-attribute")
+
+    for key <- ~w(damage defences efficiency) do
+      assert has_element?(view, "#wisdom-options[hidden] button#travel-#{key} #bonus-#{key}")
+    end
 
     for {value, label} <- [{"str", "Strength"}, {"dex", "Dexterity"}, {"int", "Intelligence"}] do
       assert has_element?(view, "#build-inspector button#travel-#{value}[type=button][aria-pressed=false]", label)

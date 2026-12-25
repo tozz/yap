@@ -21,7 +21,7 @@ async function loadTree(revision, name, signal) {
   const [data, glossary] = await Promise.all([load(`/trees/${revision}/passives.json`), load("/glossary/en.json").catch(() => null)]);
   if (data.revision !== revision) throw new Error("Tree mismatch");
   if (!data.choices) {
-    const extra = await load(`/trees/${revision}/choices.json`);
+    const extra = await load(`/trees/${revision}/choices.json?v=2`);
     if (extra.revision !== revision || !extra.choices) throw new Error("Missing passive choices");
     data.choices = extra.choices;
   }
@@ -119,10 +119,8 @@ class Editor {
     const switched = this.map.plan.ascendancy !== this.plan.ascendancy;
     if (Number(this.set) > setCount(this.tree, this.plan)) this.set = null;
     this.map.update(this.plan, this.set);
-    if (switched) {
-      this.details.goTo(this.tree.starts.get(this.plan.ascendancy));
-      this.search.refresh();
-    }
+    if (switched) this.details.goTo(this.tree.starts.get(this.plan.ascendancy));
+    this.search.refresh();
     this.inspector.render();
     this.details.refresh();
     this.timeline.render();

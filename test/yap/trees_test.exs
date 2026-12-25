@@ -274,8 +274,57 @@ defmodule Yap.TreesTest do
     end
   end
 
+  test "a familiar radius cannot hide a change to the Entwined Realities condition" do
+    data = import_fixture()
+    [line] = data["nodes"]["32905"]["stats"]
+
+    for changed <- [
+          String.replace(line, "allocated Keystone Passive Skills", "allocated Jewel Sockets"),
+          line <> " at double cost"
+        ] do
+      assert_raise ArgumentError, ~r/Unknown Entwined Realities/, fn ->
+        data |> put_in(["nodes", "32905", "stats"], [changed]) |> normalize()
+      end
+    end
+  end
+
+  test "global Wisdom and Entwined unlocks cannot silently change on an alternate ascendancy" do
+    data = import_fixture()
+
+    for {class, key} <- [{"Druid", "32905"}, {"Ranger", "46454"}] do
+      alt = %{"id" => "Alternate", "name" => "Alternate", "overridePairs" => %{key => 11705}}
+
+      classes =
+        for c <- data["classes"] do
+          if c["name"] == class do
+            Map.update!(c, "ascendancies", &[alt | &1])
+          else
+            c
+          end
+        end
+
+      replacement = %{
+        "id" => "AlternateNotable",
+        "skill" => 11705,
+        "name" => "Alternate notable",
+        "ascendancyId" => "Alternate",
+        "stats" => ["10% increased Damage"]
+      }
+
+      changed = Map.merge(data, %{"classes" => classes, "skillOverrides" => %{"11705" => replacement}})
+
+      assert_raise ArgumentError, "Unsupported allocation rule override at #{key}", fn -> normalize(changed) end
+    end
+  end
+
   test "incomplete choices and dangling requirements cannot become a new release" do
     data = import_fixture()
+
+    for key <- ~w(32905 46454) do
+      assert_raise ArgumentError, ~r/Unknown (Traveller's Wisdom|Entwined Realities)/, fn ->
+        data |> put_in(["nodes", key, "stats"], ["Changed mechanic"]) |> normalize()
+      end
+    end
 
     # Losing both conversion fields must not turn weapon masteries into
     # unrestricted free shared passives.

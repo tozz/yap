@@ -12,10 +12,11 @@ defmodule Yap.Builds.Allocation do
   def valid?(tree, character, %{"allocated" => nodes, "ascendancy" => asc} = plan)
       when is_map(nodes) and map_size(nodes) <= 200 do
     sets = Map.get(plan, "sets", %{})
+    travel = travel_choices(tree.choices["wisdom"], nodes)
 
     with true <- is_map(sets) and map_size(sets) <= 3,
          {:ok, roots, pool} <- starts(character, asc),
-         true <- legal?(tree, nodes, pool, :shared),
+         true <- legal?(tree, nodes, pool, :shared, travel),
          true <- connected?(tree, roots, nodes, asc) do
       {passive, ascendancy, converted} = costs(tree, nodes)
       campaign = tree.limits["quests"]
@@ -27,7 +28,7 @@ defmodule Yap.Builds.Allocation do
       left >= 0 and ascendancy <= tree.limits["ascendancy"] and
         Enum.all?(sets, fn {set, branch} ->
           set in available and is_map(branch) and map_size(branch) <= 200 and
-            not Enum.any?(Map.keys(branch), &Map.has_key?(nodes, &1)) and legal?(tree, branch, pool, :set) and
+            not Enum.any?(Map.keys(branch), &Map.has_key?(nodes, &1)) and legal?(tree, branch, pool, :set, travel) and
             within_set?(tree, branch, capacity, manifold) and
             connected?(tree, roots, Map.merge(nodes, branch), asc)
         end)
@@ -47,14 +48,19 @@ defmodule Yap.Builds.Allocation do
     end
   end
 
-  defp legal?(tree, nodes, pool, mode) do
+  defp travel_choices(%{"key" => key, "effects" => effects}, nodes) when is_map_key(nodes, key),
+    do: @attributes ++ Map.keys(effects)
+
+  defp travel_choices(_, _), do: @attributes
+
+  defp legal?(tree, nodes, pool, mode, travel) do
     Enum.all?(nodes, fn {key, value} ->
       node = tree.nodes[key]
 
       is_map(node) and (is_nil(node["ascendancyId"]) or node["ascendancyId"] == pool) and
         not Enum.any?(@blocked, &node[&1]) and key not in tree.choices["placeholders"] and
         not String.starts_with?(node["id"], ["QuestFlagRewardPassive", "DeliriumAnoint_"]) and
-        allowed_in?(mode, tree.choices, key, node) and value?(tree.choices, key, node, value)
+        allowed_in?(mode, tree.choices, key, node) and value?(tree.choices, key, node, value, travel)
     end)
   end
 
@@ -65,9 +71,9 @@ defmodule Yap.Builds.Allocation do
       (is_nil(node["ascendancyId"]) and node["isJewelSocket"] != true and node["isKeystone"] != true)
   end
 
-  defp value?(_, _, %{"isGenericAttribute" => true}, value), do: value in @attributes
+  defp value?(_, _, %{"isGenericAttribute" => true}, value, travel), do: value in travel
 
-  defp value?(rules, key, _node, value) do
+  defp value?(rules, key, _node, value, _travel) do
     case rules["options"][key] do
       nil -> value == true
       options -> Enum.any?(options, &(&1["key"] == value))
@@ -110,9 +116,10 @@ defmodule Yap.Builds.Allocation do
 
   defp visit(tree, roots, open, gated, asc) do
     reached = Graph.reachable(tree.links, roots, open)
+    supported = include_radius(tree, open, reached, tree.choices["entwined"])
 
     if map_size(gated) == 0 do
-      MapSet.size(reached) == map_size(open) + length(roots)
+      MapSet.size(supported) == map_size(open) + length(roots)
     else
       {ready, locked} =
         Map.split_with(gated, fn {key, _} ->
@@ -123,13 +130,37 @@ defmodule Yap.Builds.Allocation do
               id = to_string(id)
 
               case tree.choices["owners"][id] do
-                nil -> MapSet.member?(reached, id)
-                owner -> MapSet.member?(reached, owner) and open[owner] == id
+                nil -> MapSet.member?(supported, id)
+                owner -> MapSet.member?(supported, owner) and open[owner] == id
               end
             end)
         end)
 
       map_size(ready) > 0 and visit(tree, roots, Map.merge(open, ready), locked, asc)
     end
+  end
+
+  # A radius purchase can satisfy a prerequisite (for example one of the
+  # three Chalices), but never adds a starting point for the next walk.
+  defp include_radius(tree, nodes, reached, %{"key" => key, "radius" => radius}) do
+    if MapSet.member?(reached, key) do
+      anchors = for id <- reached, tree.nodes[id]["isKeystone"], do: tree.nodes[id]
+
+      for {id, _} <- nodes,
+          not MapSet.member?(reached, id),
+          node = tree.nodes[id],
+          is_nil(node["ascendancyId"]) and node["isKeystone"] != true and node["isJewelSocket"] != true,
+          Enum.any?(anchors, &in_radius?(&1, node, radius)),
+          into: reached,
+          do: id
+    else
+      reached
+    end
+  end
+
+  defp include_radius(_, _, reached, nil), do: reached
+
+  defp in_radius?(anchor, node, radius) do
+    (anchor["x"] - node["x"]) ** 2 + (anchor["y"] - node["y"]) ** 2 <= radius ** 2
   end
 end

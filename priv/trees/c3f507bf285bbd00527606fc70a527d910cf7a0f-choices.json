@@ -4,6 +4,10 @@
       "50042": 6,
       "8272": 100
     },
+    "entwined": {
+      "key": "32905",
+      "radius": 966
+    },
     "manifold": "50042",
     "masteries": [
       "13437",
@@ -561,7 +565,15 @@
       "36093",
       "56149",
       "65349"
-    ]
+    ],
+    "wisdom": {
+      "effects": {
+        "damage": "5% increased Damage",
+        "defences": "5% increased [Armour], [Evasion] and [EnergyShield|Energy Shield]",
+        "efficiency": "5% increased Cost [Efficiency]"
+      },
+      "key": "46454"
+    }
   },
   "revision": "c3f507bf285bbd00527606fc70a527d910cf7a0f"
 }

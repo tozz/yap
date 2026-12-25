@@ -1,17 +1,18 @@
 import {
+  access,
   allocations,
   attachChoices,
   chosen,
   missing,
   prune,
-  reachable,
   replaceAllocations,
   restriction,
+  travelEffects,
   validAllocation,
 } from "./allocations.js";
 import { alternateBranches, nodeAt, pointPool } from "./ascendancies.js";
 import { readEffects } from "./effects.js";
-import { snapshot, validMilestones, validName, withSnapshot } from "./milestones.js";
+import { milestoneLabels, snapshot, validMilestones, validName, withSnapshot } from "./milestones.js";
 import { applyRoute, preview } from "./routes.js";
 
 export { points, roots } from "./allocations.js";
@@ -90,11 +91,13 @@ export function makeTree(data, name, glossary) {
   const character = classes.find((c) => c.name === name);
   if (data.schema !== 2 || !character) throw new Error("Class unavailable in this tree");
   const references = new Map();
+  const travel = travelEffects(data.choices);
   const ascendancies = ascendancyPositions(classes, data.nodes);
   const nodes = new Map();
   for (const [key, raw] of Object.entries(data.nodes)) {
     const override = character.overrides[key];
     const node = { ...raw, ...override, key, links: [] };
+    if (node.isGenericAttribute) node.travel = travel;
     const offset = ascendancies.get(node.ascendancyId);
     if (offset) {
       // Some starting sockets still carry internal names such as "Brute".
@@ -178,6 +181,7 @@ export function makeTree(data, name, glossary) {
     revision: data.revision,
     sockets,
     starts,
+    travel,
     version: data.version,
   };
 }
@@ -240,15 +244,28 @@ function* candidates(tree, ascendancy, reference) {
   }
 }
 
-export function findNodes(tree, query, ascendancy, reference) {
-  const term = query.trim().toLowerCase();
+export function findNodes(tree, query, ascendancy, reference, allocated = {}) {
+  const term = query.trim().toLowerCase().replaceAll("’", "'");
   if (!term) return [];
-  if (reference) return Array.from(candidates(tree, ascendancy, reference));
+  // The export indexes every travel socket as "+5 to any Attribute".
+  // Substitute the active set's choices without mutating that shared index.
+  if (reference) {
+    const matches = Array.from(candidates(tree, ascendancy, reference)).filter((node) => !node.travel?.has(allocated[node.key]));
+    for (const [key, value] of Object.entries(allocated)) {
+      const node = tree.nodes.get(key);
+      const effect = node.travel?.get(value);
+      if (effect?.parts.some((part) => part.id === reference)) matches.push(node);
+    }
+    return matches;
+  }
   const exact = [],
     names = [],
     effects = [];
   for (const node of candidates(tree, ascendancy)) {
-    if (node.isMastery || !node.search.includes(term)) continue;
+    if (node.isMastery) continue;
+    const effect = node.travel?.get(allocated[node.key]);
+    const search = effect ? `${node.name} ${effect.text} ${effect.shortText ?? ""}`.toLowerCase() : node.search;
+    if (!search.includes(term)) continue;
     const name = node.name.toLowerCase();
     if (name === term) exact.push(node);
     else if (name.includes(term)) names.push(node);
@@ -315,28 +332,36 @@ export function compare(tree, plan, latest) {
   const repaired = [];
   const additions = [...(result.repair?.additions ?? [])];
   const remaining = result.repair ? [] : [...result.detached];
-  for (const entry of plan.milestones) {
+  const fixedReport = { changes: [], effects: [] };
+  appendReport(fixedReport, result.repair ?? result, "");
+  const labels = milestoneLabels(plan.milestones);
+  for (const [index, entry] of plan.milestones.entries()) {
     const step = compareAllocation(tree, withSnapshot(current, entry), latest, indexes);
-    const prefix = `${entry.title} · `;
+    const prefix = `${labels[index]} · `;
     entries.push({ ...snapshot(step.candidate), title: entry.title });
     repaired.push({ ...snapshot(step.repair?.plan ?? step.candidate), title: entry.title });
-    result.changes.push(...step.changes.map((line) => prefix + line));
+    appendReport(result, step, prefix);
+    appendReport(fixedReport, step.repair ?? step, prefix);
     result.detached.push(...step.detached.map((line) => prefix + line));
-    result.effects.push(...step.effects.map((change) => ({ ...change, name: prefix + change.name })));
     if (step.repair) additions.push(...step.repair.additions.map((line) => prefix + line));
     else remaining.push(...step.detached.map((line) => prefix + line));
   }
   const candidate = { ...result.candidate, milestones: entries };
   const fixed = { ...(result.repair?.plan ?? result.candidate), milestones: repaired };
-  const repair = additions.length && validPlan(latest, fixed) ? { additions, plan: fixed, remaining } : null;
+  const repair = additions.length && validPlan(latest, fixed) ? { ...fixedReport, additions, plan: fixed, remaining } : null;
   return { ...result, candidate, repair, valid: validPlan(latest, candidate) };
+}
+
+function appendReport(report, step, prefix) {
+  report.changes.push(...step.changes.map((line) => prefix + line));
+  report.effects.push(...step.effects.map((change) => ({ ...change, name: prefix + change.name })));
 }
 
 function compareAllocation(tree, plan, latest, indexes) {
   const draft = { ...plan, allocated: {}, revision: latest.revision, version: latest.version };
   delete draft.sets;
   const changes = [];
-  const effects = [];
+  const mapped = [];
   if (!latest.starts.has(plan.ascendancy)) {
     changes.push("Ascendancy unavailable on this version");
     draft.ascendancy = null;
@@ -369,8 +394,7 @@ function compareAllocation(tree, plan, latest, indexes) {
         continue;
       }
       if (before.name !== after.name) changes.push(`${prefix}Renamed · ${before.name} → ${after.name}`);
-      const change = changedEffects(chosen(before, choice), chosen(after, value));
-      if (change) effects.push({ ...change, name: prefix + change.name });
+      mapped.push({ after, before, choice, prefix, set });
       target[after.key] = value;
     }
     if (!set) draft.allocated = target;
@@ -382,7 +406,28 @@ function compareAllocation(tree, plan, latest, indexes) {
   const { plan: candidate, removed } = prune(latest, draft);
   const detached = removed.map(({ key, set }) => (set ? `Set ${set} · ` : "") + nodeAt(latest, key, draft.ascendancy).name);
   const repair = removed.length ? reconnect(latest, draft) : null;
-  return { candidate, changes, detached, effects, repair, valid: validPlan(latest, candidate) };
+  const report = upgradeReport(candidate, mapped, changes);
+  if (repair) Object.assign(repair, upgradeReport(repair.plan, mapped, changes));
+  return { ...report, candidate, detached, repair, valid: validPlan(latest, candidate) };
+}
+
+// A repair can restore the path to Wisdom. Compare only the effects kept
+// by this particular draft, including each weapon set's final travel choices.
+function upgradeReport(plan, mapped, common) {
+  const changes = [...common];
+  const effects = [];
+  for (const { after, before, choice, prefix, set } of mapped) {
+    const value = set ? plan.sets?.[set]?.[after.key] : plan.allocated[after.key];
+    if (!value) continue;
+    if (before.isGenericAttribute && value !== choice) {
+      const effect = before.travel.get(choice).text;
+      changes.push(`${prefix}Travel effect unavailable · ${effect} → ${value.toUpperCase()}`);
+      continue;
+    }
+    const change = changedEffects(chosen(before, choice), chosen(after, value));
+    if (change) effects.push({ ...change, name: prefix + change.name });
+  }
+  return { changes, effects };
 }
 
 // Keep every surviving allocation if we can bridge its connected component
@@ -398,14 +443,18 @@ function reconnect(tree, draft) {
     plan = replaceAllocations(plan, set, nodes);
     if (!bridge(tree, plan, set, nodes, specialized, additions)) return null;
   }
-  if (!additions.length || !validPlan(tree, plan)) return null;
-  return { additions, plan };
+  // Only after reconnecting do we know whether Wisdom still needs a
+  // fallback. A repair must retain every surviving socket in the draft.
+  const fixed = prune(tree, plan);
+  if (!additions.length || fixed.removed.length || !validPlan(tree, fixed.plan)) return null;
+  return { additions, plan: fixed.plan };
 }
 
 function bridge(tree, plan, set, nodes, specialized, additions) {
-  let connected = reachable(tree, plan, set);
+  let graph = access(tree, plan, set);
   const attribute = tree.defaultAttribute;
-  while (Object.keys(nodes).some((key) => !connected.has(key))) {
+  while (Object.keys(nodes).some((key) => !graph.supported.has(key))) {
+    const { connected, supported } = graph;
     const active = allocations(plan, set);
     const parents = new Map(Array.from(connected, (k) => [k, null]));
     let frontier = [...connected];
@@ -413,15 +462,15 @@ function bridge(tree, plan, set, nodes, specialized, additions) {
     while (frontier.length && !end) {
       const later = [];
       for (const key of frontier) {
-        if (!connected.has(key) && nodes[key]) {
+        if (nodes[key] && !supported.has(key)) {
           end = key;
           break;
         }
         for (const node of nodeAt(tree, key, plan.ascendancy).links) {
           if (parents.has(node.key) || (!set && specialized.has(node.key)) || restriction(node, plan, set)) continue;
-          if ((node.options && !nodes[node.key]) || missing(node, active, connected).length) continue;
+          if ((node.options && !active[node.key]) || missing(node, active, supported).length) continue;
           parents.set(node.key, key);
-          if (node.isFree || nodes[node.key]) frontier.push(node.key);
+          if (node.isFree || active[node.key]) frontier.push(node.key);
           else later.push(node.key);
         }
       }
@@ -429,14 +478,14 @@ function bridge(tree, plan, set, nodes, specialized, additions) {
     }
     if (!end) return false;
     for (let k = parents.get(end); !connected.has(k); k = parents.get(k)) {
+      if (active[k]) continue;
       const node = nodeAt(tree, k, plan.ascendancy);
       nodes[k] = node.isGenericAttribute ? attribute : true;
       const label = node.name + (node.isGenericAttribute ? ` (${attribute.toUpperCase()})` : "");
       additions.push(set ? `Set ${set} · ${label}` : label);
     }
-    const next = reachable(tree, plan, set);
-    if (next.size <= connected.size) return false;
-    connected = next;
+    graph = access(tree, plan, set);
+    if (graph.connected.size <= connected.size) return false;
   }
   return true;
 }

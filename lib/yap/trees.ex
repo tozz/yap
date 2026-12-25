@@ -32,7 +32,7 @@ defmodule Yap.Trees do
   # One read-only graph per opened revision, shared by LiveViews rather than
   # carrying thousands of nodes in each socket. Unknown keys never enter the cache.
   def fetch(revision) when is_binary(revision) and byte_size(revision) == 40 do
-    key = {__MODULE__, :planner, revision}
+    key = {__MODULE__, :planner, 2, revision}
 
     case :persistent_term.get(key, nil) do
       nil ->

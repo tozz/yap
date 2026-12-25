@@ -23,6 +23,12 @@ YAP is an independent Path of Exile 2 passive tree planner built with Phoenix Li
 - If LiveView interrupts an edit to reload the page, the same tab can restore the latest unsaved draft from session storage. YAP checks whether the first pending save already reached storage before retrying later edits. When the browser blocks storage, the planner requests a warning before reloading.
 - If a connection drops while saving a copy to your account, retry the same copy in that tab. With session storage available, YAP can recognize the original request even after a reload and avoid creating a duplicate.
 
+## Pathfinder and Oracle
+
+**Traveller’s Wisdom** adds three choices below the Pathfinder’s attributes. Each travel node can give 5% increased Damage, 5% increased Armour, Evasion and Energy Shield, or 5% increased Cost Efficiency in place of its attribute. Choose a default for new paths and shortcuts, or open a single allocated node to change it. Refunding the unlock shows which effects would switch to DEX. Confirming keeps those nodes and their paths. Undo restores the original choices.
+
+**Entwined Realities** lets an Oracle spend one point on an eligible passive inside a connected keystone’s circle. Hover a keystone in Shared to preview its range. Solid circles show active areas. Keystones and jewel sockets still need a connected path. An isolated passive can satisfy a prerequisite, but a path can only continue from it once connected. Removing a circle keeps passives that have another circle or a path supporting them.
+
 ## Milestones
 
 **Add milestone** saves a snapshot of the current tree, including its ascendancy, choices and weapon sets. Keep allocating on the same build. The title starts with the spent passive count, such as **33 points**. Choose the pencil to name it **Act 2**, or the trash can to delete it. You can save up to 100 milestones in creation order, including ones with fewer points after a respec.
@@ -41,7 +47,9 @@ Anyone with the link can explore the snapshot and **Save a copy**. Copies always
 
 YAP starts with **1.0.0c**, the first non-preview release in the [official export repository](https://github.com/grindinggear/poe2-skilltree-export). A build pins a **commit SHA**. Multiple commits can share a patch name. Each snapshot contains a single graph with the positions, paths, class and ascendancy overrides, effects and granted skills in `passives.json`, along with its matching `skills.webp` icon sheet.
 
-The original two exports have a matching `choices.json` with the alternative effects, extra starts and weapon set rules. [The extraction script](scripts/choices.exs) rebuilds them from the corresponding official source files. Newly synced exports contain these fields in the graph.
+The original two exports have a matching `choices.json` with alternative effects, extra starts, weapon set rules and keystone radii. [The extraction script](scripts/choices.exs) rebuilds them from the corresponding official source files. Newly synced exports contain these fields in the graph.
+
+YAP derives the Oracle radius from the wording in each export. Applying the [tree distance multiplier](https://github.com/PathOfBuildingCommunity/PathOfBuilding-PoE2/blob/dev/src/Data/Misc.lua#L34) to [Path of Building’s base radii](https://github.com/PathOfBuildingCommunity/PathOfBuilding-PoE2/blob/dev/src/Modules/Data.lua#L656-L673) gives 966 tree units for Medium in 1.0.0c and 1,260 for Very Large in 1.0.1. The 1.0.1 `keystonesInRadius` records still stop at Medium and omit overlapping keystones. The wider boundary is calculated and has yet to be verified in the game client.
 
 1. The planner migration loads **1.0.0c** and **1.0.1** from [priv/trees](priv/trees) without network access.
 2. On startup and every six hours, Phoenix checks upstream in the background. It imports missing revisions newest first and stops at 1.0.0c. Set `YAP_REFRESH_TREES=false` to disable these checks.

@@ -217,6 +217,7 @@
         letter-spacing: 0.14em;
       }
       .attributes,
+      #wisdom-options,
       .bonus-list {
         margin-top: 0.875rem;
       }

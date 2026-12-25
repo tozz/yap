@@ -673,6 +673,224 @@ test("Path Seeker charges once, grants points and an alternate start, then revie
   assert.deepEqual(applyRoute(t, spell, refund), start);
 });
 
+test("Traveller's Wisdom replaces the attribute and counts only the chosen effects on both releases", () => {
+  for (const graph of exportsByVersion.values()) {
+    const t = makeTree(graph, "Ranger");
+    const start = { ...blank(t), ascendancy: "Ranger3" };
+    assert.equal(findNodes(t, "Traveller’s Wisdom", start.ascendancy)[0].key, "46454");
+    const wisdom = take(t, start, "46454", { 16433: "12795" });
+    const path = preview(t, wisdom, "18407");
+    assert.equal(path.attributes, 2);
+    for (const [value, name, category] of [
+      ["damage", "Increased Damage", "Offence"],
+      ["defences", "Increased Armour, Evasion and Energy Shield", "Defence"],
+      ["efficiency", "Increased Cost Efficiency", "Other"],
+    ]) {
+      const plan = applyRoute(t, wisdom, path, value);
+      assert.ok(validPlan(t, plan));
+      const summary = totals(t, plan);
+      assert.deepEqual(summary.attributes, t.character.base);
+      assert.ok(summary.entries.some((e) => e.name === name && e.amount === "+10%" && e.category === category));
+      assert.ok(!summary.entries.some((e) => e.name.includes("can instead grant")));
+      const loss = preview(t, plan, "46454");
+      assert.deepEqual(loss.ids, ["46454"]);
+      assert.equal(loss.reassigned.length, 2);
+      assert.ok(validPlan(t, loss.plan));
+      assert.equal(totals(t, loss.plan).attributes.dex, t.character.base.dex + 10);
+      assert.ok(!validPlan(t, { ...loss.plan, allocated: { ...loss.plan.allocated, 22419: value } }));
+    }
+    assert.ok(!validPlan(t, applyRoute(t, wisdom, path, "speed")));
+  }
+});
+
+test("Wisdom effects in different weapon sets survive milestones and upgrades and are reviewed on indirect refunds", () => {
+  const t = makeTree(first, "Ranger");
+  const start = { ...blank(t), ascendancy: "Ranger3" };
+  const wisdom = take(t, start, "46454", { 16433: "12795" });
+  const path = take(t, wisdom, "4739");
+  const sets = { 1: { 22419: "damage" }, 2: { 22419: "defences" } };
+  const plan = { ...path, milestones: [{ allocated: path.allocated, ascendancy: path.ascendancy, sets, title: "Act 3" }], sets };
+  assert.ok(validPlan(t, plan));
+  assert.ok(totals(t, plan, "1").entries.some((e) => e.name === "Increased Damage" && e.value === 5));
+  assert.ok(!totals(t, plan, "2").entries.some((e) => e.name === "Increased Damage"));
+  const upgrade = compare(t, plan, makeTree(latest, "Ranger"));
+  assert.ok(upgrade.valid);
+  assert.deepEqual(upgrade.candidate.sets, sets);
+  assert.deepEqual(upgrade.candidate.milestones, plan.milestones);
+  const branch = preview(t, plan, "36676");
+  assert.ok(branch.ids.includes("46454"));
+  assert.deepEqual(branch.plan.sets, { 1: { 22419: "dex" }, 2: { 22419: "dex" } });
+  assert.deepEqual(
+    branch.reassigned.map((entry) => entry.set),
+    ["1", "2"],
+  );
+  assert.ok(validPlan(t, branch.plan));
+  assert.deepEqual(branch.plan.milestones, plan.milestones);
+  assert.ok(!validPlan(t, { ...branch.plan, sets }));
+});
+
+test("a partial Wisdom repair identifies which equally named milestone keeps each set's effect", () => {
+  const t = makeTree(first, "Ranger");
+  const ascendancy = "Ranger3";
+  const allocated = { 4739: true, 12183: true, 16433: "12795", 36676: true, 46454: true };
+  const sets = { 1: { 22419: "damage" }, 2: { 22419: "efficiency" } };
+  const entry = { allocated, ascendancy, sets, title: "2 points" };
+  const milestones = [entry, { ...entry, allocated: { ...allocated, 9798: true } }];
+  const build = { ...blank(t), ascendancy, milestones };
+  assert.ok(validPlan(t, build));
+  const changed = structuredClone(latest);
+  changed.nodes["36676"].id = "ReplacementPassivePoints";
+  changed.limits.ascendancy = 4;
+  changed.choices.wisdom.effects.efficiency = "8% increased Cost [Efficiency]";
+  const { repair } = compare(t, build, makeTree(changed, "Ranger"));
+  const [restored, fallback] = repair.plan.milestones;
+  assert.deepEqual(restored, entry);
+  assert.equal(fallback.title, entry.title);
+  assert.equal(fallback.sets[2]["22419"], "dex");
+  assert.equal(repair.effects[0].name, "1. 2 points · Set 2 · Attribute");
+  assert.deepEqual(repair.remaining, ["2. 2 points · Traveller's Wisdom"]);
+  const warnings = repair.changes.filter((line) => line.endsWith("→ DEX"));
+  assert.equal(warnings.length, 2);
+  assert.ok(warnings.every((line) => line.startsWith("2. 2 points · Set ")));
+});
+
+test("Wisdom upgrades compare the retained effect or give a single concrete fallback", () => {
+  const t = makeTree(first, "Ranger");
+  const wisdom = take(t, { ...blank(t), ascendancy: "Ranger3" }, "46454", { 16433: "12795" });
+  const plan = applyRoute(t, wisdom, preview(t, wisdom, "22419"), "efficiency");
+  const changed = structuredClone(latest);
+  changed.choices.wisdom.effects.efficiency = "8% increased Cost [Efficiency]";
+  changed.nodes["36676"].id = "ReplacementPassivePoints";
+  const review = compare(t, plan, makeTree(changed, "Ranger"));
+  assert.equal(review.candidate.allocated["22419"], "dex");
+  assert.deepEqual(review.effects, []);
+  assert.equal(review.repair.plan.allocated["22419"], "efficiency");
+  assert.deepEqual(review.repair.effects[0].after, ["8% increased Cost Efficiency"]);
+
+  changed.choices.wisdom = null;
+  changed.nodes["46454"].id = "ReplacementNotable";
+  const lost = compare(t, plan, makeTree(changed, "Ranger"));
+  assert.equal(lost.candidate.allocated["22419"], "dex");
+  assert.ok(lost.changes.some((line) => line.includes("5% increased Cost Efficiency → DEX")));
+  assert.deepEqual(lost.effects, []);
+
+  // An unrelated weapon branch is still repairable after the fallback.
+  const sets = { 1: { 1755: true, 18845: true } };
+  assert.ok(validPlan(t, { ...plan, sets }));
+  changed.nodes["18845"].id = "ReplacementSpellDamage";
+  const next = makeTree(changed, "Ranger");
+  const { repair } = compare(t, { ...plan, sets }, next);
+  assert.ok(repair);
+  assert.deepEqual(repair.plan.sets, sets);
+  assert.equal(repair.plan.allocated["22419"], "dex");
+  assert.ok(repair.changes.some((line) => line.includes("5% increased Cost Efficiency → DEX")));
+  assert.ok(validPlan(next, repair.plan));
+});
+
+function oracle(t, keystone = "49547") {
+  const start = { ...blank(t), ascendancy: "Druid1" };
+  return take(t, take(t, start, "32905"), keystone);
+}
+
+test("Entwined Realities offers single purchases at the pinned radius, still charging points and enforcing locks", () => {
+  for (const graph of exportsByVersion.values()) {
+    const t = makeTree(graph, "Druid");
+    const plan = oracle(t);
+    const near = preview(t, plan, "13468");
+    assert.equal(near.via, "Scarred Faith");
+    assert.deepEqual(near.ids, ["13468"]);
+    assert.equal(near.cost, 1);
+    assert.equal(near.after, near.used + 1);
+    assert.equal(preview(t, plan, "41620").cost, graph === latest ? 1 : 5);
+    assert.equal(preview(t, plan, "15580").cost, 2);
+    assert.match(preview(t, plan, "21251").reason, /anointment/);
+    const shared = take(t, plan, "13468");
+    const split = take(t, shared, "16940", {}, "2");
+    assert.deepEqual(split.sets, { 2: { 16940: true } });
+    assert.equal(points(t, split).passive, points(t, plan).passive + 2);
+    for (const key of ["32905", "49547", "28002", "5571"]) {
+      const loss = preview(t, split, key);
+      assert.ok(loss.ids.includes("13468"));
+      assert.ok(loss.removed.some((entry) => entry.key === "16940" && entry.set === "2"));
+      assert.ok(validPlan(t, loss.plan));
+      const allocated = { ...split.allocated };
+      delete allocated[key];
+      assert.ok(!validPlan(t, { ...split, allocated }));
+    }
+    const full = { ...t, limits: { ...t.limits, level: 8, quests: 0 } };
+    assert.match(preview(full, plan, "13468").reason, /Only 0 available/);
+    assert.ok(!validPlan(full, shared));
+  }
+});
+
+test("radius passives never extend a path until connected, and reconnecting pays only for the gaps", () => {
+  const t = makeTree(latest, "Druid");
+  const base = oracle(t, "52");
+  const detached = applyRoute(t, base, preview(t, base, "32474"), "dex");
+  assert.ok(validPlan(t, detached));
+  assert.ok(!validPlan(t, { ...detached, allocated: { ...detached.allocated, 29611: "int" } }));
+  for (const set of [null, "1"]) {
+    const route = preview(t, detached, "29611", "Druid1", { set });
+    assert.deepEqual(route.connections, ["32474"]);
+    assert.deepEqual(route.ids, ["47931", "29611"]);
+    assert.equal(route.cost, 2);
+    const extended = applyRoute(t, detached, route, "int");
+    assert.ok(validPlan(t, extended));
+    assert.equal(extended.allocated["32474"], "dex");
+    assert.ok(!extended.sets?.[set]?.["32474"]);
+    const loss = preview(t, extended, "32905");
+    assert.equal(loss.plan.allocated["32474"], set ? undefined : "dex");
+    assert.ok(validPlan(t, loss.plan));
+  }
+  const kinship = oracle(t, "41861");
+  assert.equal(preview(t, kinship, "6230").cost, 5);
+});
+
+test("radius allocations can satisfy the three Chalice requirements, independently for each set", () => {
+  const t = makeTree(latest, "Druid");
+  const base = oracle(t, "25100");
+  const two = take(t, take(t, base, "19195"), "4914");
+  const all = take(t, two, "56156", {}, "1");
+  assert.match(preview(t, all, "60267").reason, /Tempered Chalice/);
+  assert.match(preview(t, all, "60267", "Druid1", { set: "2" }).reason, /Tempered Chalice/);
+  const cup = take(t, all, "60267", {}, "1");
+  assert.deepEqual(cup.sets["1"], { 56156: true, 60267: true });
+  assert.deepEqual(preview(t, cup, "19195").ids, ["19195", "60267"]);
+  assert.deepEqual(preview(t, cup, "56156", "Druid1", { set: "1" }).ids, ["56156", "60267"]);
+});
+
+test("overlapping Oracle circles keep an allocation until the last anchor is lost", () => {
+  const t = makeTree(latest, "Druid");
+  const both = take(t, oracle(t, "52"), "55048");
+  const passives = take(t, both, "2672");
+  const firstLoss = preview(t, passives, "52");
+  assert.deepEqual(firstLoss.ids, ["52"]);
+  assert.ok(firstLoss.plan.allocated["2672"]);
+  assert.ok(validPlan(t, firstLoss.plan));
+  const secondLoss = preview(t, firstLoss.plan, "55048");
+  assert.ok(secondLoss.ids.includes("2672"));
+});
+
+test("version comparison preserves in-range Oracle choices and offers repairs only for lost reach", () => {
+  const t = makeTree(latest, "Druid");
+  const old = makeTree(first, "Druid");
+  const both = take(t, take(t, oracle(t), "13468"), "16940", {}, "2");
+  const earlier = compare(t, both, old);
+  assert.ok(earlier.valid);
+  assert.deepEqual(earlier.detached, []);
+  const milestone = { allocated: both.allocated, ascendancy: both.ascendancy, sets: both.sets, title: "Oracle" };
+  const narrowed = compare(t, { ...take(t, both, "41620"), milestones: [milestone] }, old);
+  assert.deepEqual(narrowed.detached, ["Bear's Roar"]);
+  assert.equal(narrowed.repair.additions.length, 4);
+  assert.ok(validPlan(old, narrowed.repair.plan));
+  assert.deepEqual(narrowed.repair.plan.sets, both.sets);
+  assert.deepEqual(narrowed.repair.plan.milestones, [milestone]);
+  const widened = compare(old, narrowed.candidate, t);
+  assert.ok(widened.valid);
+  assert.deepEqual(widened.detached, []);
+  assert.ok(widened.effects.some((e) => e.name === "Entwined Realities"));
+});
+
 test("Warband and Oracle gates require the right effect and collapse on refund", () => {
   const duelist = makeTree(latest, "Duelist");
   const start = { ...blank(duelist), ascendancy: "Duelist1" };

@@ -229,6 +229,21 @@
                 <span aria-hidden="true">{String.upcase(key)}</span><span class="sr-only">{label}</span>
               </button>
             </div>
+            <div id="wisdom-options" hidden>
+              <h2 id="wisdom-heading">Traveller’s Wisdom</h2>
+              <div class="attributes selectable" role="group" aria-labelledby="wisdom-heading">
+                <button
+                  :for={{key, label} <- [{"damage", "Damage"}, {"defences", "Defences"}, {"efficiency", "Efficiency"}]}
+                  type="button"
+                  id={"travel-#{key}"}
+                  aria-pressed="false"
+                >
+                  <span class={["gem", key]} aria-hidden="true" />
+                  <strong id={"bonus-#{key}"}></strong>
+                  <span class="label">{label}</span>
+                </button>
+              </div>
+            </div>
           </section>
           <section class="section">
             <div class="row">

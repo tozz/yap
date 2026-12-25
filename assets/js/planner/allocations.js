@@ -1,5 +1,29 @@
 import { nodeAt } from "./ascendancies.js";
-import { readEffects } from "./effects.js";
+import { parseEffect, readEffects } from "./effects.js";
+
+export const attributes = ["str", "dex", "int"];
+
+export function hasWisdom(tree, plan) {
+  const rule = tree.choices?.wisdom;
+  return !!(rule && plan.allocated[rule.key]);
+}
+
+// All travel sockets in one export offer the same effects.
+export function travelEffects(rules) {
+  const effects = {
+    dex: "+5 to [Dexterity]",
+    int: "+5 to [Intelligence]",
+    str: "+5 to [Strength]",
+    ...rules?.wisdom?.effects,
+  };
+  const travel = new Map();
+  for (const [key, text] of Object.entries(effects)) {
+    const effect = parseEffect(text);
+    if (key === "defences") effect.shortText = `${text.split(" ")[0]} increased Defences`;
+    travel.set(key, effect);
+  }
+  return travel;
+}
 
 export function attachChoices(nodes, rules, references) {
   for (const [key, options] of Object.entries(rules.options)) {
@@ -33,6 +57,8 @@ export function attachChoices(nodes, rules, references) {
 // The socket keeps its permanent effects. The selected alternative may
 // repeat a grant (e.g. Into the Shadows), or add an entirely new skill.
 export function chosen(node, value) {
+  const travel = node.travel?.get(value);
+  if (travel) return { ...node, effects: [travel], stats: [travel.text] };
   const option = node.options?.get(value);
   if (!option) return node;
   const effects = [...node.effects.filter((e) => !option.stats.includes(e.text)), ...option.effects];
@@ -144,48 +170,74 @@ export function restriction(node, plan, set) {
   return null;
 }
 
-function allowed(node, value, plan, set) {
+function allowed(node, value, plan, set, wisdom) {
   if (!node || restriction(node, plan, set)) return false;
-  if (node.isGenericAttribute) return ["str", "dex", "int"].includes(value);
+  if (node.isGenericAttribute) return attributes.includes(value) || (wisdom && node.travel.has(value));
   return node.options ? node.options.has(value) : value === true;
 }
 
-// Revisit gates after each wave. A passive cannot open its own route to
-// a prerequisite, and a set cannot supply a prerequisite to Shared.
-export function reachable(tree, plan, set) {
-  const nodes = allocations(plan, set);
-  const reached = new Set([tree.character.start]);
-  if (plan.ascendancy) reached.add(tree.starts.get(plan.ascendancy));
-  let frontier = [...reached];
-  const gated = new Set();
-  while (frontier.length) {
-    for (const key of frontier) {
-      const current = tree.nodes.get(key);
-      const start = current.options?.get(nodes[key])?.start;
-      if (start && !reached.has(start)) {
-        reached.add(start);
-        frontier.push(start);
-      }
-      for (const next of current.links) {
-        if (!nodes[next.key] || reached.has(next.key)) continue;
-        if (next.requires && missing(next, nodes, reached).length) gated.add(next);
-        else {
-          reached.add(next.key);
-          frontier.push(next.key);
-        }
-      }
-    }
-    frontier = [];
-    for (const next of gated) {
-      if (missing(next, nodes, reached).length) continue;
-      gated.delete(next);
-      if (!reached.has(next.key)) {
-        reached.add(next.key);
-        frontier.push(next.key);
-      }
+function connectedNodes(tree, plan, nodes, open) {
+  const connected = new Set([tree.character.start]);
+  if (plan.ascendancy) connected.add(tree.starts.get(plan.ascendancy));
+  // Set iteration visits newly added entries, so each socket is expanded once.
+  for (const key of connected) {
+    const current = tree.nodes.get(key);
+    const start = current.options?.get(nodes[key])?.start;
+    if (start) connected.add(start);
+    for (const next of current.links) {
+      if (open.has(next.key)) connected.add(next.key);
     }
   }
-  return reached;
+  return connected;
+}
+
+// Open gates in waves. Radius purchases count for prerequisites, but only
+// physical paths from the roots can sustain keystones or extend the tree.
+export function access(tree, plan, set) {
+  const nodes = allocations(plan, set);
+  const rule = tree.choices?.entwined;
+  const open = new Set();
+  const locked = new Set();
+  for (const key of Object.keys(nodes)) {
+    const node = tree.nodes.get(key);
+    if (node.requires) locked.add(node);
+    else open.add(key);
+  }
+
+  let connected, supported, anchors;
+  function anchorFor(node) {
+    if (!anchors.length || node.ascendancyId || node.isKeystone || node.isJewelSocket || restriction(node, plan, set)) return;
+    return anchors.find((k) => (node.x - k.x) ** 2 + (node.y - k.y) ** 2 <= rule.radius ** 2);
+  }
+
+  while (true) {
+    connected = connectedNodes(tree, plan, nodes, open);
+    anchors = [];
+    supported = new Set(connected);
+    if (rule && connected.has(rule.key)) {
+      for (const key of connected) {
+        const node = tree.nodes.get(key);
+        if (node.isKeystone) anchors.push(node);
+      }
+      for (const key of open) {
+        if (!connected.has(key) && anchorFor(tree.nodes.get(key))) supported.add(key);
+      }
+    }
+    const before = locked.size;
+    for (const node of locked) {
+      if (missing(node, nodes, supported).length) continue;
+      locked.delete(node);
+      open.add(node.key);
+    }
+    if (locked.size === before) break;
+  }
+
+  function via(node) {
+    if (connected.has(node.key) || node.links.some((n) => connected.has(n.key)) || missing(node, nodes, supported).length) return;
+    if (!set && plan.sets && Object.values(plan.sets).some((branch) => branch[node.key])) return;
+    return anchorFor(node);
+  }
+  return { anchors, connected, supported, via };
 }
 
 function record(value) {
@@ -194,22 +246,23 @@ function record(value) {
 
 export function validAllocation(tree, plan) {
   if (!tree.starts.has(plan.ascendancy) || !record(plan.allocated) || (plan.sets !== undefined && !record(plan.sets))) return false;
+  const wisdom = hasWisdom(tree, plan);
   for (const [key, value] of Object.entries(plan.allocated)) {
-    if (!allowed(nodeAt(tree, key, plan.ascendancy), value, plan, null)) return false;
+    if (!allowed(nodeAt(tree, key, plan.ascendancy), value, plan, null, wisdom)) return false;
   }
-  const shared = reachable(tree, plan);
-  if (Object.keys(plan.allocated).some((key) => !shared.has(key))) return false;
+  const shared = access(tree, plan);
+  if (Object.keys(plan.allocated).some((key) => !shared.supported.has(key))) return false;
   const count = setCount(tree, plan);
   for (const [set, nodes] of Object.entries(plan.sets ?? {})) {
     if (!record(nodes) || !["1", "2", "3"].slice(0, count).includes(set)) return false;
     let masteries = 0;
     for (const [key, value] of Object.entries(nodes)) {
       const node = nodeAt(tree, key, plan.ascendancy);
-      if (plan.allocated[key] || !allowed(node, value, plan, set)) return false;
+      if (plan.allocated[key] || !allowed(node, value, plan, set, wisdom)) return false;
       if (node.weaponMastery && (count < 3 || ++masteries > 1)) return false;
     }
-    const connected = reachable(tree, plan, set);
-    if (Object.keys(nodes).some((key) => !connected.has(key))) return false;
+    const branch = access(tree, plan, set);
+    if (Object.keys(nodes).some((key) => !branch.supported.has(key))) return false;
   }
   return withinBudget(tree, plan);
 }
@@ -218,17 +271,29 @@ export function validAllocation(tree, plan) {
 // Keep their identities for the review list, even for overlapping sets.
 export function prune(tree, draft) {
   const removed = [];
+  const reassigned = [];
   let plan = draft;
   for (const set of [null, ...Object.keys(draft.sets ?? {})]) {
     const nodes = { ...(set ? plan.sets[set] : plan.allocated) };
-    const connected = reachable(tree, plan, set);
+    const { connected, supported } = access(tree, plan, set);
+    const wisdom = tree.choices?.wisdom;
     const count = setCount(tree, plan);
     for (const key of Object.keys(nodes)) {
-      if (connected.has(key) && !(set && (Number(set) > count || (tree.nodes.get(key).weaponMastery && count < 3)))) continue;
-      removed.push({ key, set });
-      delete nodes[key];
+      const node = tree.nodes.get(key);
+      if (!supported.has(key) || (set && (Number(set) > count || (node.weaponMastery && count < 3)))) {
+        removed.push({ key, set });
+        delete nodes[key];
+      } else if (
+        node.isGenericAttribute &&
+        !attributes.includes(nodes[key]) &&
+        !(wisdom && connected.has(wisdom.key) && node.travel.has(nodes[key]))
+      ) {
+        // Keep the paid paths intact. Review the change before applying it.
+        reassigned.push({ key, set, value: nodes[key] });
+        nodes[key] = tree.defaultAttribute;
+      }
     }
     plan = replaceAllocations(plan, set, nodes);
   }
-  return { plan, removed };
+  return { plan, reassigned, removed };
 }

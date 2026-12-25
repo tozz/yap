@@ -36,10 +36,12 @@ export function totals(tree, plan, set) {
   for (const [id, choice] of Object.entries(allocations(plan, set))) {
     const node = chosen(nodeAt(tree, id, plan.ascendancy), choice);
     for (const key of keys) attributes[key] += node[key] || 0;
-    if (node.isGenericAttribute) {
+    if (node.isGenericAttribute && keys.includes(choice)) {
       attributes[choice] += 5;
       continue;
     }
+    // The notable unlocks choices. Only the selected travel effects grant bonuses.
+    if (id === tree.choices?.wisdom?.key) continue;
     for (const line of node.stats) {
       // Choice prompts and introductions belong in the picker. Keep
       // permanent benefits on the parent and the chosen option’s effects.

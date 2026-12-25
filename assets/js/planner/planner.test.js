@@ -5,6 +5,7 @@ import { gunzipSync } from "node:zlib";
 import { Planner } from "../hooks/planner.js";
 import { nodeAt } from "./ascendancies.js";
 import { Camera } from "./camera.js";
+import { showComparison } from "./comparison.js";
 import { details } from "./details.js";
 import { effectLine, parseEffect, readEffects } from "./effects.js";
 import { Renderer } from "./renderer.js";
@@ -387,9 +388,10 @@ async function mountPlanner(
     window: Object.assign(new ElementStub(), { localStorage: storage, location: { origin: "https://yap.test" }, sessionStorage: session }),
   };
   Object.assign(globalThis, globals);
+  $("attribute").replaceChildren(new Option("Strength", "str"), new Option("Dexterity", "dex"), new Option("Intelligence", "int"));
   const extra = JSON.parse(readFileSync(new URL(`${revision}-choices.json`, snapshot)));
   t.mock.method(globalThis, "fetch", async (url) => ({
-    json: async () => (url.endsWith("passives.json") ? data : url.endsWith("choices.json") ? extra : {}),
+    json: async () => (url.endsWith("passives.json") ? data : url.endsWith("choices.json?v=2") ? extra : {}),
     ok: true,
   }));
   const hook = { ...Planner, el, pushEvent: (_, draft) => ({ sequence: draft.sequence + 1 }) };
@@ -516,6 +518,36 @@ test("closing and reopening the upgrade dialog ignores late results from an olde
   assert.equal($("apply-upgrade").disabled, true);
   assert.ok(!editor.candidate);
   assert.match($("comparison").textContent, /Cannot load new patch/);
+});
+
+test("the upgrade preview only warns about Wisdom effects lost by the selected repair", async (t) => {
+  const ascendancy = "Ranger3";
+  const allocated = { 4739: true, 12183: true, 16433: "12795", 36676: true, 46454: true };
+  const sets = { 1: { 22419: "efficiency" } };
+  const { $, editor, tree } = await mountPlanner(t, {
+    ascendancy,
+    build: { allocated, milestones: [{ allocated, ascendancy, sets, title: "Act 3" }], sets },
+    character: "Ranger",
+  });
+  const next = { ...tree, nodes: new Map(tree.nodes), revision: "a".repeat(40) };
+  next.nodes.set("36676", { ...tree.nodes.get("36676"), id: "ReplacementPassivePoints" });
+  showComparison(editor, next);
+  const warnings = () =>
+    $("changes")
+      .children.map((li) => li.textContent)
+      .filter((line) => line?.includes("→ DEX"));
+  const fallback = warnings();
+  assert.equal(fallback.length, 2);
+  assert.match(fallback[1], /Act 3 · Set 1 · Travel effect unavailable/);
+  assert.equal(editor.candidate.sets[1]["22419"], "dex");
+  $("repair").checked = true;
+  $("repair").onchange();
+  assert.equal(editor.candidate.sets[1]["22419"], "efficiency");
+  assert.equal(editor.candidate.milestones[0].sets[1]["22419"], "efficiency");
+  assert.deepEqual(warnings(), []);
+  $("repair").checked = false;
+  $("repair").onchange();
+  assert.deepEqual(warnings(), fallback);
 });
 
 test("the upgrade choice stays locked during a copy and closing the dialog cancels navigation", async (t) => {
@@ -950,6 +982,247 @@ test("new path previews sync both ways, while inspecting or editing an allocated
   click("56216", { ctrlKey: true });
   assert.equal(editor.plan.allocated["22419"], "dex");
   assert.equal(editor.plan.allocated["56216"], "str");
+});
+
+test("Wisdom shortcuts, per-node changes and the reviewed fallback all follow undo", async (t) => {
+  const { $, click, editor, tree } = await mountPlanner(t, {
+    ascendancy: "Ranger3",
+    build: { allocated: { 12183: true, 16433: "12795" } },
+    character: "Ranger",
+  });
+  const field = $("attribute");
+  assert.ok($("wisdom-options").hidden);
+  assertTravel($, "dex");
+  click("46454", { ctrlKey: true });
+  assert.equal($("wisdom-options").hidden, false);
+  assert.equal($("bonus-defences").textContent, "+5%");
+  assert.match($("travel-defences").title, /Armour, Evasion and Energy Shield/);
+  assert.equal($("travel-defences").hasAttribute("aria-label"), false);
+  assert.deepEqual(
+    field.children.map((o) => o.value),
+    ["str", "dex", "int", "damage", "defences", "efficiency"],
+  );
+  $("travel-damage").click();
+  assert.equal($("travel-damage").attrs["aria-pressed"], "true");
+  assertTravel($, null);
+  click("18407", { metaKey: true });
+  assert.equal(editor.plan.allocated["22419"], "damage");
+  assert.equal(editor.plan.allocated["18407"], "damage");
+  click("22419");
+  field.change("efficiency");
+  assert.equal(editor.plan.allocated["22419"], "efficiency");
+  assert.equal($("travel-damage").attrs["aria-pressed"], "true");
+  assert.equal($("node-effects").children[0].children[1].textContent, "Efficiency");
+  $("close-node").click();
+  editor.details.hint(tree.nodes.get("18407"));
+  assert.deepEqual($("hover").children[1].children, ["5% increased Damage"]);
+  const before = editor.plan;
+  click("46454", { ctrlKey: true });
+  assert.equal(editor.plan, before);
+  assert.equal($("refund-title").textContent, "Refund Traveller's Wisdom?");
+  assert.deepEqual(
+    $("refund-nodes").children.map((li) => li.textContent),
+    ["5% increased Damage × 1", "5% increased Cost Efficiency × 1"],
+  );
+  assert.match($("refund-summary").textContent, /2 travel nodes .*switch to DEX/);
+  $("confirm-refund").click();
+  assert.ok($("wisdom-options").hidden);
+  assert.equal(field.children.length, 3);
+  assertTravel($, "dex");
+  assert.equal(editor.plan.allocated["18407"], "dex");
+  assert.equal(editor.plan.allocated["22419"], "dex");
+  editor.step(false);
+  assert.equal(editor.plan, before);
+  assert.equal($("travel-damage").attrs["aria-pressed"], "true");
+  editor.step(true);
+  click("56216", { ctrlKey: true });
+  assert.equal(editor.plan.allocated["56216"], "dex");
+});
+
+test("a saved Wisdom preference only applies with the unlock and shared builds inspect the active set", async (t) => {
+  const build = { allocated: { 4739: true, 12183: true, 16433: "12795", 36676: true, 46454: true } };
+  const settings = { ascendancy: "Ranger3", character: "Ranger", storage: { getItem: () => "defences" } };
+  await t.test("new path", async (t) => {
+    const { $, click, editor } = await mountPlanner(t, { ...settings, build });
+    click("22419");
+    assert.equal($("attribute").value, "defences");
+    assert.equal($("node-effects").children[0].children[1].textContent, "Armour");
+    $("attribute").change("efficiency");
+    assert.equal($("node-effects").children[0].children[1].textContent, "Efficiency");
+    assert.match($("announcement").textContent, /5% increased Cost Efficiency/);
+    assert.equal($("travel-efficiency").attrs["aria-pressed"], "true");
+    $("node-action").click();
+    assert.equal(editor.plan.allocated["22419"], "efficiency");
+    editor.search.input.value = "Attribute";
+    editor.search.input.dispatchEvent(new Event("input"));
+    const description = (key) => $("tree-search").children.find((item) => item.id === `result-${key}`).children[0].textContent;
+    assert.equal(description("22419"), "Allocated · 5% increased Cost Efficiency");
+    assert.equal(description("18407"), "Attribute or Traveller’s Wisdom effect");
+  });
+  await t.test("locked", async (t) => {
+    const { $ } = await mountPlanner(t, settings);
+    assertTravel($, "dex");
+    assert.ok($("wisdom-options").hidden);
+  });
+  await t.test("explicitly choosing the fallback replaces a saved preference", async (t) => {
+    const { $, click, editor } = await mountPlanner(t, {
+      ...settings,
+      build: { allocated: { 12183: true, 16433: "12795" } },
+    });
+    $("travel-dex").click();
+    click("46454", { ctrlKey: true });
+    assertTravel($, "dex");
+    click("22419", { ctrlKey: true });
+    assert.equal(editor.plan.allocated["22419"], "dex");
+  });
+  await t.test("read only", async (t) => {
+    const sets = { 1: { 22419: "damage" }, 2: { 22419: "efficiency" } };
+    const { $, click } = await mountPlanner(t, { ...settings, build: { ...build, sets }, shared: true });
+    assert.ok($("wisdom-options").hidden);
+    $("set-1").click();
+    click("22419");
+    assert.deepEqual($("node-effects").children[0].children, ["5% increased Damage"]);
+    assert.equal($("attribute").hidden, true);
+    $("set-2").click();
+    click("22419");
+    assert.equal($("node-effects").children[0].children[1].textContent, "Efficiency");
+    assert.match($("node-state").textContent, /Allocated · Read-only/);
+  });
+});
+
+test("Wisdom effects and linked terms follow the selected set, edits and undo in an active search", async (t) => {
+  const { $, click, editor, map } = await mountPlanner(t, {
+    ascendancy: "Ranger3",
+    build: {
+      allocated: { 4739: true, 12183: true, 16433: "12795", 36676: true, 46454: true },
+      sets: { 1: { 22419: "efficiency" }, 2: { 22419: "damage" } },
+    },
+    character: "Ranger",
+  });
+  const { search } = editor;
+  $("set-1").click();
+  search.input.value = "5% increased Cost Efficiency";
+  search.input.dispatchEvent(new Event("input"));
+  assert.ok(map.marks.has("22419"));
+  assert.ok(!map.marks.has("18407"));
+  search.reference("Efficiency", "Efficiency");
+  assert.ok(map.marks.has("22419"));
+  search.close();
+  $("set-2").click();
+  assert.ok(!map.marks.has("22419"));
+  $("set-1").click();
+  assert.ok(map.marks.has("22419"));
+  click("22419");
+  $("attribute").change("defences");
+  assert.ok(!map.marks.has("22419"));
+  editor.step(false);
+  assert.ok(map.marks.has("22419"));
+  assert.ok(!search.open());
+  editor.step(true);
+  search.input.value = "5% increased Defences";
+  search.input.dispatchEvent(new Event("input"));
+  assert.ok(map.marks.has("22419"));
+  assert.ok(!map.marks.has("18407"));
+  const result = () => $("tree-search").children.find((item) => item.id === "result-22419");
+  assert.equal(result().children[0].textContent, "Allocated · 5% increased Defences");
+  search.reference("EnergyShield", "Energy Shield");
+  assert.equal(result().children[0].textContent, "Allocated · 5% increased Armour, Evasion and Energy Shield");
+});
+
+test("Oracle previews name the keystone and confirm dependent refunds across both weapon sets", async (t) => {
+  const { $, click, editor, map, tree } = await mountPlanner(t, { ascendancy: "Druid1", character: "Druid" });
+  click("32905", { ctrlKey: true });
+  click("49547", { metaKey: true });
+  assert.deepEqual(
+    map.entwined.anchors.map((n) => n.name),
+    ["Scarred Faith"],
+  );
+  editor.details.hint(tree.nodes.get("13468"));
+  assert.match($("hover").children.at(-1).textContent, /Entwined Realities · Scarred Faith/);
+  click("13468");
+  assert.match($("node-state").textContent, /Allocate 1 point.*Entwined Realities · Scarred Faith/);
+  assert.equal($("node-action").textContent, "Allocate");
+  $("node-action").click();
+  for (const set of ["1", "2"]) {
+    $(`set-${set}`).click();
+    editor.details.hint(tree.nodes.get("41620"));
+    assert.match($("hover").children.at(-1).textContent, /Entwined Realities · Scarred Faith/);
+    click("41620", { ctrlKey: true });
+    assert.deepEqual(editor.plan.sets[set], { 41620: true });
+  }
+  $("set-shared").click();
+  editor.details.hint(tree.nodes.get("41620"));
+  assert.ok(!$("hover").children.some((line) => line.textContent?.includes("Entwined Realities")));
+  const before = editor.plan;
+  click("49547", { ctrlKey: true });
+  assert.equal(editor.plan, before);
+  assert.equal($("refund-nodes").children.length, 4);
+  $("confirm-refund").click();
+  assert.equal(map.entwined.anchors.length, 0);
+  assert.equal(editor.plan.sets, undefined);
+  assert.equal(editor.plan.allocated["13468"], undefined);
+  editor.step(false);
+  assert.equal(editor.plan, before);
+  assert.equal(map.entwined.anchors.length, 1);
+});
+
+test("the details panel leaves the incoming path visible across a paid Oracle socket", async (t) => {
+  const { $, click, map, tree } = await mountPlanner(t, { ascendancy: "Druid1", character: "Druid" });
+  for (const key of ["32905", "11230", "16499"]) click(key, { ctrlKey: true });
+  map.camera.focus(tree.nodes.get("36814"));
+  click("36814");
+  assert.ok(map.route.connections.includes("16499"));
+  assert.ok(!map.route.ids.includes("16499"));
+  assert.ok(!$("node-tip").hasAttribute("data-left"));
+});
+
+test("Oracle circles scale with the camera, with no highlighted link between isolated purchases", async (t) => {
+  const { click, map, tree } = await mountPlanner(t, { ascendancy: "Druid1", character: "Druid" });
+  globalThis.getComputedStyle = () => ({ getPropertyValue: (key) => key });
+  t.after(() => delete globalThis.getComputedStyle);
+  const circles = [];
+  const paths = [];
+  map.portrait = null;
+  map.ctx = {
+    arc(_x, _y, r) {
+      this.radius = r;
+    },
+    beginPath() {
+      this.radius = null;
+      this.path = false;
+    },
+    clearRect() {},
+    fill() {},
+    lineTo() {
+      this.path = true;
+    },
+    moveTo() {},
+    setLineDash(dash) {
+      this.dashed = dash.length > 0;
+    },
+    stroke() {
+      if (this.strokeStyle === "--color-entwined-edge") circles.push([this.radius, this.dashed]);
+      if (this.path) paths.push(this.strokeStyle);
+    },
+  };
+  click("32905", { ctrlKey: true });
+  map.layer = { edges: [], sockets: [] };
+  map.camera.scale = 0.1;
+  map.hover = "49547";
+  map.paint();
+  assert.deepEqual(circles, [[126, true]]);
+  for (const key of ["49547", "13468", "57596"]) click(key, { ctrlKey: true });
+  map.camera.focus(tree.nodes.get("49547"));
+  map.camera.scale = 0.2;
+  map.layer = { edges: [{ from: tree.nodes.get("13468"), to: tree.nodes.get("57596") }], sockets: [] };
+  map.paint();
+  assert.deepEqual(circles.at(-1), [252, false]);
+  assert.deepEqual(paths, ["--color-path-idle"]);
+  click("49547");
+  assert.ok(map.route.refund);
+  assert.ok(map.route.ids.includes("13468") && map.route.ids.includes("57596"));
+  map.paint();
+  assert.deepEqual(paths.at(-1), "--color-path-idle");
 });
 
 test("the travel preference is local to the build and invalid stored values fall back to the class default", async (t) => {

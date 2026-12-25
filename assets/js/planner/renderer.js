@@ -1,7 +1,16 @@
-import { allocations, socketVariant } from "./allocations.js";
+import { access, allocations, socketVariant } from "./allocations.js";
 import { Camera, Gesture } from "./camera.js";
 import { illustrationPath, paintMedallion, paintStart, paintStarterRim, rosettePath } from "./medallion.js";
 import { branchScale, roots, visibleTree } from "./tree.js";
+
+const gems = {
+  damage: "gem-damage",
+  defences: "gem-defences",
+  dex: "gem-dexterity",
+  efficiency: "gem-efficiency",
+  int: "gem-intelligence",
+  str: "gem-strength",
+};
 
 const palette = [
   "path-idle",
@@ -24,9 +33,9 @@ const palette = [
   "focus-ring",
   "text-muted",
   "danger-text",
-  "gem-strength",
-  "gem-intelligence",
-  "gem-dexterity",
+  ...Object.values(gems),
+  "entwined-area",
+  "entwined-edge",
   "border",
 ];
 
@@ -152,6 +161,8 @@ export class Renderer {
     this.set = set;
     this.weapon = new Set(Object.keys(plan.sets?.[set] ?? {}));
     this.nodes = allocations(plan, set);
+    const rule = this.tree.choices?.entwined;
+    this.entwined = rule && plan.allocated[rule.key] ? access(this.tree, plan, set) : null;
     this.active = new Set([...roots(this.tree, plan), ...Object.keys(this.nodes)]);
     for (const [key, value] of Object.entries(this.nodes)) {
       const node = this.tree.nodes.get(key);
@@ -234,6 +245,21 @@ export class Renderer {
     };
     const { width: w, height: h, scale } = camera;
     ctx.clearRect(0, 0, w, h);
+    if (this.entwined) {
+      const size = this.tree.choices.entwined.radius * scale;
+      for (const anchor of this.entwined.anchors) {
+        const { x, y } = camera.position(anchor);
+        arc(ctx, x, y, size, colors["entwined-area"]);
+        arc(ctx, x, y, size, colors["entwined-edge"], 1.25);
+      }
+      const candidate = this.tree.nodes.get(selected ?? this.hover ?? this.focus);
+      if (!this.set && candidate?.isKeystone && !active.has(candidate.key)) {
+        const { x, y } = camera.position(candidate);
+        ctx.setLineDash([5, 5]);
+        arc(ctx, x, y, size, colors["entwined-edge"], 1.25);
+        ctx.setLineDash([]);
+      }
+    }
     if (this.portrait) paintMedallion(this, colors);
     const visible = [];
     for (const socket of layer.sockets) {
@@ -249,7 +275,9 @@ export class Renderer {
     }
     this.visible = visible;
     const affected = new Set(route?.ids);
-    const proposed = new Set(affected);
+    // Refunds mark the affected sockets, including isolated purchases.
+    // Only a new allocation can propose connections between them.
+    const proposed = new Set(route?.refund || route?.change ? [] : affected);
     for (const key of route?.connections ?? []) proposed.add(key);
     if (route?.from) proposed.add(route.from);
     const allocated = [],
@@ -267,12 +295,13 @@ export class Renderer {
     // An edge ends at the canonical socket. Only the real allocated
     // variant belongs in active, which also powers inspection and totals.
     const connected = (node, keys) => keys.has(node.key) || node.variants?.some((variant) => keys.has(variant.key));
+    const wired = this.entwined?.connected ?? active;
     ctx.beginPath();
     for (const edge of layer.edges) {
       if (edge.right < left || edge.left > right || edge.bottom < top || edge.top > bottom) continue;
       const a = edge.from.key,
         b = edge.to.key;
-      if (connected(edge.from, active) && connected(edge.to, active)) {
+      if (connected(edge.from, wired) && connected(edge.to, wired)) {
         // The link from Shared into a weapon branch also belongs to that set.
         if (weapon && (connected(edge.from, this.weapon) || connected(edge.to, this.weapon))) specialized.push(edge);
         else allocated.push(edge);
@@ -353,8 +382,7 @@ export class Renderer {
           arc(ctx, x, y, r * 0.14, rim);
         }
         if (node.isGenericAttribute && allocated) {
-          const token = { dex: "dexterity", int: "intelligence", str: "strength" }[this.nodes[node.key]];
-          arc(ctx, x, y, r * 0.53, colors[`gem-${token}`]);
+          arc(ctx, x, y, r * 0.53, colors[gems[this.nodes[node.key]]]);
         }
       }
     }

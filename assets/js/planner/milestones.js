@@ -18,6 +18,12 @@ export function pointLabel(tree, plan) {
   return `${count} ${count === 1 ? "point" : "points"}`;
 }
 
+export function milestoneLabels(entries) {
+  const counts = new Map();
+  for (const { title } of entries) counts.set(title, (counts.get(title) ?? 0) + 1);
+  return entries.map(({ title }, index) => (counts.get(title) > 1 ? `${index + 1}. ${title}` : title));
+}
+
 export function snapshot({ allocated, ascendancy, sets }) {
   const entry = { allocated, ascendancy };
   if (sets) entry.sets = sets;

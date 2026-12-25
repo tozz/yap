@@ -246,6 +246,11 @@
     --color-gem-strength: var(--color-yap-ruby-400);
     --color-gem-dexterity: var(--color-yap-jade-400);
     --color-gem-intelligence: var(--color-yap-azure-400);
+    --color-gem-damage: var(--color-yap-brass-400);
+    --color-gem-defences: var(--color-yap-ice-100);
+    --color-gem-efficiency: var(--color-yap-violet-300);
+    --color-entwined-edge: oklch(from var(--color-yap-violet-300) l c h / 55%);
+    --color-entwined-area: oklch(from var(--color-yap-violet-300) l c h / 6%);
     --color-path-preview: var(--color-stat-value);
     --color-path-glow: oklch(from var(--color-yap-brass-400) l c h / 32%);
     --color-node-selected: var(--color-focus-ring);

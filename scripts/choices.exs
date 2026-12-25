@@ -10,12 +10,18 @@ for file <- Path.wildcard("priv/trees/*.json.gz") do
 
   roster =
     for c <- tree["classes"] do
-      %{name: c["name"], start: c["start"], ascendancies: Enum.map(c["ascendancies"], &%{id: &1["id"]})}
+      ascendancies = for a <- c["ascendancies"], do: %{id: a["id"], overrides: a["overrides"] || %{}}
+      %{name: c["name"], start: c["start"], overrides: c["overrides"], ascendancies: ascendancies}
     end
 
   nodes = Map.take(data["nodes"], Map.keys(tree["nodes"]))
 
-  same_nodes? = Enum.all?(nodes, fn {key, node} -> node["id"] == tree["nodes"][key]["id"] end)
+  # Rules such as Entwined Realities can change without a new passive ID.
+  same_nodes? =
+    Enum.all?(nodes, fn {key, node} ->
+      frozen = tree["nodes"][key]
+      node["id"] == frozen["id"] and node["stats"] == frozen["stats"]
+    end)
 
   unless map_size(nodes) == map_size(tree["nodes"]) and same_nodes? do
     raise "Wrong export for #{revision}"

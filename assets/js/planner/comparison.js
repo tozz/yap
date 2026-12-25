@@ -29,7 +29,8 @@ export function showComparison(editor, next) {
   const { $, tree, plan } = editor;
   const comparison = $("comparison");
   const button = $("apply-upgrade");
-  const { changes, effects, candidate, valid, detached, repair } = compare(tree, plan, next);
+  const result = compare(tree, plan, next);
+  const { candidate, valid, detached, repair } = result;
   const checkbox = $("repair");
   checkbox.closest(".form-element").hidden = !repair;
   checkbox.checked = false;
@@ -39,11 +40,12 @@ export function showComparison(editor, next) {
       `Keep ${rescued} more ${rescued === 1 ? "allocation" : "allocations"} by adding ${counted(repair.additions).join(", ")}.`;
   }
 
-  const rows = [...changes.map((text) => element("li", text)), ...effects.map(effectChange)];
   const version =
     tree.version === next.version ? `${tree.revision.slice(0, 8)} → ${next.revision.slice(0, 8)}` : `${tree.version} → ${next.version}`;
   checkbox.onchange = () => {
     const repairing = repair && checkbox.checked;
+    const { changes, effects } = repairing ? repair : result;
+    const rows = [...changes.map((text) => element("li", text)), ...effects.map(effectChange)];
     editor.candidate = repairing ? repair.plan : candidate;
     const kept = allocations(candidate) + (repairing ? rescued : 0);
     const detachedNames = counted(repairing ? (repair.remaining ?? []) : detached);

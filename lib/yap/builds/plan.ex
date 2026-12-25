@@ -1,7 +1,7 @@
 defmodule Yap.Builds.Plan do
   @moduledoc """
   Validates the current tree and each milestone independently of the browser pathfinder.
-  Starts are implicit. Each selected key holds true, a travel attribute or
+  Starts are implicit. Each selected key holds true, a travel effect or
   the chosen effect ID. Weapon sets contain only their own allocations.
   """
 
