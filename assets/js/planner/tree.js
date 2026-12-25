@@ -33,6 +33,23 @@ export { applyRoute, preview } from "./routes.js";
 // targets must scale together to keep dense pairs clear of one another.
 export const branchScale = 0.9;
 
+export async function loadTree(revision, name, signal) {
+  if (!/^[0-9a-f]{40}$/.test(revision)) throw new Error("Missing revision");
+  const load = async (url) => {
+    const response = await fetch(url, { credentials: "omit", signal });
+    if (!response.ok) throw new Error(`Missing ${url}`);
+    return response.json();
+  };
+  const [data, glossary] = await Promise.all([load(`/trees/${revision}/passives.json`), load("/glossary/en.json").catch(() => null)]);
+  if (data.revision !== revision) throw new Error("Tree mismatch");
+  if (!data.choices) {
+    const extra = await load(`/trees/${revision}/choices.json?v=2`);
+    if (extra.revision !== revision || !extra.choices) throw new Error("Missing passive choices");
+    data.choices = extra.choices;
+  }
+  return makeTree(data, name, glossary);
+}
+
 // The export parks the individual ascendancies outside the main tree.
 // In its native coordinates the starting diamonds sit 1,332 units from
 // the centre, just inside the corresponding one of the six class starts.
@@ -183,7 +200,10 @@ export function makeTree(data, name, glossary) {
     ascendancies,
     character,
     choices: data.choices,
-    defaultAttribute: Object.keys(character.base).sort((a, b) => character.base[b] - character.base[a])[0],
+    // Break ties consistently with the server, regardless of JSON key order.
+    defaultAttribute: Object.keys(character.base)
+      .sort()
+      .sort((a, b) => character.base[b] - character.base[a])[0],
     definitions: { ...glossary?.terms, ...glossary?.patches?.[data.version] },
     edges: paths,
     gates,

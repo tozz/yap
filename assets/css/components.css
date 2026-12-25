@@ -30,5 +30,7 @@
 @import "components/planner/skills.css";
 @import "components/planner/gear.css";
 @import "components/planner/gear-picker.css";
+@import "components/planner/explore.css";
+@import "components/planner/route-finder.css";
 @import "components/planner/notes.css";
 @import "components/planner/gem-picker.css";

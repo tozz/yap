@@ -218,6 +218,17 @@
     .app-planner-more {
       display: none;
     }
+    .app-section-picker {
+      gap: 0.5rem;
+      align-items: center;
+      justify-content: center;
+      min-height: min(2.75rem, 56px);
+      margin-inline: auto;
+      font: 400 1rem var(--font-serif);
+      color: var(--color-primary);
+      white-space: nowrap;
+      border-bottom: 2px solid currentColor;
+    }
     /* The drawer follows the inspector breakpoint. Navigation also
        responds to the actual font size when text alone is enlarged. */
     @container planner (width < 79rem) {
@@ -291,22 +302,24 @@
         display: none;
       }
     }
+    @container planner (width < 44rem) {
+      &:has(#view-explore) {
+        .app-sections {
+          display: none;
+        }
+        .app-section-picker {
+          display: inline-flex;
+        }
+      }
+    }
     @container planner (width < 36rem) {
       .app-sections {
         display: none;
       }
       .app-section-picker {
         display: inline-flex;
-        gap: 0.5rem;
-        align-items: center;
-        justify-content: center;
-        min-height: min(2.75rem, 56px);
-        margin-inline: auto;
-        font: 400 1rem var(--font-serif);
-        color: var(--color-primary);
-        white-space: nowrap;
-        border-bottom: 2px solid currentColor;
       }
+      &:where(:has(.build-explorer)) #my-builds span:last-child,
       #planner-login span:last-child {
         display: none;
       }

@@ -1,11 +1,31 @@
 defmodule Yap.Calculations.Passives do
   @moduledoc false
 
+  defp overrides(character, ascendancy) do
+    branch = Enum.find(character["ascendancies"], &(&1["id"] == ascendancy))
+    Map.merge(character["overrides"], branch["overrides"] || %{})
+  end
+
+  # Alternate Ascendancies can reuse sockets. Ignore replacement hashes
+  # when the actual passive name and effects are unchanged.
+  def changed_overrides(_, _, same, same), do: MapSet.new()
+
+  def changed_overrides(tree, character, from, to) do
+    old = overrides(character, from)
+    new = overrides(character, to)
+
+    for key <- Map.keys(Map.merge(old, new)),
+        before = old[key] || tree.nodes[key],
+        after_node = new[key] || tree.nodes[key],
+        before["name"] != after_node["name"] or before["stats"] != after_node["stats"],
+        into: MapSet.new(),
+        do: key
+  end
+
   # Socket keys describe topology. The effect ID and hash can both
   # change when a class or alternate ascendancy replaces that socket.
   def resolve(tree, gear, character, ascendancy, allocated) do
-    branch = Enum.find(character["ascendancies"], &(&1["id"] == ascendancy))
-    overrides = Map.merge(character["overrides"], branch["overrides"] || %{})
+    overrides = overrides(character, ascendancy)
 
     entries =
       for {key, value} <- allocated, into: %{} do
@@ -53,7 +73,7 @@ defmodule Yap.Calculations.Passives do
 
   defp choice(_, nil, _, _, _, _), do: nil
 
-  defp effect(key, %{"skill" => hash, "id" => id, "stats" => text}, gear) do
+  defp effect(key, %{"skill" => hash, "id" => id, "stats" => text} = node, gear) do
     source =
       case gear["passives"][to_string(hash)] do
         %{"id" => ^id} = matched ->
@@ -63,6 +83,15 @@ defmodule Yap.Calculations.Passives do
           nil
       end
 
-    %{id: id, hash: hash, text: text, source: source}
+    # Class replacements can have flat attributes in the tree export even
+    # when the numeric catalogue only contains the original socket.
+    attributes =
+      for key <- [:str, :dex, :int],
+          amount = node[to_string(key)],
+          is_integer(amount) and amount != 0,
+          into: %{},
+          do: {key, amount}
+
+    %{id: id, hash: hash, name: node["name"], text: text, source: source, attributes: attributes}
   end
 end

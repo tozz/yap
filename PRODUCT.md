@@ -16,6 +16,10 @@ Let players see an entire path and its cost before committing points. Preserve t
 
 ## Capabilities and constraints
 
+Explore is private to the owner of a saved account build. Players record real items once per compatible Gear version, mark spares, and equip them separately on each build. They can preview a swap across weapon sets at any milestone. Show known effects, missing requirements, and interactions separately. Treat missing values as unknown. Keep owned items and calculation logic out of public guides, downloads, and browser storage.
+
+Routes starts from the active snapshot. Players pin or exclude passives, compare additions and refunds on the tree, and review known effects on each weapon set. Poison Assassin is the first editable example. Show the best routes found within the search, with explicit trade-offs and limits on what YAP can verify. Preview before using a route. A private copy preserves the source and confirmed replacement changes only the current tree. Both keep every milestone.
+
 Guests keep plans on their device. Signed-in players can keep private revisions in PostgreSQL. The planner supports choice passives, conditional unlocks and separate weapon sets. Players build with the full passive allowance. They can search skill and Spirit gems, link supports and assign skills to weapon sets. Gear lets them choose an item per slot, rank desired stats and suggest an interim item. Named milestones capture passives, skills and gear together. Players can preview any milestone and restore it in one undoable edit.
 
 Notes combines a build overview and milestone instructions in one scrolling guide. Authors can replace a milestone’s tree, skills and gear after a short comparison. Its title, position and instructions stay intact. Undo restores the previous snapshot.

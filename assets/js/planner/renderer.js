@@ -31,7 +31,8 @@ const palette = [
   "node-idle-dot",
   "node-selected",
   "text-muted",
-  "danger-text",
+  "route-removed",
+  "route-added",
   ...Object.values(gems),
   "entwined-area",
   "entwined-edge",
@@ -123,10 +124,12 @@ export class Renderer {
     const resize = () => {
       if (!canvas.clientWidth || !canvas.clientHeight) return;
       const dpr = window.devicePixelRatio || 1;
+      const previousWidth = camera.width;
       camera.resize(canvas.clientWidth, canvas.clientHeight);
       canvas.width = Math.round(camera.width * dpr);
       canvas.height = Math.round(camera.height * dpr);
       this.ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      if (previousWidth && previousWidth !== camera.width) this.events.resized?.();
       this.draw();
     };
     resize();
@@ -226,7 +229,7 @@ export class Renderer {
   }
 
   paint() {
-    const { ctx, camera, layer, active, selected, route, marks } = this;
+    const { ctx, camera, layer, active, selected, route, marks, comparison } = this;
     const inspecting = selected ?? this.hover ?? this.focus;
     const style = getComputedStyle(this.canvas);
     const colors = Object.fromEntries(palette.map((name) => [name, style.getPropertyValue(`--color-${name}`).trim()]));
@@ -271,7 +274,15 @@ export class Renderer {
       const { x, y } = camera.position(socket);
       const margin = socket.classStartIndex ? 355 * scale : 180;
       if (x < -margin || y < -margin || x > w + margin || y > h + margin) continue;
-      const node = socket.variants?.find((n) => n.key === inspecting) ?? socketVariant(socket, this.nodes, marks);
+      let node = socket.variants?.find((n) => n.key === inspecting) ?? socketVariant(socket, this.nodes, marks);
+      // Several Warband passives occupy a single slot. Keep an actual
+      // allocation visible, otherwise show the variant marked in Explore.
+      if (comparison && socket.variants && !active.has(node.key) && node.key !== selected) {
+        node =
+          socket.variants.find((n) => comparison.required.has(n.key)) ??
+          socket.variants.find((n) => comparison.removed.has(n.key) || comparison.excluded.has(n.key)) ??
+          node;
+      }
       const match = marks?.has(node.searchKey ?? node.key) || socket.variants?.some((n) => marks?.has(n.key));
       visible.push({ match, node, r: radius(node, scale), x, y });
     }
@@ -284,6 +295,8 @@ export class Renderer {
     if (route?.from) proposed.add(route.from);
     const allocated = [],
       specialized = [],
+      added = [],
+      removed = [],
       branches = [],
       preview = [];
     // Both endpoints can be offscreen on a phone. Keep any path crossing
@@ -306,7 +319,10 @@ export class Renderer {
       if (connected(edge.from, wired) && connected(edge.to, wired)) {
         // The link from Shared into a weapon branch also belongs to that set.
         if (weapon && (connected(edge.from, this.weapon) || connected(edge.to, this.weapon))) specialized.push(edge);
+        else if (comparison && (connected(edge.from, comparison.added) || connected(edge.to, comparison.added))) added.push(edge);
         else allocated.push(edge);
+      } else if (comparison && connected(edge.from, comparison.previous) && connected(edge.to, comparison.previous)) {
+        removed.push(edge);
       } else if (proposed.has(a) && proposed.has(b)) preview.push(edge);
       else if (edge.from.ascendancyId) branches.push(edge);
       else if (!edge.from.ring && !edge.to.ring) edgeLine(ctx, camera, edge);
@@ -329,6 +345,19 @@ export class Renderer {
     ctx.globalAlpha = marks ? 0.34 : 1;
     // Let the rim and halo shrink with the sockets at overview zoom.
     const glow = Math.min(7, scale * 30);
+    if (removed.length) {
+      ctx.beginPath();
+      for (const edge of removed) edgeLine(ctx, camera, edge);
+      ctx.lineWidth = Math.max(1.5, weight);
+      ctx.setLineDash([4, 3]);
+      ctx.strokeStyle = colors["route-removed"];
+      ctx.stroke();
+      ctx.setLineDash([]);
+    }
+    if (added.length) {
+      const accent = colors["route-added"];
+      paintPath(ctx, camera, added, { core: accent, glow: accent, rim: accent }, weight, glow);
+    }
     paintPath(ctx, camera, allocated, shared, weight, glow);
     paintPath(ctx, camera, specialized, weapon, weight, glow);
     ctx.beginPath();
@@ -375,7 +404,7 @@ export class Renderer {
         ctx.shadowBlur = 0;
         if (onPath && allocated && affected.size > 1) {
           ctx.setLineDash([3, 3]);
-          arc(ctx, x, y, r + 3, colors["danger-text"], 1.5);
+          arc(ctx, x, y, r + 3, colors["route-removed"], 1.5);
           ctx.setLineDash([]);
         }
         if (r > 9) arc(ctx, x, y, r * 0.82, allocated ? path.core : colors.border, Math.max(1, r * 0.06));
@@ -391,6 +420,32 @@ export class Renderer {
 
     ctx.globalAlpha = 1;
     for (const { node, x, y, r, match } of visible) {
+      if (comparison) {
+        const gap = Math.max(1, Math.min(3, r * 0.18));
+        if (comparison.added.has(node.key)) {
+          arc(ctx, x, y, Math.max(r, 2), colors["route-added"], 2);
+        }
+        if (comparison.removed.has(node.key)) {
+          ctx.setLineDash([3, 2]);
+          arc(ctx, x, y, Math.max(r + gap, 4), colors["route-removed"], 2);
+          ctx.setLineDash([]);
+        }
+        if (comparison.excluded.has(node.key)) {
+          const reach = Math.max(4, r * 0.8);
+          ctx.beginPath();
+          ctx.moveTo(x - reach, y - reach);
+          ctx.lineTo(x + reach, y + reach);
+          ctx.moveTo(x - reach, y + reach);
+          ctx.lineTo(x + reach, y - reach);
+          ctx.strokeStyle = colors["route-removed"];
+          ctx.lineWidth = 2;
+          ctx.stroke();
+        }
+        if (comparison.required.has(node.key)) {
+          arc(ctx, x, y, Math.max(r + gap + 3, 6), colors["map-ground"], 4);
+          arc(ctx, x, y, Math.max(r + gap + 3, 6), colors["path-preview"], 2.5);
+        }
+      }
       if (node.key === inspecting) {
         arc(ctx, x, y, r + 4, colors[marks ? "path-core" : "node-selected"], 2);
       } else if (match) {

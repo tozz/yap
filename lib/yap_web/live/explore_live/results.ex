@@ -1,0 +1,123 @@
+defmodule YapWeb.ExploreLive.Results do
+  use YapWeb, :html
+
+  @names %{
+    "helmet" => "Helmet",
+    "body" => "Body armour",
+    "gloves" => "Gloves",
+    "boots" => "Boots",
+    "amulet" => "Amulet",
+    "belt" => "Belt",
+    "ring1" => "Ring 1",
+    "ring2" => "Ring 2"
+  }
+  @metrics [
+    {:life, "Maximum life", ""},
+    {:spirit, "Spirit", ""},
+    {:spirit_percent, "Spirit modifier", "%"},
+    {:requirements, "Item attribute requirements", "%"},
+    {:weapon_requirements, "Martial weapon attribute requirements", "%"},
+    {:focus_effect, "Bonuses from a focus", "%"},
+    {:quiver_effect, "Bonuses from a quiver", "%"},
+    {:jewellery_effect, "Bonuses from rings and amulets", "%"},
+    {:fire, "Fire resistance", "%"},
+    {:cold, "Cold resistance", "%"},
+    {:lightning, "Lightning resistance", "%"},
+    {:chaos, "Chaos resistance", "%"},
+    {:attack_damage, "Attack damage", "%"},
+    {:attack_speed, "Attack speed", "%"},
+    {:poison_chance, "Chance to poison on hit", "%"},
+    {:poison, "Poison magnitude", "%"},
+    {:duration, "Poison duration", "%"},
+    {:faster, "Faster poison damage", "%"},
+    {:extra_poison, "Additional poison capacity", ""},
+    {:opening, "Magnitude against unpoisoned enemies", "%"},
+    {:opening_chance, "Chance to poison unpoisoned enemies", "%"},
+    {:slowed_duration, "Duration against slowed enemies", "%"},
+    {:maim, "Chance to Maim poisoned enemies on attack hit", "%"},
+    {:wither, "Chance to Wither on hit per Necrotic Poison", "%"},
+    {:reapply, "Chance to reapply as Necrotic Poison on expiry", "%"}
+  ]
+
+  def metrics(report) do
+    for {key, label, unit} <- @metrics, metric = report.metrics[key], is_integer(metric.value) do
+      sources = metric.sources |> Enum.map(& &1.source.name) |> Enum.uniq() |> Enum.sort()
+      %{key: key, label: label, value: display({metric.value, metric.status}, unit), sources: sources}
+    end
+  end
+
+  attr :change, :map, required: true
+
+  def changes(assigns) do
+    attrs =
+      for key <- [:str, :dex, :int],
+          {old, next} <- List.wrap(assigns.change.attributes[key]),
+          do: {String.upcase(to_string(key)), old || "—", next}
+
+    bonuses =
+      for {key, label, unit} <- @metrics,
+          {old, next} <- List.wrap(assigns.change.metrics[key]),
+          meaningful?(old, next),
+          do: {label, display(old, unit), display(next, unit)}
+
+    assigns = assign(assigns, :rows, attrs ++ bonuses)
+
+    ~H"""
+    <div class="build-changes">
+      <strong>Set {numeral(@change.set)}</strong>
+      <p :if={@rows == []} class="hint">No change to known bonuses.</p>
+      <dl :if={@rows != []}>
+        <div :for={{label, old, next} <- @rows}>
+          <dt>{label}</dt>
+          <dd><span>{old}</span> → {next}</dd>
+        </div>
+      </dl>
+      <p :for={{slot, messages} <- Enum.sort(@change.blocked)} class="warning">
+        {slot_name(slot)} · {Enum.join(messages, " ")}
+      </p>
+      <p :for={slot <- @change.unblocked}>{slot_name(slot)} now meets its known requirements.</p>
+      <div :for={skill <- @change.skills}>
+        <strong>{skill.name}</strong>
+        <.weapon_check skill={skill} />
+      </div>
+      <p :for={text <- @change.lost} class="hint">Removed · {text}</p>
+      <p :for={text <- @change.gained}>{text}</p>
+      <p :if={@change.incomplete} class="hint">Some rolls, effects or requirements are unverified.</p>
+    </div>
+    """
+  end
+
+  attr :skill, :map, required: true
+
+  def weapon_check(assigns) do
+    ~H"""
+    <%= case @skill.weapon do %>
+      <% :missing -> %>
+        <p class="warning">Needs {Enum.join(@skill.requires, " or ")} in this set.</p>
+      <% :matched -> %>
+        <p>Weapon type matches.</p>
+      <% :unknown -> %>
+        <p>Weapon requirement unverified.</p>
+      <% :unrestricted -> %>
+        <p>No weapon restriction listed.</p>
+    <% end %>
+    """
+  end
+
+  defp meaningful?({nil, _}, {nil, _}), do: false
+  defp meaningful?(_, _), do: true
+  defp display({nil, :unknown}, _), do: "Unknown"
+  defp display({nil, _}, _), do: "—"
+  defp display({n, :blocked}, unit), do: signed(n) <> unit <> " blocked"
+  defp display({n, :partial}, unit), do: signed(n) <> unit <> " known"
+  defp display({n, :provisional}, unit), do: signed(n) <> unit <> " provisional"
+  defp display({n, _}, unit), do: signed(n) <> unit
+
+  defp signed(value) when value > 0, do: "+#{value}"
+  defp signed(value), do: to_string(value)
+
+  def slot_name("main" <> _), do: "Main hand"
+  def slot_name("off" <> _), do: "Off hand"
+  def slot_name(slot), do: Map.fetch!(@names, slot)
+  def numeral(set), do: %{"1" => "I", "2" => "II", "3" => "III"}[set]
+end

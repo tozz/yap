@@ -18,18 +18,15 @@ defmodule Yap.Builds.Allocation do
          {:ok, roots, pool} <- starts(character, asc),
          true <- legal?(tree, nodes, pool, :shared, travel),
          true <- connected?(tree, roots, nodes, asc) do
-      {passive, ascendancy, converted} = costs(tree, nodes)
-      campaign = tree.limits["quests"]
-      left = tree.limits["level"] - 1 + campaign - passive
-      capacity = min(left, campaign + converted)
+      budget = budget(tree, nodes)
       manifold = Map.has_key?(nodes, tree.choices["manifold"])
       available = if manifold, do: ~w(1 2 3), else: ~w(1 2)
 
-      left >= 0 and ascendancy <= tree.limits["ascendancy"] and
+      budget.passive <= budget.limit and budget.ascendancy <= budget.ascendancy_limit and
         Enum.all?(sets, fn {set, branch} ->
           set in available and is_map(branch) and map_size(branch) <= 200 and
             not Enum.any?(Map.keys(branch), &Map.has_key?(nodes, &1)) and legal?(tree, branch, pool, :set, travel) and
-            within_set?(tree, branch, capacity, manifold) and
+            within_set?(tree, branch, budget.set_limit, manifold) and
             connected?(tree, roots, Map.merge(nodes, branch), asc)
         end)
     else
@@ -57,11 +54,18 @@ defmodule Yap.Builds.Allocation do
     Enum.all?(nodes, fn {key, value} ->
       node = tree.nodes[key]
 
-      is_map(node) and (is_nil(node["ascendancyId"]) or node["ascendancyId"] == pool) and
-        not Enum.any?(@blocked, &node[&1]) and key not in tree.choices["placeholders"] and
-        not String.starts_with?(node["id"], ["QuestFlagRewardPassive", "DeliriumAnoint_"]) and
-        allowed_in?(mode, tree.choices, key, node) and value?(tree.choices, key, node, value, travel)
+      eligible?(tree, key, pool, mode) and value?(tree.choices, key, node, value, travel)
     end)
+  end
+
+  @doc "Check the socket and its point pool, before choices, unlocks and connectivity."
+  def eligible?(tree, key, pool, mode) do
+    node = tree.nodes[key]
+
+    is_map(node) and (is_nil(node["ascendancyId"]) or node["ascendancyId"] == pool) and
+      not Enum.any?(@blocked, &node[&1]) and key not in tree.choices["placeholders"] and
+      not String.starts_with?(node["id"], ["QuestFlagRewardPassive", "DeliriumAnoint_"]) and
+      allowed_in?(mode, tree.choices, key, node)
   end
 
   defp allowed_in?(:shared, rules, key, _node), do: key not in rules["masteries"]
@@ -84,34 +88,57 @@ defmodule Yap.Builds.Allocation do
     Enum.find(tree.choices["options"][key] || [], &(&1["key"] == value))
   end
 
-  defp costs(tree, nodes) do
-    Enum.reduce(nodes, {0, 0, 0}, fn {key, value}, {passive, asc, converted} ->
-      node = tree.nodes[key]
-      cost = if node["isFree"], do: 0, else: 1
+  @doc "The same point pools for validation and route comparisons, including extra points and conversions."
+  def budget(tree, nodes) do
+    {passive, ascendancy, granted, converted} =
+      Enum.reduce(nodes, {0, 0, 0, 0}, fn {key, value}, {passive, asc, extra, converted} ->
+        node = tree.nodes[key]
+        cost = if node["isFree"], do: 0, else: 1
 
-      if node["ascendancyId"] do
-        child = option(tree, key, value)
-        bonus = if child["child"], do: tree.nodes[value]["grantedPassivePoints"] || 0, else: 0
-        granted = (node["grantedPassivePoints"] || 0) + bonus
-        {passive - granted, asc + cost, converted + Map.get(tree.choices["conversions"], key, 0)}
-      else
-        {passive + cost, asc, converted}
-      end
-    end)
+        if node["ascendancyId"] do
+          child = option(tree, key, value)
+          bonus = if child["child"], do: tree.nodes[value]["grantedPassivePoints"] || 0, else: 0
+          granted = (node["grantedPassivePoints"] || 0) + bonus
+          {passive, asc + cost, extra + granted, converted + Map.get(tree.choices["conversions"], key, 0)}
+        else
+          {passive + cost, asc, extra, converted}
+        end
+      end)
+
+    campaign = tree.limits["quests"]
+    limit = tree.limits["level"] - 1 + campaign + granted
+
+    %{
+      passive: passive,
+      limit: limit,
+      ascendancy: ascendancy,
+      ascendancy_limit: tree.limits["ascendancy"],
+      set_limit: min(limit - passive, campaign + converted)
+    }
   end
 
   defp within_set?(tree, branch, capacity, manifold) do
     masteries = Enum.count(tree.choices["masteries"], &Map.has_key?(branch, &1))
-    spent = Enum.count(branch, fn {key, _} -> tree.nodes[key]["isFree"] != true end)
-    spent <= capacity and (masteries == 0 or (manifold and masteries == 1))
+    set_cost(tree, branch) <= capacity and (masteries == 0 or (manifold and masteries == 1))
   end
 
-  # Reach ordinary connections first, then open gates whose prerequisites are
-  # themselves reachable. This rules out a branch unlocking its own only path.
+  def set_cost(tree, branch), do: Enum.count(branch, fn {key, _} -> tree.nodes[key]["isFree"] != true end)
+
   defp connected?(tree, roots, nodes, asc) do
+    MapSet.size(reachable(tree, roots, nodes, asc)) == map_size(nodes)
+  end
+
+  @doc """
+  Purchased sockets still connected after an edit, excluding implicit starts.
+  Open gates only when their prerequisites are themselves reachable. A
+  branch cannot unlock its own only path.
+  """
+  def reachable(tree, roots, nodes, asc) do
     {gated, open} = Map.split_with(nodes, fn {key, _} -> tree.nodes[key]["unlockConstraint"] != nil end)
     starts = for {key, value} <- nodes, start = option(tree, key, value)["start"], do: start
-    visit(tree, Enum.uniq(starts ++ roots), open, gated, asc)
+    roots = Enum.uniq(starts ++ roots)
+    reached = visit(tree, roots, open, gated, asc)
+    MapSet.difference(reached, MapSet.new(roots))
   end
 
   defp visit(tree, roots, open, gated, asc) do
@@ -119,7 +146,7 @@ defmodule Yap.Builds.Allocation do
     supported = include_radius(tree, open, reached, tree.choices["entwined"])
 
     if map_size(gated) == 0 do
-      MapSet.size(supported) == map_size(open) + length(roots)
+      supported
     else
       {ready, locked} =
         Map.split_with(gated, fn {key, _} ->
@@ -136,7 +163,11 @@ defmodule Yap.Builds.Allocation do
             end)
         end)
 
-      map_size(ready) > 0 and visit(tree, roots, Map.merge(open, ready), locked, asc)
+      if map_size(ready) > 0 do
+        visit(tree, roots, Map.merge(open, ready), locked, asc)
+      else
+        supported
+      end
     end
   end
 
@@ -149,8 +180,7 @@ defmodule Yap.Builds.Allocation do
       for {id, _} <- nodes,
           not MapSet.member?(reached, id),
           node = tree.nodes[id],
-          is_nil(node["ascendancyId"]) and node["isKeystone"] != true and node["isJewelSocket"] != true,
-          Enum.any?(anchors, &in_radius?(&1, node, radius)),
+          radius_supported?(node, anchors, radius),
           into: reached,
           do: id
     else
@@ -160,7 +190,11 @@ defmodule Yap.Builds.Allocation do
 
   defp include_radius(_, _, reached, nil), do: reached
 
-  defp in_radius?(anchor, node, radius) do
-    (anchor["x"] - node["x"]) ** 2 + (anchor["y"] - node["y"]) ** 2 <= radius ** 2
+  @doc "An isolated Entwined Realities purchase must not be used as a path or anchor."
+  def radius_supported?(node, anchors, radius) do
+    is_nil(node["ascendancyId"]) and node["isKeystone"] != true and node["isJewelSocket"] != true and
+      Enum.any?(anchors, fn anchor ->
+        (anchor["x"] - node["x"]) ** 2 + (anchor["y"] - node["y"]) ** 2 <= radius ** 2
+      end)
   end
 end

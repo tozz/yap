@@ -1,0 +1,164 @@
+import { Renderer } from "../planner/renderer.js";
+import { portraitUrl } from "../planner/saves.js";
+import { loadTree } from "../planner/tree.js";
+
+// These are display annotations from the server. Panning, inspecting and
+// switching between alternatives never mutate the planner or an account save.
+export function annotations(data) {
+  return {
+    added: new Set(data.added),
+    excluded: new Set(data.excluded),
+    previous: new Set(data.previous),
+    removed: new Set(data.removed),
+    required: new Set(data.required),
+  };
+}
+
+function fit(map) {
+  const { active, comparison, tree, camera } = map;
+  const keys = new Set([...active, ...comparison.required, ...comparison.excluded, ...comparison.removed]);
+  const nodes = Array.from(keys, (key) => tree.nodes.get(key)).filter(Boolean);
+  if (nodes.length <= 1) map.recenter();
+  else if (nodes.every((node) => node.classStartIndex || node.ascendancyId)) camera.centerAscendancy();
+  else camera.frame(nodes);
+  map.draw();
+}
+
+export function preview(map, data) {
+  const prior = map.snapshot;
+  const active = map.active;
+  map.snapshot = data;
+  map.update(data.plan, data.set);
+  map.comparison = annotations(data);
+  map.selected = data.selected;
+  if (data.focus && map.tree.nodes.has(data.focus)) {
+    map.goTo(data.focus);
+  } else if (
+    !prior ||
+    prior.route !== data.route ||
+    prior.set !== data.set ||
+    prior.plan.ascendancy !== data.plan.ascendancy ||
+    active.size !== map.active.size ||
+    [...active].some((key) => !map.active.has(key)) ||
+    ["required", "excluded", "added", "removed"].some((key) => data[key].join() !== prior[key].join())
+  ) {
+    fit(map);
+  }
+  map.draw();
+}
+
+// A click on the canvas preserves zoom. Move the tree only when the
+// inspector would cover the selected socket or its immediate neighbours.
+function reveal(map, el) {
+  const atlas = el.parentElement;
+  const top = Number.parseFloat(getComputedStyle(atlas).scrollMarginTop);
+  const bounds = atlas.getBoundingClientRect();
+  const details = map?.selected && atlas.querySelector(".inspect");
+
+  if (details && getComputedStyle(details).position === "absolute") {
+    const node = map.tree.nodes.get(map.selected);
+    if (!node) return;
+    const { camera } = map;
+    const { x, y } = camera.position(node);
+    const panel = details.getBoundingClientRect();
+    const canvas = el.getBoundingClientRect();
+    const right = panel.right - canvas.left;
+    const above = panel.top - canvas.top;
+    if (x < right + 48 && y > above - 48) {
+      camera.focus(node, (right + camera.width) / 2, camera.height * 0.4);
+      map.draw();
+    }
+  } else if (details && bounds.bottom > document.documentElement.clientHeight) {
+    // On a short phone, prioritise the selected passive over the whole map.
+    if (bounds.height + top > document.documentElement.clientHeight) {
+      details.scrollIntoView({ block: "nearest" });
+      return;
+    }
+    atlas.scrollIntoView({ block: "start" });
+    return;
+  }
+  if (bounds.top + 1 < top) atlas.scrollIntoView({ block: "start" });
+}
+
+export const RouteMap = {
+  destroyed() {
+    this.controller.abort();
+  },
+  async mounted() {
+    this.controller = new AbortController();
+    const { signal } = this.controller;
+    const { revision, class: character } = this.el.dataset;
+    const status = this.el.querySelector(".loading");
+    const output = this.el.querySelector("output");
+    const canvas = this.el.querySelector("canvas");
+    try {
+      const tree = await loadTree(revision, character, signal);
+      if (signal.aborted) return;
+      const portrait = new Image();
+      portrait.src = portraitUrl(character);
+      const select = (node) => {
+        if (node) this.pushEventTo(this.el, "inspect", { key: node.key });
+        else if (this.map.selected) this.pushEventTo(this.el, "uninspect", {});
+      };
+
+      const events = {
+        hover: (node) => {
+          if (this.map.hover === node?.key) return;
+          this.map.hover = node?.key;
+          this.map.draw();
+          output.hidden = !node;
+          if (node) output.textContent = node.name;
+        },
+        quickEdit: select,
+        reposition() {},
+        resized: () => {
+          fit(this.map);
+          if (this.map.selected) reveal(this.map, this.el);
+        },
+        select,
+      };
+
+      const data = JSON.parse(this.el.dataset.preview);
+      this.map = new Renderer(canvas, tree, data.plan, events, signal, portrait);
+      preview(this.map, data);
+      if (data.selected) reveal(this.map, this.el);
+      status.hidden = true;
+
+      this.el.querySelector(".tools").addEventListener(
+        "click",
+        (event) => {
+          const action = event.target.closest("button")?.dataset.action;
+          if (action === "fit") fit(this.map);
+          else if (action === "in" || action === "out") {
+            this.map.camera.zoom(action === "in" ? 1.5 : 1 / 1.5);
+            this.map.draw();
+          }
+        },
+        { signal },
+      );
+    } catch {
+      if (!signal.aborted) status.textContent = "Map unavailable. You can still search for passives and compare routes.";
+    }
+  },
+
+  updated() {
+    const data = JSON.parse(this.el.dataset.preview);
+    const prior = this.map?.snapshot;
+    if (this.map) preview(this.map, data);
+    // On a stacked layout a result or inspected passive can otherwise
+    // open above the player's viewport, leaving the button looking inert.
+    if ((data.selected && data.selected !== prior?.selected) || (data.route && data.route !== prior?.route)) {
+      reveal(this.map, this.el);
+    }
+  },
+};
+
+export const RouteDetails = {
+  destroyed() {
+    if (this.opener?.isConnected && document.activeElement === document.body) this.opener.focus();
+  },
+  mounted() {
+    this.opener = document.activeElement?.closest("button[phx-value-focus]");
+    this.el.focus({ preventScroll: true });
+  },
+};

@@ -6,6 +6,7 @@ defmodule Yap.Gear.Picker do
   """
   alias Yap.{GameData, Gear}
   alias Yap.Gear.Equipment
+  import Yap.GameData, only: [plain: 1]
 
   @page_size 30
   @hands ~w(main1 main2 main3)
@@ -43,17 +44,19 @@ defmodule Yap.Gear.Picker do
     end
   end
 
-  def search(picker, %{"slot" => slot, "query" => query, "kind" => kind, "offset" => offset})
+  def search(picker, params, allowed \\ nil)
+
+  def search(picker, %{"slot" => slot, "query" => query, "kind" => kind, "offset" => offset}, allowed)
       when is_binary(query) and byte_size(query) <= 320 and kind in ~w(all rare unique) and
              is_integer(offset) and offset >= 0 do
-    words = query |> normalize() |> String.split()
+    words = search_terms(query)
     phrase = Enum.join(words, " ")
 
     results =
       for {id, item} <- picker.items,
-          slot in item.slots,
+          if(allowed, do: allowed.(item, slot), else: slot in item.slots),
           kind == "all" or kind == "unique" == unique?(id),
-          Enum.all?(words, &String.contains?(item.search, &1)) do
+          matches?(item.search, words) do
         item
       end
 
@@ -66,7 +69,12 @@ defmodule Yap.Gear.Picker do
     %{items: page, total: length(results)}
   end
 
-  def search(_, _), do: %{error: :invalid}
+  def search(_, _, _), do: %{error: :invalid}
+
+  @doc "Use the same catalogue fields and word matching for a privately named item."
+  def search_terms(text), do: text |> normalize() |> String.split()
+  def search_text(item, label), do: item.search <> " " <> normalize(label)
+  def matches?(search, words), do: Enum.all?(words, &String.contains?(search, &1))
 
   # Enter chooses the first result. Exact names come before a unique
   # whose base matches, even when the unique sorts earlier alphabetically.
@@ -226,6 +234,7 @@ defmodule Yap.Gear.Picker do
      %{
        order: order,
        search: normalize(name <> " " <> detail <> " " <> label(class)),
+       class: class,
        summary: summary,
        unique_name: unique_name,
        stats: stats,
@@ -326,12 +335,6 @@ defmodule Yap.Gear.Picker do
         {type, label}
       end
     end)
-  end
-
-  defp plain(text) do
-    text
-    |> String.replace(~r/\[(?:[^\]|]+\|)?([^\]]+)\]/, "\\1")
-    |> String.replace(~r/<\w+>\{([^}]+)\}/, "\\1")
   end
 
   # Show the stat shared by all tiers, without suggesting a particular roll.

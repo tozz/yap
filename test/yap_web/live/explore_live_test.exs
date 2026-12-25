@@ -1,0 +1,255 @@
+defmodule YapWeb.ExploreLiveTest do
+  use YapWeb.ConnCase, async: true
+  import Phoenix.LiveViewTest
+  import Yap.ExploreFixtures
+  import Yap.UsersFixtures
+  alias Yap.{Builds, Explore}
+
+  setup do
+    scope = user_scope_fixture()
+    ws = workspace(scope)
+    %{scope: scope, ws: ws, path: ~p"/builds/#{ws.plan["id"]}/explore"}
+  end
+
+  test "the account session protects both route and navigation", %{conn: conn, path: path, scope: scope, ws: ws} do
+    assert {:error, {:redirect, %{to: "/users/log-in"}}} = live(conn, path)
+    assert {:error, {:redirect, %{to: "/builds"}}} = live(log_in_user(conn, user_fixture()), path)
+    {:ok, guest, _} = live(conn, ~p"/builds/#{ws.plan["id"]}")
+    refute has_element?(guest, "#view-explore")
+    owner = log_in_user(conn, scope.user)
+    {:ok, editor, _} = live(owner, ~p"/builds/#{ws.plan["id"]}")
+    assert has_element?(editor, "#view-explore[data-path='#{path}']")
+    assert has_element?(editor, "#view-explore-mobile")
+    {:ok, token} = Builds.share(scope, ws.plan["id"], 1)
+    {:ok, share, _} = live(owner, ~p"/s/#{token}")
+    refute has_element?(share, "#view-explore")
+    refute has_element?(share, "#equipment-view")
+  end
+
+  test "weapon check follows private item changes and slots on the same saved build", %{
+    conn: conn,
+    scope: scope,
+    path: path,
+    ws: ws
+  } do
+    {:ok, view, _} = live(log_in_user(conn, scope.user), path)
+    assert has_element?(view, "#requirement-0 .warning", "Dagger")
+    assert has_element?(view, "#bonus-reapply")
+    assert has_element?(view, "#bonus-faster")
+    assert has_element?(view, "#interactions")
+    assert has_element?(view, "#effect-coverage")
+    view |> element("#equip-main1") |> render_click()
+    assert has_element?(view, "#equipment-picker[data-open=true]")
+    view |> form("#find-equipment", query: "Glass Shank") |> render_change()
+    view |> element("#equipment-results .pick[phx-value-id='#{dagger()}']") |> render_click()
+    assert has_element?(view, "#roll-life")
+    view |> form("#owned-item", equipment: %{label: "My dagger", rolls: %{life: "27"}}) |> render_submit()
+    assert has_element?(view, "#equip-main1", "My dagger")
+    assert has_element?(view, "#bonus-life dd", "+27")
+    refute has_element?(view, "#requirement-0 .warning")
+    refute has_element?(view, "#equipment-picker")
+    view |> element("#explore-set-2") |> render_click()
+    assert has_element?(view, "#equip-main2")
+    refute has_element?(view, "#bonus-life")
+    view |> element("#explore-set-1") |> render_click()
+    view |> element("#equip-main1") |> render_click()
+    view |> element("#inventory button[phx-click=edit]") |> render_click()
+    assert has_element?(view, "#roll-life[value='27']")
+    view |> form("#owned-item", equipment: %{rolls: %{life: "34"}}) |> render_submit()
+    assert has_element?(view, "#bonus-life dd", "+34")
+    view |> element("#equip-main1") |> render_click()
+    view |> element("#unequip") |> render_click()
+    assert has_element?(view, "#requirement-0 .warning")
+    view |> element("#equip-main1") |> render_click()
+    view |> element("#inventory button[phx-click=remove]") |> render_click()
+    view |> element("#delete-owned") |> render_click()
+    assert {:ok, %{items: items}} = Explore.open(scope, ws.plan["id"])
+    assert items == %{}
+    assert Builds.load(scope, ws.plan["id"])["sequence"] == 1
+  end
+
+  test "snapshot and level are separate from guide allocation", %{conn: conn, scope: scope} do
+    milestone = %{"allocated" => %{}, "title" => "Act 2", "ascendancy" => nil}
+    ws = workspace(scope, Map.put(shadow(), "milestones", [milestone]))
+    {:ok, view, _} = live(log_in_user(conn, scope.user), ~p"/builds/#{ws.plan["id"]}/explore?milestone=0&set=3")
+    assert has_element?(view, "#explore-set-1[aria-pressed=true]")
+    refute has_element?(view, "#bonus-faster")
+    view |> form("#explore-snapshot", at: "current") |> render_change()
+    assert has_element?(view, "#bonus-faster")
+    view |> form("#character-level", level: "24") |> render_submit()
+    assert has_element?(view, "#equipment-level[value='24']")
+    assert {:ok, %{level: 24}} = Explore.open(scope, ws.plan["id"])
+    assert Builds.load(scope, ws.plan["id"])["allocated"] == ws.plan["allocated"]
+  end
+
+  test "the active snapshot, weapon set and workspace survive reloading the acknowledged link", %{
+    conn: conn,
+    scope: scope
+  } do
+    milestone = %{"allocated" => %{}, "title" => "Act 2", "ascendancy" => nil}
+    ws = workspace(scope, Map.put(shadow(), "milestones", [milestone]))
+    conn = log_in_user(conn, scope.user)
+    {:ok, view, _} = live(conn, ~p"/builds/#{ws.plan["id"]}/explore?sequence=1&milestone=0&set=1")
+    view |> form("#explore-snapshot", at: "current") |> render_change()
+    refute assert_patch(view) =~ "milestone"
+    view |> element("#explore-set-2") |> render_click()
+    assert assert_patch(view) =~ "set=2"
+    view |> element("#show-routes") |> render_click()
+    path = assert_patch(view)
+    assert URI.decode_query(URI.parse(path).query) == %{"sequence" => "1", "set" => "2", "view" => "routes"}
+
+    {:ok, fresh, _} = live(conn, path)
+    assert has_element?(fresh, "#active-snapshot option[value='current'][selected]")
+    assert has_element?(fresh, "#explore-set-2[aria-pressed=true]")
+    assert has_element?(fresh, "#route-map")
+    fresh |> form("#explore-snapshot", at: "0") |> render_change()
+    assert assert_patch(fresh) =~ "milestone=0"
+    fresh |> element("#show-equipment") |> render_click()
+    {:ok, again, _} = live(conn, assert_patch(fresh))
+    assert has_element?(again, "#active-snapshot option[value='0'][selected]")
+    assert has_element?(again, "#equipment-view")
+    assert has_element?(again, "#explore-set-2[aria-pressed=true]")
+  end
+
+  test "uppercase build IDs retain revision checks without redirecting to themselves", %{
+    conn: conn,
+    scope: scope,
+    ws: ws
+  } do
+    conn = log_in_user(conn, scope.user)
+    id = String.upcase(ws.plan["id"])
+    {:ok, view, _} = live(conn, ~p"/builds/#{id}/explore?sequence=1&set=2")
+    assert has_element?(view, "#explore-set-2[aria-pressed=true]")
+    {:ok, stale, _} = live(conn, ~p"/builds/#{id}/explore?sequence=0")
+    assert has_element?(stale, "#explore-stale")
+  end
+
+  test "preview, spare items and gem values stay private", %{conn: conn, scope: scope, ws: ws, path: path} do
+    {:ok, view, _} = live(log_in_user(conn, scope.user), path)
+    view |> element("#equip-main1") |> render_click()
+    view |> form("#find-equipment", query: "Glass Shank") |> render_change()
+    view |> element("#equipment-results .pick[phx-value-id='#{dagger()}']") |> render_click()
+
+    view
+    |> element("#owned-item")
+    |> render_change(%{
+      "equipment" => %{
+        "label" => "",
+        "rolls" => %{"dex" => "19", "_unused_life" => "", "life" => ""}
+      }
+    })
+
+    refute has_element?(view, "#equipment-picker p[role=alert]")
+    assert has_element?(view, "#equipment-preview", "Weapon type matches")
+    assert has_element?(view, "#equipment-preview", "90")
+    assert {:ok, ^ws} = Explore.open(scope, ws.plan["id"])
+    view |> form("#owned-item") |> put_submitter("#save-spare") |> render_submit()
+    refute has_element?(view, "#equip-main1 strong")
+    assert {:ok, updated} = Explore.open(scope, ws.plan["id"])
+    assert map_size(updated.items) == 1 and updated.slots == %{}
+    view |> form("#viper-level", level: "20") |> render_submit()
+    assert has_element?(view, "#requirement-0", "40 base Mana")
+    assert has_element?(view, "#requirement-0", "5 attacks")
+    view |> form("#viper-level", level: "1") |> render_submit()
+    assert has_element?(view, "#requirement-0", "5 base Mana")
+    assert has_element?(view, "#requirement-0", "3 attacks")
+    view |> form("#viper-level", level: "") |> render_submit()
+    refute has_element?(view, "#requirement-0", "base Mana")
+    assert Builds.load(scope, ws.plan["id"])["sequence"] == 1
+  end
+
+  test "a lost third weapon set can be released without editing the guide", %{conn: conn, scope: scope} do
+    base = Yap.Builds.Plan.new(elem(Yap.Trees.fetch(shadow()["revision"]), 1), "Duelist", false)
+    plan = Map.merge(base, %{"allocated" => %{"34463" => true, "50042" => true}, "ascendancy" => "Duelist1"})
+    ws = workspace(scope, plan)
+    assert {:ok, updated} = Explore.change(scope, ws, {:save, nil, item(dagger()), "main3", :current, "3"})
+    key = updated.slots["main3"]
+    assert {:ok, 2} = Builds.save(scope, %{base | "sequence" => 1})
+    assert {:ok, latest} = Explore.open(scope, plan["id"])
+    assert latest.slots == %{"main3" => key}
+    assert Explore.sets(latest, :current) == ["1", "2"]
+    assert {:error, :equipped} = Explore.change(scope, latest, {:delete, key})
+    {:ok, view, _} = live(log_in_user(conn, scope.user), ~p"/builds/#{plan["id"]}/explore")
+    refute has_element?(view, "#explore-set-3")
+    view |> element("#equip-main1") |> render_click()
+    assert has_element?(view, "#owned-#{key}")
+    refute has_element?(view, "#unequip")
+    view |> element("#owned-#{key} button[phx-click=remove]") |> render_click()
+    view |> element("#release-owned") |> render_click()
+    assert {:ok, released} = Explore.open(scope, plan["id"])
+    assert released.slots == %{}
+    assert released.items[key]
+    assert {:ok, _} = Explore.change(scope, released, {:delete, key})
+  end
+
+  test "stale positional milestone links cannot target a different snapshot", %{conn: conn, scope: scope} do
+    step = %{"allocated" => %{}, "title" => "Later", "ascendancy" => nil}
+    ws = workspace(scope, Map.put(shadow(), "milestones", [step]))
+    assert {:ok, 2} = Builds.save(scope, %{ws.plan | "name" => "A later save"})
+    {:ok, view, _} = live(log_in_user(conn, scope.user), ~p"/builds/#{ws.plan["id"]}/explore?sequence=1&milestone=0")
+    assert has_element?(view, "#explore-stale")
+    assert has_element?(view, "#active-snapshot[disabled]")
+    assert has_element?(view, "#explore-set-2[disabled]")
+    assert has_element?(view, "#equipment-level[disabled]")
+    render_hook(view, "open-slot", %{"slot" => "main1"})
+    refute has_element?(view, "#equipment-picker")
+    render_hook(view, "level", %{"level" => "12"})
+    assert {:ok, %{level: 100}} = Explore.open(scope, ws.plan["id"])
+  end
+
+  test "an owned spare shows a comparison before equipping it", %{conn: conn, scope: scope, ws: ws, path: path} do
+    assert {:ok, next} =
+             Explore.change(
+               scope,
+               ws,
+               {:spare, nil, item("unique:97", %{"attack_speed" => 5, "poison_chance" => 25}), "gloves", :current, "1"}
+             )
+
+    {:ok, view, _} = live(log_in_user(conn, scope.user), path)
+    view |> element("#equip-gloves") |> render_click()
+    view |> element("#inventory .owned .pick") |> render_click()
+    assert has_element?(view, "#equipment-preview", "Plaguefinger")
+    assert has_element?(view, "#equipment-preview", "unverified")
+    assert has_element?(view, "#owned-item .effects small", "Not calculated")
+    assert {:ok, ^next} = Explore.open(scope, ws.plan["id"])
+    view |> form("#owned-item") |> render_submit()
+    assert has_element?(view, "#equip-gloves", "Plaguefinger")
+  end
+
+  test "collection search matches the catalogue and combines class, roll and nickname", %{
+    conn: conn,
+    scope: scope,
+    ws: ws,
+    path: path
+  } do
+    raw = Map.put(item(dagger(), %{"life" => 17}), "label", "King’s blade")
+    {:ok, saved} = Explore.change(scope, ws, {:save, nil, raw, "main1", :current, "1"})
+    {:ok, view, _} = live(log_in_user(conn, scope.user), path)
+    view |> element("#equip-main1") |> render_click()
+
+    for query <- ["dagger", "shank glass", "kings 17 DAGGER"] do
+      view |> form("#find-equipment", query: query) |> render_change()
+      assert has_element?(view, "#owned-#{saved.slots["main1"]} #unequip")
+    end
+
+    view |> form("#find-equipment", query: "shank 91") |> render_change()
+    refute has_element?(view, "#unequip")
+  end
+
+  test "identically named unique variants are identified through removal", %{
+    conn: conn,
+    scope: scope,
+    ws: ws,
+    path: path
+  } do
+    {:ok, saved} = Explore.change(scope, ws, {:save, nil, item("unique:403"), "ring1", :current, "1"})
+    {:ok, _} = Explore.change(scope, saved, {:spare, nil, item("unique:391"), "ring1", :current, "1"})
+    {:ok, view, _} = live(log_in_user(conn, scope.user), path)
+    assert has_element?(view, "#equip-ring1", "Variant")
+    view |> element("#equip-ring1") |> render_click()
+    assert has_element?(view, "#owned-#{saved.slots["ring1"]}", "Variant")
+    assert has_element?(view, "#inventory button[phx-click=remove][aria-label*=Variant]")
+    view |> element("#inventory button[phx-click=remove]") |> render_click()
+    assert has_element?(view, "#equipment-picker p", "Variant")
+  end
+end

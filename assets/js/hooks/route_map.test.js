@@ -1,0 +1,211 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { Renderer } from "../planner/renderer.js";
+import { annotations, preview, RouteMap } from "./route_map.js";
+
+const projection = () => ({
+  added: ["c"],
+  excluded: ["d"],
+  focus: null,
+  plan: { allocated: { a: true, c: "dex" }, ascendancy: "Shadow1" },
+  previous: ["start", "a", "b"],
+  removed: ["b"],
+  required: ["a"],
+  route: "fresh",
+  selected: null,
+  set: "1",
+});
+
+function renderer() {
+  const keys = ["start", "a", "b", "c", "d"];
+  const frames = [];
+  const focus = [];
+  return {
+    active: new Set(["start", "a", "c"]),
+    camera: {
+      frame(nodes) {
+        frames.push(nodes.map((n) => n.key));
+      },
+      width: 420,
+    },
+    draw() {},
+    focus,
+    frames,
+    goTo(key) {
+      focus.push(key);
+    },
+    tree: { nodes: new Map(keys.map((key) => [key, { key }])) },
+    update(plan, set) {
+      this.plan = plan;
+      this.set = set;
+    },
+  };
+}
+
+test("a server projection distinguishes the previous path from new allocations and leaves the plan untouched", () => {
+  const data = projection();
+  const marks = annotations(data);
+  assert.deepEqual(marks.previous, new Set(["start", "a", "b"]));
+  assert.deepEqual(marks.added, new Set(["c"]));
+  assert.deepEqual(marks.removed, new Set(["b"]));
+  assert.deepEqual(marks.excluded, new Set(["d"]));
+  assert.deepEqual(marks.required, new Set(["a"]));
+  assert.deepEqual(data, projection());
+});
+
+test("the old physical path includes a changed parent and its old start, never isolated or newly unlocked nodes", () => {
+  const data = {
+    ...projection(),
+    added: ["parent", "new"],
+    previous: ["class", "parent", "old", "old-start"],
+    removed: ["old"],
+  };
+  assert.deepEqual(annotations(data).previous, new Set(data.previous));
+  assert.equal(annotations({ ...data, added: [], previous: [], removed: [], route: null }).previous.size, 0);
+});
+
+test("an annotated Warband variant is visible and selectable at a placeholder until a different variant is allocated", (t) => {
+  const old = globalThis.getComputedStyle;
+  globalThis.getComputedStyle = () => ({ getPropertyValue: (key) => key });
+  t.after(() => {
+    globalThis.getComputedStyle = old;
+  });
+  const base = { key: "36093", placeholder: true };
+  const required = { key: "2349", requires: [{ choice: "a", key: "choice" }] };
+  const allocated = { key: "40578", requires: [{ choice: "b", key: "choice" }] };
+  base.variants = [base, required, allocated];
+  const strokes = [];
+  const model = {
+    active: new Set(),
+    camera: { height: 500, position: () => ({ x: 250, y: 250 }), scale: 0.03, width: 500, x: 0, y: 0 },
+    canvas: {},
+    ctx: {
+      arc() {},
+      beginPath() {},
+      clearRect() {},
+      fill() {},
+      lineTo() {},
+      moveTo() {},
+      setLineDash() {},
+      stroke() {
+        strokes.push(this.strokeStyle);
+      },
+    },
+    layer: { edges: [], sockets: [base] },
+    nodes: {},
+  };
+  for (const [kind, color] of [
+    ["required", "--color-path-preview"],
+    ["removed", "--color-route-removed"],
+    ["excluded", "--color-route-removed"],
+  ]) {
+    model.comparison = annotations({ ...projection(), [kind]: [required.key] });
+    strokes.length = 0;
+    Renderer.prototype.paint.call(model);
+    assert.equal(model.visible[0].node.key, required.key);
+    assert.ok(strokes.includes(color));
+  }
+  model.nodes = { choice: "b", [allocated.key]: true };
+  model.active.add(allocated.key);
+  Renderer.prototype.paint.call(model);
+  assert.equal(model.visible[0].node.key, allocated.key);
+});
+
+test("fit includes refunds and constraints, inspection can zoom to a pin and ordinary patches preserve the camera", () => {
+  const map = renderer();
+  const data = projection();
+  preview(map, data);
+  assert.deepEqual(map.frames, [["start", "a", "c", "d", "b"]]);
+  preview(map, { ...data, focus: "b", selected: "b" });
+  assert.deepEqual(map.focus, ["b"]);
+  preview(map, data);
+  assert.equal(map.frames.length, 1);
+  preview(map, { ...data, set: "2" });
+  assert.equal(map.frames.length, 2);
+  assert.equal(map.set, "2");
+  assert.deepEqual(map.plan, data.plan);
+});
+
+test("switching snapshots refits a reused map even with the same goals and Ascendancy", () => {
+  const map = renderer();
+  map.update = (plan) => {
+    map.active = new Set(["start", ...Object.keys(plan.allocated)]);
+  };
+  const data = { ...projection(), added: [], excluded: [], removed: [], required: [], route: null };
+  preview(map, data);
+  const next = { ...data, plan: { ...data.plan, allocated: { a: true, b: true } } };
+  preview(map, next);
+  preview(map, { ...next, selected: "b" });
+  assert.deepEqual(map.frames, [
+    ["start", "a", "c"],
+    ["start", "a", "b"],
+  ]);
+});
+
+test("offscreen map scrolls back for a newly selected route or passive only", () => {
+  const previous = globalThis.getComputedStyle;
+  globalThis.getComputedStyle = () => ({ scrollMarginTop: "72px" });
+  try {
+    let calls = 0;
+    let top = -240;
+    const map = renderer();
+    const parentElement = {
+      getBoundingClientRect: () => ({ top }),
+      querySelector: () => null,
+      scrollIntoView: () => calls++,
+    };
+    const update = (data) => RouteMap.updated.call({ el: { dataset: { preview: JSON.stringify(data) }, parentElement }, map });
+    const data = projection();
+    update(data);
+    assert.equal(calls, 1);
+    update(data);
+    assert.equal(calls, 1);
+    update({ ...data, selected: "c" });
+    assert.equal(calls, 2);
+    top = 72;
+    update({ ...data, selected: "b" });
+    assert.equal(calls, 2);
+  } finally {
+    globalThis.getComputedStyle = previous;
+  }
+});
+
+test("the inspector only moves covered nodes and scrolls the controls into view when stacked", () => {
+  const previous = globalThis.getComputedStyle;
+  const original = globalThis.document;
+  const panel = { getBoundingClientRect: () => ({ right: 430, top: 460 }) };
+  let position = "absolute";
+  globalThis.document = { documentElement: { clientHeight: 844 } };
+  globalThis.getComputedStyle = (el) => (el === panel ? { position } : { scrollMarginTop: "72px" });
+  try {
+    const actions = [];
+    const map = renderer();
+    map.camera.width = 750;
+    map.camera.height = 500;
+    map.camera.position = (node) => ({ x: node.key === "a" ? 600 : 250, y: 380 });
+    map.camera.focus = (node, x, y) => actions.push([node.key, x, y]);
+    const el = {
+      dataset: {},
+      getBoundingClientRect: () => ({ left: 40, top: 190 }),
+      parentElement: {
+        getBoundingClientRect: () => ({ bottom: 906, height: 596, top: 310 }),
+        querySelector: () => panel,
+        scrollIntoView: () => actions.push("scroll"),
+      },
+    };
+    const inspect = (selected) => {
+      el.dataset.preview = JSON.stringify({ ...projection(), selected });
+      RouteMap.updated.call({ el, map });
+    };
+    inspect("a");
+    assert.deepEqual(actions, []);
+    inspect("b");
+    assert.deepEqual(actions, [["b", 570, 200]]);
+    position = "static";
+    inspect("c");
+    assert.deepEqual(actions, [["b", 570, 200], "scroll"]);
+  } finally {
+    globalThis.getComputedStyle = previous;
+    globalThis.document = original;
+  }
+});

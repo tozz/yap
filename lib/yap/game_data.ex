@@ -8,6 +8,12 @@ defmodule Yap.GameData do
   def repository(:repoe), do: @repo
   def repository(:pob), do: @pob
 
+  def plain(text) do
+    text
+    |> String.replace(~r/\[(?:[^\]|]+\|)?([^\]]+)\]/, "\\1")
+    |> String.replace(~r/<\w+>\{([^}]+)\}/, "\\1")
+  end
+
   def patch(version) do
     case Regex.run(~r/\A(\d+\.\d+\.\d+)[a-z]?\z/, version) do
       [_, patch] -> patch

@@ -32,6 +32,16 @@
             >
               {label}
             </button>
+            <button
+              :if={@current_scope && @live_action == :edit}
+              id="view-explore"
+              hidden={is_nil(@plan)}
+              type="button"
+              class="app-section"
+              data-path={~p"/builds/#{@build_id}/explore"}
+              phx-update="ignore"
+              disabled
+            >Explore</button>
           </span>
           <button
             type="button"
@@ -63,6 +73,16 @@
             >
               {label}
             </button>
+            <button
+              :if={@current_scope && @live_action == :edit}
+              id="view-explore-mobile"
+              hidden={is_nil(@plan)}
+              type="button"
+              class="item"
+              data-path={~p"/builds/#{@build_id}/explore"}
+              phx-update="ignore"
+              disabled
+            >Explore</button>
           </span>
           <span id="save-status" phx-update="ignore" role="status">{if @live_action == :shared, do: "Read-only"}</span>
         </span>

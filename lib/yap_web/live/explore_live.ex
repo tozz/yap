@@ -1,0 +1,233 @@
+defmodule YapWeb.ExploreLive do
+  use YapWeb, :live_view
+
+  alias Yap.{Explore, Trees}
+  alias Yap.Calculations.Equipment
+  alias Yap.Gear.Picker
+  alias YapWeb.ExploreLive.{Finder, Inventory, Results}
+  import YapWeb.ExploreLive.Results, only: [numeral: 1, slot_name: 1]
+
+  @impl true
+  def mount(%{"id" => id}, _session, socket) do
+    case Explore.open(socket.assigns.current_scope, id) do
+      {:ok, workspace} ->
+        {:ok,
+         assign(socket,
+           workspace: workspace,
+           page_title: "Explore · " <> workspace.plan["name"],
+           at: :current,
+           goal: nil,
+           undo: nil,
+           slot: nil,
+           stale: false
+         )}
+
+      {:error, _} ->
+        {:ok,
+         redirect(put_flash(socket, :error, "This account build or its game data is unavailable."), to: ~p"/builds")}
+    end
+  end
+
+  @impl true
+  def handle_params(%{"id" => id} = params, _uri, socket) do
+    workspace = socket.assigns.workspace
+    plan = workspace.plan
+
+    if Ecto.UUID.cast(id) == {:ok, plan["id"]} do
+      stale =
+        socket.assigns.stale or (Map.has_key?(params, "sequence") and params["sequence"] != to_string(plan["sequence"]))
+
+      at = if stale, do: :current, else: snapshot_index(workspace, params["milestone"])
+      goal = if at == socket.assigns.at, do: socket.assigns.goal
+      view = if params["view"] == "routes", do: :routes, else: :equipment
+
+      {:noreply, socket |> assign(stale: stale, view: view, goal: goal) |> refresh(at, params["set"])}
+    else
+      {:noreply, redirect(socket, to: ~p"/builds/#{id}/explore")}
+    end
+  end
+
+  @impl true
+  def handle_event(_, _, %{assigns: %{stale: true}} = socket), do: {:noreply, socket}
+
+  def handle_event(view, _, socket) when view in ~w(equipment routes) do
+    {:noreply, select(socket, view, socket.assigns.at, socket.assigns.set)}
+  end
+
+  def handle_event("undo-route", _, %{assigns: %{undo: %{} = undo}} = socket) do
+    case Explore.apply_route(socket.assigns.current_scope, socket.assigns.workspace, undo, :replace) do
+      {:ok, {ws, _}} ->
+        {:noreply,
+         socket
+         |> revised(ws, nil)
+         |> put_flash(:info, "Previous tree restored.")}
+
+      {:error, :stale} ->
+        {:noreply, assign(socket, stale: true)}
+
+      _ ->
+        {:noreply, put_flash(socket, :error, "Could not restore the previous tree.")}
+    end
+  rescue
+    _ in [DBConnection.ConnectionError, Postgrex.Error] ->
+      {:noreply, put_flash(socket, :error, "Could not restore the previous tree. Please try again.")}
+  end
+
+  def handle_event("snapshot", %{"at" => value}, socket) do
+    at = snapshot_index(socket.assigns.workspace, value)
+    {:noreply, select(socket, socket.assigns.view, at, socket.assigns.set)}
+  end
+
+  def handle_event("set", %{"set" => set}, socket) do
+    {:noreply, select(socket, socket.assigns.view, socket.assigns.at, set)}
+  end
+
+  def handle_event(_, _, %{assigns: %{view: :routes}} = socket), do: {:noreply, socket}
+
+  def handle_event("viper-level", %{"level" => value}, socket) when is_binary(value) and byte_size(value) <= 2 do
+    case {value, Integer.parse(value)} do
+      {"", _} -> update_level(socket, {:viper_level, nil})
+      {_, {level, ""}} when level in 1..20 -> update_level(socket, {:viper_level, level})
+      _ -> {:noreply, put_flash(socket, :error, "Choose a gem level from 1 to 20 or leave it blank.")}
+    end
+  end
+
+  def handle_event("level", %{"level" => value}, socket) when is_binary(value) and byte_size(value) <= 3 do
+    case Integer.parse(value) do
+      {level, ""} when level in 1..100 ->
+        update_level(socket, {:level, level})
+
+      _ ->
+        {:noreply, put_flash(socket, :error, "Choose a level between 1 and 100.")}
+    end
+  end
+
+  def handle_event("open-slot", %{"slot" => slot}, socket) do
+    if slot in socket.assigns.slots do
+      {:noreply, assign(socket, slot: slot)}
+    else
+      {:noreply, socket}
+    end
+  end
+
+  def handle_event("close-equipment", _, socket), do: {:noreply, assign(socket, slot: nil)}
+  def handle_event(_, _, socket), do: {:noreply, socket}
+
+  @impl true
+  def handle_info({:equipped, ws}, socket), do: {:noreply, updated(socket, ws)}
+  def handle_info(:stale_equipment, socket), do: {:noreply, assign(socket, slot: nil, stale: true)}
+
+  def handle_info({:route_goal, at, goal}, %{assigns: %{at: at}} = socket), do: {:noreply, assign(socket, goal: goal)}
+  def handle_info({:route_goal, _, _}, socket), do: {:noreply, socket}
+
+  def handle_info({:route_replaced, ws, undo}, socket) do
+    {:noreply, revised(socket, ws, undo)}
+  end
+
+  # A reconnect must open the revision we just acknowledged. A milestone
+  # index from the originating editor no longer describes the current tree.
+  defp revised(socket, ws, undo) do
+    socket
+    |> assign(workspace: ws, undo: undo, goal: nil)
+    |> select(socket.assigns.view, :current, socket.assigns.set)
+  end
+
+  defp select(socket, view, at, requested) do
+    ws = socket.assigns.workspace
+    set = if requested in Explore.sets(ws, at), do: requested, else: "1"
+    params = [sequence: ws.plan["sequence"], set: set, view: view]
+    params = if at == :current, do: params, else: Keyword.put(params, :milestone, at)
+    push_patch(socket, to: ~p"/builds/#{ws.plan["id"]}/explore?#{params}", replace: true)
+  end
+
+  defp update_level(socket, action) do
+    case Explore.change(socket.assigns.current_scope, socket.assigns.workspace, action) do
+      {:ok, ws} -> {:noreply, updated(socket, ws)}
+      {:error, :stale} -> {:noreply, assign(socket, stale: true)}
+      _ -> {:noreply, put_flash(socket, :error, "Could not save your level.")}
+    end
+  rescue
+    _ in [DBConnection.ConnectionError, Postgrex.Error] ->
+      {:noreply, put_flash(socket, :error, "Could not save your level. Please try again.")}
+  end
+
+  defp updated(socket, ws) do
+    undo = socket.assigns.undo
+    undo = if undo, do: %{undo | source: Explore.Routing.source(ws)}
+    socket |> assign(workspace: ws, slot: nil, undo: undo) |> refresh(socket.assigns.at, socket.assigns.set)
+  end
+
+  defp refresh(socket, at, requested) do
+    workspace = socket.assigns.workspace
+    plan = workspace.plan
+    sets = Explore.sets(workspace, at)
+    set = if requested in sets, do: requested, else: "1"
+
+    with {:ok, report} <- Explore.report(socket.assigns.current_scope, workspace, at, set),
+         {:ok, tree} <- Trees.fetch(plan["revision"]),
+         {:ok, picker} <- Picker.fetch(plan["version"], workspace.revision) do
+      slots = Equipment.slots(set)
+
+      equipped =
+        for slot <- slots, key = workspace.slots[slot], into: %{} do
+          entry = workspace.items[key]
+          item = picker.items[entry["item"]].summary
+          {slot, equipped_item(item, entry["label"])}
+        end
+
+      character = tree.classes[plan["class"]]
+      branch = Enum.find(character["ascendancies"], &(&1["id"] == Explore.snapshot(workspace, at)["ascendancy"]))
+
+      unresolved =
+        for key <- report.coverage.passives do
+          (branch["overrides"][key] || character["overrides"][key] || tree.nodes[key])["name"]
+        end
+
+      metrics = Results.metrics(report)
+
+      assign(socket,
+        plan: plan,
+        at: at,
+        sets: sets,
+        set: set,
+        equipped: equipped,
+        report: report,
+        provisional: Yap.Calculations.Report.incomplete?(report),
+        viper: Enum.any?(report.skills, &(&1.parts != [])),
+        metrics: metrics,
+        slots: slots,
+        class_name: branch["name"] || plan["class"],
+        unresolved: Enum.frequencies(unresolved),
+        slot: nil,
+        version: picker.version
+      )
+    else
+      _ -> redirect(put_flash(socket, :error, "This snapshot could not be calculated."), to: ~p"/builds/#{plan["id"]}")
+    end
+  end
+
+  defp equipped_item(item, label) when label in [nil, ""] do
+    Map.merge(item, %{label: item.name, detail: item[:variant]})
+  end
+
+  defp equipped_item(item, label) do
+    detail = Enum.join([item.name | List.wrap(item[:variant])], " · ")
+    Map.merge(item, %{label: label, detail: detail})
+  end
+
+  defp snapshot_index(ws, text) when is_binary(text) and byte_size(text) <= 3 do
+    case Integer.parse(text) do
+      {index, ""} -> if Explore.snapshot(ws, index), do: index, else: :current
+      _ -> :current
+    end
+  end
+
+  defp snapshot_index(_, _), do: :current
+
+  defp snapshot_options(plan) do
+    [
+      {"Current build", "current"}
+      | for({step, n} <- Enum.with_index(plan["milestones"] || []), do: {"#{n + 1} · #{step["title"]}", n})
+    ]
+  end
+end

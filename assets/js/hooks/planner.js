@@ -16,25 +16,8 @@ import { bindSections } from "../planner/sections.js";
 import { bindSharing } from "../planner/sharing.js";
 import { bindSkills } from "../planner/skills.js";
 import { bindTimeline } from "../planner/timeline.js";
-import { exampleBuild, makeTree, validPlan } from "../planner/tree.js";
+import { exampleBuild, loadTree, validPlan } from "../planner/tree.js";
 import { dialogInteractive } from "./dialog.js";
-
-async function loadTree(revision, name, signal) {
-  if (!/^[0-9a-f]{40}$/.test(revision)) throw new Error("Missing revision");
-  const load = async (url) => {
-    const response = await fetch(url, { credentials: "omit", signal });
-    if (!response.ok) throw new Error(`Missing ${url}`);
-    return response.json();
-  };
-  const [data, glossary] = await Promise.all([load(`/trees/${revision}/passives.json`), load("/glossary/en.json").catch(() => null)]);
-  if (data.revision !== revision) throw new Error("Tree mismatch");
-  if (!data.choices) {
-    const extra = await load(`/trees/${revision}/choices.json?v=2`);
-    if (extra.revision !== revision || !extra.choices) throw new Error("Missing passive choices");
-    data.choices = extra.choices;
-  }
-  return makeTree(data, name, glossary);
-}
 
 function warnBeforeLeaving(event) {
   event.preventDefault();
@@ -206,6 +189,7 @@ class Editor {
     if (this.signal.aborted) return;
     if (state === "saved" && this.notes.pending) state = "saving";
     this.saveState = state;
+    this.sections?.saved();
     this.sharing.render();
     this.exporter.render();
     const label = document.getElementById("save-status");

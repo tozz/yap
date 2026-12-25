@@ -4,12 +4,11 @@ defmodule Yap.Calculations do
   server tasks. A candidate is a hypothetical change, never an equipped
   item inferred from a guide. No model or client supplies executable code.
 
-  Numeric source values are inputs to future game rules, not computed
-  bonuses. An unresolved effect must be accounted for before reporting
-  a metric that depends on it. No combat formulas are applied here.
+  Supply a private loadout explicitly. The report lists known contributions,
+  requirements and interactions. Missing effects remain visible.
   """
   alias Yap.Builds.{Plan, Skills}
-  alias Yap.Calculations.Passives
+  alias Yap.Calculations.{Equipment, Passives, Report}
   alias Yap.Gems.Scaling
   alias Yap.{GameData, Gear, Trees}
 
@@ -29,6 +28,8 @@ defmodule Yap.Calculations do
     :scaling_revision,
     :scaling,
     :gear,
+    :equipment,
+    :viper_level,
     :unresolved
   ]
 
@@ -36,18 +37,52 @@ defmodule Yap.Calculations do
   def prepare(plan, gear_revision, opts \\ [])
 
   def prepare(%{"revision" => revision} = plan, gear_revision, opts) do
-    milestone = Keyword.get(opts, :milestone, :current)
-    weapon = Keyword.get(opts, :weapon_set, "1")
-
     with true <- GameData.valid_sha?(revision),
          true <- is_nil(plan["gem_revision"]) or GameData.valid_sha?(plan["gem_revision"]),
          {:ok, tree} <- Trees.fetch(revision),
-         {:ok, validated} <- Plan.validate(tree, plan),
+         {:ok, validated} <- Plan.validate(tree, plan) do
+      resolve(tree, validated, gear_revision, opts)
+    else
+      _ -> {:error, :invalid}
+    end
+  end
+
+  def prepare(_, _, _), do: {:error, :invalid}
+
+  # Explore loads a validated, immutable account revision. A roll preview
+  # does not need to revalidate the other ninety-nine milestones per set.
+  @doc false
+  def prepare_saved(%Yap.Explore{} = workspace, at, set) do
+    with {:ok, tree} <- Trees.fetch(workspace.plan["revision"]) do
+      resolve(tree, workspace.plan, workspace.revision,
+        milestone: at,
+        weapon_set: set,
+        equipment: Yap.Explore.equipment(workspace, set),
+        viper_level: workspace.viper_level
+      )
+    end
+  end
+
+  @doc "Re-use the same immutable skill and passive inputs for a private equipment swap."
+  def with_equipment(%__MODULE__{} = input, items) do
+    with {:ok, tree} <- Trees.fetch(input.tree_revision),
+         {:ok, equipped} <- Equipment.resolve(input.gear, tree.version, input.weapon_set, items) do
+      {:ok, %{input | equipment: equipped}}
+    end
+  end
+
+  defp resolve(tree, validated, gear_revision, opts) do
+    milestone = Keyword.get(opts, :milestone, :current)
+    weapon = Keyword.get(opts, :weapon_set, "1")
+    viper_level = Keyword.get(opts, :viper_level)
+
+    with true <- is_nil(viper_level) or viper_level in 1..20,
          true <- is_nil(validated["gear_revision"]) or validated["gear_revision"] == gear_revision,
          {:ok, state} <- state(validated, milestone),
          true <- available?(tree, state, weapon),
          {:ok, gear} <- Gear.fetch(gear_revision),
          true <- gear["patch"] == GameData.patch(tree.version),
+         {:ok, equipment} <- Equipment.resolve(gear, tree.version, weapon, Keyword.get(opts, :equipment)),
          {:ok, gems} <- Skills.catalogue(tree, validated) do
       character = tree.classes[validated["class"]]
       allocated = Map.merge(state["allocated"], state["sets"][weapon] || %{})
@@ -63,7 +98,7 @@ defmodule Yap.Calculations do
 
       {:ok,
        %__MODULE__{
-         tree_revision: revision,
+         tree_revision: tree.revision,
          gear_revision: gear_revision,
          gem_revision: validated["gem_revision"],
          milestone: milestone,
@@ -77,6 +112,8 @@ defmodule Yap.Calculations do
          scaling_revision: scaling_revision,
          scaling: scaling,
          gear: gear,
+         equipment: equipment,
+         viper_level: viper_level,
          unresolved: Enum.sort(missing ++ unknown)
        }}
     else
@@ -84,7 +121,8 @@ defmodule Yap.Calculations do
     end
   end
 
-  def prepare(_, _, _), do: {:error, :invalid}
+  @doc "Evaluate one prepared snapshot on the server. No database or model calls."
+  def evaluate(%__MODULE__{} = input), do: Report.evaluate(input)
 
   defp state(plan, :current), do: {:ok, plan}
   defp state(plan, index) when is_integer(index) and index >= 0, do: Enum.fetch(plan["milestones"] || [], index)
@@ -96,7 +134,7 @@ defmodule Yap.Calculations do
 
   defp active_skills(state, weapon, gems) do
     for row <- state["skills"] || [], row["set"] == "all" or String.contains?(row["set"], weapon) do
-      %{id: gems[row["id"]]["id"], supports: Enum.map(row["supports"], &gems[&1]["id"])}
+      %{id: gems[row["id"]]["id"], name: gems[row["id"]]["name"], supports: Enum.map(row["supports"], &gems[&1]["id"])}
     end
   end
 
@@ -105,17 +143,31 @@ defmodule Yap.Calculations do
   caller gets one result per entry, including failures and timeouts.
   """
   def compare(%__MODULE__{} = input, candidates, evaluate) when is_function(evaluate, 2) do
+    compare(candidates, &evaluate.(input, &1))
+  end
+
+  @doc "Bounded worker pool for independent server-side alternatives."
+  def compare(candidates, evaluate) when is_function(evaluate, 1) do
     Yap.Calculations.Supervisor
-    |> Task.Supervisor.async_stream_nolink(candidates, fn candidate -> evaluate.(input, candidate) end,
+    |> Task.Supervisor.async_stream(candidates, &candidate(evaluate, &1),
       ordered: true,
-      max_concurrency: min(System.schedulers_online(), 4),
+      max_concurrency: min(System.schedulers_online(), 2),
       timeout: 10_000,
       on_timeout: :kill_task
     )
     |> Enum.map(fn
-      {:ok, result} -> {:ok, result}
+      {:ok, result} -> result
       {:exit, :timeout} -> {:error, :timeout}
       {:exit, _} -> {:error, :calculation_failed}
     end)
+  end
+
+  # Keep the workers linked to their search so cancelling a LiveView task
+  # stops its outstanding work. Isolate individual calculation failures
+  # here, without logging private inputs or taking down the other workers.
+  defp candidate(evaluate, value) do
+    {:ok, evaluate.(value)}
+  catch
+    _, _ -> {:error, :calculation_failed}
   end
 end

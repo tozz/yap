@@ -1,4 +1,6 @@
 defmodule Yap.Gear.Importer do
+  require Logger
+
   @moduledoc """
   Import validated, patch-specific equipment, affixes and passive stat IDs.
   Only release commits supply versions. The unique-item supplement may
@@ -98,6 +100,12 @@ defmodule Yap.Gear.Importer do
       mods: mods,
       passives: passives
     }
+
+    pending = Yap.Calculations.Profiles.pending(%{"uniques" => uniques, "bases" => bases, "patch" => snapshot.patch})
+
+    if pending != [] do
+      Logger.warning("Gear #{snapshot.revision} needs calculation review for #{Enum.join(pending, ", ")}")
+    end
 
     %{snapshot | catalogue: pack(catalogue), image_sources: pack(paths)}
   end

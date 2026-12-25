@@ -1,0 +1,234 @@
+<Layouts.app flash={@flash} current_scope={@current_scope}>
+  <:planner_bar>
+    <nav class="app-planner-nav" aria-label="Planner">
+      <.link id="back-to-build" href={~p"/builds/#{@plan["id"]}"}>Back to build</.link>
+      <.link id="my-builds" href={~p"/builds"} aria-label="My builds">
+        <span class="icon fa-light-bookmark" aria-hidden="true" /><span>My builds</span>
+      </.link>
+    </nav>
+  </:planner_bar>
+  <div class="build-explorer" id="build-explorer">
+    <header class="heading">
+      <img src={~p"/images/yap/#{String.downcase(@plan["class"]) <> ".webp"}"} width="64" height="64" alt="" />
+      <div class="identity">
+        <h1>{@plan["name"]}</h1>
+        <p>{@class_name} · Tree {@plan["version"]} · Revision {@plan["sequence"]}</p>
+      </div>
+      <div class="btn-group" role="group" aria-label="Explore build">
+        <button
+          :for={{view, label} <- [equipment: "Equipment", routes: "Routes"]}
+          type="button"
+          class="btn"
+          id={"show-#{view}"}
+          phx-click={to_string(view)}
+          aria-pressed={to_string(@view == view)}
+          disabled={@stale}
+        >{label}</button>
+      </div>
+      <.form :if={@plan["milestones"] != nil} for={%{}} id="explore-snapshot" phx-change="snapshot">
+        <.input
+          name="at"
+          id="active-snapshot"
+          disabled={@stale}
+          label="Snapshot"
+          type="select"
+          value={@at}
+          options={snapshot_options(@plan)}
+        />
+      </.form>
+      <div class="choices">
+        <span>Weapon set</span>
+        <div class="btn-group" role="group" aria-label="Weapon set">
+          <button
+            :for={set <- @sets}
+            class="btn"
+            type="button"
+            id={"explore-set-#{set}"}
+            phx-click="set"
+            phx-value-set={set}
+            disabled={@stale}
+            aria-pressed={to_string(@set == set)}
+          >{numeral(set)}</button>
+        </div>
+      </div>
+    </header>
+    <div :if={@stale} role="alert" class="warning" id="explore-stale">
+      This build or its equipment changed in another tab.
+      <.link href={~p"/builds/#{@plan["id"]}/explore"}>Reload the latest version</.link>
+    </div>
+    <div :if={@undo && !@stale} id="route-saved" role="status" class="saved">
+      <p>Current tree replaced. Your milestones are unchanged.</p>
+      <button type="button" id="undo-route" class="btn soft" phx-click="undo-route">
+        <span class="icon fa-light-rotate-left" aria-hidden="true" /> Undo
+      </button>
+    </div>
+    <.live_component
+      :if={@view == :routes and not @stale}
+      module={Finder}
+      id={"route-finder-#{@at}-#{@plan["sequence"]}-#{@workspace.version}"}
+      workspace={@workspace}
+      current_scope={@current_scope}
+      at={@at}
+      set={@set}
+      saved_goal={@goal}
+    />
+    <div :if={@view == :equipment} class="loadout" id="equipment-view">
+      <section aria-labelledby="equipment-title">
+        <div class="section-title">
+          <h2 id="equipment-title">My equipment</h2>
+          <span>{map_size(@equipped)} of {length(@slots)} slots</span>
+        </div>
+        <p class="hint">Private to your account. Changing equipment keeps your Gear targets intact.</p>
+        <ul class="slots">
+          <li :for={slot <- @slots} :key={slot}>
+            <% current = @equipped[slot] %>
+            <button
+              type="button"
+              class="piece"
+              id={"equip-#{slot}"}
+              phx-click="open-slot"
+              phx-value-slot={slot}
+              aria-haspopup="dialog"
+              disabled={@stale}
+            >
+              <span class="gear-art" aria-hidden="true">
+                <img :if={current} src={current.icon} alt="" />
+                <span :if={is_nil(current)} class="icon fa-light-plus" />
+              </span>
+              <span class="info">
+                <span>{slot_name(slot)}</span>
+                <strong :if={current}>{current.label}</strong>
+                <small :if={current && current.detail}>{current.detail}</small>
+              </span>
+              <span class="icon fa-light-chevron-right" aria-hidden="true" />
+            </button>
+            <p :for={reason <- @report.blocked[slot] || []} class="warning">{reason}</p>
+          </li>
+        </ul>
+        <.form for={%{}} id="character-level" class="level" phx-submit="level">
+          <.input
+            id="equipment-level"
+            disabled={@stale}
+            name="level"
+            label="Character level"
+            type="number"
+            value={@workspace.level}
+            min="1"
+            max="100"
+            required
+          />
+          <div class="form-actions"><button type="submit" class="btn soft" disabled={@stale}>Update level</button></div>
+        </.form>
+        <p class="hint">Used for item requirements only. Equipment applies to every snapshot of this build.</p>
+        <.form :if={@viper} for={%{}} id="viper-level" class="level" phx-submit="viper-level">
+          <.input
+            id="viper-gem-level"
+            disabled={@stale}
+            name="level"
+            label="Viper Strike level"
+            type="number"
+            placeholder="Unknown"
+            value={@workspace.viper_level}
+            min="1"
+            max="20"
+          />
+          <div class="form-actions"><button type="submit" class="btn soft" disabled={@stale}>Update gem</button></div>
+        </.form>
+        <p :if={@viper} class="hint">Base gem values before support costs or quality. Leave blank if unknown.</p>
+        <p class="version">Gear {@version} · Rules {@report.rules}</p>
+      </section>
+      <section aria-labelledby="effects-title" id="effect-report" aria-live="polite">
+        <div class="section-title">
+          <h2 id="effects-title">Known bonuses</h2>
+          <span>Set {numeral(@set)}</span>
+        </div>
+        <p class="hint">
+          Base attributes, passives and entered rolls. Items with unmet requirements are excluded.
+          <a
+            :if={@provisional}
+            href="#coverage-summary"
+            phx-click={JS.set_attribute({"open", ""}, to: "#effect-coverage")}
+          >Some values are unverified.</a>
+        </p>
+        <dl class="attributes">
+          <div :for={key <- [:str, :dex, :int]}>
+            <dt><span class={["gem", to_string(key)]} aria-hidden="true" />{key |> to_string() |> String.upcase()}</dt>
+            <dd id={"total-#{key}"}>{@report.attributes[key]}</dd>
+          </div>
+        </dl>
+        <h3>Skill requirements</h3>
+        <p :if={@report.skills == []} class="hint">Choose a skill in the planner to check its weapon requirements.</p>
+        <div :for={{skill, index} <- Enum.with_index(@report.skills)} class="skill" id={"requirement-#{index}"}>
+          <strong>{skill.name}</strong>
+          <Results.weapon_check skill={skill} />
+          <p :if={skill.level}>
+            Gem level {skill.level.level} · {skill.level.base_mana} base Mana · {skill.level.empowered} attacks empowered after an Ambush
+          </p>
+          <p :for={part <- skill.parts} :if={part.more != nil}>
+            {if part.triggered, do: "#{part.name} when triggered", else: "Initial hit"} · {part.more}% more poison magnitude
+          </p>
+          <p :for={support <- skill.supports}>
+            {support.name} · {support.more}% more poison magnitude, {abs(support.hit)}% less hit damage
+          </p>
+          <p :if={skill.other_supports > 0} class="hint">Unverified support effects · {skill.other_supports}</p>
+        </div>
+        <section :if={@report.interactions != []} id="interactions">
+          <h3>Interactions</h3>
+          <ul>
+            <li :for={text <- @report.interactions}>{text}</li>
+          </ul>
+          <div :if={@report.totals[:opening]} class="skill" id="poison-scenarios">
+            <strong>Known poison magnitude increases</strong>
+            <p>Unpoisoned target · {@report.poison.opening_bonus}%</p>
+            <%= if @report.poison.repeat_blocked do %>
+              <p>Target with ordinary poison · another ordinary poison is blocked.</p>
+            <% else %>
+              <p>Poisoned target · {@report.poison.repeat_bonus}%</p>
+            <% end %>
+          </div>
+        </section>
+        <h3 :if={@metrics != []}>Contributions</h3>
+        <dl class="totals">
+          <div :for={metric <- @metrics} id={"bonus-#{metric.key}"}>
+            <dt>{metric.label}<small>{Enum.join(metric.sources, ", ")}</small></dt>
+            <dd>{metric.value}</dd>
+          </div>
+        </dl>
+        <details id="effect-coverage">
+          <summary id="coverage-summary">Calculation coverage</summary>
+          <p>
+            These are known contributions. Damage per second, final defences, gem requirements, reservation costs and unlisted item effects are outside this calculation.
+          </p>
+          <p :if={map_size(@unresolved) > 0}>Unverified passive effects</p>
+          <ul :if={map_size(@unresolved) > 0}>
+            <li :for={{name, count} <- Enum.sort(@unresolved)}>{name}{if count > 1, do: " ×#{count}"}</li>
+          </ul>
+          <p :if={@report.coverage.grants > 0}>Granted skills not evaluated · {@report.coverage.grants}</p>
+          <p :if={@report.coverage.missing != []}>Missing skill records · {length(@report.coverage.missing)}</p>
+          <div :for={{slot, gaps} <- Enum.sort(@report.coverage.items)} class="gap">
+            <strong>{slot_name(slot)} · {@equipped[slot].name}</strong>
+            <p :if={gaps.unknown_requirements}>Requirements or dependencies are unverified. Bonuses are provisional.</p>
+            <p :if={gaps.transformed}>Glove modifiers are replaced and excluded.</p>
+            <p :if={gaps.unique and not gaps.reviewed}>Unique effects unverified. Only entered bonuses are counted.</p>
+            <p :if={gaps.unique and gaps.reviewed}>Only reviewed effects and entered rolls are counted.</p>
+            <ul :if={gaps.outside != []}>
+              <li :for={line <- gaps.outside}>{line} · unverified</li>
+            </ul>
+            <p :if={gaps.missing != []}>Unknown rolls · {Enum.join(gaps.missing, ", ")}</p>
+          </div>
+        </details>
+      </section>
+    </div>
+    <.live_component
+      :if={@slot}
+      module={Inventory}
+      id="inventory"
+      slot={@slot}
+      title={slot_name(@slot)}
+      workspace={@workspace}
+      current_scope={@current_scope}
+      at={@at}
+      set={@set}
+    />
+  </div>
+</Layouts.app>

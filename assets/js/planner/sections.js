@@ -11,6 +11,32 @@ export function bindSections(editor) {
     tab: document.getElementById(`view-${key}`),
   }));
   let active = "tree";
+  const explore = ["view-explore", "view-explore-mobile"].map((id) => document.getElementById(id)).filter(Boolean);
+
+  function saved() {
+    for (const control of explore) {
+      control.hidden = !editor.account || !!editor.shared;
+      control.disabled = signal.aborted || !editor.account || editor.shared || editor.saveState !== "saved";
+    }
+  }
+
+  for (const control of explore) {
+    control.addEventListener(
+      "click",
+      () => {
+        editor.notes.flush();
+        saved();
+        if (control.disabled || editor.unsaved) return;
+        const url = new URL(control.dataset.path, window.location.origin);
+        url.searchParams.set("sequence", editor.queue.sequence);
+        if (editor.set) url.searchParams.set("set", editor.set);
+        const at = editor.history.current.milestones?.indexOf(editor.timeline.preview);
+        if (at >= 0) url.searchParams.set("milestone", at);
+        window.location.assign(url);
+      },
+      { signal },
+    );
+  }
 
   function update() {
     trigger.disabled = signal.aborted;
@@ -72,10 +98,12 @@ export function bindSections(editor) {
     () => {
       observer.disconnect();
       active = "tree";
+      saved();
       update();
     },
     { once: true },
   );
   update();
-  return { show };
+  saved();
+  return { saved, show };
 }

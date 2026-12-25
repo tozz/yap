@@ -253,6 +253,8 @@
     --color-entwined-edge: oklch(from var(--color-yap-violet-300) l c h / 55%);
     --color-entwined-area: oklch(from var(--color-yap-violet-300) l c h / 6%);
     --color-path-preview: var(--color-stat-value);
+    --color-route-added: oklch(from var(--color-gem-dexterity) 82% 0.15 h);
+    --color-route-removed: oklch(from var(--color-weapon-1) 76% 0.17 h);
     --color-path-glow: oklch(from var(--color-yap-brass-400) l c h / 32%);
     --color-node-selected: var(--color-yap-ice-100);
     --color-link: var(--color-primary);
