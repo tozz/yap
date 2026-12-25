@@ -68,7 +68,7 @@ export function bindInspector(editor) {
 
   function travel(key) {
     drawer(false);
-    editor.skills.showTree();
+    editor.sections.show("tree");
     editor.details.goTo(key);
   }
   on("to-passives", "click", () => travel(tree.character.start));
@@ -133,7 +133,6 @@ export function bindInspector(editor) {
       rename.hidden = true;
       $("build-title").parentElement.hidden = false;
     }
-    $("save-copy").disabled = editor.copyBlocked;
     for (const [key, value] of Object.entries(attributes)) $(`stat-${key}`).textContent = value;
     const category = $("category").value;
     const filtered = category === "All" ? entries : entries.filter((e) => e.category === category);

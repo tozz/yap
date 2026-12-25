@@ -43,8 +43,6 @@ export function bindSkills(editor) {
   const { $, on, tree, signal, hook } = editor;
   const main = $("skills-view");
   const add = $("add-skill");
-  const treeTab = document.getElementById("view-tree");
-  const skillsTab = document.getElementById("view-skills");
   const status = $("skill-status");
   const picker = bindGemPicker(editor, commit);
   let loading = false;
@@ -277,26 +275,6 @@ export function bindSkills(editor) {
     else load();
   }
 
-  function switchTo(skills) {
-    if (skills === !main.hidden) return;
-    if ($("tree-map").inert) editor.inspector.drawer(false);
-    editor.details.dismiss(false);
-    editor.search.close();
-    if ($("tree-map").hasAttribute("data-expanded")) $("expand").click();
-    main.hidden = !skills;
-    $("tree-search").hidden = skills;
-    $("passive-map").inert = skills;
-    const active = skills ? skillsTab : treeTab;
-    const other = skills ? treeTab : skillsTab;
-    active.setAttribute("aria-current", "page");
-    other.removeAttribute("aria-current");
-    active.focus({ preventScroll: true });
-    if (skills) {
-      retryIcons();
-      refresh();
-    } else editor.map.draw();
-  }
-
   function browse() {
     if (main.hidden || editor.readOnly || !tree.catalogue || (editor.plan.skills?.length ?? 0) >= maxSkills) return;
     picker.open();
@@ -320,17 +298,5 @@ export function bindSkills(editor) {
   on("browse-gems", "click", browse);
   on("retry-gems", "click", load);
   on("gem-picker", "close", refresh);
-  skillsTab.disabled = treeTab.disabled = false;
-  skillsTab.addEventListener("click", () => switchTo(true), { signal });
-  treeTab.addEventListener("click", () => switchTo(false), { signal });
-  signal.addEventListener(
-    "abort",
-    () => {
-      skillsTab.disabled = treeTab.disabled = true;
-      treeTab.setAttribute("aria-current", "page");
-      skillsTab.removeAttribute("aria-current");
-    },
-    { once: true },
-  );
-  return { active: () => !main.hidden, browse, refresh, render, retryIcons, showTree: () => switchTo(false) };
+  return { browse, refresh, render, retryIcons };
 }

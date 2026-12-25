@@ -1,11 +1,14 @@
-import { exportLabel, gameFile } from "./game_file.js";
+import { dialogInteractive } from "../hooks/dialog.js";
+import { gameFile } from "./game_file.js";
 import { latestGems } from "./gems.js";
+import { milestoneLabel } from "./milestones.js";
 import { element } from "./search.js";
 
 export function bindExport(editor) {
   const { $, on, signal, tree } = editor;
   const dialog = $("export-dialog");
   const snapshots = $("export-snapshot");
+  const notes = $("export-notes");
   const download = $("export-download");
   const buttons = ["export-build", "export-build-mobile"].map((id) => document.getElementById(id));
   let source;
@@ -65,7 +68,8 @@ export function bindExport(editor) {
     $("export-summary").textContent = "";
     try {
       updateVersions();
-      const report = gameFile(tree, source, snapshots.value === "" ? NaN : Number(snapshots.value));
+      const index = snapshots.value === "" ? NaN : Number(snapshots.value);
+      const report = gameFile(tree, source, index, { includeNotes: notes.checked });
       $("export-summary").textContent = report.summary ?? "";
       const items = Array.from(report.tips, ([text, count]) => element("li", count === 1 ? text : `${text} × ${count}`));
       $("export-list").replaceChildren(...items);
@@ -87,6 +91,19 @@ export function bindExport(editor) {
     }
   }
 
+  function selectSnapshot() {
+    if (!source) return;
+    notes.checked = false;
+    const index = Number(snapshots.value);
+    const entry = source.milestones?.[index];
+    const parts = [];
+    if (source.notes?.trim()) parts.push("Build overview");
+    if (entry?.notes?.trim()) parts.push(`${parts.length ? "instructions" : "Instructions"} for “${entry.title}” (milestone ${index + 1})`);
+    $("export-notes-option").hidden = !parts.length;
+    $("export-notes-description").textContent = parts.join(" and ");
+    review();
+  }
+
   function open() {
     if (!available()) return;
     const menu = document.getElementById("planner-more");
@@ -94,16 +111,22 @@ export function bindExport(editor) {
     source = editor.history.current;
     $("export-name").textContent = source.name;
     const entries = source.milestones ?? [];
-    const options = entries.map((entry, index) => new Option(exportLabel(entry, index), String(index)));
+    const options = entries.map((entry, index) => new Option(milestoneLabel(entry, index), String(index)));
     snapshots.replaceChildren(new Option("Current build", "-1"), ...options);
     snapshots.value = String(entries.indexOf(editor.timeline.preview));
     $("export-snapshots").hidden = !entries.length;
-    review();
+    selectSnapshot();
     dialog.dispatchEvent(new CustomEvent("dialog:open"));
   }
 
   for (const button of buttons) button.addEventListener("click", open, { signal });
-  on("export-snapshot", "change", review);
+  on("export-snapshot", "change", selectSnapshot);
+  on("export-notes", "change", review);
+  for (const event of ["click", "auxclick"]) {
+    on("export-download", event, (e) => {
+      if (!dialogInteractive(dialog)) e.preventDefault();
+    });
+  }
   on("export-dialog", "close", () => {
     if (dialog.open) return;
     source = null;

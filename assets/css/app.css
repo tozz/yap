@@ -200,6 +200,7 @@
       color: var(--color-text-muted);
     }
     #open-build,
+    .app-section-picker,
     .app-planner-more {
       display: none;
     }
@@ -271,7 +272,22 @@
         display: none;
       }
     }
-    @media (width < 27rem) {
+    @media (width < 30rem) {
+      .app-sections {
+        display: none;
+      }
+      .app-section-picker {
+        display: inline-flex;
+        gap: 0.5rem;
+        align-items: center;
+        justify-content: center;
+        min-height: 2.75rem;
+        margin-inline: auto;
+        font: 400 1rem var(--font-serif);
+        color: var(--color-primary);
+        white-space: nowrap;
+        border-bottom: 2px solid currentColor;
+      }
       #planner-login span:last-child {
         display: none;
       }
@@ -287,9 +303,6 @@
         span:last-child {
           display: none;
         }
-      }
-      .app-sections {
-        gap: 0.5rem;
       }
     }
   }

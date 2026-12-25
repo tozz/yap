@@ -1,0 +1,80 @@
+// Header controls live outside the ignored workspace and survive LiveView
+// patches. Keep the desktop tabs and compact picker on the same section.
+export function bindSections(editor) {
+  const { $, signal } = editor;
+  const trigger = document.getElementById("current-section");
+  const label = document.getElementById("section-label");
+  const menu = document.getElementById("planner-sections");
+  const tabs = ["tree", "skills", "notes"].map((key) => ({
+    key,
+    option: document.getElementById(`view-${key}-mobile`),
+    tab: document.getElementById(`view-${key}`),
+  }));
+  let active = "tree";
+
+  function update() {
+    trigger.disabled = signal.aborted;
+    for (const { key, tab, option } of tabs) {
+      for (const control of [tab, option]) {
+        control.disabled = signal.aborted;
+        if (key === active) control.setAttribute("aria-current", "page");
+        else control.removeAttribute("aria-current");
+      }
+      if (key === active) label.textContent = tab.textContent.trim();
+    }
+  }
+
+  function show(key) {
+    if (active === key) return;
+    editor.notes.flush();
+    if ($("tree-map").inert) editor.inspector.drawer(false);
+    editor.details.dismiss(false);
+    editor.search.close();
+    if ($("tree-map").hasAttribute("data-expanded")) $("expand").click();
+    active = key;
+    $("skills-view").hidden = key !== "skills";
+    $("notes-view").hidden = key !== "notes";
+    $("tree-search").hidden = key !== "tree";
+    $("map-hint").hidden = key !== "tree";
+    $("passive-map").inert = key !== "tree";
+    update();
+    const focus = trigger.offsetWidth ? trigger : document.getElementById(`view-${key}`);
+    focus.focus({ preventScroll: true });
+    if (key === "skills") {
+      editor.skills.retryIcons();
+      editor.skills.refresh();
+    } else if (key === "notes") editor.notes.render();
+    else editor.map.draw();
+  }
+
+  for (const { key, tab, option } of tabs) {
+    tab.addEventListener("click", () => show(key), { signal });
+    option.addEventListener(
+      "click",
+      () => {
+        menu.hidePopover();
+        show(key);
+      },
+      { signal },
+    );
+  }
+  matchMedia("(width >= 30rem)").addEventListener(
+    "change",
+    ({ matches }) => {
+      if (!matches || !menu.matches(":popover-open")) return;
+      menu.hidePopover();
+      tabs.find(({ key }) => key === active).tab.focus({ preventScroll: true });
+    },
+    { signal },
+  );
+  signal.addEventListener(
+    "abort",
+    () => {
+      active = "tree";
+      update();
+    },
+    { once: true },
+  );
+  update();
+  return { show };
+}

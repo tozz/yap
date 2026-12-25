@@ -1,6 +1,6 @@
 # YAP · Yet Another Planner
 
-YAP is an independent Path of Exile 2 build planner built with Phoenix LiveView and PostgreSQL. Choose a class or open **Explore Arc Stormweaver**, plan a route on the passive tree, then open **Skills** to link gems. Save milestones as you go or export a snapshot for the game.
+YAP is an independent Path of Exile 2 build planner built with Phoenix LiveView and PostgreSQL. Choose a class or open **Explore Arc Stormweaver**, plan a route on the passive tree, then open **Skills** to link gems. Save milestones, write a guide in **Notes** or export a snapshot for the game.
 
 ## Planning and saving
 
@@ -44,7 +44,18 @@ The planner shows gem cutting levels and tiers. It does not simulate equipment r
 
 **Add milestone** saves the current tree, ascendancy, choices, weapon sets, skills and linked supports. Keep editing the same build. The title starts with the spent passive count, such as **33 points**. Choose the pencil to name it **Act 2**, or the trash can to delete it. You can save up to 100 milestones in creation order, including ones with fewer points after a respec.
 
-Open **Milestones** and choose a title to preview that snapshot in either view. Repeated titles show their position in the list. Use the arrows to compare snapshots. **Back to build** returns to the latest editable build, including the previous map view and selected weapon set. **Use milestone** restores both passives and skills in one undoable edit. It keeps the build name and all milestones. Restoring an identical snapshot keeps your redo history.
+Open **Milestones** and choose a title to preview that snapshot across the tree, Skills and Notes. The numbers match the order in Notes and Export, even when titles repeat. Use the arrows to compare snapshots. **Back to build** returns to the latest editable build, including the previous map view and selected weapon set.
+
+- **Use milestone** applies the saved tree and skills to the current build. It keeps the overview and all milestones.
+- **Replace** updates one milestone with the current build’s tree and skills. Check **Before** and **After**, then choose **Replace milestone**. The title, position, instructions and all other milestones stay intact. If the milestone already matches, Replace is disabled.
+
+Either change takes one **Undo** to reverse.
+
+## Notes
+
+Open **Notes** beside Skills. On narrow phones, tap the current section at the top and choose **Notes**. Write the build overview and scroll through the milestones in order. Each milestone has its own instructions, even if titles repeat. The overview allows 8,000 characters and each milestone allows 2,000, measured in UTF-16 units.
+
+Typing saves after a short pause or when you leave a field. **Undo** and **Redo** apply to grouped edits. In a text field, keyboard undo uses the browser’s text history. Go **Back to build** to edit while previewing. Deleting a milestone removes its instructions and Undo restores both.
 
 ## Sharing a revision
 
@@ -52,11 +63,15 @@ Choose **Share → Create link** after the build saves. On a phone, open **More 
 
 Device builds stay on your device until you ask YAP to upload a snapshot or copy the build to your account. For account builds, the server publishes the acknowledged revision it has on file. The link includes the saved name, class, allocations, weapon sets, skills, supports and milestones. It omits private drafts, previous revisions, account information and the original build ID.
 
-Anyone with the link can explore the snapshot and **Save a copy**. Copies always include the current tree and all milestones, even from a preview. Guests save on their device. Signed-in players save to their own account. Reusing the same saved revision returns the same link. Later edits leave that link unchanged. Links have no expiry or revocation controls.
+**Include notes** starts unchecked. Select it to share the overview and all milestone instructions. Device builds omit private notes before upload. The server also removes excluded notes before storing a link.
+
+Anyone with the link can explore the snapshot and **Save a copy**. Copies include the current tree, all milestones and any shared notes, even from a preview. Guests save on their device. Signed-in players save to their own account. Sharing the same revision with the same content returns the same link. Sharing with and without notes gives two independent links. Later edits leave both unchanged. Links have no expiry or revocation controls.
 
 ## Native game export
 
 Choose **Export build** beside Share or under More on a small screen. Select the current build or a single named milestone, then choose **Download .build**. When you open Export build during a preview, that milestone is selected. Export works locally for saved device builds, account builds and read-only links. It never publishes a link or changes the build.
+
+**Include notes** adds the overview to the file’s `description`. For a milestone, it also adds that stage’s instructions. This choice resets when you switch snapshots or reopen Export build and is independent of Share.
 
 The [game's experimental v1 format](https://www.pathofexile.com/developer/docs/game#buildplanner) guides players through a build. Move the file to the game's `BuildPlanner` directory. The file uses the original passive IDs from the pinned export, including when a class replaces the effect. Follow the in-game tips to pick attributes, Traveller’s Wisdom bonuses and other inline effects. Choices with separate child nodes include the child as well. Level ranges are omitted because milestones can have any title.
 
@@ -98,7 +113,7 @@ Back up `tree_snapshots`, `gem_snapshots`, `gem_icons`, `gem_icon_links`, builds
 
 ## Current scope
 
-The planner includes the main passive tree and all 27 playable ascendancies. Multiple-choice passives, special unlocks and weapon sets are included. Item-specific anointments, item sockets and campaign reward effects are references only. Attribute totals include base values, flat bonuses and travel choices. The bonus list combines compatible additive lines and keeps conditional and multiplicative effects separate. Gear and notes remain future work.
+The planner includes the main passive tree and all 27 playable ascendancies. Multiple-choice passives, special unlocks and weapon sets are included. Item-specific anointments, item sockets and campaign reward effects are references only. Attribute totals include base values, flat bonuses and travel choices. The bonus list combines compatible additive lines and keeps conditional and multiplicative effects separate. Gear remains future work.
 
 ## Development
 

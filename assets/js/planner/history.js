@@ -9,6 +9,20 @@ export class History {
     this.current = plan;
     this.future = [];
   }
+  // Keep the redo branch until a group of edits actually changes the plan.
+  beginEdit(plan) {
+    const redo = this.future;
+    this.commit(plan);
+    return {
+      amend: (draft) => {
+        this.current = draft;
+      },
+      cancel: () => {
+        this.current = this.past.pop();
+        this.future = redo;
+      },
+    };
+  }
   step(redo) {
     const source = redo ? this.future : this.past;
     if (!source.length) return false;

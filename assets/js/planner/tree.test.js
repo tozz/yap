@@ -1073,12 +1073,27 @@ test("Manifold Master grants one free mastery per set, a third set and six conve
   assert.match(preview(merc, shared, "8272").reason, /Refund the extra/);
 });
 
+test("notes must be well-formed and within the overview and milestone limits before loading or exporting", () => {
+  const tree = makeTree(latest, "Sorceress");
+  const entry = { allocated: { 4739: true }, ascendancy: null, notes: "🌟".repeat(1000), title: "Act 1" };
+  const build = { ...blank(tree), milestones: [entry], notes: "界".repeat(8000) };
+  assert.ok(validPlan(tree, build));
+  assert.equal(gameFile(tree, build).file, undefined);
+  for (const bad of [null, 1, [], {}, "\ud800", "bad\0text", `${build.notes}x`]) {
+    assert.equal(validPlan(tree, { ...build, notes: bad }), false);
+    const invalid = { ...build, milestones: [{ ...entry, notes: bad }] };
+    assert.equal(validPlan(tree, invalid), false);
+    assert.equal(gameFile(tree, invalid, 0, { includeNotes: true }).file, undefined);
+  }
+  assert.equal(validPlan(tree, { ...build, milestones: [{ ...entry, notes: `${entry.notes}x` }] }), false);
+});
+
 test("upgrades can reconnect detached paths independently in each weapon set and milestone", () => {
   const old = makeTree(first, "Sorceress");
   let plan = take(old, blank(old), "4739");
   for (const set of ["1", "2"]) plan = take(old, plan, "1755", {}, set);
-  const entry = { allocated: plan.allocated, ascendancy: null, sets: { 2: plan.sets[2] }, title: "Act 2" };
-  const build = { ...plan, milestones: [entry] };
+  const entry = { allocated: plan.allocated, ascendancy: null, notes: "Use the second set.", sets: { 2: plan.sets[2] }, title: "Act 2" };
+  const build = { ...plan, milestones: [entry], notes: "Overview" };
   const changed = structuredClone(latest);
   changed.nodes["18845"].id = "replacement";
   changed.nodes["18845"].name = "New passive";
@@ -1087,7 +1102,10 @@ test("upgrades can reconnect detached paths independently in each weapon set and
   assert.equal(detached.length, 3);
   assert.equal(candidate.sets, undefined);
   assert.equal(candidate.milestones[0].sets, undefined);
-  assert.deepEqual(repair?.additions, ["Set 1 · New passive", "Set 2 · New passive", "Act 2 · Set 2 · New passive"]);
+  assert.equal(candidate.notes, build.notes);
+  assert.equal(candidate.milestones[0].notes, entry.notes);
+  assert.equal(repair.plan.notes, build.notes);
+  assert.deepEqual(repair?.additions, ["Set 1 · New passive", "Set 2 · New passive", "1. Act 2 · Set 2 · New passive"]);
   assert.deepEqual(repair.plan.allocated, { 4739: true });
   assert.deepEqual(repair.plan.sets, plan.sets);
   assert.deepEqual(repair.plan.milestones, [entry]);
@@ -1124,7 +1142,7 @@ test("milestone upgrades project choices and sets onto the new IDs and identify 
   change.nodes["56651"].id = "different-game-id";
   change.choices.options["42416"].pop();
   const review = compare(t, plan, makeTree(change, "Ranger"));
-  assert.equal(review.changes.filter((x) => x.startsWith("Act 2 · ")).length, 2);
+  assert.equal(review.changes.filter((x) => x.startsWith("1. Act 2 · ")).length, 2);
   assert.deepEqual(review.candidate.milestones[0].allocated, { 61461: true });
   assert.equal(review.candidate.milestones[0].sets, undefined);
   assert.deepEqual(plan.milestones, [entry]);

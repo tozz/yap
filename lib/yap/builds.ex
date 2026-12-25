@@ -54,7 +54,8 @@ defmodule Yap.Builds do
       Repo.transact(fn ->
         case advance(scope, id, sha, seq, plan) do
           1 ->
-            Repo.insert!(%Revision{build_id: id, sequence: next, plan: plan})
+            # SQL parameter logging bypasses Phoenix's filtering of note text.
+            Repo.insert!(%Revision{build_id: id, sequence: next, plan: plan}, log: false)
             {:ok, next}
 
           0 ->
@@ -80,29 +81,35 @@ defmodule Yap.Builds do
   def save(_, _), do: {:error, :invalid}
 
   @doc "Publish exactly the acknowledged account revision. Never trust a client copy of it."
-  def share(%Scope{} = scope, id, sequence) when is_integer(sequence) do
+  def share(scope, id, sequence, include_notes \\ false)
+
+  def share(%Scope{} = scope, id, sequence, include_notes) when is_integer(sequence) and is_boolean(include_notes) do
     case load(scope, id) do
-      %{"sequence" => ^sequence} = saved -> publish({:account, scope.user.id}, saved)
+      %{"sequence" => ^sequence} = saved -> publish({:account, scope.user.id}, saved, include_notes)
       _ -> {:error, :conflict}
     end
   end
 
-  def share(_, _, _), do: {:error, :invalid}
+  def share(_, _, _, _), do: {:error, :invalid}
 
   @doc "Publish a device snapshot without reading or writing any account builds."
-  def share_device(_scope, id, %{"id" => id, "sequence" => seq, "revision" => _} = input)
-      when is_integer(seq) and seq in 1..2_147_483_647 do
+  def share_device(scope, id, input, include_notes \\ false)
+
+  def share_device(_scope, id, %{"id" => id, "sequence" => seq, "revision" => _} = input, include_notes)
+      when is_integer(seq) and seq in 1..2_147_483_647 and is_boolean(include_notes) do
     case Ecto.UUID.cast(id) do
-      {:ok, ^id} -> publish(:device, input)
+      {:ok, ^id} -> publish(:device, input, include_notes)
       _ -> {:error, :invalid}
     end
   end
 
-  def share_device(_, _, _), do: {:error, :invalid}
+  def share_device(_, _, _, _), do: {:error, :invalid}
 
-  defp publish(source, %{"id" => id, "sequence" => seq, "revision" => sha} = input) do
+  defp publish(source, %{"id" => id, "sequence" => seq, "revision" => sha} = input, include_notes) do
     with {:ok, tree} <- Trees.fetch(sha),
-         {:ok, plan} <- Plan.validate(tree, input) do
+         {:ok, saved} <- Plan.validate(tree, input) do
+      plan = if include_notes, do: saved, else: Plan.without_notes(saved)
+
       # Repeated clicks and retries after a lost reply reuse the same random link.
       key = :erlang.term_to_binary({source, id, seq, sha, plan}, [:deterministic])
       fingerprint = :crypto.hash(:sha256, key)
@@ -110,6 +117,7 @@ defmodule Yap.Builds do
 
       Repo.insert!(
         %Share{token: token, fingerprint: fingerprint, revision: sha, sequence: seq, plan: plan},
+        log: false,
         on_conflict: :nothing,
         conflict_target: :fingerprint
       )

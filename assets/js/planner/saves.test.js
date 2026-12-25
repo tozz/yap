@@ -127,10 +127,13 @@ test("account copies reuse the destination only for an unacknowledged, identical
   const changed = { ...plan, name: "Changed after the error" };
   await assert.rejects(saveCopy(hook, changed, true));
   assert.notEqual(calls[1], calls[2]);
+  const annotated = { ...changed, notes: "Wait for the next milestone" };
+  await assert.rejects(saveCopy(hook, annotated, true));
+  assert.notEqual(calls[2], calls[3]);
   offline = false;
-  assert.equal(await saveCopy(hook, changed, true), `/builds/${calls[2]}`);
-  await saveCopy(hook, changed, true);
-  assert.notEqual(calls[3], calls[4]);
+  assert.equal(await saveCopy(hook, annotated, true), `/builds/${calls[3]}`);
+  await saveCopy(hook, annotated, true);
+  assert.notEqual(calls[4], calls[5]);
 });
 
 test("copy retries across reloads use the same contents, viewer and action without storing the private draft", async (t) => {
@@ -145,7 +148,13 @@ test("copy retries across reloads use the same contents, viewer and action witho
   t.after(() => delete globalThis.window);
   const calls = [];
   let offline = true;
-  const draft = { ...plan, allocated: {}, milestones: [{ allocated: {}, ascendancy: null, title: "Act 2" }], name: "A private snapshot" };
+  const draft = {
+    ...plan,
+    allocated: {},
+    milestones: [{ allocated: {}, ascendancy: null, notes: "Use Spark", title: "Act 2" }],
+    name: "A private snapshot",
+    notes: "Start here",
+  };
   const submit = async (build = draft, userId = "owner", id = "save-copy") => {
     const hook = {
       el: { dataset: { userId } },
@@ -159,7 +168,7 @@ test("copy retries across reloads use the same contents, viewer and action witho
   };
   await assert.rejects(submit());
   assert.equal(values.size, 1);
-  assert.doesNotMatch(JSON.stringify([...values]), /A private snapshot|milestones/);
+  assert.doesNotMatch(JSON.stringify([...values]), /A private snapshot|milestones|Start here|Use Spark/);
   offline = false;
   await submit({ ...draft, milestones: [{ allocated: {}, ascendancy: null, title: "Act 3" }] });
   await submit(draft, "other");

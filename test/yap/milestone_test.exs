@@ -39,6 +39,32 @@ defmodule Yap.MilestoneTest do
     assert Repo.get_by!(Yap.Builds.Revision, build_id: plan["id"], sequence: 1).plan["milestones"] == [entry, second]
   end
 
+  test "overview and milestone notes match browser text limits and are part of the saved revision", %{
+    tree: tree,
+    plan: plan,
+    entry: a
+  } do
+    owner = user_scope_fixture()
+    overview = String.duplicate("🌟", 4_000)
+    instructions = String.duplicate("界", 2_000)
+    first = Map.put(a, "notes", instructions)
+    second = Map.put(a, "notes", "Line one\n<Line two>")
+    draft = Map.merge(plan, %{"notes" => overview, "milestones" => [first, second]})
+    assert {:ok, 1} = Builds.save(owner, draft)
+    assert {:ok, 1} = Builds.save(owner, draft)
+    assert {:error, :conflict} = Builds.save(owner, %{draft | "notes" => "different"})
+    assert %{"notes" => ^overview, "milestones" => [^first, ^second]} = Builds.load(owner, draft["id"])
+
+    for bad <- [nil, 1, [], %{}, <<255>>, "bad\0text", overview <> "a"] do
+      assert {:error, :invalid} = Plan.validate(tree, %{draft | "notes" => bad})
+      assert {:error, :invalid} = Plan.validate(tree, %{draft | "milestones" => [%{first | "notes" => bad}]})
+    end
+
+    for bad <- [instructions <> "x", String.duplicate("🌟", 1_001)] do
+      assert {:error, :invalid} = Plan.validate(tree, %{draft | "milestones" => [%{first | "notes" => bad}]})
+    end
+  end
+
   test "a respec, a repeated title or fewer points than a previous snapshot can be recorded", %{
     tree: tree,
     plan: plan,

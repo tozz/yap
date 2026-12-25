@@ -1,3 +1,4 @@
+import { dialogInteractive } from "../hooks/dialog.js";
 import { exclusive, newSkill, requiresAllSets, searchGems, socketIssue } from "./gems.js";
 import { element } from "./search.js";
 
@@ -82,10 +83,8 @@ export function bindGemPicker(editor, commit) {
   let selected = -1;
   let restore;
 
-  // The dialog stays open during the exit animation, including after
-  // Escape. No queued keystroke or click should apply an edit then.
   function interactive() {
-    return session && dialog.open && !dialog.classList.contains("closing") && !editor.readOnly;
+    return session && dialogInteractive(dialog) && !editor.readOnly;
   }
 
   function preview(gem) {

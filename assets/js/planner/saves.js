@@ -5,11 +5,16 @@ const prefix = "yap:plan:1:";
 
 // Use the same projection when checking a lost reply and publishing a device
 // build. The database omits local metadata, preferences and draft state.
-export function persistedPlan(plan, sequence) {
+export function persistedPlan(plan, sequence, { includeNotes = true } = {}) {
   const { id, revision, name, class: character, milestones } = plan;
-  const result = { class: character, id, name, revision, sequence, ...snapshot(plan) };
+  function project(source) {
+    const result = snapshot(source);
+    if (includeNotes && source.notes !== undefined) result.notes = source.notes;
+    return result;
+  }
+  const result = { class: character, id, name, revision, sequence, ...project(plan) };
   if (plan.gem_revision) result.gem_revision = plan.gem_revision;
-  if (milestones) result.milestones = milestones.map((entry) => ({ ...snapshot(entry), title: entry.title }));
+  if (milestones) result.milestones = milestones.map((entry) => ({ ...project(entry), title: entry.title }));
   return result;
 }
 

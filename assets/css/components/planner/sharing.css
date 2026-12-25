@@ -23,6 +23,14 @@
       #export-summary {
         color: var(--color-stat-value);
       }
+      .label-wrapped {
+        min-height: 2.75rem;
+        cursor: pointer;
+      }
+      :is(#share-notes-option, #export-notes-option) .description {
+        margin-block-start: 0;
+        overflow-wrap: anywhere;
+      }
       #share-error,
       #export-error {
         color: var(--color-danger-text);

@@ -203,6 +203,12 @@ defmodule YapWeb.PlannerLiveTest do
     assert has_element?(editor, "#share-build")
     assert has_element?(editor, "#export-build[disabled]", "Export build")
     assert has_element?(editor, "#view-skills[aria-controls='skills-view']", "Skills")
+    assert has_element?(editor, "#view-notes[aria-controls='notes-view']", "Notes")
+    assert has_element?(editor, "#planner-sections #view-notes-mobile", "Notes")
+    assert has_element?(editor, "#notes-view[hidden] textarea#overview-text[aria-labelledby=overview-heading]")
+    assert has_element?(editor, "#replace-milestone #confirm-replace", "Replace milestone")
+    assert has_element?(editor, "#share-notes-option[hidden] #share-notes:not([checked])")
+    assert has_element?(editor, "#export-notes-option[hidden] #export-notes:not([checked])")
     assert has_element?(editor, "#skills-view[hidden] #skill-rows")
     assert has_element?(editor, "#gem-picker #gem-query[aria-controls='gem-results']")
     assert has_element?(editor, "#gem-results[role='listbox']")
@@ -231,6 +237,9 @@ defmodule YapWeb.PlannerLiveTest do
     assert has_element?(reader, "#copy-shared")
     assert has_element?(reader, "#export-build")
     assert has_element?(reader, "#view-skills")
+    assert has_element?(reader, "#view-notes")
+    assert has_element?(reader, "#notes-view .scroll[tabindex='0'] p#overview-text")
+    refute has_element?(reader, "#notes-view textarea, #share-notes, #replace-milestone")
     assert has_element?(reader, "#export-dialog")
     assert has_element?(reader, "#milestones #browse-milestones")
     refute has_element?(reader, "#add-milestone, #milestone-form, #use-milestone")
@@ -276,6 +285,47 @@ defmodule YapWeb.PlannerLiveTest do
     assert Yap.Builds.shared(nil, token) == public
   end
 
+  test "sharing and copying one revision with and without its guide never mixes the two", %{conn: conn} do
+    %{conn: owner} = register_and_log_in_user(%{conn: conn})
+    %{conn: visitor} = register_and_log_in_user(%{conn: conn})
+    {:ok, editor, _} = live(owner, ~p"/")
+    editor |> element("#start-build") |> render_click()
+    assert "/builds/" <> id = assert_patch(editor)
+    entry = %{"allocated" => %{}, "title" => "Act 2", "ascendancy" => nil, "notes" => "First <step>"}
+    later = %{entry | "title" => "Act 3", "notes" => "Second step"}
+    draft = Map.merge(plan(editor, id), %{"notes" => "Private overview", "milestones" => [entry, later]})
+    render_hook(editor, "save", draft)
+    assert_reply editor, %{sequence: 1}
+    render_hook(editor, "share", %{source: "account", sequence: 1, include_notes: true})
+    assert_reply editor, %{path: guided}
+    render_hook(editor, "share", %{source: "account", sequence: 1, include_notes: "true"})
+    assert_reply editor, %{path: bare}
+    refute bare == guided
+    render_hook(editor, "save", %{draft | "sequence" => 1, "notes" => "Changed", "milestones" => []})
+    assert_reply editor, %{sequence: 2}
+
+    for path <- [guided, bare] do
+      {:ok, reader, _} = live(visitor, path)
+      "/s/" <> token = path
+      public = plan(reader, "share-" <> token)
+      copy = Ecto.UUID.generate()
+      render_hook(reader, "copy", %{copy_id: copy, notes: "Untrusted"})
+      assert_reply reader, %{id: ^copy, sequence: 1}
+      {:ok, reopened, _} = live(visitor, ~p"/builds/#{copy}")
+      saved = plan(reopened, copy)
+
+      for snapshot <- [public, saved] do
+        if path == guided do
+          assert snapshot["notes"] == draft["notes"]
+          assert snapshot["milestones"] == draft["milestones"]
+        else
+          refute Map.has_key?(snapshot, "notes")
+          assert snapshot["milestones"] == Enum.map([entry, later], &Map.delete(&1, "notes"))
+        end
+      end
+    end
+  end
+
   test "guests can share saved device plans and invalid links never open an editor", %{conn: conn} do
     {:ok, view, _} = live(conn, ~p"/")
     view |> element("#start-build") |> render_click()
@@ -288,6 +338,12 @@ defmodule YapWeb.PlannerLiveTest do
     {:ok, shared, _} = live(conn, path)
     assert has_element?(shared, "#share-dialog", "on this device")
     refute has_element?(shared, "#publish-build")
+    annotated = Map.merge(local, %{"sequence" => 3, "notes" => "Private unless selected"})
+    render_hook(view, "share", %{source: "device", plan: annotated})
+    assert_reply view, %{path: ^path}
+    render_hook(view, "share", %{source: "device", plan: annotated, include_notes: true})
+    assert_reply view, %{path: "/s/" <> token}
+    assert Yap.Builds.shared(nil, token)["notes"] == annotated["notes"]
     {:ok, invalid, _} = live(conn, ~p"/s/incomplete")
     assert has_element?(invalid, "#unavailable-share")
     refute has_element?(invalid, ".tree-workspace")

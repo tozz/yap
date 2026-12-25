@@ -264,10 +264,13 @@ test("copy to account reads the latest device build even if the library was alre
   hook.mounted();
   assert.equal($("ul").children.length, 1);
   const button = $("ul").children[0].children[1];
-  localStorage[key] = JSON.stringify({ ...draft, name: "Edited elsewhere", sequence: 2 });
+  localStorage[key] = JSON.stringify({ ...draft, ...guide, name: "Edited elsewhere", sequence: 2 });
   await button.onclick();
-  assert.equal(hook.pushEvent.mock.calls[0].arguments[1].name, "Edited elsewhere (copy)");
-  assert.equal(hook.pushEvent.mock.calls[0].arguments[1].sequence, 2);
+  const copied = hook.pushEvent.mock.calls[0].arguments[1];
+  assert.equal(copied.name, "Edited elsewhere (copy)");
+  assert.equal(copied.sequence, 2);
+  assert.equal(copied.notes, guide.notes);
+  assert.deepEqual(copied.milestones, guide.milestones);
   assert.equal(location.assign.mock.callCount(), 1);
   delete localStorage[key];
   await button.onclick();
@@ -384,14 +387,22 @@ async function mountPlanner(
   };
   $("milestone-title").select = t.mock.fn();
   $("milestone-form").hidden = true;
-  const dialog = $("share-dialog");
-  dialog.classList = { contains: () => false };
-  dialog.addEventListener("dialog:open", () => {
-    dialog.open = true;
-  });
-  dialog.addEventListener("close", () => {
-    dialog.open = false;
-  });
+  $("planner-sections").hidePopover = t.mock.fn();
+  for (const [section, label] of [
+    ["tree", "Passive tree"],
+    ["skills", "Skills"],
+    ["notes", "Notes"],
+  ]) {
+    $(`view-${section}`).textContent = label;
+  }
+  $("milestone-note-template").content = {
+    firstElementChild: {
+      cloneNode() {
+        return Object.assign(new ElementStub(), { querySelector: detailControls() });
+      },
+    },
+  };
+  for (const id of ["share-dialog", "export-dialog", "replace-milestone"]) driveDialog(t, $(id));
   el.querySelector = (selector) => rowControl($("skill-rows"), selector.slice(1)) ?? $(selector.slice(1));
   el.querySelectorAll = () => [];
   $("node-panel").hidden = $("hover").hidden = true;
@@ -403,11 +414,20 @@ async function mountPlanner(
     matches: () => true,
     setPointerCapture() {},
   });
+  const media = new Map();
   const globals = {
     cancelAnimationFrame() {},
-    document: Object.assign(new ElementStub(), { createElement: () => new ElementStub(), fonts: new ElementStub(), getElementById: $ }),
+    document: Object.assign(new ElementStub(), {
+      createElement: () => new ElementStub(),
+      fonts: new ElementStub(),
+      getAnimations: () => [],
+      getElementById: $,
+    }),
     Image: ElementStub,
-    matchMedia: () => new ElementStub(),
+    matchMedia(query) {
+      if (!media.has(query)) media.set(query, new ElementStub());
+      return media.get(query);
+    },
     Option: class extends ElementStub {
       constructor(label, value) {
         super();
@@ -459,10 +479,7 @@ async function mountPlanner(
 const settle = () => new Promise((resolve) => setImmediate(resolve));
 const sparkRow = { id: "SkillGemSpark", set: "all", supports: ["SupportGemAcceleration"] };
 
-async function openSkills(t, options) {
-  const instance = await mountPlanner(t, options);
-  const { $ } = instance;
-  const dialog = $("gem-picker");
+function driveDialog(t, dialog) {
   const classes = new Set();
   dialog.classList = { add: (name) => classes.add(name), contains: (name) => classes.has(name), remove: (name) => classes.delete(name) };
   dialog.getAttribute = (key) => dialog.attrs[key];
@@ -476,7 +493,13 @@ async function openSkills(t, options) {
   const driver = { ...DialogHook, el: dialog };
   driver.mounted();
   t.after(() => driver.destroyed());
-  document.getAnimations = () => [];
+}
+
+async function openSkills(t, options) {
+  const instance = await mountPlanner(t, options);
+  const { $ } = instance;
+  const dialog = $("gem-picker");
+  driveDialog(t, dialog);
   document.createElement = (tag) => {
     const control = new ElementStub();
     control.tag = tag;
@@ -808,7 +831,7 @@ test("skills, ordered links and weapon assignments follow each milestone, the la
   find("remove-skill-0").onclick();
   assert.equal(editor.plan.skills, undefined);
   assert.equal(editor.plan.gem_revision, gemRevision);
-  $("milestone-list").children[1].children[2].onclick();
+  milestone($, 1).remove.onclick();
   assert.equal(editor.plan.gem_revision, undefined);
   editor.step(false);
   assert.equal(editor.plan.gem_revision, gemRevision);
@@ -1047,7 +1070,7 @@ test("the native download contains exactly the chosen snapshot and revokes older
   assert.equal(editor.plan, source);
   assert.equal(editor.history.past.length, 0);
   const url = link.href;
-  $("export-dialog").dispatchEvent(new Event("close"));
+  $("export-dialog").close();
   assert.equal(resolveObjectURL(url), undefined);
   assert.equal(link.hidden, true);
   $("export-build-mobile").click();
@@ -1432,6 +1455,12 @@ test("an edit made while saving a recovery copy is never discarded by the late r
   await editor.copy(editor.plan, $("save-copy"));
   assert.equal(location.assign.mock.callCount(), 1);
   assert.equal(window.dispatchEvent(new Event("beforeunload", { cancelable: true })), true);
+  $("view-notes").click();
+  writeNote($("overview-text"), "New recovery note");
+  assert.equal($("save-copy").disabled, false);
+  assert.equal($("retry-save").hidden, true);
+  writeNote($("overview-text"), "");
+  assert.equal($("save-copy").disabled, true);
   editor.change({ ...editor.plan, name: "Another edit" });
   assert.equal($("save-copy").disabled, false);
 });
@@ -2456,8 +2485,8 @@ test("switching sets changes visible bonuses without an edit, shared refunds inc
 });
 
 function milestone($, index = 0) {
-  const [open, rename, remove] = $("milestone-list").children[index].children;
-  return { open, remove, rename };
+  const [open, replace, rename, remove] = $("milestone-list").children[index].children;
+  return { open, remove, rename, replace };
 }
 
 function renameMilestone($, index, title) {
@@ -2495,7 +2524,7 @@ test("a single click captures the allocation and later edits never get stuck in 
   assert.equal(sends.mock.callCount(), 5);
   milestone($).open.onclick();
   assert.ok(editor.readOnly);
-  assert.equal($("milestone-label").textContent, "1 point");
+  assert.equal($("milestone-label").textContent, "1. 1 point");
   assert.equal($("save-status").textContent, "Preview");
   assert.equal($("travel-int").attrs["aria-pressed"], undefined);
   assert.ok(!map.active.has("1755"));
@@ -2679,7 +2708,7 @@ test("milestones can be renamed inline and deleted directly, even with repeated 
   milestone($, 0).open.onclick();
   assert.equal($("milestone-label").textContent, milestone($, 0).open.children[0].textContent);
   renameMilestone($, 0, "Act 2 boss");
-  assert.equal($("milestone-label").textContent, "Act 2 boss");
+  assert.equal($("milestone-label").textContent, "1. Act 2 boss");
   assert.equal(editor.history.current.allocated, initial.allocated);
   const before = editor.history.current;
   milestone($, 0).remove.onclick();
@@ -2709,7 +2738,7 @@ test("renaming and removing other rows keeps the selected tree and the latest mi
   renameMilestone($, 2, "Act 3");
   milestone($, 0).remove.onclick();
   assert.ok(editor.readOnly);
-  assert.equal($("milestone-label").textContent, "1 point");
+  assert.equal($("milestone-label").textContent, "1. 1 point");
   assert.equal($("previous-milestone").disabled, true);
   assert.equal($("next-milestone").disabled, false);
   assert.equal(editor.history.current.allocated, current.allocated);
@@ -2719,7 +2748,7 @@ test("renaming and removing other rows keeps the selected tree and the latest mi
     ["1 point", "Act 3"],
   );
   $("next-milestone").click();
-  assert.equal($("milestone-label").textContent, "Act 3");
+  assert.equal($("milestone-label").textContent, "2. Act 3");
   $("previous-milestone").click();
   $("use-milestone").click();
   assert.deepEqual(editor.plan.allocated, { 4739: true });
@@ -2763,6 +2792,614 @@ test("a forced reconnect and a recovery copy keep all edits without promoting a 
 
 const sharePath = `/s/${"a".repeat(32)}`;
 const earlier = { allocated: { 4739: true }, ascendancy: null, title: "Act 2" };
+
+function writeNote(field, text) {
+  field.value = text;
+  field.oninput();
+}
+
+function milestoneNote($, index = 0) {
+  return $("milestone-notes").children[index].querySelector("textarea");
+}
+
+test("the open phone menu closes and returns focus to Notes when the full tabs appear", async (t) => {
+  const { $ } = await mountPlanner(t);
+  $("view-notes").click();
+  const menu = $("planner-sections");
+  const tab = $("view-notes");
+  tab.focus = t.mock.fn();
+  const wider = () => matchMedia("(width >= 30rem)").dispatchEvent(Object.assign(new Event("change"), { matches: true }));
+  menu.matches = () => false;
+  wider();
+  assert.equal(tab.focus.mock.callCount(), 0);
+  menu.matches = (selector) => selector === ":popover-open";
+  wider();
+  assert.equal(menu.hidePopover.mock.callCount(), 1);
+  assert.equal(tab.focus.mock.callCount(), 1);
+  assert.equal(tab.attrs["aria-current"], "page");
+});
+
+test("typing groups a guide edit, blocks premature links and downloads, and preserves the camera across all sections", async (t) => {
+  const { $, editor, map } = await mountPlanner(t);
+  const camera = map.camera.view();
+  const send = t.mock.fn((_, plan) => ({ sequence: plan.sequence + 1 }));
+  editor.hook.pushEvent = send;
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  $("view-notes-mobile").click();
+  assert.equal($("planner-sections").hidePopover.mock.callCount(), 1);
+  assert.equal($("section-label").textContent, "Notes");
+  assert.equal($("notes-view").hidden, false);
+  assert.equal($("notes-empty").hidden, false);
+  assert.equal($("view-notes").attrs["aria-current"], "page");
+  assert.ok($("passive-map").inert);
+  assert.ok($("tree-search").hidden);
+  const overview = $("overview-text");
+  writeNote(overview, "First");
+  t.mock.timers.tick(500);
+  writeNote(overview, "First line\nSecond line 🌟");
+  assert.ok(editor.unsaved);
+  assert.ok($("share-build").disabled);
+  assert.ok($("export-build").disabled);
+  assert.equal(editor.saveState, "saving");
+  assert.equal(editor.history.past.length, 1);
+  assert.equal(editor.plan.notes, overview.value);
+  assert.equal($("undo").disabled, false);
+  t.mock.timers.tick(749);
+  assert.equal(send.mock.callCount(), 0);
+  t.mock.timers.tick(1);
+  await settle();
+  assert.equal(send.mock.callCount(), 1);
+  assert.equal(send.mock.calls[0].arguments[1].notes, overview.value);
+  assert.equal(editor.unsaved, false);
+  assert.equal($("share-build").disabled, false);
+  assert.equal($("export-build").disabled, false);
+  writeNote(overview, "Another edit");
+  overview.onblur();
+  t.mock.timers.tick(1000);
+  await settle();
+  assert.equal(send.mock.callCount(), 2);
+  $("undo").click();
+  assert.equal(overview.value, "First line\nSecond line 🌟");
+  $("undo").click();
+  assert.equal(overview.value, "");
+  assert.equal(editor.plan.notes, undefined);
+  $("redo").click();
+  $("view-skills").click();
+  assert.ok($("notes-view").hidden);
+  $("view-tree-mobile").click();
+  assert.equal($("passive-map").inert, false);
+  assert.equal($("tree-search").hidden, false);
+  assert.equal($("section-label").textContent, "Passive tree");
+  assert.deepEqual(map.camera.view(), camera);
+  $("view-notes").click();
+  assert.equal(overview.value, "First line\nSecond line 🌟");
+});
+
+test("reverting text before the pause preserves undo, redo and the saved revision", async (t) => {
+  const { $, editor } = await mountPlanner(t, { build: { milestones: [earlier], notes: "Keep this." } });
+  const send = t.mock.fn((_, plan) => ({ sequence: plan.sequence + 1 }));
+  editor.hook.pushEvent = send;
+  $("view-notes").click();
+  $("add-milestone").click();
+  $("undo").click();
+  await settle();
+  const original = editor.plan;
+  assert.equal(editor.history.future.length, 1);
+  for (const field of [$("overview-text"), milestoneNote($)]) {
+    const text = field.value;
+    writeNote(field, `${text}x`);
+    writeNote(field, text);
+    field.onblur();
+    await settle();
+    assert.equal(editor.history.past.length, 0);
+    assert.equal(editor.history.future.length, 1);
+    assert.equal(editor.plan, original);
+    assert.equal(editor.unsaved, false);
+    assert.equal(editor.saveState, "saved");
+    assert.equal($("redo").disabled, false);
+    assert.equal($("undo").disabled, true);
+    assert.equal(send.mock.callCount(), 2);
+  }
+  $("redo").click();
+  assert.equal(editor.plan.milestones.length, 2);
+});
+
+test("duplicate milestone titles keep independent notes through rename, preview, use, delete and undo", async (t) => {
+  const build = { milestones: [earlier, { ...earlier, allocated: {} }], notes: "Overview" };
+  const { $, editor } = await mountPlanner(t, { build });
+  $("view-notes").click();
+  const initial = editor.plan;
+  const first = milestoneNote($);
+  const second = milestoneNote($, 1);
+  assert.notEqual(first.id, second.id);
+  assert.notEqual(first.attrs["aria-labelledby"], second.attrs["aria-labelledby"]);
+  writeNote(first, "Start here");
+  first.onblur();
+  writeNote(second, "Go back");
+  second.onblur();
+  await settle();
+  assert.equal(editor.plan.allocated, initial.allocated);
+  assert.equal(editor.history.past.length, 2);
+  assert.equal(initial.milestones[0].notes, undefined);
+  assert.deepEqual(
+    editor.plan.milestones.map((entry) => entry.notes),
+    ["Start here", "Go back"],
+  );
+  renameMilestone($, 0, "Opening");
+  const step = $("milestone-notes").children[0];
+  step.scrollIntoView = t.mock.fn();
+  milestone($).open.onclick();
+  assert.ok(first.readOnly);
+  assert.equal(step.attrs["aria-current"], "step");
+  assert.deepEqual(step.scrollIntoView.mock.calls[0].arguments, [{ block: "start", container: "nearest" }]);
+  assert.equal($("overview-text").value, "Overview");
+  $("view-tree").click();
+  assert.ok(editor.readOnly);
+  $("view-notes").click();
+  $("use-milestone").click();
+  assert.equal(first.readOnly, false);
+  assert.equal(editor.plan.notes, "Overview");
+  assert.deepEqual(editor.plan.allocated, earlier.allocated);
+  assert.equal(editor.plan.milestones[0].notes, "Start here");
+  milestone($).remove.onclick();
+  assert.equal(milestoneNote($).value, "Go back");
+  $("undo").click();
+  assert.equal(milestoneNote($).value, "Start here");
+  assert.equal(editor.plan.milestones[0].title, "Opening");
+  $("add-milestone").click();
+  assert.equal(milestoneNote($, 2).value, "");
+  assert.equal(editor.plan.milestones[2].notes, undefined);
+  writeNote(milestoneNote($), "");
+  $("view-tree").click();
+  assert.equal(editor.plan.milestones[0].notes, undefined);
+  assert.equal(editor.notes.pending, false);
+});
+
+test("only included notes appear in a shared read-only guide, as literal text", async (t) => {
+  const text = "<b>Use Spark</b>\nWait for supports";
+  const { $, editor } = await mountPlanner(t, { build: { milestones: [{ ...earlier, notes: text }, earlier] }, shared: true });
+  $("view-notes").click();
+  const [first, second] = $("milestone-notes").children;
+  assert.equal(first.querySelector(".prose").textContent, text);
+  assert.ok(second.hidden);
+  assert.ok($("notes-overview").hidden);
+  assert.ok($("notes-empty").hidden);
+  assert.equal($("overview-text").oninput, undefined);
+  assert.equal(milestone($).replace, undefined);
+  assert.ok(editor.readOnly);
+  assert.equal(editor.unsaved, false);
+});
+
+test("the replacement target stays unambiguous when titles look like other milestone labels", async (t) => {
+  const milestones = ["Act 1", "Act 1", "1. Act 1", "Current build"].map((title) => ({ ...earlier, title }));
+  const { $ } = await mountPlanner(t, { build: { milestones } });
+  const labels = ["1. Act 1", "2. Act 1", "3. 1. Act 1", "4. Current build"];
+  for (const [index, label] of labels.entries()) {
+    const { open, replace } = milestone($, index);
+    assert.equal(open.children[0].textContent, label);
+    assert.equal(replace.attrs["aria-label"], `Replace ${label} with current build`);
+    replace.onclick();
+    assert.equal($("replace-title").textContent, label);
+    $("replace-milestone").close();
+  }
+});
+
+test("replacement distinguishes a set change and skill reordering even when totals match", async (t) => {
+  const herald = { id: "SkillGemHeraldOfIce", set: "all", supports: [] };
+  const first = { ...earlier, skills: [sparkRow, herald] };
+  const build = {
+    allocated: earlier.allocated,
+    gem_revision: gemRevision,
+    milestones: [first],
+    skills: [herald, { ...sparkRow, set: "2" }],
+  };
+  const { $ } = await mountPlanner(t, { build });
+  milestone($).replace.onclick();
+  assert.equal($("replace-before").textContent, $("replace-after").textContent);
+  assert.match($("replace-changes").textContent, /Spark.*All sets → Set II/);
+  assert.match($("replace-changes").textContent, /Reorders skills/);
+});
+
+test("the replacement comparison distinguishes adding a support from reordering the existing links too", async (t) => {
+  const [acceleration, casting, hourglass] = ["SupportGemAcceleration", "SupportGemArcaneTempo", "SupportGemHourglass"];
+  const linked = (...supports) => [{ ...sparkRow, supports }];
+  const build = {
+    allocated: earlier.allocated,
+    gem_revision: gemRevision,
+    milestones: [
+      { ...earlier, skills: linked(acceleration, casting) },
+      { ...earlier, skills: linked(casting, acceleration) },
+    ],
+    skills: linked(casting, acceleration, hourglass),
+  };
+  const { $ } = await mountPlanner(t, { build });
+  milestone($, 1).replace.onclick();
+  assert.equal($("replace-changes").textContent, "Spark · Adds Hourglass");
+  $("replace-milestone").close();
+  milestone($, 0).replace.onclick();
+  assert.equal($("replace-changes").textContent, "Spark · Adds Hourglass · Reorders supports");
+});
+
+test("replacement names a changed Traveller's Wisdom effect and announces Undo after the modal closes", async (t) => {
+  const { $, click, editor } = await mountPlanner(t, {
+    ascendancy: "Ranger3",
+    build: { allocated: { 12183: true, 16433: "12795" } },
+    character: "Ranger",
+  });
+  click("46454", { ctrlKey: true });
+  $("travel-damage").click();
+  click("18407", { metaKey: true });
+  $("add-milestone").click();
+  click("22419");
+  $("attribute").change("efficiency");
+  $("close-node").click();
+  milestone($).replace.onclick();
+  assert.equal($("replace-before").textContent, $("replace-after").textContent);
+  assert.match($("replace-changes").textContent, /5% increased Damage → 5% increased Cost Efficiency/);
+  const dialog = $("replace-milestone");
+  const exit = pendingReply();
+  document.getAnimations = () => [{ effect: { target: dialog }, finished: exit.promise }];
+  $("confirm-replace").click();
+  assert.equal(editor.plan.milestones[0].allocated[22419], "efficiency");
+  assert.ok(dialog.open);
+  assert.doesNotMatch($("announcement").textContent, /Replaced/);
+  exit.resolve();
+  await settle();
+  assert.equal(dialog.open, false);
+  assert.match($("announcement").textContent, /Replaced.*Undo/);
+  $("undo").click();
+  assert.equal(editor.plan.milestones[0].allocated[22419], "damage");
+});
+
+test("replacing a milestone reviews the current build, preserves its instructions and later steps, and undoes in one edit", async (t) => {
+  const first = { ...earlier, notes: "Keep this.", skills: [sparkRow] };
+  const second = { ...earlier, notes: "Different note." };
+  const build = {
+    gem_revision: gemRevision,
+    milestones: [first, second],
+    notes: "Unchanged",
+    sets: { 1: { 4739: true } },
+    skills: [{ ...sparkRow, set: "2", supports: ["SupportGemArcaneTempo"] }],
+  };
+  const { $, editor } = await mountPlanner(t, { build });
+  const original = editor.plan;
+  const review = t.mock.fn();
+  $("replace-milestone").addEventListener("dialog:open", review);
+  milestone($).replace.onclick();
+  assert.equal(review.mock.callCount(), 1);
+  assert.equal($("replace-title").textContent, "1. Act 2");
+  assert.match($("replace-before").textContent, /1 point · 1 skill · 1 support/);
+  assert.equal($("replace-before").textContent, $("replace-after").textContent);
+  assert.match($("replace-changes").textContent, /Shared → Set I/);
+  assert.match($("replace-changes").textContent, /Spark.*All sets → Set II.*Projectile Acceleration → Rapid Casting I/);
+  $("replace-milestone").close();
+  $("confirm-replace").click();
+  assert.equal(editor.history.current, original);
+  assert.equal(editor.history.past.length, 0);
+
+  milestone($, 1).open.onclick();
+  assert.ok(editor.readOnly);
+  milestone($).replace.onclick();
+  $("confirm-replace").click();
+  $("confirm-replace").click();
+  const replaced = editor.plan;
+  assert.equal(editor.readOnly, false);
+  assert.equal(editor.history.past.length, 1);
+  assert.equal(replaced.notes, build.notes);
+  assert.deepEqual(replaced.milestones[0], { ...first, allocated: {}, sets: build.sets, skills: build.skills });
+  assert.equal(replaced.milestones[1], original.milestones[1]);
+  assert.equal(replaced.skills, original.skills);
+  assert.equal(replaced.allocated, original.allocated);
+  assert.equal(milestone($).replace.disabled, true);
+  milestone($).replace.onclick();
+  assert.equal(review.mock.callCount(), 2);
+  $("undo").click();
+  assert.equal(editor.plan, original);
+  assert.equal(milestone($).replace.disabled, false);
+  $("redo").click();
+  assert.equal(editor.plan, replaced);
+});
+
+test("replacement drops obsolete sets and the last unused catalogue pin, and a stale confirmation cannot overwrite newer work", async (t) => {
+  const first = { ...earlier, allocated: {}, notes: "Keep me", sets: { 1: { 4739: true } }, skills: [sparkRow] };
+  const { $, editor } = await mountPlanner(t, { build: { gem_revision: gemRevision, milestones: [first] } });
+  milestone($).replace.onclick();
+  assert.match($("replace-changes").textContent, /Removes Spark/);
+  renameMilestone($, 0, "Later title");
+  $("confirm-replace").click();
+  assert.deepEqual(editor.plan.milestones[0].skills, [sparkRow]);
+  milestone($).replace.onclick();
+  $("confirm-replace").click();
+  assert.deepEqual(editor.plan.milestones, [{ allocated: {}, ascendancy: null, notes: "Keep me", title: "Later title" }]);
+  assert.equal(editor.plan.gem_revision, undefined);
+  $("undo").click();
+  assert.equal(editor.plan.gem_revision, gemRevision);
+  assert.deepEqual(editor.plan.milestones[0], { ...first, title: "Later title" });
+});
+
+const guide = {
+  allocated: earlier.allocated,
+  milestones: [
+    { ...earlier, notes: "Take Spark." },
+    { ...earlier, notes: "Later private advice" },
+  ],
+  notes: "Guide\nOverview",
+};
+
+function includeNotes($, action, checked) {
+  const field = $(`${action}-notes`);
+  field.checked = checked;
+  field.dispatchEvent(new Event("change"));
+}
+
+test("a reload before blur preserves pending typing and distinguishes it from an earlier save with a lost reply", async (t) => {
+  const session = tabStorage();
+  const { $, editor } = await mountPlanner(t, { build: guide, session });
+  const { el, recoveryKey } = editor.hook;
+  el.isConnected = true;
+  const first = pendingReply();
+  editor.hook.pushEvent = () => first.promise;
+  $("view-notes").click();
+  const field = milestoneNote($);
+  writeNote(field, "First edit");
+  field.onblur();
+  const sent = editor.history.current;
+  writeNote(field, "A more recent draft");
+  assert.equal(editor.queue.pending.length, 1);
+  assert.ok(editor.notes.pending);
+  assert.equal(window.dispatchEvent(new Event("beforeunload", { cancelable: true })), false);
+  editor.hook.destroyed();
+  const saved = JSON.parse(session.getItem(recoveryKey));
+  assert.equal(saved.first.milestones[0].notes, "First edit");
+  assert.equal(saved.plan.milestones[0].notes, "A more recent draft");
+  el.dataset.plan = JSON.stringify({ ...sent, sequence: 2 });
+  first.resolve({ sequence: 2 });
+  const reloaded = { ...Planner, el, pushEvent: t.mock.fn((_, payload) => ({ sequence: payload.sequence + 1 })) };
+  await reloaded.mounted();
+  try {
+    assert.equal(reloaded.editor.saveState, "interrupted");
+    assert.equal(reloaded.editor.queue.sequence, 2);
+    assert.equal(reloaded.editor.plan.milestones[0].notes, "A more recent draft");
+    $("retry-save").click();
+    await settle();
+    assert.equal(reloaded.editor.queue.sequence, 3);
+    assert.equal(reloaded.editor.unsaved, false);
+    assert.equal(reloaded.pushEvent.mock.calls[0].arguments[1].milestones[0].notes, "A more recent draft");
+  } finally {
+    reloaded.destroyed();
+  }
+});
+
+test("a delayed milestone note save leaves an in-progress rename and its focus target intact", async (t) => {
+  const { $, editor } = await mountPlanner(t, { build: guide });
+  const save = pendingReply();
+  editor.hook.pushEvent = () => save.promise;
+  $("view-notes").click();
+  const field = milestoneNote($);
+  writeNote(field, "Edited instructions");
+  field.onblur();
+  const button = milestone($, 1).rename;
+  button.onclick();
+  $("milestone-title").value = "In progress";
+  save.resolve({ sequence: 2 });
+  await settle();
+  assert.equal($("milestone-form").hidden, false);
+  assert.equal(milestone($, 1).rename, button);
+  assert.equal($("milestone-title").value, "In progress");
+});
+
+test("a previous save cannot mark a pending note saved or clear a failure before a retry", async (t) => {
+  const { $, editor } = await mountPlanner(t, { build: guide });
+  const reply = pendingReply();
+  editor.hook.pushEvent = t.mock.fn((_, draft) => ({ sequence: draft.sequence + 1 }));
+  editor.hook.pushEvent.mock.mockImplementationOnce(() => reply.promise);
+  $("view-notes").click();
+  const overview = $("overview-text");
+  writeNote(overview, "Overview A");
+  overview.onblur();
+  writeNote(overview, "Overview B");
+  reply.resolve({ sequence: 2 });
+  await settle();
+  assert.equal(editor.saveState, "saving");
+  assert.ok(editor.unsaved);
+  editor.hook.pushEvent.mock.mockImplementationOnce(() => ({ error: "unavailable" }));
+  overview.onblur();
+  await settle();
+  assert.equal(editor.saveState, "unavailable");
+  writeNote(overview, "Overview C");
+  assert.equal(editor.saveState, "unavailable");
+  $("retry-save").click();
+  await settle();
+  assert.equal(editor.queue.sequence, 4);
+  assert.deepEqual(
+    editor.hook.pushEvent.mock.calls.map(({ arguments: [, payload] }) => payload.notes),
+    ["Overview A", "Overview B", "Overview B", "Overview C"],
+  );
+  assert.equal(editor.unsaved, false);
+});
+
+test("native downloads opt into the overview and just the chosen milestone, resetting on snapshot changes and reopen", async (t) => {
+  const { $, editor } = await mountPlanner(t, { build: guide });
+  const link = $("export-download");
+  const read = async () => JSON.parse(await resolveObjectURL(link.href).text());
+  $("export-build").click();
+  assert.equal($("export-notes").checked, false);
+  assert.equal($("export-notes-description").textContent, "Build overview");
+  assert.equal((await read()).description, undefined);
+  includeNotes($, "export", true);
+  const url = link.href;
+  assert.equal((await read()).description, guide.notes);
+  $("export-snapshot").change("0");
+  assert.equal(resolveObjectURL(url), undefined);
+  assert.equal($("export-notes").checked, false);
+  assert.match($("export-notes-description").textContent, /“Act 2” \(milestone 1\)/);
+  assert.equal((await read()).description, undefined);
+  includeNotes($, "export", true);
+  editor.hook.updated();
+  assert.equal((await read()).description, "Guide\nOverview\n\nTake Spark.");
+  assert.doesNotMatch(JSON.stringify(await read()), /Later private/);
+  $("export-snapshot").change("1");
+  assert.equal((await read()).description, undefined);
+  includeNotes($, "export", true);
+  assert.equal((await read()).description, "Guide\nOverview\n\nLater private advice");
+  $("export-dialog").close();
+  milestone($).open.onclick();
+  $("export-build-mobile").click();
+  assert.equal($("export-snapshot").value, "0");
+  assert.equal((await read()).description, undefined);
+  assert.equal(editor.history.past.length, 0);
+});
+
+test("sharing caches both variants of the same account revision without exposing text or reusing an opted-in link", async (t) => {
+  const { $, editor } = await mountPlanner(t, { build: guide });
+  const withNotes = `/s/${"b".repeat(32)}`;
+  const send = t.mock.fn((_, payload) => ({ path: payload.include_notes ? withNotes : sharePath }));
+  editor.hook.pushEvent = send;
+  $("share-build").click();
+  assert.match($("share-notes-description").textContent, /Build overview and 2 milestone notes/);
+  assert.equal($("share-notes").checked, false);
+  $("publish-build").click();
+  await settle();
+  assert.equal($("share-url").value, `https://yap.test${sharePath}`);
+  includeNotes($, "share", true);
+  assert.equal($("share-url").value, "");
+  assert.ok($("copy-link").hidden);
+  $("publish-build").click();
+  await settle();
+  assert.deepEqual(send.mock.calls[1].arguments, ["share", { include_notes: true, sequence: 1, source: "account" }]);
+  assert.equal($("share-url").value, `https://yap.test${withNotes}`);
+  $("share-dialog").close();
+  $("share-build-mobile").click();
+  assert.equal($("share-notes").checked, false);
+  assert.equal($("share-url").value, `https://yap.test${sharePath}`);
+  includeNotes($, "share", true);
+  assert.equal($("share-url").value, `https://yap.test${withNotes}`);
+  assert.equal(send.mock.callCount(), 2);
+});
+
+test("copying links cannot race an earlier clipboard write, even across a dialog close", async (t) => {
+  const { $, editor } = await mountPlanner(t, { build: guide });
+  const guided = `/s/${"g".repeat(32)}`;
+  editor.hook.pushEvent = (_, payload) => ({ path: payload.include_notes ? guided : sharePath });
+  $("share-build").click();
+  for (const include of [false, true]) {
+    includeNotes($, "share", include);
+    $("publish-build").click();
+    await settle();
+  }
+  const pending = pendingReply();
+  const clipboard = [];
+  window.navigator = {
+    clipboard: {
+      writeText: async (url) => {
+        if (url.endsWith(guided)) await pending.promise;
+        clipboard.push(url);
+      },
+    },
+  };
+  $("copy-link").click();
+  const guarded = $("share-notes").disabled;
+  $("share-dialog").close();
+  $("share-build").click();
+  assert.equal($("share-notes").checked, false);
+  $("copy-link").click();
+  await settle();
+  pending.resolve();
+  await settle();
+  assert.deepEqual(clipboard, [`https://yap.test${guided}`]);
+  assert.ok(guarded);
+  assert.equal($("share-notes").disabled, false);
+  assert.equal($("copy-link").disabled, false);
+  assert.notEqual($("share-message").textContent, "Link copied.");
+  $("copy-link").click();
+  await settle();
+  assert.equal(clipboard.at(-1), `https://yap.test${sharePath}`);
+  assert.equal($("share-message").textContent, "Link copied.");
+});
+
+test("an opted-in response arriving after closing and reopening cannot leak through the default link", async (t) => {
+  const { $, editor } = await mountPlanner(t, { build: guide });
+  const reply = pendingReply();
+  editor.hook.pushEvent = () => reply.promise;
+  $("share-build").click();
+  includeNotes($, "share", true);
+  $("publish-build").click();
+  assert.ok($("share-notes").disabled);
+  $("share-dialog").close();
+  $("share-build").click();
+  reply.resolve({ path: sharePath });
+  await settle();
+  assert.equal($("share-notes").checked, false);
+  assert.equal($("share-notes").disabled, false);
+  assert.equal($("share-url").value, "");
+  assert.ok($("share-result").hidden);
+});
+
+test("device sharing verifies the full saved guide but removes all notes before upload by default", async (t) => {
+  const storage = tabStorage();
+  const { $, editor } = await mountPlanner(t, { account: false, build: guide, storage });
+  const key = "yap:plan:1:spark";
+  const send = t.mock.fn(() => ({ path: sharePath }));
+  editor.hook.pushEvent = send;
+  storage.setItem(key, JSON.stringify({ ...editor.plan, notes: "Stale" }));
+  $("share-build").click();
+  $("publish-build").click();
+  assert.equal(send.mock.callCount(), 0);
+  storage.setItem(key, JSON.stringify(editor.plan));
+  $("publish-build").click();
+  await settle();
+  const bare = send.mock.calls[0].arguments[1];
+  assert.doesNotMatch(JSON.stringify(bare), /notes|Overview|Spark\.|Later private/);
+  assert.deepEqual(bare.plan.milestones, [earlier, earlier]);
+  includeNotes($, "share", true);
+  $("publish-build").click();
+  const guided = send.mock.calls[1].arguments[1];
+  assert.equal(guided.include_notes, true);
+  assert.equal(guided.plan.notes, guide.notes);
+  assert.deepEqual(guided.plan.milestones, guide.milestones);
+  assert.deepEqual(editor.plan.milestones, guide.milestones);
+});
+
+test("Escape immediately prevents replacement, publication and download while dialogs animate out", async (t) => {
+  const { $, editor } = await mountPlanner(t, { build: { ...guide, allocated: {} } });
+  const send = t.mock.fn();
+  editor.hook.pushEvent = send;
+  const cancel = async (id, activate) => {
+    const dialog = $(id);
+    const exit = pendingReply();
+    document.getAnimations = () => [{ effect: { target: dialog }, finished: exit.promise }];
+    dialog.dispatchEvent(new Event("cancel"));
+    assert.ok(dialog.open);
+    assert.ok(dialog.classList.contains("closing"));
+    activate();
+    exit.resolve();
+    await settle();
+    assert.equal(dialog.open, false);
+  };
+  milestone($).replace.onclick();
+  await cancel("replace-milestone", () => $("confirm-replace").click());
+  assert.equal(editor.history.past.length, 0);
+  $("share-build").click();
+  includeNotes($, "share", true);
+  await cancel("share-dialog", () => $("publish-build").click());
+  assert.equal(send.mock.callCount(), 0);
+  milestone($).open.onclick();
+  $("export-build").click();
+  includeNotes($, "export", true);
+  const download = new Event("click", { cancelable: true });
+  await cancel("export-dialog", () => $("export-download").dispatchEvent(download));
+  assert.equal(download.defaultPrevented, true);
+});
+
+test("a queued close event cannot cancel a later replacement review", async (t) => {
+  const { $, editor } = await mountPlanner(t, { build: { milestones: [earlier] } });
+  milestone($).replace.onclick();
+  const dialog = $("replace-milestone");
+  dialog.dispatchEvent(new Event("close"));
+  assert.ok(dialog.open);
+  $("confirm-replace").click();
+  assert.deepEqual(editor.plan.milestones[0].allocated, {});
+});
 
 test("publishing waits for an acknowledgement and sends only the account revision", async (t) => {
   const { $, editor } = await mountPlanner(t);
@@ -2860,7 +3497,7 @@ test("an older reply cannot label a newer save with a previous link", async (t) 
   editor.hook.pushEvent = (event) => (event === "save" ? { sequence: 2 } : inFlight.promise);
   $("share-build").click();
   $("publish-build").click();
-  $("share-dialog").dispatchEvent(new Event("close"));
+  $("share-dialog").close();
   editor.change({ ...editor.plan, name: "Newer" });
   await new Promise(setImmediate);
   $("share-build").click();
@@ -2936,7 +3573,8 @@ test("a guest copying from a preview gets an independent full build on their dev
     delete globalThis.localStorage;
     delete globalThis.location;
   });
-  const { $, editor } = await mountPlanner(t, { account: false, build: { milestones: [earlier], sequence: 5 }, shared: true, storage });
+  const build = { milestones: [guide.milestones[0]], notes: guide.notes, sequence: 5 };
+  const { $, editor } = await mountPlanner(t, { account: false, build, shared: true, storage });
   editor.hook.pushEvent = t.mock.fn();
   milestone($).open.onclick();
   $("copy-shared-mobile").click();
@@ -2950,7 +3588,8 @@ test("a guest copying from a preview gets an independent full build on their dev
   assert.equal(copy.name, "Spark (copy)");
   assert.deepEqual(copy.allocated, {});
   assert.equal(copy.sequence, 1);
-  assert.deepEqual(copy.milestones, [earlier]);
+  assert.equal(copy.notes, build.notes);
+  assert.deepEqual(copy.milestones, build.milestones);
   assert.equal(storage.getItem("yap:plan:1:spark"), null);
 });
 
@@ -2962,7 +3601,7 @@ test("closing the recipient dialog while a save is in flight keeps the user on t
   editor.hook.pushEvent = () => reply.promise;
   $("copy-shared").click();
   $("save-shared").click();
-  $("share-dialog").dispatchEvent(new Event("close"));
+  $("share-dialog").close();
   reply.resolve({ id: "finished", sequence: 1 });
   await new Promise(setImmediate);
   assert.equal(location.assign.mock.callCount(), 0);

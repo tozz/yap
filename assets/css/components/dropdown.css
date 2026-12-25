@@ -113,6 +113,15 @@
       :scope.wide {
         min-width: var(--container-xs);
       }
+
+      :scope.section-picker {
+        min-width: 11rem;
+        position-area: block-end;
+
+        .item {
+          min-height: 2.75rem;
+        }
+      }
     }
 
     @layer states {
@@ -147,6 +156,19 @@
       .item.active {
         color: var(--color-primary-text);
         background: var(--color-dropdown-item-active);
+      }
+
+      :scope.section-picker .item[aria-current] {
+        text-decoration: underline;
+        text-underline-offset: 0.25em;
+      }
+
+      /* Once the tabs replace the anchor, a fading menu would jump to the viewport corner. */
+      @media (width >= 30rem) {
+        :scope.section-picker {
+          display: none;
+          transition: none;
+        }
       }
 
       .item:disabled,

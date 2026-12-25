@@ -142,13 +142,15 @@ defmodule YapWeb.PlannerLive do
   def handle_event(_, _, socket), do: {:reply, %{error: :invalid}, socket}
 
   defp publish(%{current_scope: scope, build_id: id, plan: original}, params) do
+    include_notes = match?(%{"include_notes" => true}, params)
+
     result =
       case params do
         %{"source" => "account", "sequence" => sequence} ->
-          Builds.share(scope, id, sequence)
+          Builds.share(scope, id, sequence, include_notes)
 
         %{"source" => "device", "plan" => plan} when is_nil(scope) or is_nil(original) ->
-          Builds.share_device(scope, id, plan)
+          Builds.share_device(scope, id, plan, include_notes)
 
         _ ->
           {:error, :invalid}

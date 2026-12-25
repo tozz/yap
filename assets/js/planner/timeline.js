@@ -1,6 +1,17 @@
+import { dialogInteractive } from "../hooks/dialog.js";
 import { budget } from "./allocations.js";
 import { skillCount } from "./gems.js";
-import { maxMilestones, milestoneLabels, pointLabel, snapshot, validName, withSnapshot } from "./milestones.js";
+import {
+  maxMilestones,
+  milestoneLabel,
+  milestoneWithSnapshot,
+  pointLabel,
+  replacementChanges,
+  snapshot,
+  snapshotKey,
+  validName,
+  withSnapshot,
+} from "./milestones.js";
 import { element } from "./search.js";
 
 function action(label, icon, handle) {
@@ -30,6 +41,7 @@ export function bindTimeline(editor) {
   let selected = -1;
   let original;
   let editing;
+  let replacing;
   let listed;
   let rows = [];
 
@@ -40,7 +52,32 @@ export function bindTimeline(editor) {
     editing = null;
   }
 
-  function row(entry, index, label) {
+  function summary(plan) {
+    const name = tree.ascendancies.get(plan.ascendancy)?.name ?? current().class;
+    const asc = budget(tree, plan).ascendancy;
+    const supports = plan.skills?.reduce((count, row) => count + row.supports.length, 0) ?? 0;
+    const parts = [name, pointLabel(tree, plan)];
+    if (asc) parts.push(`${asc} ascendancy ${asc === 1 ? "point" : "points"}`);
+    parts.push(skillCount(plan));
+    if (supports) parts.push(`${supports} ${supports === 1 ? "support" : "supports"}`);
+    return parts.join(" · ");
+  }
+
+  function review(index, label) {
+    const entry = entries()[index];
+    if (!entry || snapshotKey(current()) === snapshotKey(entry)) return;
+    replacing = { build: current(), index, label };
+    $("replace-title").textContent = label;
+    $("replace-before").textContent = summary(entry);
+    $("replace-after").textContent = summary(current());
+    $("replace-changes").textContent = replacementChanges(tree, entry, current());
+    picker.hidePopover();
+    browse.focus({ preventScroll: true });
+    $("replace-milestone").dispatchEvent(new CustomEvent("dialog:open"));
+  }
+
+  function row(entry, index) {
+    const label = milestoneLabel(entry, index);
     const item = document.createElement("li");
     const open = document.createElement("button");
     open.type = "button";
@@ -53,6 +90,11 @@ export function bindTimeline(editor) {
     item.append(open);
     if (shared) return { item, label, open };
 
+    const replace = element("button", "Replace");
+    replace.type = "button";
+    replace.setAttribute("aria-label", `Replace ${label} with current build`);
+    replace.setAttribute("aria-haspopup", "dialog");
+    replace.onclick = () => review(index, label);
     const rename = action(`Rename ${label}`, "pencil", () => {
       editing = { index, rename };
       item.append(form);
@@ -75,8 +117,8 @@ export function bindTimeline(editor) {
       editor.announce(`Deleted ${label}. ${selected >= 0 ? "Go back to the build to undo." : "Undo to restore it."}`);
     });
     remove.className = "remove";
-    item.append(rename, remove);
-    return { item, label, open, rename };
+    item.append(replace, rename, remove);
+    return { item, key: snapshotKey(entry), label, open, rename, replace };
   }
 
   function render() {
@@ -101,18 +143,32 @@ export function bindTimeline(editor) {
     $("previous-milestone").disabled = selected <= 0;
     $("next-milestone").disabled = selected >= steps.length - 1;
 
-    // Rebuild rows only when the list changes. Save replies can arrive mid-rename.
+    // A note save can finish mid-rename. Keep the picker and its focus
+    // intact when only the instructions changed.
     if (listed !== current().milestones) {
-      endRename();
+      const changed =
+        steps.length !== rows.length ||
+        steps.some(
+          (step, index) => step !== listed[index] && (step.title !== listed[index].title || snapshotKey(step) !== rows[index].key),
+        );
       listed = current().milestones;
-      const labels = milestoneLabels(steps);
-      rows = steps.map((step, index) => row(step, index, labels[index]));
-      list.replaceChildren(...rows.map(({ item }) => item));
+      if (changed) {
+        endRename();
+        rows = steps.map(row);
+        list.replaceChildren(...rows.map(({ item }) => item));
+      }
     }
     const label = preview ? rows[selected].label : `Milestones (${steps.length})`;
     $("milestone-label").textContent = label;
     browse.title = preview ? `Preview · ${label}` : label;
-    for (const [index, { open }] of rows.entries()) open.setAttribute("aria-current", String(index === selected));
+    const key = snapshotKey(current());
+    for (const [index, row] of rows.entries()) {
+      row.open.setAttribute("aria-current", String(index === selected));
+      if (!shared) {
+        row.replace.disabled = key === row.key;
+        row.replace.title = row.replace.disabled ? "Already matches the current build" : "Replace with current build";
+      }
+    }
   }
 
   function show(index) {
@@ -159,6 +215,7 @@ export function bindTimeline(editor) {
       if (editor.readOnly || entries().length >= maxMilestones) return;
       const entry = { ...snapshot(current()), title: pointLabel(tree, current()) };
       if (!editor.changeMilestones([...entries(), entry])) return;
+      editor.notes.reveal(rows.length - 1);
       picker.showPopover({ source: browse });
       rows.at(-1).open.focus();
       editor.announce(`Added ${entry.title}. Keep building or rename the milestone.`);
@@ -167,15 +224,33 @@ export function bindTimeline(editor) {
       const entry = entries()[selected];
       if (!entry) return;
       exit();
-      // Socket and set keys are numeric. Comparing just the two allocations
-      // works even after reloading, when they no longer share references.
-      if (JSON.stringify(snapshot(current())) === JSON.stringify(snapshot(entry))) {
+      if (snapshotKey(current()) === snapshotKey(entry)) {
         editor.render();
         editor.announce("Back to the build. It already matches this milestone.");
       } else if (editor.change(withSnapshot(current(), entry))) {
         editor.announce(`Using ${entry.title}. Undo to return to your previous build.`);
       }
       browse.focus({ preventScroll: true });
+    });
+    on("replace-milestone", "close", () => {
+      if ($("replace-milestone").open) return;
+      // The planner's live region is inert while the modal animates out.
+      if (replacing?.applied) {
+        editor.announce(`Replaced ${replacing.label} with the current build. Undo to restore the previous milestone.`);
+      }
+      replacing = null;
+    });
+    on("confirm-replace", "click", () => {
+      const dialog = $("replace-milestone");
+      if (!dialogInteractive(dialog)) return;
+      if (replacing?.build === current()) {
+        const { index } = replacing;
+        const updated = entries().with(index, milestoneWithSnapshot(entries()[index], current()));
+        if (selected >= 0) returnToBuild(updated);
+        else editor.changeMilestones(updated);
+        replacing.applied = entries() === updated;
+      }
+      dialog.dispatchEvent(new CustomEvent("dialog:close"));
     });
     const cancel = () => {
       const button = editing?.rename;

@@ -1,14 +1,7 @@
 import { nodeAt } from "./ascendancies.js";
 import { setName, skillCount } from "./gems.js";
-import { withSnapshot } from "./milestones.js";
+import { milestoneLabel, withSnapshot } from "./milestones.js";
 import { points, validPlan } from "./tree.js";
-
-// GGG's experimental v1 format uses PassiveSkills IDs, with optional
-// weapon_set and additional_text. Selection IDs and numeric tree keys
-// belong to YAP. See https://www.pathofexile.com/developer/docs/game
-export function exportLabel(entry, index) {
-  return `${index + 1}. ${entry.title}`;
-}
 
 function safePart(name, limit) {
   const clean = name
@@ -38,6 +31,9 @@ function pointCount(value, type) {
   return `${value} ${type} ${value === 1 ? "point" : "points"}`;
 }
 
+// GGG's experimental v1 format uses PassiveSkills IDs, with optional
+// weapon_set and additional_text. Selection IDs and numeric tree keys
+// belong to YAP. See https://www.pathofexile.com/developer/docs/game
 function exportPassives(tree, plan, report) {
   const passives = [];
   for (const [set, nodes] of [["", plan.allocated], ...Object.entries(plan.sets ?? {})]) {
@@ -110,7 +106,7 @@ function exportSkills(tree, plan, report) {
   });
 }
 
-export function gameFile(tree, build, index = -1) {
+export function gameFile(tree, build, index = -1, { includeNotes = false } = {}) {
   const report = { errors: [], tips: new Map() };
   const entry = build.milestones?.[index];
   if (!validPlan(tree, build) || !Number.isInteger(index) || (index !== -1 && !entry)) {
@@ -118,9 +114,13 @@ export function gameFile(tree, build, index = -1) {
     return report;
   }
   const plan = entry ? withSnapshot(build, entry) : build;
-  const milestone = entry && exportLabel(entry, index);
+  const milestone = entry && milestoneLabel(entry, index);
   const name = milestone ? `${build.name} — ${milestone}` : build.name;
   const file = { name };
+  if (includeNotes) {
+    const description = [build.notes, entry?.notes].filter((text) => text?.trim()).join("\n\n");
+    if (description) file.description = description;
+  }
   if (plan.ascendancy) file.ascendancy = plan.ascendancy;
   file.passives = exportPassives(tree, plan, report);
   if (plan.skills) file.skills = exportSkills(tree, plan, report);

@@ -13,27 +13,54 @@
           <span class="icon fa-light-sliders" aria-hidden="true" /><span>Build</span>
         </button>
         <span class="app-current">
+          <% sections = [
+            {"tree", "Passive tree", "passive-map"},
+            {"skills", "Skills", "skills-view"},
+            {"notes", "Notes", "notes-view"}
+          ] %>
           <span class="app-sections">
             <button
+              :for={{key, label, panel} <- sections}
               type="button"
               class="app-section"
-              id="view-tree"
-              aria-current="page"
-              aria-controls="passive-map"
+              id={"view-#{key}"}
+              aria-current={key == "tree" && "page"}
+              aria-controls={panel}
               phx-update="ignore"
               disabled
             >
-              Passive tree
+              {label}
             </button>
+          </span>
+          <button
+            type="button"
+            class="app-section-picker"
+            id="current-section"
+            popovertarget="planner-sections"
+            style="anchor-name: --planner-sections"
+            phx-update="ignore"
+            disabled
+          >
+            <span id="section-label">Passive tree</span>
+            <span class="icon fa-light-chevron-down sm" aria-hidden="true" />
+          </button>
+          <span
+            id="planner-sections"
+            popover
+            class="dropdown section-picker"
+            style="position-anchor: --planner-sections"
+          >
             <button
+              :for={{key, label, panel} <- sections}
               type="button"
-              class="app-section"
-              id="view-skills"
-              aria-controls="skills-view"
+              class="item"
+              id={"view-#{key}-mobile"}
+              aria-current={key == "tree" && "page"}
+              aria-controls={panel}
               phx-update="ignore"
               disabled
             >
-              Skills
+              {label}
             </button>
           </span>
           <span id="save-status" phx-update="ignore" role="status">{if @live_action == :shared, do: "Read-only"}</span>
@@ -366,6 +393,7 @@
           <span :if={@live_action == :edit} id="map-edit-hint">Control-click or Command-click to allocate or refund.</span>
           Press slash to search. Plus and minus zoom.</span>
           <PlannerComponents.skills />
+          <PlannerComponents.notes shared={@live_action == :shared} />
           <div class="history" inert>
             <button
               class="btn icon-only"
@@ -451,6 +479,23 @@
         <PlannerComponents.sharing shared={@live_action == :shared} account={@current_scope != nil} />
         <PlannerComponents.export_dialog />
         <PlannerComponents.gem_picker />
+        <.dialog :if={@live_action == :edit} id="replace-milestone" size="sm">
+          <:title>Replace milestone?</:title>
+          <div class="milestone-comparison">
+            <dl>
+              <dt>Before · <span id="replace-title"></span></dt>
+              <dd id="replace-before"></dd>
+              <dt>After · Current build</dt>
+              <dd id="replace-after"></dd>
+            </dl>
+            <p id="replace-changes"></p>
+            <p>The title, notes and other milestones stay the same. You can undo this change.</p>
+          </div>
+          <:footer>
+            <button type="button" class="btn" phx-click={close_dialog("replace-milestone")}>Cancel</button>
+            <button type="button" class="btn primary" id="confirm-replace">Replace milestone</button>
+          </:footer>
+        </.dialog>
         <.dialog id="refund" size="sm">
           <:title>Refund branch?</:title>
           <p id="refund-summary"></p>

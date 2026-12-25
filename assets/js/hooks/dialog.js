@@ -174,6 +174,12 @@ export const DialogHook = {
   },
 };
 
+// A modal keeps its native open flag during the exit animation. A queued
+// activation after dismissal must not commit an action in that window.
+export function dialogInteractive(dialog) {
+  return dialog.open && !dialog.classList.contains("closing");
+}
+
 export function shouldLightDismissDialog(dialog, event) {
   if (event.target !== dialog) return false;
 

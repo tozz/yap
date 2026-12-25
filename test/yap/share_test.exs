@@ -51,6 +51,39 @@ defmodule Yap.ShareTest do
     assert Builds.shared(nil, token) == first
   end
 
+  test "account and device shares omit notes before fingerprinting and storing unless explicitly included", %{
+    id: id,
+    plan: plan
+  } do
+    owner = user_scope_fixture()
+    [original] = plan["milestones"]
+    annotated = Map.put(original, "notes", "Link this after the trial.")
+    draft = Map.merge(plan, %{"notes" => "My overview", "milestones" => [annotated, original]})
+    assert {:ok, 1} = Builds.save(owner, draft)
+    local = %{draft | "sequence" => 1}
+    assert {:ok, bare} = Builds.share(owner, id, 1)
+    assert {:ok, guided} = Builds.share(owner, id, 1, true)
+    assert {:ok, ^bare} = Builds.share(owner, id, 1, false)
+    assert {:ok, ^guided} = Builds.share(owner, id, 1, true)
+    assert {:ok, device} = Builds.share_device(nil, id, local)
+    assert {:ok, ^device} = Builds.share_device(nil, id, Plan.without_notes(local))
+    assert {:ok, guided_device} = Builds.share_device(nil, id, local, true)
+    assert {:error, :invalid} = Builds.share_device(nil, id, local, "true")
+    assert {:ok, 2} = Builds.save(owner, %{local | "notes" => "Later", "milestones" => []})
+    assert Repo.aggregate(Share, :count) == 4
+
+    for token <- [bare, device] do
+      stored = Repo.get_by!(Share, token: token).plan
+      refute Map.has_key?(stored, "notes")
+      assert stored["milestones"] == [original, original]
+      assert Builds.shared(nil, token)["milestones"] == stored["milestones"]
+    end
+
+    for token <- [guided, guided_device] do
+      assert %{"notes" => "My overview", "milestones" => [^annotated, ^original]} = Builds.shared(nil, token)
+    end
+  end
+
   test "device snapshots omit private fields and cannot claim a different patch name", %{
     plan: draft,
     id: id,

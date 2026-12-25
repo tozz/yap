@@ -13,7 +13,15 @@ import {
 import { alternateBranches, nodeAt, pointPool } from "./ascendancies.js";
 import { readEffects } from "./effects.js";
 import { compareSkills, validGemRevision, validSkills } from "./gems.js";
-import { milestoneLabels, snapshot, validMilestones, validName, withSnapshot } from "./milestones.js";
+import {
+  milestoneLabel,
+  milestoneWithSnapshot,
+  overviewLimit,
+  validMilestones,
+  validName,
+  validNotes,
+  withSnapshot,
+} from "./milestones.js";
 import { applyRoute, preview } from "./routes.js";
 
 export { points, roots } from "./allocations.js";
@@ -224,6 +232,7 @@ export function validPlan(tree, plan, previous) {
     plan.class === tree.character.name &&
     plan.revision === tree.revision &&
     validName(plan.name) &&
+    validNotes(plan.notes, overviewLimit) &&
     validAllocation(tree, plan) &&
     validGemRevision(tree, plan) &&
     validSkills(tree, plan) &&
@@ -340,13 +349,12 @@ export function compare(tree, plan, latest) {
   const remaining = result.repair ? [] : [...result.detached];
   const fixedReport = { changes: [], effects: [] };
   appendReport(fixedReport, result.repair ?? result, "");
-  const labels = milestoneLabels(plan.milestones);
   for (const [index, entry] of plan.milestones.entries()) {
     const step = compareAllocation(tree, withSnapshot(current, entry), latest, indexes);
     gemsAvailable &&= step.gemsAvailable;
-    const prefix = `${labels[index]} · `;
-    entries.push({ ...snapshot(step.candidate), title: entry.title });
-    repaired.push({ ...snapshot(step.repair?.plan ?? step.candidate), title: entry.title });
+    const prefix = `${milestoneLabel(entry, index)} · `;
+    entries.push(milestoneWithSnapshot(entry, step.candidate));
+    repaired.push(milestoneWithSnapshot(entry, step.repair?.plan ?? step.candidate));
     appendReport(result, step, prefix);
     appendReport(fixedReport, step.repair ?? step, prefix);
     result.detached.push(...step.detached.map((line) => prefix + line));

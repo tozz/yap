@@ -8,8 +8,8 @@ defmodule Yap.Builds.Plan do
   alias Yap.Builds.{Allocation, Skills}
 
   @allocation ~w(ascendancy allocated sets skills)
-  @keys ~w(class name milestones gem_revision) ++ @allocation
-  @milestone_keys ["title" | @allocation]
+  @keys ~w(class name notes milestones gem_revision) ++ @allocation
+  @milestone_keys ~w(title notes) ++ @allocation
   @max_milestones 100
 
   def new(tree, class_name, example?) do
@@ -28,6 +28,7 @@ defmodule Yap.Builds.Plan do
 
   def validate(tree, %{"class" => class, "name" => name} = plan) do
     with true <- valid_name?(name),
+         true <- valid_notes?(plan, 8_000),
          {:ok, character} <- Map.fetch(tree.classes, class),
          true <- Allocation.valid?(tree, character, plan),
          {:ok, gems} <- Skills.catalogue(tree, plan),
@@ -41,6 +42,23 @@ defmodule Yap.Builds.Plan do
 
   def validate(_, _), do: {:error, :invalid}
 
+  def without_notes(%{"milestones" => entries} = plan) do
+    plan
+    |> Map.delete("notes")
+    |> Map.put("milestones", Enum.map(entries, &Map.delete(&1, "notes")))
+  end
+
+  def without_notes(plan), do: Map.delete(plan, "notes")
+
+  # Match textarea maxlength, which counts UTF-16 code units.
+  defp valid_notes?(%{"notes" => text}, limit) do
+    is_binary(text) and byte_size(text) <= 3 * limit and String.valid?(text) and
+      not String.contains?(text, <<0>>) and
+      byte_size(:unicode.characters_to_binary(text, :utf8, :utf16)) <= 2 * limit
+  end
+
+  defp valid_notes?(_, _), do: true
+
   # Captures inherit the class and tree pin. Their order is the author's,
   # including after a respec, and titles need not be unique.
   defp milestones?(tree, character, plan, gems) do
@@ -49,7 +67,8 @@ defmodule Yap.Builds.Plan do
     is_list(milestones) and length(milestones) <= @max_milestones and
       Enum.all?(milestones, fn
         %{"title" => title} = entry ->
-          valid_name?(title) and Enum.all?(Map.keys(entry), &(&1 in @milestone_keys)) and
+          valid_name?(title) and valid_notes?(entry, 2_000) and
+            Enum.all?(Map.keys(entry), &(&1 in @milestone_keys)) and
             Allocation.valid?(tree, character, entry) and Skills.valid?(tree, gems, entry)
 
         _ ->

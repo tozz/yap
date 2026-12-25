@@ -86,6 +86,69 @@ defmodule YapWeb.PlannerComponents do
     """
   end
 
+  attr :shared, :boolean, required: true
+
+  def notes(assigns) do
+    ~H"""
+    <section class="build-notes" id="notes-view" aria-labelledby="notes-heading" hidden>
+      <header class="toolbar">
+        <h2 id="notes-heading">Notes</h2>
+        <p :if={!@shared} id="notes-hint"></p>
+      </header>
+      <div class="scroll" tabindex={@shared && "0"}>
+        <div class="guide">
+          <section id="notes-overview" aria-labelledby="overview-heading">
+            <h3 id="overview-heading">Build overview</h3>
+            <%= if @shared do %>
+              <p class="prose" id="overview-text"></p>
+            <% else %>
+              <.input
+                type="textarea"
+                name="overview-text"
+                aria-labelledby="overview-heading"
+                placeholder="How does this build work? Which skills or passives make it come together?"
+                autocomplete="off"
+                rows="4"
+                description=""
+                value=""
+              />
+            <% end %>
+          </section>
+          <ol id="milestone-notes" aria-label="Milestone notes"></ol>
+          <p id="notes-empty" hidden>
+            <%= if @shared do %>
+              No notes were included with this build.
+            <% else %>
+              Add a milestone below to write instructions for that stage.
+            <% end %>
+          </p>
+        </div>
+      </div>
+      <template id="milestone-note-template">
+        <li>
+          <div class="heading">
+            <h3></h3>
+            <span class="summary"></span>
+          </div>
+          <%= if @shared do %>
+            <p class="prose"></p>
+          <% else %>
+            <.input
+              type="textarea"
+              name="milestone-note"
+              placeholder="What should change at this stage?"
+              autocomplete="off"
+              rows="2"
+              description=""
+              value=""
+            />
+          <% end %>
+        </li>
+      </template>
+    </section>
+    """
+  end
+
   def export_dialog(assigns) do
     ~H"""
     <.dialog id="export-dialog" size="sm">
@@ -99,6 +162,16 @@ defmodule YapWeb.PlannerComponents do
           <.input type="select" name="export-snapshot" value={nil} label="Snapshot to export" options={[]} />
         </div>
         <p id="export-summary" role="status"></p>
+        <div id="export-notes-option" hidden>
+          <.input
+            type="checkbox"
+            name="export-notes"
+            checked={false}
+            label="Include notes"
+            description=""
+            autocomplete="off"
+          />
+        </div>
         <p id="export-error" role="alert"></p>
         <p id="export-warning" role="status" hidden></p>
         <details id="export-tips" hidden>
@@ -139,6 +212,16 @@ defmodule YapWeb.PlannerComponents do
             Save the full build and its milestones {if @account, do: "to your account", else: "on this device"}. You can edit your copy without changing the original.
           </p>
         <% else %>
+          <div id="share-notes-option" hidden>
+            <.input
+              type="checkbox"
+              name="share-notes"
+              checked={false}
+              label="Include notes"
+              description=""
+              autocomplete="off"
+            />
+          </div>
           <p id="share-privacy"></p>
           <div id="share-result" hidden>
             <.input type="url" name="share-url" value="" label="Read-only link" readonly autocomplete="off" />

@@ -6,9 +6,11 @@ import { latestGems, loadGems, usesGems } from "../planner/gems.js";
 import { History } from "../planner/history.js";
 import { bindInspector } from "../planner/inspector.js";
 import { withSnapshot } from "../planner/milestones.js";
+import { bindNotes } from "../planner/notes.js";
 import { Renderer } from "../planner/renderer.js";
 import { portraitUrl, readBuild, SaveQueue, saveCopy, saveLocal } from "../planner/saves.js";
 import { bindSearch } from "../planner/search.js";
+import { bindSections } from "../planner/sections.js";
 import { bindSharing } from "../planner/sharing.js";
 import { bindSkills } from "../planner/skills.js";
 import { bindTimeline } from "../planner/timeline.js";
@@ -88,6 +90,8 @@ class Editor {
     this.sharing = bindSharing(this);
     this.exporter = bindExport(this);
     this.skills = bindSkills(this);
+    this.notes = bindNotes(this);
+    this.sections = bindSections(this);
     this.bind();
     this.render();
     if (this.shared) document.getElementById("save-status").textContent = "Read-only";
@@ -107,7 +111,7 @@ class Editor {
   }
 
   get unsaved() {
-    return !this.shared && this.queue.pending.length > 0 && this.copied !== this.history.current;
+    return !this.shared && (this.notes.pending || this.queue.pending.length > 0) && this.copied !== this.history.current;
   }
 
   // LiveView can wait for a channel leave before calling destroyed(). A
@@ -132,7 +136,13 @@ class Editor {
     this.sharing.render();
     this.exporter.render();
     this.skills.render();
+    this.notes.render();
+    this.renderHistory();
+  }
+
+  renderHistory() {
     if (this.queue?.failed) this.showSaveFailure();
+    this.$("save-copy").disabled = this.copyBlocked;
     this.$("undo").disabled = this.readOnly || !this.history.past.length;
     this.$("redo").disabled = this.readOnly || !this.history.future.length;
   }
@@ -153,6 +163,7 @@ class Editor {
   }
 
   #commit(plan, { closeDetails = false } = {}) {
+    this.notes.flush();
     if (plan.gem_revision && !usesGems(plan)) {
       plan = { ...plan };
       delete plan.gem_revision;
@@ -169,6 +180,7 @@ class Editor {
   }
 
   step(redo) {
+    this.notes.flush();
     if (this.readOnly || !this.history.step(redo)) return;
     this.render();
     this.announce(redo ? "Edit restored." : "Edit undone.");
@@ -177,6 +189,7 @@ class Editor {
 
   status(state) {
     if (this.signal.aborted) return;
+    if (state === "saved" && this.notes.pending) state = "saving";
     this.saveState = state;
     this.sharing.render();
     this.exporter.render();
@@ -301,7 +314,10 @@ class Editor {
       $("expand").setAttribute("aria-label", expanded ? "Exit fullscreen" : "Expand map");
       $("build-inspector").inert = expanded;
     });
-    on("retry-save", "click", () => this.queue?.flush());
+    on("retry-save", "click", () => {
+      this.notes.flush();
+      this.queue?.flush();
+    });
     on("save-copy", "click", (e) => this.copy(this.history.current, e.currentTarget));
     on("compare-tree", "click", () => this.upgrade());
     on("upgrade", "close", () => {
@@ -329,10 +345,10 @@ class Editor {
           else if ($("tree-map").hasAttribute("data-expanded")) $("expand").click();
           else return;
           event.preventDefault();
-        } else if (!editing && event.key === "/" && !event.ctrlKey && !event.metaKey) {
+        } else if (!editing && $("notes-view").hidden && event.key === "/" && !event.ctrlKey && !event.metaKey) {
           event.preventDefault();
           this.inspector.drawer(false);
-          if (this.skills.active()) this.skills.browse();
+          if (!$("skills-view").hidden) this.skills.browse();
           else this.search.input.select();
         } else if (historyKey) {
           event.preventDefault();
@@ -369,7 +385,7 @@ export const Planner = {
     if (!this.controller.signal.aborted && this.el.isConnected && editor?.unsaved && !editor.discarding) {
       try {
         const plan = { ...editor.history.current, sequence: editor.queue.sequence };
-        const first = editor.queue.pending.length > 1 ? editor.queue.pending[0] : undefined;
+        const first = editor.queue.pending[0] !== editor.history.current ? editor.queue.pending[0] : undefined;
         window.sessionStorage.setItem(this.recoveryKey, JSON.stringify({ account: editor.account, first, plan }));
       } catch {
         window.addEventListener("beforeunload", warnBeforeLeaving);
