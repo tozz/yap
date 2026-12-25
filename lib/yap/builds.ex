@@ -3,7 +3,7 @@ defmodule Yap.Builds do
   import Ecto.Query
   alias Yap.{Repo, Trees}
   alias Yap.Users.Scope
-  alias Yap.Builds.{Build, Revision, Plan}
+  alias Yap.Builds.{Build, Plan, Revision, Share}
   alias Yap.Trees.Snapshot
 
   def list(nil), do: []
@@ -16,7 +16,7 @@ defmodule Yap.Builds do
           id: b.id,
           name: r.plan["name"],
           class: r.plan["class"],
-          level: r.plan["level"],
+          milestones: coalesce(fragment("jsonb_array_length(?)", r.plan["milestones"]), 0),
           version: t.version,
           sequence: b.sequence
         }
@@ -61,7 +61,11 @@ defmodule Yap.Builds do
             # Acknowledgement may have been lost during a disconnect.
             case load(scope, id) do
               %{"sequence" => ^next, "revision" => ^sha} = saved ->
-                if Map.take(saved, Map.keys(plan)) == plan, do: {:ok, next}, else: {:error, :conflict}
+                if Map.drop(saved, ~w(id sequence revision version)) == plan do
+                  {:ok, next}
+                else
+                  {:error, :conflict}
+                end
 
               _ ->
                 {:error, :conflict}
@@ -74,6 +78,71 @@ defmodule Yap.Builds do
   end
 
   def save(_, _), do: {:error, :invalid}
+
+  @doc "Publish exactly the acknowledged account revision. Never trust a client copy of it."
+  def share(%Scope{} = scope, id, sequence) when is_integer(sequence) do
+    case load(scope, id) do
+      %{"sequence" => ^sequence} = saved -> publish({:account, scope.user.id}, saved)
+      _ -> {:error, :conflict}
+    end
+  end
+
+  def share(_, _, _), do: {:error, :invalid}
+
+  @doc "Publish a device snapshot without reading or writing any account builds."
+  def share_device(_scope, id, %{"id" => id, "sequence" => seq, "revision" => _} = input)
+      when is_integer(seq) and seq in 1..2_147_483_647 do
+    case Ecto.UUID.cast(id) do
+      {:ok, ^id} -> publish(:device, input)
+      _ -> {:error, :invalid}
+    end
+  end
+
+  def share_device(_, _, _), do: {:error, :invalid}
+
+  defp publish(source, %{"id" => id, "sequence" => seq, "revision" => sha} = input) do
+    with {:ok, tree} <- Trees.fetch(sha),
+         {:ok, plan} <- Plan.validate(tree, input) do
+      # Repeated clicks and retries after a lost reply reuse the same random link.
+      key = :erlang.term_to_binary({source, id, seq, sha, plan}, [:deterministic])
+      fingerprint = :crypto.hash(:sha256, key)
+      token = Base.url_encode64(:crypto.strong_rand_bytes(24), padding: false)
+
+      Repo.insert!(
+        %Share{token: token, fingerprint: fingerprint, revision: sha, sequence: seq, plan: plan},
+        on_conflict: :nothing,
+        conflict_target: :fingerprint
+      )
+
+      {:ok, Repo.one!(from s in Share, where: s.fingerprint == ^fingerprint, select: s.token)}
+    else
+      _ -> {:error, :invalid}
+    end
+  end
+
+  @doc "Resolve a read-only link without exposing the private build ID or revision history."
+  def shared(_scope, token) when is_binary(token) and byte_size(token) == 32 do
+    with true <- Regex.match?(~r/\A[A-Za-z0-9_-]{32}\z/, token),
+         {s, version} <-
+           Repo.one(
+             from s in Share,
+               join: t in Snapshot,
+               on: t.revision == s.revision,
+               where: s.token == ^token,
+               select: {s, t.version}
+           ) do
+      Map.merge(s.plan, %{
+        "id" => "share-" <> token,
+        "sequence" => s.sequence,
+        "revision" => s.revision,
+        "version" => version
+      })
+    else
+      _ -> nil
+    end
+  end
+
+  def shared(_, _), do: nil
 
   defp advance(scope, id, sha, 0, _) do
     now = DateTime.utc_now(:microsecond)

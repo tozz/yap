@@ -14,6 +14,7 @@ const directory = new URL("../../../priv/trees/", import.meta.url);
 const exportsByVersion = new Map();
 for (const file of readdirSync(directory).filter((name) => name.endsWith(".json.gz"))) {
   const snapshot = JSON.parse(gunzipSync(readFileSync(new URL(file, directory))));
+  snapshot.choices = JSON.parse(readFileSync(new URL(`${snapshot.revision}-choices.json`, directory))).choices;
   exportsByVersion.set(snapshot.version, snapshot);
 }
 
@@ -32,7 +33,7 @@ test("local definitions cover every linked term in each bundled patch, including
       assert.ok(t.references.get(id)?.size, `Missing search target for ${graph.version} · ${id}`);
       assert.doesNotMatch(description, /[<>{}[\]]|:$/);
     }
-    assert.equal(ids.size, 308);
+    assert.equal(ids.size, 318);
     assert.match(t.definitions.Stealth[1], /detection range/);
     assert.match(t.definitions.Shade[1], /clones/);
     const [, souls] = t.definitions.LichSkeletalBuff;
@@ -249,9 +250,7 @@ function blank(graph) {
     allocated: {},
     ascendancy: null,
     class: graph.character.name,
-    level: 90,
     name: "Spark",
-    quests: 24,
     revision: graph.revision,
     version: graph.version,
   };
@@ -288,18 +287,59 @@ test("all bundled classes have legal starting routes, complete connections and t
   assert.throws(() => makeTree(first, "Unknown"), /unavailable/);
 });
 
+test("each bundled tree gives the build and every milestone all 123 points and reserves the largest set once", () => {
+  for (const data of exportsByVersion.values()) {
+    const t = makeTree(data, "Sorceress");
+    const plan = blank(t);
+    const pool = [t.nodes.get(t.character.start)];
+    const seen = new Set(pool);
+    for (const node of pool) {
+      for (const n of node.links) {
+        if (
+          seen.has(n) ||
+          n.ascendancyId ||
+          n.classStartIndex ||
+          n.isMastery ||
+          n.isFree ||
+          n.isBlighted ||
+          n.unlockConstraint ||
+          n.options ||
+          n.isKeystone ||
+          n.isJewelSocket
+        )
+          continue;
+        seen.add(n);
+        pool.push(n);
+      }
+      if (pool.length > 124) break;
+    }
+    const fill = (n) => Object.fromEntries(pool.slice(1, n + 1).map((node) => [node.key, node.isGenericAttribute ? "int" : true]));
+    const all = { ...plan, allocated: fill(123) };
+    assert.deepEqual(points(t, all), { ascendancy: 0, ascLimit: 8, available: 123, passive: 123 });
+    assert.ok(validPlan(t, all));
+    assert.ok(!validPlan(t, { ...all, allocated: fill(124) }));
+    const entry = { allocated: all.allocated, ascendancy: null, title: "Before respec" };
+    assert.ok(validPlan(t, { ...plan, milestones: [entry] }));
+    assert.ok(!validPlan(t, { ...plan, milestones: [{ ...entry, allocated: fill(124) }] }));
+    const sets = { 1: fill(24), 2: fill(24) };
+    assert.ok(validPlan(t, { ...plan, sets }));
+    assert.equal(points(t, { ...plan, sets }).passive, 24);
+    assert.ok(!validPlan(t, { ...plan, sets: { ...sets, 1: fill(25) } }));
+  }
+});
+
 test("three point preview, grouped allocation and cascading refund are reversible edits", () => {
-  const plan = { ...blank(tree), level: 4, quests: 0 };
+  const plan = blank(tree);
   const history = new History(plan);
   const route = preview(tree, plan, "1755");
   assert.deepEqual(route.ids, ["4739", "18845", "1755"]);
   assert.equal(route.cost, 3);
-  assert.equal(route.limit, 3);
+  assert.equal(route.limit, 123);
   assert.equal(points(tree, plan).passive, 0);
-  const tooSmall = { ...plan, level: 3 };
-  const blocked = preview(tree, tooSmall, "1755");
+  const limited = { ...tree, limits: { ...tree.limits, level: 3, quests: 0 } };
+  const blocked = preview(limited, plan, "1755");
   assert.match(blocked.reason, /Only 2 available/);
-  assert.equal(applyRoute(tree, tooSmall, blocked, "int"), tooSmall);
+  assert.equal(applyRoute(limited, plan, blocked, "int"), plan);
   const committed = applyRoute(tree, plan, route, "int");
   history.commit(committed);
   assert.ok(validPlan(tree, committed));
@@ -333,7 +373,7 @@ test("ascendancy costs, root restrictions, class choice and travel attributes", 
   const route = preview(tree, storm, "49759");
   assert.equal(route.limit, 8);
   const asc = applyRoute(tree, storm, route);
-  assert.deepEqual(points(tree, asc), { ascendancy: 1, ascLimit: 8, available: 113, passive: 0 });
+  assert.deepEqual(points(tree, asc), { ascendancy: 1, ascLimit: 8, available: 123, passive: 0 });
   assert.equal(validPlan(tree, { ...asc, ascendancy: null }), false);
   const travel = applyRoute(tree, asc, preview(tree, asc, "22419"), "dex");
   assert.equal(totals(tree, travel).attributes.dex, tree.character.base.dex + 5);
@@ -473,7 +513,7 @@ test("Arc Stormweaver survives the release upgrade with its original allocations
   assert.ok(valid);
   assert.equal(candidate.revision, latest.revision);
   assert.deepEqual(candidate.allocated, plan.allocated);
-  assert.deepEqual(points(tree, candidate), { ascendancy: 8, ascLimit: 8, available: 113, passive: 33 });
+  assert.deepEqual(points(tree, candidate), { ascendancy: 8, ascLimit: 8, available: 123, passive: 33 });
   assert.deepEqual(changes, []);
   const shaper = effects.find((effect) => effect.name === "Shaper of Storms");
   assert.doesNotMatch(shaper.before.join(" "), /Chill/);
@@ -499,7 +539,8 @@ test("an upgrade only reconnects a replaced socket with an explicit, affordable 
   assert.deepEqual(repair.additions, ["New passive"]);
   assert.ok(validPlan(altered, repair.plan));
   assert.deepEqual(repair.plan.allocated, draft.allocated);
-  assert.equal(compare(old, { ...draft, level: 3, quests: 0 }, altered).repair, null);
+  altered.limits = { ...altered.limits, level: 3, quests: 0 };
+  assert.equal(compare(old, draft, altered).repair, null);
 });
 
 test("Abyssal Lich replaces the exported skills in place and preserves its own IDs on upgrade", () => {
@@ -538,4 +579,266 @@ test("Abyssal Lich replaces the exported skills in place and preserves its own I
   assert.equal(result.candidate.ascendancy, branch);
   assert.deepEqual(result.candidate.allocated, draft.allocated);
   assert.deepEqual(result.changes, []);
+});
+
+function take(t, plan, key, choices = {}, set = null) {
+  const route = preview(t, plan, key, plan.ascendancy, { choices, set });
+  assert.equal(route.reason, undefined, route.reason);
+  assert.ok(!route.unresolved);
+  const updated = applyRoute(t, plan, route, "int");
+  assert.notEqual(updated, plan);
+  assert.ok(validPlan(t, updated));
+  return updated;
+}
+
+test("all 45 inline effects and five exclusive children resolve as a single choice per socket in both exports", () => {
+  for (const graph of exportsByVersion.values()) {
+    let count = 0;
+    for (const character of graph.classes) {
+      const t = makeTree(graph, character.name);
+      for (const [key, options] of Object.entries(graph.choices.options)) {
+        const node = t.nodes.get(key);
+        if (!t.starts.has(node.ascendancyId)) continue;
+        const start = { ...blank(t), ascendancy: node.ascendancyId };
+        const route = preview(t, start, key);
+        assert.equal(route.unresolved, true);
+        assert.equal(applyRoute(t, start, route, "str"), start);
+        const picks = Object.fromEntries(route.choices.map((n) => [n.key, n.options.keys().next().value]));
+        for (const option of options) {
+          const updated = take(t, start, key, { ...picks, [key]: option.key });
+          assert.equal(updated.allocated[key], option.key);
+          assert.equal(points(t, updated).ascendancy, route.cost);
+          const invalid = { ...updated, allocated: { ...updated.allocated, [key]: true } };
+          assert.ok(!validPlan(t, invalid));
+          const effects = node.options.get(option.key).effects;
+          for (const effect of effects) {
+            assert.doesNotMatch(effect.text, /[<>{}[\]]/);
+            if (effect.description) assert.ok(findNodes(t, effect.skill, start.ascendancy).some((n) => n.key === key));
+          }
+          count++;
+        }
+      }
+    }
+    assert.equal(count, 50);
+  }
+});
+
+test("a chosen effect is searchable, contributes only its own bonuses and survives upgrade or is explicitly flagged", () => {
+  const t = makeTree(first, "Ranger");
+  const start = { ...blank(t), ascendancy: "Ranger1" };
+  const route = preview(t, start, "12033");
+  assert.deepEqual(route.ids, ["61461", "42416", "46854", "12033"]);
+  assert.ok(findNodes(t, "scaling down with distance").some((n) => n.key === "42416"));
+  const plan = take(t, start, "12033", { 42416: "41875" });
+  const names = totals(t, plan)
+    .entries.map((row) => row.name)
+    .join(" ");
+  assert.match(names, /scaling down/);
+  assert.doesNotMatch(names, /scaling up/);
+  const switched = take(t, plan, "42416", { 42416: "59542" });
+  assert.match(
+    totals(t, switched)
+      .entries.map((row) => row.name)
+      .join(" "),
+    /scaling up/,
+  );
+  assert.equal(points(t, switched).ascendancy, 4);
+  const next = makeTree(latest, "Ranger");
+  assert.deepEqual(compare(t, plan, next).candidate.allocated, plan.allocated);
+  const changed = structuredClone(latest);
+  changed.choices.options["42416"].pop();
+  const review = compare(t, plan, makeTree(changed, "Ranger"));
+  assert.match(review.changes[0], /Choice unavailable/);
+  assert.ok(review.detached.includes("Endless Munitions"));
+  assert.equal(review.repair, null);
+  assert.equal(review.valid, true);
+});
+
+test("Path Seeker charges once, grants points and an alternate start, then reviews disconnected paths on switching", () => {
+  const t = makeTree(latest, "Ranger");
+  const start = { ...blank(t), ascendancy: "Ranger3" };
+  const plan = take(t, start, "12795");
+  assert.deepEqual(plan.allocated, { 12183: true, 16433: "12795" });
+  assert.equal(points(t, plan).available, 128);
+  assert.equal(preview(t, plan, "4739").cost, 1);
+  assert.ok(!validPlan(t, { ...plan, allocated: { ...plan.allocated, 57253: true } }));
+  const spell = take(t, plan, "4739");
+  const change = preview(t, spell, "57253");
+  assert.equal(change.change, true);
+  assert.deepEqual(change.ids, ["4739"]);
+  assert.equal(change.plan.allocated["16433"], "57253");
+  assert.equal(preview(t, change.plan, "3936").cost, 1);
+  const refund = preview(t, spell, "12183");
+  assert.deepEqual(new Set(refund.ids), new Set(["12183", "16433", "4739"]));
+  assert.deepEqual(applyRoute(t, spell, refund), start);
+});
+
+test("Warband and Oracle gates require the right effect and collapse on refund", () => {
+  const duelist = makeTree(latest, "Duelist");
+  const start = { ...blank(duelist), ascendancy: "Duelist1" };
+  assert.match(preview(duelist, start, "5252").reason, /Conduit of the Stormy Seas/);
+  const unlocked = take(duelist, start, "635", { 635: "20051" });
+  assert.ok(preview(duelist, unlocked, "2714").reason);
+  const plan = take(duelist, unlocked, "5252");
+  const switched = preview(duelist, plan, "635", "Duelist1", { choices: { 635: "19007" } });
+  assert.deepEqual(switched.ids, ["5252"]);
+  assert.equal(switched.plan.allocated["635"], "19007");
+  assert.ok(!validPlan(duelist, { ...plan, allocated: { ...plan.allocated, 635: "19007" } }));
+  const oracle = makeTree(latest, "Druid");
+  const empty = { ...blank(oracle), ascendancy: "Druid1" };
+  assert.match(preview(oracle, empty, "479").reason, /Unseen Path/);
+  const seen = take(oracle, take(oracle, empty, "5571"), "479");
+  const loss = preview(oracle, seen, "5571");
+  assert.ok(loss.ids.includes("479"));
+  assert.ok(validPlan(oracle, loss.plan));
+});
+
+test("all explicit requirements must be allocated, including for free passives", () => {
+  const t = makeTree(latest, "Huntress");
+  let plan = { ...blank(t), ascendancy: "Huntress2" };
+  for (const key of ["41401", "62743", "46070"]) {
+    assert.ok(preview(t, plan, "28254").reason);
+    plan = take(t, plan, key);
+  }
+  const sacred = take(t, plan, "28254");
+  assert.equal(points(t, sacred).ascendancy, 6);
+  assert.ok(preview(t, sacred, "41401").ids.includes("28254"));
+  const base = take(tree, blank(tree), "8827");
+  assert.match(preview(tree, base, "22247").reason, /Vial of Blood/);
+  const vial = take(tree, take(tree, base, "6475"), "22247");
+  assert.ok(preview(tree, vial, "8827").ids.includes("22247"));
+});
+
+test("weapon sets reserve the largest branch, never act as shared roots, and lose every dependent on refund", () => {
+  const start = blank(tree);
+  const limited = { ...tree, limits: { ...tree.limits, level: 2, quests: 2 } };
+  let plan = take(tree, start, "4739");
+  plan = take(tree, plan, "1755", {}, "1");
+  plan = take(tree, plan, "22419", {}, "2");
+  assert.equal(points(tree, plan).passive, 3);
+  assert.equal(totals(tree, plan, "2").attributes.int, totals(tree, plan).attributes.int + 5);
+  assert.ok(preview(limited, plan, "44871").reason);
+  assert.ok(validPlan(limited, plan));
+  assert.ok(!validPlan({ ...tree, limits: { ...tree.limits, quests: 1 } }, plan));
+  assert.ok(!validPlan(tree, { ...start, sets: plan.sets }));
+  assert.ok(!validPlan(tree, { ...plan, sets: { 3: { 4739: true } } }));
+  const loss = preview(tree, plan, "4739");
+  assert.equal(loss.removed.length, 4);
+  assert.deepEqual([loss.cost, loss.used, loss.after, loss.limit], [3, 3, 0, 123]);
+  assert.deepEqual(loss.plan, start);
+  for (const node of [
+    Array.from(tree.nodes.values()).find((n) => n.isKeystone),
+    Array.from(tree.nodes.values()).find((n) => n.isJewelSocket),
+  ])
+    assert.match(preview(tree, plan, node.key, null, { set: "1" }).reason, /Shared/);
+});
+
+test("Manifold Master grants one free mastery per set, a third set and six conversions, Weapon Master converts up to 100", () => {
+  const t = makeTree(first, "Duelist");
+  const empty = { ...blank(t), ascendancy: "Duelist1" };
+  const base = take(t, empty, "50042");
+  let plan = take(t, base, "8478", {}, "1");
+  assert.equal(points(t, plan).ascendancy, 2);
+  assert.equal(points(t, plan).passive, 0);
+  assert.match(preview(t, plan, "32805", plan.ascendancy, { set: "1" }).reason, /current mastery/);
+  plan = take(t, plan, "32805", {}, "3");
+  plan = take(t, plan, "59915", {}, "3");
+  assert.equal(preview(t, base, "59915", base.ascendancy, { set: "2" }).limit, 30);
+  assert.equal(preview(t, plan, "50042").removed.length, 4);
+  assert.deepEqual(compare(t, plan, makeTree(latest, "Duelist")).candidate.sets, plan.sets);
+  const merc = makeTree(latest, "Mercenary");
+  merc.limits = { ...merc.limits, quests: 0 };
+  const conversion = take(merc, { ...blank(merc), ascendancy: "Mercenary2" }, "8272");
+  const shared = take(merc, conversion, "59915", {}, "1");
+  assert.equal(preview(merc, conversion, "59915", "Mercenary2", { set: "1" }).limit, 99);
+  assert.match(preview(merc, shared, "8272").reason, /Refund the extra/);
+});
+
+test("upgrades can reconnect detached paths independently in each weapon set and milestone", () => {
+  const old = makeTree(first, "Sorceress");
+  let plan = take(old, blank(old), "4739");
+  for (const set of ["1", "2"]) plan = take(old, plan, "1755", {}, set);
+  const entry = { allocated: plan.allocated, ascendancy: null, sets: { 2: plan.sets[2] }, title: "Act 2" };
+  const build = { ...plan, milestones: [entry] };
+  const changed = structuredClone(latest);
+  changed.nodes["18845"].id = "replacement";
+  changed.nodes["18845"].name = "New passive";
+  const next = makeTree(changed, "Sorceress");
+  const { candidate, repair, detached } = compare(old, build, next);
+  assert.equal(detached.length, 3);
+  assert.equal(candidate.sets, undefined);
+  assert.equal(candidate.milestones[0].sets, undefined);
+  assert.deepEqual(repair?.additions, ["Set 1 · New passive", "Set 2 · New passive", "Act 2 · Set 2 · New passive"]);
+  assert.deepEqual(repair.plan.allocated, { 4739: true });
+  assert.deepEqual(repair.plan.sets, plan.sets);
+  assert.deepEqual(repair.plan.milestones, [entry]);
+  assert.ok(validPlan(next, repair.plan));
+  assert.equal(points(next, repair.plan).passive, 3);
+  next.limits = { ...next.limits, quests: 1 };
+  assert.equal(compare(old, build, next).repair, null);
+});
+
+test("reconnecting a set skips a locked replacement when another legal route exists", () => {
+  const old = makeTree(first, "Duelist");
+  const plan = take(old, blank(old), "97", {}, "1");
+  assert.deepEqual(plan.sets[1], { 97: true, 59915: true });
+  const changed = structuredClone(latest);
+  changed.classes.find((c) => c.name === "Duelist").overrides["59915"].id = "replacement";
+  changed.nodes["59915"].unlockConstraint = { nodes: [2455] };
+  const next = makeTree(changed, "Duelist");
+  const { candidate, repair } = compare(old, plan, next);
+  assert.equal(candidate.sets, undefined);
+  assert.deepEqual(repair?.plan.sets, { 1: { 97: true, 59779: true } });
+  assert.ok(validPlan(next, repair.plan));
+});
+
+test("milestone upgrades project choices and sets onto the new IDs and identify losses by title", () => {
+  const t = makeTree(first, "Ranger");
+  const entry = { allocated: { 42416: "41875", 61461: true }, ascendancy: "Ranger1", sets: { 1: { 56651: true } }, title: "Act 2" };
+  const plan = { ...blank(t), milestones: [entry] };
+  assert.ok(validPlan(t, plan));
+  const next = makeTree(latest, "Ranger");
+  const result = compare(t, plan, next);
+  assert.ok(result.valid);
+  assert.deepEqual(result.candidate.milestones, [entry]);
+  const change = structuredClone(latest);
+  change.nodes["56651"].id = "different-game-id";
+  change.choices.options["42416"].pop();
+  const review = compare(t, plan, makeTree(change, "Ranger"));
+  assert.equal(review.changes.filter((x) => x.startsWith("Act 2 · ")).length, 2);
+  assert.deepEqual(review.candidate.milestones[0].allocated, { 61461: true });
+  assert.equal(review.candidate.milestones[0].sets, undefined);
+  assert.deepEqual(plan.milestones, [entry]);
+  assert.ok(validPlan(t, { ...plan, milestones: [entry, entry, { ...entry, title: "😀".repeat(60) }] }));
+  assert.ok(validPlan(t, { ...plan, milestones: Array(100).fill(entry) }));
+  for (const invalid of [
+    null,
+    [null],
+    {},
+    Array(101).fill(entry),
+    [{ ...entry, title: undefined }],
+    [{ ...entry, title: " \t" }],
+    [{ ...entry, title: null }],
+    [{ ...entry, title: "bad\0" }],
+    [{ ...entry, title: "😀".repeat(61) }],
+    [{ ...entry, class: "Sorceress" }],
+    [{ ...entry, milestones: [] }],
+    [{ ...entry, quests: 0 }],
+  ]) {
+    assert.ok(!validPlan(t, { ...plan, milestones: invalid }));
+    assert.ok(!validPlan(t, { ...plan, milestones: invalid }, plan));
+  }
+});
+
+test("choice instructions are not passive bonuses and permanent effects still count", () => {
+  const duelist = makeTree(latest, "Duelist");
+  let plan = take(duelist, { ...blank(duelist), ascendancy: "Duelist1" }, "34566", { 30726: "19496", 34566: "37" });
+  plan = take(duelist, plan, "635", { 635: "20051" });
+  const lines = totals(duelist, plan).entries.map((row) => row.name);
+  assert.ok(!lines.some((line) => /^(Select|Choose) /.test(line)));
+  assert.ok(lines.includes("Grants Skill: Conduit of the Stormy Seas"));
+  assert.ok(lines.includes("Increased Strength"));
+  const monk = makeTree(latest, "Monk");
+  const lucid = take(monk, { ...blank(monk), ascendancy: "Monk3" }, "52395", { 52395: "26283" });
+  assert.ok(totals(monk, lucid).entries.some((row) => row.name.includes("Remnants you create")));
 });

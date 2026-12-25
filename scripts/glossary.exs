@@ -40,6 +40,7 @@ defmodule Glossary do
 
   defp references(tree) do
     data = tree.revision |> Yap.Trees.asset(:graph) |> :zlib.gunzip()
+    data = data <> Yap.Trees.asset(tree.revision, :choices)
     for [id] <- Regex.scan(~r/\[([a-zA-Z][\w-]*)(?:\||\])/, data, capture: :all_but_first), do: id
   end
 

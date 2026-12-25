@@ -25,7 +25,7 @@ defmodule Yap.BuildsTest do
     assert {:ok, 2} = Builds.save(owner, next)
     assert {:ok, 2} = Builds.save(owner, next)
     assert {:error, :conflict} = Builds.save(owner, %{next | "name" => "Stale"})
-    assert [%{name: "Storm", sequence: 2, class: "Sorceress", level: 90}] = Builds.list(owner)
+    assert [%{name: "Storm", sequence: 2, class: "Sorceress", milestones: 0}] = Builds.list(owner)
     assert %{"sequence" => 2, "allocated" => %{"4739" => true}} = Builds.load(owner, plan["id"])
     assert Repo.aggregate(Revision, :count) == 2
     assert Repo.get_by!(Revision, build_id: plan["id"], sequence: 1).plan["allocated"] == %{}
@@ -77,21 +77,19 @@ defmodule Yap.BuildsTest do
 
   test "validates the full path, point pools and travel choices", %{tree: tree, plan: plan} do
     path = %{"4739" => true, "18845" => true, "1755" => true}
-    three = %{plan | "level" => 4, "quests" => 0, "allocated" => path}
+    three = %{plan | "allocated" => path}
+    assert {:error, :invalid} = Plan.validate(%{tree | limits: %{tree.limits | "level" => 3, "quests" => 0}}, three)
     assert {:ok, _} = Plan.validate(tree, three)
     assert {:ok, _} = Plan.validate(tree, %{plan | "allocated" => %{"4739" => true, "22419" => "int"}})
     assert {:ok, _} = Plan.validate(tree, %{plan | "ascendancy" => "Sorceress1", "allocated" => %{"49759" => true}})
 
     for bad <- [
-          %{three | "level" => 3},
           %{three | "allocated" => Map.delete(path, "18845")},
           %{plan | "allocated" => %{"49759" => true}},
           %{plan | "ascendancy" => "Witch1"},
           %{plan | "allocated" => %{"4739" => true, "22419" => true}},
           %{plan | "allocated" => %{"54447" => true}},
           %{plan | "allocated" => %{"bad" => true}},
-          %{plan | "quests" => 25},
-          %{plan | "level" => 101},
           %{plan | "name" => "   "},
           %{plan | "name" => String.duplicate("x", 61)},
           %{}

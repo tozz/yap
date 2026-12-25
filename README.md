@@ -9,33 +9,53 @@ YAP is an independent Path of Exile 2 passive tree planner built with Phoenix Li
 - **Ctrl-click** or **Cmd-click** a passive to allocate its path or refund it immediately. Both shortcuts and the details panel ask for confirmation before removing dependent nodes.
 - Click **STR**, **DEX** or **INT** in the sidebar to choose the attribute for new travel nodes. A gold outline marks your choice. You can also change this default in a path preview. It starts with the class’s highest base attribute and is remembered per build in this browser. Editing an allocated travel node affects only that node.
 - In node details, expand an underlined skill name to read its description. Hover or focus a dotted term to read its definition. Click it to find passives that reference that mechanic, including alternate wordings and references in granted skills. **Other choices at this position** lists passives that share a socket.
+- Some routes cross one or more choice passives. Pick each effect in the preview, then allocate once. Click the socket again to change a choice or refund. For locked passives, follow **Required passives** to inspect what unlocks them.
+- Use **Shared** for the common tree or **I**, **II** and, with Manifold Master, **III** for separate weapon paths. Shared paths stay gold. Set I uses pink-red, II uses bright green and III uses violet. Select a set to see its paths and bonuses alongside Shared. The largest branch reserves points once. Each set can spend up to the campaign and converted point limit, within the remaining budget. Keystones and jewel sockets stay shared. Select a set to add its free Weapon Mastery.
 - Drag to pan, pinch or scroll to zoom, and use the crosshairs to frame the allocation. The inspector’s **Passive points** button jumps to your class start. **Ascendancy points** frames the illustrated branch in the middle of the tree.
 - Inspecting a search result from another ascendancy temporarily shows that branch. Close the details to return to your chosen ascendancy. Disconnected campaign rewards and item sockets appear on the map when a search matches them.
 - A Witch can switch between **Lich** and **Abyssal Lich** with points spent. The 13 replacements share the same sockets and paths. Their icons, descriptions, granted skills and bonuses follow the selected form. Undo restores the previous form.
-- Use the level control to set the budget. A new build starts at level 90 with 24 campaign points. The bundled snapshots allow up to level 100 and eight ascendancy points.
+- Every tree starts with the full passive allowance. Both bundled versions give you 99 points from leveling to 100 and 24 from the campaign, for 123 total. Passives can grant additional points. You also have eight ascendancy points.
 - Use Cmd/Ctrl + Z to undo and add Shift to redo. Inspecting, searching, panning and zooming leave the build untouched.
 - Guest builds use browser storage on the current origin. Clearing site data removes those builds. After signing in, use **My builds → Copy to account** to preserve a local plan in PostgreSQL.
-- Signed-in builds are private. The server validates each edit and appends a numbered revision. A stale write prompts the player to save a copy. Retrying an identical acknowledged edit creates no duplicate.
+- Signed-in builds are private by default. The server validates each edit and appends a numbered revision. A stale write prompts the player to save a copy. Retrying an identical acknowledged edit creates no duplicate.
 - If a save fails, keep the tab open and retry or choose **Save a copy**. Links and browser history ask before leaving an unsaved draft. If you edit while the copy saves, the earlier copy appears in **My builds** and the editor keeps your newer changes.
-- If LiveView interrupts an edit to reload the page, the same tab can restore the latest unsaved draft from session storage. Retry checks the last acknowledged revision. When the browser blocks storage, the planner requests a warning before reloading.
+- If device storage is full, free up space or undo a large edit before choosing **Retry**. YAP checks for newer changes from other tabs before saving your latest draft.
+- If LiveView interrupts an edit to reload the page, the same tab can restore the latest unsaved draft from session storage. YAP checks whether the first pending save already reached storage before retrying later edits. When the browser blocks storage, the planner requests a warning before reloading.
+- If a connection drops while saving a copy to your account, retry the same copy in that tab. With session storage available, YAP can recognize the original request even after a reload and avoid creating a duplicate.
+
+## Milestones
+
+**Add milestone** saves a snapshot of the current tree, including its ascendancy, choices and weapon sets. Keep allocating on the same build. The title starts with the spent passive count, such as **33 points**. Choose the pencil to name it **Act 2**, or the trash can to delete it. You can save up to 100 milestones in creation order, including ones with fewer points after a respec.
+
+Open **Milestones** and choose a title to preview that tree. Repeated titles show their position in the list. Use the arrows to compare snapshots. **Back to build** returns to the latest editable tree, including the previous map view and selected weapon set. **Use this tree** replaces the current allocation and keeps the build name and all milestones. Each change takes one undo step. Restoring a matching tree keeps your redo history.
+
+## Sharing a revision
+
+Choose **Share → Create link** after the build saves. On a phone, open **More → Share**. The dialog identifies the spent points, milestone count, revision and tree. The link only appears after YAP stores the snapshot. Use **Copy link** or select the field and copy it manually.
+
+Device builds stay on your device until you ask YAP to upload a snapshot or copy the build to your account. For account builds, the server publishes the acknowledged revision it has on file. The link includes the saved name, class, allocations, weapon sets and milestones. It omits private drafts, previous revisions, account information and the original build ID.
+
+Anyone with the link can explore the snapshot and **Save a copy**. Copies always include the current tree and all milestones, even from a preview. Guests save on their device. Signed-in players save to their own account. Reusing the same saved revision returns the same link. Later edits leave that link unchanged. Links have no expiry or revocation controls.
 
 ## Tree history
 
 YAP starts with **1.0.0c**, the first non-preview release in the [official export repository](https://github.com/grindinggear/poe2-skilltree-export). A build pins a **commit SHA**. Multiple commits can share a patch name. Each snapshot contains a single graph with the positions, paths, class and ascendancy overrides, effects and granted skills in `passives.json`, along with its matching `skills.webp` icon sheet.
 
+The original two exports have a matching `choices.json` with the alternative effects, extra starts and weapon set rules. [The extraction script](scripts/choices.exs) rebuilds them from the corresponding official source files. Newly synced exports contain these fields in the graph.
+
 1. The planner migration loads **1.0.0c** and **1.0.1** from [priv/trees](priv/trees) without network access.
 2. On startup and every six hours, Phoenix checks upstream in the background. It imports missing revisions newest first and stops at 1.0.0c. Set `YAP_REFRESH_TREES=false` to disable these checks.
 3. Run `mix yap.trees.sync` to fetch new commits now. Add `--history` to fill gaps in the supported history. The importer skips malformed exports and missing files, installs the other valid revisions, then reports each rejected commit. A network outage stops the run. Installed snapshots stay available in either case.
 4. New builds default to the latest validated export. Players can choose an earlier release. Existing builds reopen on the stored SHA. A missing snapshot offers a retry and never substitutes another tree.
-5. **Preview upgrade** compares stable passive IDs across releases and reports removed, renamed and changed passives, including changes to granted skill descriptions and tags. Optional reconnection adds only the proposed, affordable nodes. **Create updated copy** writes a new build ID. The original remains editable.
+5. **Preview upgrade** compares stable passive IDs across releases and reports removed, renamed and changed passives, including changes to granted skill descriptions and tags. Optional reconnection checks Shared and each weapon set for the current build and its milestones. It adds only the proposed, affordable nodes. **Create updated copy** writes a new build ID. The original remains editable.
 
 Hover definitions are short English summaries of [RePoE’s PoE 2 keywords](https://github.com/repoe-fork/poe2). The planner loads [the local glossary](priv/static/glossary/en.json) alongside the graph. [The generator](scripts/glossary.exs) matches tree releases to separate RePoE revisions, preserves changed definitions for older patches and supplies the missing description for Fists of Stone. To update the glossary, add the new mapping at the top of the list and run `mix run scripts/glossary.exs` after syncing tree history. Unmapped releases use the most recent bundled definitions for known terms. Missing definitions leave linked searches available.
 
-Keep the snapshot, build and revision tables together in backups. Guest browser storage holds allocations and the pinned SHA, so even local plans depend on the server retaining old graphs. Each public tree URL includes its SHA. Never replace the content served for an existing revision.
+Back up tree snapshots, builds, revisions and `build_shares` together. Guest browser storage holds allocations and the pinned SHA, so even local plans depend on the server retaining old graphs. Each public tree URL includes its SHA. Never replace the content served for an existing revision.
 
 ## Current scope
 
-The planner includes the main passive tree and all 27 playable ascendancies. Special unlocks, multiple-choice passives, anointments and weapon-set conversions on the graph are inspectable with a reason when allocation is unavailable. Attribute totals include base values, flat bonuses and travel choices. The bonus list combines compatible additive lines and keeps conditional and multiplicative effects separate. It does not simulate final damage. Level milestones, sharing, native game-file export, skills, gear and notes remain future work.
+The planner includes the main passive tree and all 27 playable ascendancies. Multiple-choice passives, special unlocks and weapon sets are included. Item-specific anointments, item sockets and campaign reward effects are references only. Attribute totals include base values, flat bonuses and travel choices. The bonus list combines compatible additive lines and keeps conditional and multiplicative effects separate. It does not simulate final damage. Native game-file export, skills, gear and notes remain future work.
 
 ## Development
 

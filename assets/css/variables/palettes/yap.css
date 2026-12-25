@@ -22,6 +22,9 @@
     --color-yap-brass-950: oklch(20% 0.02 74);
     --color-yap-ice-100: oklch(90% 0.08 211);
     --color-yap-ice-200: oklch(89% 0.047 210);
+    --color-yap-rose-300: oklch(72% 0.194 7);
+    --color-yap-lime-300: oklch(85% 0.22 142);
+    --color-yap-violet-300: oklch(78% 0.14 299);
     --color-yap-ruby-400: oklch(65% 0.184 28);
     --color-yap-jade-400: oklch(69% 0.15 158);
     --color-yap-azure-400: oklch(66% 0.156 259);

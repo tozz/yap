@@ -4,6 +4,8 @@
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
     <meta name="color-scheme" content="light dark" />
+    <meta :if={assigns[:live_action] == :shared} name="robots" content="noindex, nofollow" />
+    <meta :if={assigns[:live_action] == :shared} name="referrer" content="no-referrer" />
     <meta name="csrf-token" content={get_csrf_token()} />
     <link rel="icon" type="image/svg+xml" href={~p"/images/yap/compass.svg"} />
     <.live_title default="YAP · Yet Another Planner" suffix=" · YAP">

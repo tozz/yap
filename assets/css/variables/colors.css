@@ -229,6 +229,18 @@
     --color-path-idle: var(--color-yap-brass-600);
     --color-path-allocated: var(--color-yap-brass-300);
     --color-path-core: var(--color-yap-brass-50);
+    --color-weapon-1: var(--color-yap-rose-300);
+    --color-weapon-1-core: oklch(from var(--color-weapon-1) 86% 0.085 h);
+    --color-weapon-1-glow: oklch(from var(--color-weapon-1) l c h / 32%);
+    --color-weapon-1-tint: oklch(from var(--color-weapon-1) l c h / 12%);
+    --color-weapon-2: var(--color-yap-lime-300);
+    --color-weapon-2-core: oklch(from var(--color-weapon-2) 94% 0.085 h);
+    --color-weapon-2-glow: oklch(from var(--color-weapon-2) l c h / 32%);
+    --color-weapon-2-tint: oklch(from var(--color-weapon-2) l c h / 12%);
+    --color-weapon-3: var(--color-yap-violet-300);
+    --color-weapon-3-core: oklch(from var(--color-weapon-3) 90% 0.085 h);
+    --color-weapon-3-glow: oklch(from var(--color-weapon-3) l c h / 32%);
+    --color-weapon-3-tint: oklch(from var(--color-weapon-3) l c h / 12%);
     --color-node-rim: var(--color-yap-brass-500);
     --color-node-idle-dot: oklch(from var(--color-node-rim) calc(l * 0.9) calc(c * 0.9) h);
     --color-gem-strength: var(--color-yap-ruby-400);

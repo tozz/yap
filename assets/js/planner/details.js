@@ -1,3 +1,4 @@
+import { allocations, chosen, replaceAllocations, socketVariant } from "./allocations.js";
 import { nodeAt } from "./ascendancies.js";
 import { clamp } from "./camera.js";
 import { effectLine } from "./effects.js";
@@ -7,18 +8,23 @@ import { applyRoute, nodeType, preview } from "./tree.js";
 
 function describe(route) {
   if (route.reason) return route.reason;
+  if (route.change) return route.removed.length ? "Changing this choice disconnects other passives." : "Change choice · No additional cost";
   const prefix = route.refund ? "Allocated · Refund " : "Allocate ";
   const cost = route.cost === 1 ? "1 point" : `${route.cost} points`;
-  return `${prefix}${cost} · ${route.used}\u00a0/\u00a0${route.limit} → ${route.after}\u00a0/\u00a0${route.limit}`;
+  return `${route.set ? `Set ${route.set} · ` : ""}${prefix}${cost} · ${route.used}\u00a0/\u00a0${route.limit} → ${route.after}\u00a0/\u00a0${route.limit}`;
 }
 
 function showDialog(dialog) {
   dialog.dispatchEvent(new CustomEvent("dialog:open"));
 }
 
+function neighbours(node, map) {
+  return [...new Set(node.links.map((link) => socketVariant(link, map.nodes, map.marks)))];
+}
+
 // Prefer a connected passive in the forward 90° cone. At the end of a
 // branch, continue across the gap to a nearby socket in the same point pool.
-function nextPassive(node, visible, direction) {
+function nextPassive(node, map, direction) {
   const [x, y] = { ArrowDown: [0, 1], ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1] }[direction];
   let best;
   let score = Infinity;
@@ -35,9 +41,9 @@ function nextPassive(node, visible, direction) {
       best = other;
     }
   }
-  for (const link of node.links) consider(link);
+  for (const link of neighbours(node, map)) consider(link);
   if (!best) {
-    for (const hit of visible) consider(hit.node);
+    for (const hit of map.visible) consider(hit.node);
   }
   return best;
 }
@@ -56,6 +62,8 @@ export function details(editor) {
   let previousCamera;
   let selected;
   let pendingRefund;
+  let choicePlan;
+  let picks = {};
   let sheetSize;
   let focusPanel;
   const viewStart = () => (map.ascendancy && camera.ascendancyCentered ? tree.starts.get(map.ascendancy) : home);
@@ -67,19 +75,30 @@ export function details(editor) {
   const attributes = ["str", "dex", "int"];
   let travel = tree.defaultAttribute;
   try {
-    const saved = window.localStorage.getItem(travelKey);
+    const saved = !editor.shared && window.localStorage.getItem(travelKey);
     if (attributes.includes(saved)) travel = saved;
   } catch {
     // Signed-in builds can still be edited with browser storage disabled.
   }
 
   function syncTravel() {
-    for (const key of attributes) $(`travel-${key}`).setAttribute("aria-pressed", String(key === travel));
+    $("travel-options").setAttribute("aria-label", editor.readOnly ? "Attributes" : "Travel attribute for new nodes");
+    for (const key of attributes) {
+      const button = $(`travel-${key}`);
+      button.disabled = !!editor.readOnly;
+      if (editor.readOnly) {
+        button.removeAttribute("aria-pressed");
+        button.removeAttribute("title");
+      } else {
+        button.setAttribute("aria-pressed", String(key === travel));
+        button.title = `Use ${key.toUpperCase()} for new travel nodes`;
+      }
+    }
     if (!map.route?.refund) attr.value = travel;
   }
 
   function chooseTravel(value) {
-    if (travel === value) return;
+    if (editor.readOnly || travel === value) return;
     travel = value;
     syncTravel();
     try {
@@ -90,17 +109,12 @@ export function details(editor) {
   }
 
   function rememberCamera() {
-    previousCamera ??= { centered: camera.ascendancyCentered, scale: camera.scale, x: camera.x, y: camera.y };
+    previousCamera ??= camera.view();
   }
 
   function restoreCamera() {
     if (!previousCamera) return;
-    const { centered, ...view } = previousCamera;
-    if (centered) camera.centerAscendancy();
-    else {
-      Object.assign(camera, view);
-      camera.constrain();
-    }
+    camera.restore(previousCamera);
     previousCamera = null;
   }
 
@@ -196,7 +210,9 @@ export function details(editor) {
     map.canvas.toggleAttribute("data-hover", !!node);
     hover.hidden = !node;
     if (node) {
-      const lines = reason ? [element("p", reason)] : node.effects.map((effect) => effectLine(effect));
+      const current = chosen(node, editor.plan.allocated?.[node.key]);
+      const lines = reason ? [element("p", reason)] : current.effects.map((effect) => effectLine(effect));
+      if (!reason && current.options && current === node) lines.push(element("p", `Choose 1 of ${node.options.size} effects`));
       hover.replaceChildren(element("strong", node.name), ...lines);
       place(hover, node, true);
     }
@@ -217,26 +233,103 @@ export function details(editor) {
     );
   }
 
+  function showChoices(route) {
+    const section = $("node-choices");
+    // A route may be blocked or show a hypothetical switch to the other
+    // child. Inspection always uses the socket and the actual saved choice.
+    const editing = !editor.readOnly && !!route.choices?.length;
+    const groups = editing ? route.choices : selected.options ? [selected] : [];
+    section.hidden = !groups.length;
+    section.replaceChildren();
+    for (const node of groups) {
+      const current = editor.plan.allocated[node.key];
+      const pick = editing ? (route.picks[node.key] ?? current) : current;
+      const group = document.createElement("div");
+      group.setAttribute("role", "group");
+      group.setAttribute("aria-label", node.name);
+      const heading = editing ? "Choose one effect" : "Available effects";
+      group.append(element("strong", node === (selected.parent ?? selected) ? heading : node.name));
+      for (const opt of node.options.values()) {
+        const card = document.createElement("div");
+        card.className = "option";
+        if (editing) {
+          const button = document.createElement("button");
+          const first = opt.effects[0];
+          button.type = "button";
+          button.className = "pick";
+          button.setAttribute("aria-label", opt.child ? opt.name : first.skill || first.text);
+          button.setAttribute("aria-pressed", String(pick === opt.key));
+          button.id = `option-${node.key}-${opt.key}`;
+          button.addEventListener("click", () => {
+            picks[node.key] = opt.key;
+            refresh();
+            $(button.id).focus({ preventScroll: true });
+          });
+          card.append(button);
+        }
+        // Keep links and skill disclosures separate from the selection
+        // button. Show every trade-off before the player makes a choice.
+        const content = document.createElement("div");
+        if (opt.key === current) {
+          card.setAttribute("aria-current", "true");
+          content.append(element("small", "Allocated"));
+        }
+        if (opt.child) content.append(element("strong", opt.name));
+        for (const effect of opt.effects) {
+          if (node !== selected || !node.stats.includes(effect.text)) content.append(effectLine(effect, tree));
+        }
+        card.append(content);
+        group.append(card);
+      }
+      section.append(group);
+    }
+  }
+
   function refresh() {
+    syncTravel();
     if (!selected) return hint(null);
     const { plan } = editor;
-    const route = preview(tree, plan, selected.key, map.ascendancy);
-    map.route = route;
+    if (choicePlan !== plan) {
+      choicePlan = plan;
+      picks = {};
+    }
+    const route = preview(tree, plan, selected.key, map.ascendancy, { choices: picks, set: editor.set });
+    map.route = editor.readOnly ? { ids: [], refund: false } : route;
     const asc = tree.ascendancies.get(selected.ascendancyId);
-    $("node-type").textContent = asc && asc.id !== plan.ascendancy ? `${asc.name} · Preview` : nodeType(selected);
-    $("node-name").textContent = selected.name;
-    $("node-effects").replaceChildren(...selected.effects.map((effect) => effectLine(effect, tree)));
-    $("node-state").textContent = describe(route);
-    action.hidden = !!route.reason;
-    action.textContent = route.refund ? (route.ids.length > 1 ? `Review refund (${route.ids.length})` : "Refund") : "Allocate path";
+    const subject = !editor.readOnly && selected.parent && route.choices?.length ? selected.parent : selected;
+    $("node-type").textContent = asc && asc.id !== plan.ascendancy ? `${asc.name} · Preview` : nodeType(subject);
+    $("node-name").textContent = subject.name;
+    $("node-effects").replaceChildren(...subject.effects.map((effect) => effectLine(effect, tree)));
+    showChoices(route);
+    $("node-state").textContent = describe(route) + (route.unresolved && !route.reason ? " · Choose an effect first." : "");
+    action.disabled = !!route.unresolved;
+    if (editor.readOnly) {
+      const value = allocations(plan, editor.set)[selected.key];
+      const attribute = selected.isGenericAttribute && value ? ` · ${value.toUpperCase()}` : "";
+      const state = map.active.has(selected.key) ? `Allocated${attribute}` : "Unallocated";
+      $("node-state").textContent = `${state} · ${editor.shared ? "Read-only build" : "Preview only"}`;
+    }
+    action.hidden = !!route.reason || !!editor.readOnly;
+    action.textContent = route.change
+      ? route.removed.length
+        ? "Review change"
+        : "Change choice"
+      : route.refund
+        ? route.ids.length > 1
+          ? `Review refund (${route.ids.length})`
+          : "Refund"
+        : "Allocate path";
     attrField.hidden = route.refund ? !selected.isGenericAttribute : !route.attributes || !!route.reason;
+    if (editor.readOnly) attrField.hidden = true;
     if (!attrField.hidden) {
       attrField.querySelector("label").textContent = route.refund ? "Attribute for this node" : "Travel attribute";
-      attr.value = route.refund ? plan.allocated[selected.key] : travel;
+      attr.value = route.refund ? allocations(plan, editor.set)[selected.key] : travel;
     }
+    linkedNodes("requirements", route.requirements || []);
+    $("requirements").open = !!route.requirements?.length;
     linkedNodes("variants", selected.variants?.filter((n) => n !== selected) || []);
-    linkedNodes("neighbours", selected.links);
-    editor.announce(`${selected.name}. ${describe(route)}`);
+    linkedNodes("neighbours", neighbours(selected, map));
+    editor.announce(`${selected.name}. ${$("node-state").textContent}`);
     reposition();
     map.draw();
   }
@@ -277,6 +370,7 @@ export function details(editor) {
     else previousCamera = null;
     map.showAscendancy(branch);
     selected = node;
+    picks = {};
     focusPanel = true;
     keyboardKey = node.key;
     map.selected = node.key;
@@ -302,40 +396,50 @@ export function details(editor) {
   function commit(route) {
     const plan = applyRoute(tree, editor.plan, route, travel);
     if (!editor.change(plan, { closeDetails: true })) return;
+    if (route.change) return editor.announce("Choice updated.");
     const count = route.ids.length;
     const verb = route.refund ? "Refunded" : "Allocated";
     editor.announce(`${verb} ${count} ${count === 1 ? "node" : "nodes"}. ${route.after} of ${route.limit} points used.`);
   }
 
   function act(node, route) {
+    if (editor.readOnly) return;
     if (route.reason) {
       if (!node.ascendancyId || node.ascendancyId === map.ascendancy) hint(node, route.reason);
       editor.announce(route.reason);
       return;
     }
     const { ids } = route;
-    if (route.refund && ids.length > 1) {
-      $("refund-summary").textContent =
-        `This will remove ${node.name} and ${ids.length - 1} dependent ${ids.length === 2 ? "node." : "nodes."}`;
-      $("refund-nodes").replaceChildren(...ids.map((key) => element("li", shown(key).name)));
+    if (route.unresolved) return select(node);
+    if ((route.refund && ids.length > 1) || (route.change && ids.length)) {
+      $("confirm-refund").textContent = route.change ? "Change and refund" : "Refund branch";
+      $("refund-summary").textContent = route.change
+        ? "Changing this choice will also refund these passives."
+        : `This will remove ${node.name} and ${ids.length - 1} dependent ${ids.length === 2 ? "node." : "nodes."}`;
+      $("refund-nodes").replaceChildren(
+        ...route.removed.map(({ key, set }) => element("li", (set ? `Set ${set} · ` : "") + shown(key).name)),
+      );
       pendingRefund = { plan: editor.plan, route };
       showDialog($("refund"));
     } else commit(route);
   }
 
   function quickEdit(node) {
+    if (editor.readOnly) return select(node);
     dismiss(false);
     hint(null);
     map.focus = null;
     if (!node.ascendancyId || node.ascendancyId === map.ascendancy) keyboardKey = node.key;
-    act(node, preview(tree, editor.plan, node.key, node.ascendancyId));
+    const route = preview(tree, editor.plan, node.key, node.ascendancyId, { set: editor.set });
+    if (route.unresolved || route.change || (!route.refund && route.choices?.length)) return select(node);
+    act(node, route);
   }
 
-  on("node-effects", "click", (event) => {
+  on("node-panel", "click", (event) => {
     const term = event.target.dataset.reference;
     if (term) editor.search.reference(term, event.target.textContent);
   });
-  $("node-effects").addEventListener("toggle", reposition, { capture: true, signal: editor.signal });
+  $("node-panel").addEventListener("toggle", reposition, { capture: true, signal: editor.signal });
   on("node-action", "click", () => {
     if (selected && map.route) act(selected, map.route);
   });
@@ -351,11 +455,13 @@ export function details(editor) {
   syncTravel();
   for (const key of attributes) on(`travel-${key}`, "click", () => chooseTravel(key));
   on("attribute", "change", () => {
+    if (editor.readOnly) return;
     if (selected?.isGenericAttribute && map.route.refund) {
-      editor.change({ ...editor.plan, allocated: { ...editor.plan.allocated, [selected.key]: attr.value } });
+      const nodes = editor.set ? editor.plan.sets[editor.set] : editor.plan.allocated;
+      editor.change(replaceAllocations(editor.plan, editor.set, { ...nodes, [selected.key]: attr.value }));
     } else if (map.route?.attributes && !map.route.refund) chooseTravel(attr.value);
   });
-  for (const id of ["neighbours", "variants"]) {
+  for (const id of ["neighbours", "variants", "requirements"]) {
     on(id, "click", (event) => {
       const key = event.target.dataset.key;
       if (key) select(shown(key), returnTo);
@@ -369,18 +475,19 @@ export function details(editor) {
       const fromSearch = event.relatedTarget === editor.search.input;
       const { width, height } = camera;
       const inside = ({ x, y }) => x > 20 && x < width - 20 && y > 70 && y < height - 55;
-      let target = shown(keyboardKey);
+      const visibleSocket = (node) => socketVariant(node, map.nodes, map.marks);
+      let target = map.selected ? shown(map.selected) : visibleSocket(shown(keyboardKey));
       if ((target.ascendancyId && target.ascendancyId !== map.ascendancy) || !inside(camera.position(target))) {
         // The restored branch and camera are current before the next paint
         // refreshes map.visible. Returning focus should never move the view.
-        const nodes = map.layer.sockets.filter(
-          (node) => (!node.referenceOnly || map.marks?.has(node.key)) && inside(camera.position(node)),
-        );
+        const nodes = map.layer.sockets
+          .map(visibleSocket)
+          .filter((node) => (!node.referenceOnly || map.marks?.has(node.key)) && inside(camera.position(node)));
         const distance = (node) => Math.hypot(node.x - camera.x, node.y - camera.y);
         nodes.sort((a, b) => distance(a) - distance(b));
         target = nodes.find((node) => map.active.has(node.key)) || nodes[0];
-        if (target) keyboardKey = target.key;
       }
+      if (target) keyboardKey = target.key;
       if (fromSearch || !target) {
         hint(null);
         map.focus = null;
@@ -410,7 +517,7 @@ export function details(editor) {
       map.draw();
     } else if (e.key.startsWith("Arrow")) {
       e.preventDefault();
-      const next = nextPassive(node, map.visible, e.key);
+      const next = nextPassive(node, map, e.key);
       if (!next) return;
       map.focus = next.key;
       keyboardKey = next.key;

@@ -1,3 +1,4 @@
+import { allocations, socketVariant } from "./allocations.js";
 import { Camera, Gesture } from "./camera.js";
 import { illustrationPath, paintMedallion, paintStart, paintStarterRim, rosettePath } from "./medallion.js";
 import { branchScale, roots, visibleTree } from "./tree.js";
@@ -60,6 +61,21 @@ function metal(ctx, hit, rim, highlight, shade) {
   edge.addColorStop(0.76, shade);
   edge.addColorStop(1, rim);
   return edge;
+}
+
+function paintPath(ctx, camera, edges, path, weight, glow) {
+  if (!edges.length) return;
+  ctx.beginPath();
+  for (const edge of edges) edgeLine(ctx, camera, edge);
+  ctx.shadowColor = path.glow;
+  ctx.shadowBlur = glow;
+  ctx.lineWidth = Math.max(1.1, weight * 0.85 + Math.min(1.35, camera.scale * 18));
+  ctx.strokeStyle = path.rim;
+  ctx.stroke();
+  ctx.shadowBlur = 0;
+  ctx.lineWidth = weight * 0.6;
+  ctx.strokeStyle = path.core;
+  ctx.stroke();
 }
 
 function edgeLine(ctx, camera, edge) {
@@ -130,10 +146,20 @@ export class Renderer {
     });
   }
 
-  update(plan) {
+  update(plan, set) {
     if (this.plan?.ascendancy !== plan.ascendancy) this.showAscendancy(plan.ascendancy);
     this.plan = plan;
-    this.active = new Set([...roots(this.tree, plan), ...Object.keys(plan.allocated)]);
+    this.set = set;
+    this.weapon = new Set(Object.keys(plan.sets?.[set] ?? {}));
+    this.nodes = allocations(plan, set);
+    this.active = new Set([...roots(this.tree, plan), ...Object.keys(this.nodes)]);
+    for (const [key, value] of Object.entries(this.nodes)) {
+      const node = this.tree.nodes.get(key);
+      if (node.options?.get(value)?.child) {
+        this.active.add(value);
+        if (this.weapon.has(key)) this.weapon.add(value);
+      }
+    }
     this.draw();
   }
 
@@ -191,6 +217,21 @@ export class Renderer {
     const { ctx, camera, layer, active, selected, route, marks } = this;
     const style = getComputedStyle(this.canvas);
     const colors = Object.fromEntries(palette.map((name) => [name, style.getPropertyValue(`--color-${name}`).trim()]));
+    const shared = {
+      core: colors["path-core"],
+      dot: colors["path-core"],
+      glow: colors["path-glow"],
+      rim: colors["path-allocated"],
+      shade: colors["node-rim"],
+    };
+    const accent = this.set && style.getPropertyValue(`--color-weapon-${this.set}`).trim();
+    const weapon = this.set && {
+      core: style.getPropertyValue(`--color-weapon-${this.set}-core`).trim(),
+      dot: accent,
+      glow: style.getPropertyValue(`--color-weapon-${this.set}-glow`).trim(),
+      rim: accent,
+      shade: accent,
+    };
     const { width: w, height: h, scale } = camera;
     ctx.clearRect(0, 0, w, h);
     if (this.portrait) paintMedallion(this, colors);
@@ -202,18 +243,17 @@ export class Renderer {
       const { x, y } = camera.position(socket);
       const margin = socket.classStartIndex ? 355 * scale : 180;
       if (x < -margin || y < -margin || x > w + margin || y > h + margin) continue;
-      const node =
-        socket.variants?.find((n) => n.key === selected || n.key === this.focus) ??
-        socket.variants?.find((n) => marks?.has(n.key)) ??
-        socket;
+      const node = socket.variants?.find((n) => n.key === selected || n.key === this.focus) ?? socketVariant(socket, this.nodes, marks);
       const match = marks?.has(node.searchKey ?? node.key) || socket.variants?.some((n) => marks?.has(n.key));
       visible.push({ match, node, r: radius(node, scale), x, y });
     }
     this.visible = visible;
     const affected = new Set(route?.ids);
     const proposed = new Set(affected);
+    for (const key of route?.connections ?? []) proposed.add(key);
     if (route?.from) proposed.add(route.from);
     const allocated = [],
+      specialized = [],
       branches = [],
       preview = [];
     // Both endpoints can be offscreen on a phone. Keep any path crossing
@@ -224,13 +264,19 @@ export class Renderer {
     const right = camera.x + halfWidth;
     const top = camera.y - halfHeight;
     const bottom = camera.y + halfHeight;
+    // An edge ends at the canonical socket. Only the real allocated
+    // variant belongs in active, which also powers inspection and totals.
+    const connected = (node, keys) => keys.has(node.key) || node.variants?.some((variant) => keys.has(variant.key));
     ctx.beginPath();
     for (const edge of layer.edges) {
       if (edge.right < left || edge.left > right || edge.bottom < top || edge.top > bottom) continue;
       const a = edge.from.key,
         b = edge.to.key;
-      if (active.has(a) && active.has(b)) allocated.push(edge);
-      else if (proposed.has(a) && proposed.has(b)) preview.push(edge);
+      if (connected(edge.from, active) && connected(edge.to, active)) {
+        // The link from Shared into a weapon branch also belongs to that set.
+        if (weapon && (connected(edge.from, this.weapon) || connected(edge.to, this.weapon))) specialized.push(edge);
+        else allocated.push(edge);
+      } else if (proposed.has(a) && proposed.has(b)) preview.push(edge);
       else if (edge.from.ascendancyId) branches.push(edge);
       else if (!edge.from.ring && !edge.to.ring) edgeLine(ctx, camera, edge);
     }
@@ -250,19 +296,10 @@ export class Renderer {
       ctx.stroke();
     }
     ctx.globalAlpha = marks ? 0.34 : 1;
-    ctx.beginPath();
-    for (const edge of allocated) edgeLine(ctx, camera, edge);
-    // Let the gold rim and halo shrink with the sockets at overview zoom.
+    // Let the rim and halo shrink with the sockets at overview zoom.
     const glow = Math.min(7, scale * 30);
-    ctx.shadowColor = colors["path-glow"];
-    ctx.shadowBlur = glow;
-    ctx.lineWidth = Math.max(1.1, weight * 0.85 + Math.min(1.35, scale * 18));
-    ctx.strokeStyle = colors["path-allocated"];
-    ctx.stroke();
-    ctx.shadowBlur = 0;
-    ctx.lineWidth = weight * 0.6;
-    ctx.strokeStyle = colors["path-core"];
-    ctx.stroke();
+    paintPath(ctx, camera, allocated, shared, weight, glow);
+    paintPath(ctx, camera, specialized, weapon, weight, glow);
     ctx.beginPath();
     for (const edge of preview) edgeLine(ctx, camera, edge);
     ctx.strokeStyle = colors["path-preview"];
@@ -283,23 +320,24 @@ export class Renderer {
           paintStart(ctx, hit, colors, allocated, this.images.clasp);
           continue;
         }
-        const rim = onPath && !allocated ? colors["path-preview"] : colors[allocated ? "path-allocated" : "node-rim"];
+        const path = weapon && this.weapon.has(node.key) ? weapon : shared;
+        const rim = allocated ? path.rim : onPath ? colors["path-preview"] : colors["node-rim"];
         // Keep idle dots opaque so the links underneath cannot show through.
         if (r <= 5) {
           const highlighted = match || onPath || node.key === selected || node.key === this.hover || node.key === this.focus;
-          const dot = allocated ? colors["path-core"] : highlighted ? rim : colors["node-idle-dot"];
+          const dot = allocated ? path.dot : highlighted ? rim : colors["node-idle-dot"];
           arc(ctx, x, y, Math.max(0.55, r), dot);
           continue;
         }
         if (node.isStarter) paintStarterRim(ctx, hit, colors);
         if (allocated) {
-          ctx.shadowColor = colors["path-glow"];
+          ctx.shadowColor = path.glow;
           ctx.shadowBlur = glow;
         }
         arc(ctx, x, y, r, colors["map-ground"]);
         const edge =
           r > 9 && !onPath
-            ? metal(ctx, hit, rim, colors[allocated ? "path-core" : "text-muted"], colors[allocated ? "node-rim" : "border"])
+            ? metal(ctx, hit, rim, allocated ? path.core : colors["text-muted"], allocated ? path.shade : colors.border)
             : rim;
         const stroke = Math.max(1, r * 0.115);
         arc(ctx, x, y, r - stroke / 2, edge, stroke);
@@ -309,13 +347,13 @@ export class Renderer {
           arc(ctx, x, y, r + 3, colors["danger-text"], 1.5);
           ctx.setLineDash([]);
         }
-        if (r > 9) arc(ctx, x, y, r * 0.82, colors[allocated ? "path-core" : "border"], Math.max(1, r * 0.06));
+        if (r > 9) arc(ctx, x, y, r * 0.82, allocated ? path.core : colors.border, Math.max(1, r * 0.06));
         if (!this.icon(hit, allocated || match)) {
           arc(ctx, x, y, r * 0.38, rim, Math.max(1, r * 0.1));
           arc(ctx, x, y, r * 0.14, rim);
         }
         if (node.isGenericAttribute && allocated) {
-          const token = { dex: "dexterity", int: "intelligence", str: "strength" }[this.plan.allocated[node.key]];
+          const token = { dex: "dexterity", int: "intelligence", str: "strength" }[this.nodes[node.key]];
           arc(ctx, x, y, r * 0.53, colors[`gem-${token}`]);
         }
       }

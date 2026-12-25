@@ -78,6 +78,7 @@ defmodule YapWeb.Router do
       live "/", PlannerLive, :choose
       live "/builds", PlannerLive, :library
       live "/builds/:id", PlannerLive, :edit
+      live "/s/:token", PlannerLive, :shared
 
       if Application.compile_env(:yap, :dev_routes) do
         live "/dev/ui", DevLive.UI, :index

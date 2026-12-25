@@ -1,14 +1,47 @@
 <Layouts.app flash={@flash} current_scope={@current_scope}>
   <:planner_bar>
     <nav class="app-planner-nav" aria-label="Planner">
-      <%= if @live_action == :edit do %>
+      <%= if @live_action == :edit or (@live_action == :shared and @plan != nil) do %>
         <button id="open-build" aria-expanded="false" aria-controls="build-inspector" phx-update="ignore" disabled>
           <span class="icon fa-light-sliders" aria-hidden="true" /> Build
         </button>
         <span class="app-current">
           <span class="app-section" aria-current="page">Passive tree</span>
-          <span id="save-status" phx-update="ignore" role="status"></span>
+          <span id="save-status" phx-update="ignore" role="status">{if @live_action == :shared, do: "Read-only"}</span>
         </span>
+        <% {action, label, icon} = share_action(@live_action) %>
+        <div class="app-planner-action">
+          <button type="button" class="btn soft" id={action} aria-haspopup="dialog" phx-update="ignore" disabled>
+            <span class={["icon", icon]} aria-hidden="true" /> {label}
+          </button>
+        </div>
+        <div class="app-planner-more">
+          <button
+            type="button"
+            id="more-actions"
+            class="btn ghost icon-only"
+            popovertarget="planner-more"
+            style="anchor-name: --planner-more"
+            aria-label="More"
+          >
+            <span class="icon fa-light-ellipsis" aria-hidden="true" />
+          </button>
+          <div class="dropdown" id="planner-more" popover style="position-anchor: --planner-more">
+            <button
+              type="button"
+              class="item"
+              id={action <> "-mobile"}
+              aria-haspopup="dialog"
+              phx-update="ignore"
+              disabled
+            >
+              <span class={["icon", icon]} aria-hidden="true" /> {label}
+            </button>
+            <.link navigate={~p"/builds"} class="item">
+              <span class="icon fa-light-bookmark" aria-hidden="true" /> My builds
+            </.link>
+          </div>
+        </div>
       <% end %>
       <.link
         id="my-builds"
@@ -85,7 +118,12 @@
             <li :for={{dom_id, build} <- @streams.builds} id={dom_id}>
               <.link navigate={~p"/builds/#{build.id}"}>
                 <img src={portrait(build.class)} width="60" height="60" alt="" />
-                <span><strong>{build.name}</strong>Level {build.level} · {build.class} · {build.version}</span>
+                <span>
+                  <strong>{build.name}</strong>{build.class} · {build.version}
+                  <span :if={build.milestones > 0}>
+                    · {build.milestones} {if build.milestones == 1, do: "milestone", else: "milestones"}
+                  </span>
+                </span>
                 <span class="icon fa-light-chevron-right" aria-hidden="true" />
               </.link>
             </li>
@@ -96,13 +134,21 @@
           phx-hook="LocalBuilds"
           id="device-builds"
           phx-update="ignore"
-          data-account={to_string(@current_scope != nil)}
+          data-user-id={@current_scope && @current_scope.user.id}
         >
           <p role="status">Loading local builds…</p>
           <ul></ul>
         </div>
       </section>
-    <% :edit -> %>
+    <% :shared when is_nil(@plan) -> %>
+      <section id="unavailable-share" class="build-library" aria-labelledby="share-heading">
+        <header>
+          <h1 id="share-heading">Link unavailable</h1>
+        </header>
+        <p>Check that you have the full link, or ask the author for a new one.</p>
+        <.link navigate={~p"/"} class="btn primary">Start a build</.link>
+      </section>
+    <% action when action in [:edit, :shared] -> %>
       <section
         class="tree-workspace"
         id={"workspace-#{@build_id}"}
@@ -110,6 +156,7 @@
         phx-hook="Planner"
         data-id={@build_id}
         data-plan={JSON.encode!(@plan)}
+        data-shared={@live_action == :shared && "true"}
         data-user-id={@current_scope && @current_scope.user.id}
         data-latest={@latest.revision}
         data-version={@latest.version}
@@ -129,7 +176,15 @@
               </button>
             </div>
             <.form id="rename-form" for={%{}} hidden>
-              <.input name="name" id="build-name" aria-label="Build name" maxlength="60" required value="" />
+              <.input
+                name="name"
+                id="build-name"
+                aria-label="Build name"
+                pattern={PlannerComponents.name_pattern()}
+                title="Enter a build name of 1 to 60 characters."
+                required
+                value=""
+              />
               <div class="form-actions">
                 <button class="btn icon-only" aria-label="Save name"><span
                   class="icon fa-light-check"
@@ -154,13 +209,15 @@
             <div class="row"><button id="to-ascendancy" aria-label="Show ascendancy start">Ascendancy points</button>
               <span><b id="asc-used"></b> / <span id="asc-available"></span></span></div>
             <div id="asc-meter" aria-hidden="true"></div>
-            <button id="edit-budget" type="button">
-              <span class="icon fa-light-sliders" aria-hidden="true" /> <span id="budget-label">Point budget</span>
-            </button>
           </div>
           <section class="section">
             <h2>Attributes</h2>
-            <div class="attributes selectable" role="group" aria-label="Travel attribute for new nodes">
+            <div
+              class="attributes selectable"
+              id="travel-options"
+              role="group"
+              aria-label="Travel attribute for new nodes"
+            >
               <button
                 :for={{label, key} <- @attributes}
                 type="button"
@@ -172,6 +229,24 @@
                 <span aria-hidden="true">{String.upcase(key)}</span><span class="sr-only">{label}</span>
               </button>
             </div>
+          </section>
+          <section class="section">
+            <div class="row">
+              <h2 id="sets-heading">Weapon sets</h2>
+              <span id="set-budget"></span>
+            </div>
+            <div class="sets" role="group" aria-labelledby="sets-heading" aria-describedby="set-help">
+              <button type="button" id="set-shared" aria-pressed="true">Shared</button>
+              <button
+                :for={{id, label} <- [{1, "I"}, {2, "II"}, {3, "III"}]}
+                type="button"
+                id={"set-#{id}"}
+                aria-label={"Weapon set #{id}"}
+                aria-pressed="false"
+                hidden={id == 3}
+              >{label}</button>
+            </div>
+            <p id="set-help"></p>
           </section>
           <section class="section">
             <div class="row">
@@ -222,13 +297,29 @@
             </div>
           </div>
           <canvas id="passive-map" tabindex="-1" aria-label="Passive skill tree" aria-describedby="map-hint" inert></canvas>
-          <span class="sr-only" id="map-hint">Use the arrow keys to inspect nearby passives and Enter to open details. Control-click or Command-click to allocate or refund. Press slash to search. Plus and minus zoom.</span>
+          <span class="sr-only" id="map-hint">Use the arrow keys to inspect nearby passives and Enter to open details.
+          <span :if={@live_action == :edit} id="map-edit-hint">Control-click or Command-click to allocate or refund.</span>
+          Press slash to search. Plus and minus zoom.</span>
           <div class="history" inert>
-            <button class="btn icon-only" id="undo" aria-label="Undo" title="Undo" disabled><span
+            <button
+              class="btn icon-only"
+              id="undo"
+              hidden={@live_action == :shared}
+              aria-label="Undo"
+              title="Undo"
+              disabled
+            ><span
               class="icon fa-light-rotate-left"
               aria-hidden="true"
             /></button>
-            <button class="btn icon-only" id="redo" aria-label="Redo" title="Redo" disabled><span
+            <button
+              class="btn icon-only"
+              id="redo"
+              hidden={@live_action == :shared}
+              aria-label="Redo"
+              title="Redo"
+              disabled
+            ><span
               class="icon fa-light-rotate-right"
               aria-hidden="true"
             /></button>
@@ -251,7 +342,7 @@
               aria-hidden="true"
             /></button>
           </div>
-          <button class="btn" id="map-level" inert><span class="icon fa-light-sliders" aria-hidden="true" /><span></span></button>
+          <PlannerComponents.milestones shared={@live_action == :shared} />
           <div id="save-error" role="alert" hidden>
             <span></span><button id="retry-save" class="btn sm">Retry</button>
             <button id="save-copy" class="btn sm">Save a copy</button>
@@ -269,9 +360,16 @@
             <h2 id="node-name" tabindex="-1"></h2>
             <p id="node-type"></p>
             <div id="node-effects"></div>
+            <div id="node-choices" hidden></div>
+            <details id="requirements" hidden>
+              <summary>Required passives</summary>
+              <ul></ul>
+            </details>
             <p id="node-state"></p>
             <.input name="attribute" label="Travel attribute" type="select" value={nil} options={@attributes} />
-            <button id="node-action" class="btn primary block"></button>
+            <div class="commit">
+              <button id="node-action" class="btn primary block"></button>
+            </div>
             <details id="variants" hidden>
               <summary>Other choices at this position</summary>
               <ul></ul>
@@ -284,15 +382,7 @@
           <div id="announcement" class="sr-only" role="status"></div>
         </div>
 
-        <.dialog id="budget" size="sm">
-          <:title>Point budget</:title>
-          <.form id="budget-form" for={%{}}>
-            <.input name="level" type="number" label="Character level" min="1" max="100" required value="" />
-            <.input name="quests" type="number" label="Campaign points" min="0" max="24" required value="" />
-            <p id="budget-error" role="alert"></p>
-            <div class="form-actions"><button class="btn primary">Apply budget</button></div>
-          </.form>
-        </.dialog>
+        <PlannerComponents.sharing shared={@live_action == :shared} account={@current_scope != nil} />
         <.dialog id="refund" size="sm">
           <:title>Refund branch?</:title>
           <p id="refund-summary"></p>

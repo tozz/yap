@@ -1,7 +1,7 @@
+import { budget, setCount } from "./allocations.js";
 import { pointPool } from "./ascendancies.js";
 import { element } from "./search.js";
 import { totals } from "./stats.js";
-import { points, withinBudget } from "./tree.js";
 
 function bonuses(list, entries, empty) {
   list.replaceChildren(
@@ -37,6 +37,7 @@ export function bindInspector(editor) {
   on("dismiss-build", "click", () => drawer(false));
   on("close-build", "click", () => drawer(false));
   on("rename-build", "click", () => {
+    if (editor.readOnly) return;
     $("build-title").parentElement.hidden = true;
     rename.hidden = false;
     $("build-name").value = editor.plan.name;
@@ -50,9 +51,10 @@ export function bindInspector(editor) {
   on("cancel-rename", "click", endRename);
   on("rename-form", "submit", (event) => {
     event.preventDefault();
+    if (editor.readOnly) return;
     const name = $("build-name").value.trim();
     if (!name) return $("build-name").focus();
-    if (name !== editor.plan.name) editor.change({ ...editor.plan, name });
+    if (name !== editor.plan.name && !editor.change({ ...editor.plan, name })) return $("build-name").select();
     endRename();
   });
   const options = [new Option("Ascendancy", ""), ...tree.character.ascendancies.map((a) => new Option(a.name, a.id))];
@@ -69,33 +71,33 @@ export function bindInspector(editor) {
   }
   on("to-passives", "click", () => travel(tree.character.start));
   on("to-ascendancy", "click", () => travel(tree.starts.get(editor.plan.ascendancy)));
-  function editBudget() {
-    $("level").value = editor.plan.level;
-    $("level").max = tree.limits.level;
-    $("quests").value = editor.plan.quests;
-    $("quests").max = tree.limits.quests;
-    $("budget-error").textContent = "";
-    $("budget").dispatchEvent(new CustomEvent("dialog:open"));
+  const sets = ["shared", "1", "2", "3"];
+  for (const id of sets) {
+    on(`set-${id}`, "click", () => {
+      if (Number(id) > setCount(tree, editor.plan)) return;
+      editor.set = id === "shared" ? null : id;
+      editor.details.dismiss(false);
+      editor.render();
+      drawer(false);
+      editor.announce(editor.set ? `Weapon set ${editor.set} selected.` : "Showing shared passives.");
+    });
   }
-  on("edit-budget", "click", editBudget);
-  on("map-level", "click", editBudget);
-  on("budget-form", "submit", (event) => {
-    event.preventDefault();
-    const plan = { ...editor.plan, level: $("level").valueAsNumber, quests: $("quests").valueAsNumber };
-    if (!withinBudget(tree, plan)) {
-      $("budget-error").textContent = "Refund points before lowering the budget below your allocation.";
-      return;
-    }
-    $("budget").dispatchEvent(new CustomEvent("dialog:close"));
-    if (plan.level !== editor.plan.level || plan.quests !== editor.plan.quests) editor.change(plan);
-  });
   on("category", "change", render);
   on("view-stats", "click", () => $("stats").dispatchEvent(new CustomEvent("dialog:open")));
 
   function render() {
     const plan = editor.plan;
-    const p = points(tree, plan);
-    const { attributes, entries } = totals(tree, plan);
+    const p = budget(tree, plan);
+    const { set } = editor;
+    const { attributes, entries } = totals(tree, plan, set);
+    $("set-3").hidden = setCount(tree, plan) < 3;
+    for (const id of sets) $(`set-${id}`).setAttribute("aria-pressed", String(id === (set || "shared")));
+    $("set-budget").textContent = set ? `${p.spent[set] || 0} / ${p.capacity} pts` : `${p.reserved} / ${p.capacity} pts`;
+    $("set-help").textContent = set
+      ? `Showing shared passives and set ${set}.${editor.readOnly ? "" : " New passives apply to this set only."}`
+      : p.reserved
+        ? `${p.shared} shared · ${p.reserved} reserved by your largest set.`
+        : "Shared passives apply to every set.";
     $("build-title").textContent = plan.name;
     document.title = `${plan.name} · YAP`;
     $("class-name").textContent = plan.class;
@@ -117,24 +119,33 @@ export function bindInspector(editor) {
     const pool = pointPool(tree, plan.ascendancy);
     for (const option of options) option.disabled = invested && pointPool(tree, option.value) !== pool;
     const forms = options.filter((option) => !option.disabled);
-    asc.disabled = invested && forms.length < 2;
-    $("asc-help").hidden = !invested;
+    asc.disabled = editor.readOnly || (invested && forms.length < 2);
+    $("asc-help").hidden = !invested || editor.readOnly;
     if (invested) {
       $("asc-help").textContent = asc.disabled
         ? "Refund ascendancy points to switch."
         : `${forms.map((option) => option.textContent).join(" and ")} share these points.`;
     }
-    $("map-level").querySelector("span:last-child").textContent = `Level ${plan.level}  ·  ${p.passive} / ${p.available} pts`;
-    $("budget-label").textContent = `Level ${plan.level} · ${plan.quests} campaign ${plan.quests === 1 ? "point" : "points"}`;
+    $("rename-build").hidden = editor.readOnly;
+    if (editor.readOnly && !rename.hidden) {
+      rename.hidden = true;
+      $("build-title").parentElement.hidden = false;
+    }
+    $("save-copy").disabled = editor.copyBlocked;
     for (const [key, value] of Object.entries(attributes)) $(`stat-${key}`).textContent = value;
     const category = $("category").value;
     const filtered = category === "All" ? entries : entries.filter((e) => e.category === category);
-    const empty = entries.length ? "No bonuses in this category." : "Allocate a passive to see its bonuses.";
+    const empty = entries.length
+      ? "No bonuses in this category."
+      : editor.readOnly
+        ? "No passive bonuses on this tree."
+        : "Allocate a passive to see its bonuses.";
     bonuses($("bonuses"), filtered.slice(0, 5), empty);
     bonuses($("all-bonuses"), entries, empty);
     $("view-stats").hidden = !entries.length;
-    $("snapshot-label").textContent = `Tree ${tree.version} · ${tree.revision.slice(0, 8)}`;
-    $("compare-tree").hidden = tree.revision === workspace.dataset.latest;
+    $("snapshot-label").textContent =
+      `${editor.shared ? `Revision ${plan.sequence} · ` : ""}Tree ${tree.version} · ${tree.revision.slice(0, 8)}`;
+    $("compare-tree").hidden = editor.readOnly || tree.revision === workspace.dataset.latest;
   }
   return { drawer, endRename, render };
 }

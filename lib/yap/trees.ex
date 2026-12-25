@@ -18,6 +18,13 @@ defmodule Yap.Trees do
     )
   end
 
+  def asset(revision, :choices) do
+    case fetch(revision) do
+      {:ok, tree} -> JSON.encode!(%{revision: revision, choices: tree.choices})
+      :error -> nil
+    end
+  end
+
   def asset(revision, field) when field in [:graph, :skills] do
     Repo.one(from s in Snapshot, where: s.revision == ^revision, select: field(s, ^field))
   end
@@ -25,7 +32,7 @@ defmodule Yap.Trees do
   # One read-only graph per opened revision, shared by LiveViews rather than
   # carrying thousands of nodes in each socket. Unknown keys never enter the cache.
   def fetch(revision) when is_binary(revision) and byte_size(revision) == 40 do
-    key = {__MODULE__, revision}
+    key = {__MODULE__, :planner, revision}
 
     case :persistent_term.get(key, nil) do
       nil ->
@@ -49,12 +56,22 @@ defmodule Yap.Trees do
   defp index(%{"nodes" => nodes, "classes" => classes, "schema" => 2} = graph) do
     %{
       nodes: nodes,
+      choices: choices(graph),
       links: Graph.links(nodes),
       classes: Map.new(classes, &{&1["name"], &1}),
       version: graph["version"],
       revision: graph["revision"],
       limits: graph["limits"]
     }
+  end
+
+  defp choices(%{"choices" => choices}), do: choices
+
+  # Both bundled releases predate the optional effects in the importer.
+  defp choices(%{"revision" => revision}) do
+    file = Application.app_dir(:yap, "priv/trees/#{revision}-choices.json")
+    %{"revision" => ^revision, "choices" => choices} = file |> File.read!() |> JSON.decode!()
+    choices
   end
 
   def sync!(opts \\ []) do

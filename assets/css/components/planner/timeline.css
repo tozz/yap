@@ -1,0 +1,238 @@
+@layer components {
+  @scope (.milestones) {
+    @layer defaults {
+      :scope {
+        position: absolute;
+        bottom: max(var(--map-inset), env(safe-area-inset-bottom));
+        left: 50%;
+        display: flex;
+        align-items: center;
+        width: max-content;
+        max-width: calc(100% - 9.5rem);
+        padding-inline: 0.25rem;
+        anchor-name: --milestones;
+        font-size: 0.9375rem;
+        font-variant-numeric: tabular-nums;
+        line-height: 1.2;
+        color: var(--color-text);
+        background: var(--color-surface-overlay);
+        border: 1px solid var(--color-border-strong);
+        border-radius: var(--control-radius);
+        corner-shape: var(--control-corner-shape);
+        translate: -50% 0;
+      }
+    }
+    @layer elements {
+      button {
+        display: inline-flex;
+        flex: none;
+        gap: 0.375rem;
+        align-items: center;
+        justify-content: center;
+        min-width: 2.75rem;
+        min-height: 2.75rem;
+        padding: 0.25rem 0.625rem;
+        font-weight: 600;
+        white-space: nowrap;
+        border-radius: var(--control-radius);
+        corner-shape: var(--control-corner-shape);
+      }
+      .icon {
+        flex: none;
+        width: 1rem;
+        height: 1rem;
+        background: currentColor;
+      }
+      .summary {
+        display: flex;
+        flex: none;
+        gap: 0.625rem;
+        align-items: center;
+        justify-content: center;
+        padding: 0.375rem 0.625rem;
+        color: var(--color-text-muted);
+        white-space: nowrap;
+      }
+      .mode {
+        display: none;
+        font-weight: 600;
+        color: var(--color-stat-value);
+      }
+      .browse,
+      .actions {
+        display: flex;
+        align-items: center;
+        min-width: 0;
+      }
+      .actions {
+        flex: none;
+        gap: 0.25rem;
+      }
+      #browse-milestones {
+        flex: 1;
+        min-width: 0;
+      }
+      #milestone-label {
+        max-width: 14rem;
+        overflow: hidden;
+        text-overflow: ellipsis;
+      }
+      #add-milestone,
+      #use-milestone,
+      [type="submit"] {
+        color: var(--color-primary);
+      }
+      .picker {
+        position: fixed;
+        inset: auto;
+        bottom: calc(anchor(top) + 0.5rem);
+        left: anchor(center);
+        width: min(23rem, 100dvw - 2 * var(--map-inset) - env(safe-area-inset-left) - env(safe-area-inset-right));
+        padding: 0.25rem;
+        margin: 0;
+        position-anchor: --milestones;
+        color: var(--color-text);
+        background: var(--color-surface-overlay);
+        border: 1px solid var(--color-border-strong);
+        border-radius: var(--panel-radius);
+        corner-shape: var(--control-corner-shape);
+        box-shadow: 0 6px 24px var(--color-shadow-strong);
+        translate: -50% 0;
+      }
+      h2 {
+        padding: 0.5rem 0.625rem;
+        font-size: 1.125rem;
+        color: var(--color-primary);
+        border-bottom: 1px solid var(--color-border);
+      }
+      ol {
+        max-height: min(45dvh, 100dvh - 13rem);
+        padding: 0.375rem 0.25rem;
+        overflow-y: auto;
+        overscroll-behavior: contain;
+        list-style: none;
+      }
+      li,
+      form {
+        display: flex;
+        align-items: center;
+      }
+      li > button {
+        color: var(--color-text-muted);
+      }
+      .view {
+        flex: 1;
+        justify-content: space-between;
+        min-width: 0;
+        color: var(--color-text);
+        text-align: left;
+        overflow-wrap: anywhere;
+        white-space: normal;
+      }
+      small {
+        flex: none;
+        font-size: 0.875rem;
+        font-weight: 400;
+        color: var(--color-text-muted);
+      }
+      form {
+        gap: 0.375rem;
+        width: 100%;
+        padding-left: 0.25rem;
+      }
+      .form-element {
+        flex: 1;
+        min-width: 0;
+      }
+      .form-actions {
+        gap: 0;
+        margin: 0;
+      }
+    }
+    @layer modifiers {
+      :scope:has(.actions:not([hidden])) {
+        width: 46rem;
+        .browse {
+          flex: 1 1 9rem;
+        }
+      }
+      @media (width < 55rem) {
+        :scope {
+          left: max(var(--map-inset), env(safe-area-inset-left));
+          flex-wrap: wrap;
+          justify-content: center;
+          max-width: calc(100% - 5.5rem - env(safe-area-inset-left) - env(safe-area-inset-right));
+          translate: none;
+        }
+        .picker {
+          left: max(var(--map-inset), env(safe-area-inset-left));
+          translate: none;
+        }
+        .browse {
+          max-width: 100%;
+        }
+        button {
+          padding-inline: 0.375rem;
+        }
+        :scope:has(.actions:not([hidden])) {
+          width: 35rem;
+          .summary {
+            flex-basis: 100%;
+            border-bottom: 1px solid var(--color-border);
+          }
+        }
+      }
+      @media (width < 32rem) {
+        :scope {
+          width: 21rem;
+        }
+        :scope:has(.browse:not([hidden])) .summary {
+          flex-basis: 100%;
+          font-size: 0.875rem;
+          border-bottom: 1px solid var(--color-border);
+        }
+        .fa-light-bookmark {
+          display: none;
+        }
+        .browse {
+          flex: 1 1 9rem;
+        }
+        :scope:has(.actions:not([hidden])) .browse {
+          flex-basis: 100%;
+        }
+        .actions {
+          justify-content: space-evenly;
+          width: 100%;
+        }
+      }
+      @media (width < 24rem) {
+        :scope:has(.browse:not([hidden])) .suffix {
+          display: none;
+        }
+      }
+    }
+    @layer states {
+      :scope:has(.actions:not([hidden])) .mode {
+        display: block;
+      }
+      :scope:has(.actions:not([hidden])) #browse-milestones,
+      .view[aria-current="true"] {
+        color: var(--color-stat-value);
+      }
+      button:disabled {
+        opacity: 0.5;
+      }
+      li:has(form:not([hidden])) > button {
+        display: none;
+      }
+      button:enabled:hover,
+      :scope:has(.picker:popover-open) #browse-milestones {
+        color: var(--color-primary-hover);
+        background: var(--color-surface-raised);
+      }
+      .remove:enabled:hover {
+        color: var(--color-danger-text);
+      }
+    }
+  }
+}

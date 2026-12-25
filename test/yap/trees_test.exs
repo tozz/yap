@@ -57,7 +57,9 @@ defmodule Yap.TreesTest do
     end
 
     defp revise(blob, revision) do
-      blob |> :zlib.gunzip() |> JSON.decode!() |> Map.put("revision", revision) |> JSON.encode!() |> :zlib.gzip()
+      graph = blob |> :zlib.gunzip() |> JSON.decode!()
+      {:ok, tree} = Trees.fetch(graph["revision"])
+      graph |> Map.merge(%{"revision" => revision, "choices" => tree.choices}) |> JSON.encode!() |> :zlib.gzip()
     end
   end
 
@@ -272,6 +274,52 @@ defmodule Yap.TreesTest do
     end
   end
 
+  test "incomplete choices and dangling requirements cannot become a new release" do
+    data = import_fixture()
+
+    # Losing both conversion fields must not turn weapon masteries into
+    # unrestricted free shared passives.
+    for key <- ~w(50042 8272) do
+      assert_raise ArgumentError, "Invalid weapon set conversion at #{key}", fn ->
+        data
+        |> update_in(["nodes", key], &Map.drop(&1, ~w(passivePointsGranted weaponPassivePointsGranted)))
+        |> normalize()
+      end
+    end
+
+    for {key, property} <- [
+          {"50042", "passivePointsGranted"},
+          {"50042", "weaponPassivePointsGranted"},
+          {"8478", "isFree"},
+          {"42416", "isMultipleChoiceVariant"},
+          {"42416", "variantEffects"},
+          {"12795", "isMultipleChoiceOption"},
+          {"12795", "multipleChoiceParent"}
+        ] do
+      assert_raise ArgumentError, fn -> data |> update_in(["nodes", key], &Map.delete(&1, property)) |> normalize() end
+    end
+
+    assert_raise ArgumentError, fn ->
+      data |> put_in(["nodes", "42416", "variantEffects", Access.at(0), "stats"], [" "]) |> normalize()
+    end
+
+    assert_raise ArgumentError, fn ->
+      data |> put_in(["nodes", "479", "unlockConstraint", "ascendancy"], "Unknown") |> normalize()
+    end
+
+    for {key, property, value} <- [
+          {"42416", "variantEffects", []},
+          {"42416", "variantEffects", List.duplicate(%{"effect" => 1, "stats" => ["Duplicate"]}, 2)},
+          {"12795", "multipleChoiceParent", 34566},
+          {"50042", "weaponPassivePointsGranted", 6.0},
+          {"50042", "weaponPassivePointsGranted", -6},
+          {"8478", "isFree", false},
+          {"5252", "unlockConstraint", %{"nodes" => [999_999]}}
+        ] do
+      assert_raise ArgumentError, fn -> data |> put_in(["nodes", key, property], value) |> normalize() end
+    end
+  end
+
   test "point and attribute grants must be numeric before a snapshot can be used" do
     data = import_fixture()
 
@@ -393,6 +441,25 @@ defmodule Yap.TreesTest do
 
     nodes =
       Enum.reduce(starts, snapshot["nodes"], fn {key, ids}, nodes -> put_in(nodes, [key, "classStartIndex"], ids) end)
+
+    {:ok, tree} = Trees.fetch(snapshot["revision"])
+
+    nodes =
+      Enum.reduce(tree.choices["options"], nodes, fn {key, options}, nodes ->
+        if hd(options)["child"] do
+          Enum.reduce(options, nodes, fn option, acc ->
+            put_in(acc, [option["key"], "multipleChoiceParent"], String.to_integer(key))
+          end)
+        else
+          effects = for opt <- options, do: %{"effect" => String.to_integer(opt["key"]), "stats" => opt["stats"]}
+          put_in(nodes, [key, "variantEffects"], effects)
+        end
+      end)
+
+    nodes =
+      Enum.reduce(tree.choices["conversions"], nodes, fn {key, amount}, nodes ->
+        put_in(nodes, [key, "weaponPassivePointsGranted"], amount)
+      end)
 
     roster =
       for c <- classes do

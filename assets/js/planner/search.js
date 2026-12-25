@@ -52,13 +52,14 @@ export function bindSearch(root, map, select, signal) {
       item.setAttribute("aria-selected", "false");
       const asc = map.tree.ascendancies?.get(node.ascendancyId);
       if (asc && !node.isAscendancyStart && asc.id !== map.plan.ascendancy) item.append(` · ${asc.name}`);
-      if (node.stats.length) {
-        const line = term
-          ? node.effects.find((effect) => referenceParts(effect).some((part) => part.id === term))?.text
-          : (node.stats.find((s) => s.toLowerCase().includes(query)) ??
-            node.effects?.find((effect) => effect.skillText?.includes(query))?.text);
-        item.append(element("small", line || node.stats[0]));
-      }
+      const effects = node.options
+        ? [...node.effects, ...Array.from(node.options.values()).flatMap((option) => option.effects)]
+        : node.effects;
+      const line = term
+        ? effects?.find((effect) => referenceParts(effect).some((part) => part.id === term))?.text
+        : (node.stats.find((s) => s.toLowerCase().includes(query)) ??
+          effects?.find((effect) => effect.text.toLowerCase().includes(query) || effect.skillText?.includes(query))?.text);
+      if (line || node.stats.length) item.append(element("small", line || node.stats[0]));
       return item;
     });
     list.replaceChildren(...items);

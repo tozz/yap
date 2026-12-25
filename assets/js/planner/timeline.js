@@ -1,0 +1,213 @@
+import { budget } from "./allocations.js";
+import { maxMilestones, pointLabel, snapshot, validName, withSnapshot } from "./milestones.js";
+import { element } from "./search.js";
+
+function action(label, icon, handle) {
+  const button = document.createElement("button");
+  button.type = "button";
+  button.title = label;
+  button.setAttribute("aria-label", label);
+  const mark = document.createElement("span");
+  mark.className = `icon fa-light-${icon}`;
+  mark.setAttribute("aria-hidden", "true");
+  button.append(mark);
+  button.onclick = handle;
+  return button;
+}
+
+export function bindTimeline(editor) {
+  const { $, on, tree, shared } = editor;
+  const { camera } = editor.map;
+  const current = () => editor.history.current;
+  const entries = () => current().milestones ?? [];
+  const picker = $("milestone-picker");
+  const browse = $("browse-milestones");
+  const list = $("milestone-list");
+  const form = $("milestone-form");
+  const title = $("milestone-title");
+  const add = $("add-milestone");
+  let selected = -1;
+  let original;
+  let editing;
+  let listed;
+  let rows = [];
+
+  function endRename() {
+    if (!editing) return;
+    form.hidden = true;
+    picker.append(form);
+    editing = null;
+  }
+
+  function row(entry, index, label) {
+    const item = document.createElement("li");
+    const open = document.createElement("button");
+    open.type = "button";
+    open.className = "view";
+    open.append(element("span", label));
+    const points = pointLabel(tree, entry);
+    if (points !== entry.title) open.append(element("small", points));
+    open.onclick = () => show(index);
+    item.append(open);
+    if (shared) return { item, label, open };
+
+    const rename = action(`Rename ${label}`, "pencil", () => {
+      editing = { index, rename };
+      item.append(form);
+      form.hidden = false;
+      title.value = entry.title;
+      title.select();
+    });
+    const remove = action(`Delete ${label}`, "trash-can", () => {
+      const updated = entries().toSpliced(index, 1);
+      if (index === selected) returnToBuild(updated);
+      else {
+        if (index < selected) selected--;
+        editor.changeMilestones(updated);
+      }
+      if (rows.length) rows[Math.min(index, rows.length - 1)].open.focus();
+      else {
+        picker.hidePopover();
+        add.focus();
+      }
+      editor.announce(`Deleted ${label}. ${selected >= 0 ? "Go back to the build to undo." : "Undo to restore it."}`);
+    });
+    remove.className = "remove";
+    item.append(rename, remove);
+    return { item, label, open, rename };
+  }
+
+  function render() {
+    const steps = entries();
+    const preview = steps[selected];
+    const p = budget(tree, editor.plan);
+    if (editor.saveState === "saved" && !shared) {
+      document.getElementById("save-status").textContent = preview ? "Preview" : editor.account ? "Saved" : "Saved locally";
+    }
+    $("map-points").textContent = `${editor.set ? `Set ${editor.set} · ` : ""}${p.passive} / ${p.available} pts`;
+    $("milestone-nav").hidden = !steps.length;
+    $("preview-actions").hidden = !preview;
+    if (!shared) {
+      $("map-edit-hint").hidden = !!preview;
+      add.hidden = !!preview;
+      add.disabled = steps.length >= maxMilestones;
+      add.title = add.disabled ? `Delete a milestone to add another (limit ${maxMilestones}).` : "Save the current tree as a milestone";
+    }
+    $("previous-milestone").hidden = $("next-milestone").hidden = !preview || steps.length < 2;
+    $("previous-milestone").disabled = selected <= 0;
+    $("next-milestone").disabled = selected >= steps.length - 1;
+
+    // Rebuild rows only when the list changes. Save replies can arrive mid-rename.
+    if (listed !== current().milestones) {
+      endRename();
+      listed = current().milestones;
+      const byTitle = new Map();
+      for (const step of steps) byTitle.set(step.title, (byTitle.get(step.title) ?? 0) + 1);
+      rows = steps.map((step, index) => {
+        const label = byTitle.get(step.title) > 1 ? `${index + 1}. ${step.title}` : step.title;
+        return row(step, index, label);
+      });
+      list.replaceChildren(...rows.map(({ item }) => item));
+    }
+    const label = preview ? rows[selected].label : `Milestones (${steps.length})`;
+    $("milestone-label").textContent = label;
+    browse.title = preview ? `Preview · ${label}` : label;
+    for (const [index, { open }] of rows.entries()) open.setAttribute("aria-current", String(index === selected));
+  }
+
+  function show(index) {
+    const entry = entries()[index];
+    if (!entry) return;
+    picker.hidePopover();
+    editor.details.dismiss(false);
+    if (selected < 0) original = { set: editor.set, view: camera.view() };
+    selected = index;
+    editor.render();
+    browse.focus({ preventScroll: true });
+    editor.announce(`Previewing ${rows[index].label}. ${pointLabel(tree, entry)}. Your build is unchanged.`);
+  }
+
+  function exit() {
+    editor.details.dismiss(false);
+    selected = -1;
+  }
+
+  function returnToBuild(remaining) {
+    exit();
+    editor.set = original.set;
+    if (remaining) editor.changeMilestones(remaining);
+    else editor.render();
+    // Changing ascendancy reframes the map during render.
+    camera.restore(original.view);
+  }
+
+  function back() {
+    if (selected < 0) return;
+    returnToBuild();
+    browse.focus({ preventScroll: true });
+    editor.announce("Back to the current build.");
+  }
+
+  on("previous-milestone", "click", () => show(selected - 1));
+  on("next-milestone", "click", () => show(selected + 1));
+  on("return-current", "click", back);
+
+  if (!shared) {
+    on("add-milestone", "click", () => {
+      if (editor.readOnly || entries().length >= maxMilestones) return;
+      const entry = { ...snapshot(current()), title: pointLabel(tree, current()) };
+      if (!editor.changeMilestones([...entries(), entry])) return;
+      picker.showPopover({ source: browse });
+      rows.at(-1).open.focus();
+      editor.announce(`Added ${entry.title}. Keep building or rename the milestone.`);
+    });
+    on("use-milestone", "click", () => {
+      const entry = entries()[selected];
+      if (!entry) return;
+      exit();
+      // Socket and set keys are numeric. Comparing just the two allocations
+      // works even after reloading, when they no longer share references.
+      if (JSON.stringify(snapshot(current())) === JSON.stringify(snapshot(entry))) {
+        editor.render();
+        editor.announce("Back to the build. It already matches this milestone.");
+      } else if (editor.change(withSnapshot(current(), entry))) {
+        editor.announce(`Using ${entry.title}. Undo to return to your previous tree.`);
+      }
+      browse.focus({ preventScroll: true });
+    });
+    const cancel = () => {
+      const button = editing?.rename;
+      endRename();
+      button?.focus();
+    };
+    on("cancel-title", "click", cancel);
+    on("milestone-picker", "beforetoggle", (event) => {
+      if (event.newState === "closed") endRename();
+    });
+    on("milestone-form", "keydown", (event) => {
+      if (event.key !== "Escape" || event.isComposing) return;
+      event.preventDefault();
+      cancel();
+    });
+    on("milestone-form", "submit", (event) => {
+      event.preventDefault();
+      if (!editing) return;
+      const { index } = editing;
+      const value = title.value.trim();
+      if (!validName(value)) return title.select();
+      const entry = entries()[index];
+      if (value === entry.title) return cancel();
+      editor.changeMilestones(entries().with(index, { ...entry, title: value }));
+      rows[index].rename.focus();
+      editor.announce(`Renamed milestone to ${value}.`);
+    });
+  }
+
+  return {
+    back,
+    get preview() {
+      return current().milestones?.[selected];
+    },
+    render,
+  };
+}

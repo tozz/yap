@@ -1,0 +1,567 @@
+{
+  "choices": {
+    "conversions": {
+      "50042": 6,
+      "8272": 100
+    },
+    "manifold": "50042",
+    "masteries": [
+      "13437",
+      "18262",
+      "18378",
+      "32805",
+      "46444",
+      "49122",
+      "8478"
+    ],
+    "options": {
+      "11312": [
+        {
+          "grants": {
+            "Into The Shadows": {
+              "description": "Your supernaturally enhanced reflexes allow you to turn the tables on enemies. This Skill is automatically [Trigger|Triggered] when you are [Hit], causing you to enter [Stealth], create a [Shade], and dull the senses of enemies around you, reducing their ability to detect you as if they were [Blind|Blinded].",
+              "tags": "[Spell], [Trigger], [AoESkill|AoE], [DurationSkill|Duration]"
+            }
+          },
+          "key": "176",
+          "stats": [
+            "[Deflect|Deflected] [Hit|Hits] do not break [Stealth]",
+            "Grants Skill: <underline>{Into The Shadows}"
+          ]
+        },
+        {
+          "grants": {
+            "Into The Shadows": {
+              "description": "Your supernaturally enhanced reflexes allow you to turn the tables on enemies. This Skill is automatically [Trigger|Triggered] when you are [Hit], causing you to enter [Stealth], create a [Shade], and dull the senses of enemies around you, reducing their ability to detect you as if they were [Blind|Blinded].",
+              "tags": "[Spell], [Trigger], [AoESkill|AoE], [DurationSkill|Duration]"
+            }
+          },
+          "key": "7897",
+          "stats": [
+            "[Deflect] all [Hit|Hits] while in [Stealth]",
+            "Grants Skill: <underline>{Into The Shadows}"
+          ]
+        }
+      ],
+      "15622": [
+        {
+          "grants": {
+            "Leylines": {
+              "description": "While active, areas of intense runic energy are revealed to you. Standing over them grants you a powerful damage boost but constantly drains your [Ward|Runic Ward]. Running out of [Ward|Runic Ward] causes the energy to temporarily dissipate.",
+              "tags": "[Buff], [Persistent], [AoESkill|AoE]"
+            }
+          },
+          "key": "53147",
+          "stats": [
+            "Grants Skill: <underline>{Leylines}"
+          ]
+        },
+        {
+          "grants": {
+            "Remnants of Kalguur": {
+              "description": "While active, enemies you [Immobilised|Immobilise] or kill have a chance to generate a [Ward|Runic Ward] [Remnant]. These [Remnant|Remnants] can [Overflow] your [Ward|Runic Ward].",
+              "tags": "[Buff], [Persistent], [Remnant]"
+            }
+          },
+          "key": "51605",
+          "stats": [
+            "Grants Skill: <underline>{Remnants of Kalguur}"
+          ]
+        },
+        {
+          "grants": {
+            "Conductive Runes": {
+              "description": "Spend [Ward|Runic Ward] to create a number of [Hazard|Hazardous] Runes in a cone in front of you, which arm after a time. After arming, these Runes will activate when enemies step on them, exploding to deal [Attack] damage that is not based on your [MartialWeapon|Weapon]'s damage and apply [Electrocute|Electrocution] buildup.",
+              "tags": "[Attack], [AoESkill|AoE], [Lightning], [DurationSkill|Duration], [Hazard]"
+            }
+          },
+          "key": "9043",
+          "stats": [
+            "Grants Skill: <underline>{Conductive Runes}"
+          ]
+        },
+        {
+          "grants": {
+            "Fragments Of The Past": {
+              "description": "Spend [Ward|Runic Ward] to create a Verisium volcano that deals damage on initial eruption and [Trigger|Triggers] [Fragment|Ice Fragments].",
+              "tags": "[Attack], [Trigger], [Projectile], [AoESkill|AoE], [Sustained], [Cold], [DurationSkill|Duration], [Fragment]"
+            }
+          },
+          "key": "53928",
+          "stats": [
+            "Grants Skill: <underline>{Fragments Of The Past}"
+          ]
+        }
+      ],
+      "16433": [
+        {
+          "child": true,
+          "key": "12795",
+          "start": "54447"
+        },
+        {
+          "child": true,
+          "key": "57253",
+          "start": "47175"
+        }
+      ],
+      "18158": [
+        {
+          "grants": {
+            "Covenant of Beidat": {
+              "description": "Forms a Covenant of Beidat, draining your Mana while active and sacrificing all your [Undead] [Minion|Minions] on Cast to grant you [BeidatBuff|Tribute of Beidat]. You and [Allies] deal more [Spell] Damage and recover Mana on Kill while within the Covenant.",
+              "tags": "[Spell], [AoESkill|AoE], [Physical], [DurationSkill|Duration]"
+            }
+          },
+          "key": "60556",
+          "stats": [
+            "Grants Skill: <underline>{Covenant of Beidat}"
+          ]
+        },
+        {
+          "grants": {
+            "Covenant of Ghorr": {
+              "description": "Forms a Covenant of Ghorr that drains your Life while active to create a Swarm of [Withered|Withering] Bloatflies every few seconds. You and [Allies] deal more Damage over Time and recover Life on Kill while within the Covenant.",
+              "tags": "[Spell], [Minion], [AoESkill|AoE], [DurationSkill|Duration]"
+            }
+          },
+          "key": "14424",
+          "stats": [
+            "Grants Skill: <underline>{Covenant of Ghorr}"
+          ]
+        },
+        {
+          "grants": {
+            "Covenant of K'Tash": {
+              "description": "Forms a Covenant of K'Tash that drains your [EnergyShield|Energy Shield] and interrupts [ESRecharge|Energy Shield Recharge] while it is active. You and [Allies] have more [Minion] Damage and recover [EnergyShield|Energy Shield] on Kill while within the Covenant. All [Allies|Allied] [Minion|Minions] within the Covenant gain a [SoulEaterMonster|Soul] when any [Allies|Ally] within the Covenant Kills.",
+              "tags": "[Spell], [AoESkill|AoE], [DurationSkill|Duration]"
+            }
+          },
+          "key": "10155",
+          "stats": [
+            "Grants Skill: <underline>{Covenant of K'Tash}"
+          ]
+        }
+      ],
+      "30726": [
+        {
+          "grants": {
+            "Blades of the Blackguard": {
+              "description": "Your Blackguard training showed you the power of shocking brutality. Your [Slam|Slams] [Trigger] Blades of the Blackguard to erupt at their target location, dealing damage to nearby targets. These blades can be charged with [Chain|Chaining] [Lightning] beams, causing them to fire their own periodic [Chain] [Lightning].",
+              "tags": "[Attack], [Trigger], [Melee], [AoESkill|AoE], [Sustained], [DurationSkill|Duration]"
+            }
+          },
+          "key": "19496",
+          "stats": [
+            "Grants Skill: <underline>{Blades of the Blackguard}"
+          ]
+        },
+        {
+          "grants": {
+            "Blood of the Arena": {
+              "description": "Your formative years were bathed in blood. Your [Physical] [Hit|Hits] cause [BloodLoss|Blood Loss], and [LifeLeech|Leech] Life based on the target's [BloodLoss|Blood Loss].",
+              "tags": "[Buff], [Persistent], [Physical]"
+            }
+          },
+          "key": "49529",
+          "stats": [
+            "Grants Skill: <underline>{Blood of the Arena}"
+          ]
+        },
+        {
+          "grants": {
+            "Sand of the Dunes": {
+              "description": "Barely scraping a living surrounded by the sands of a harsh desert has taught you many tricks. [Trigger] a Sand Disk when you [HeavyStun|Heavy Stun] a target.",
+              "tags": "[Attack], [Trigger], [AoESkill|AoE], [Sustained], [DurationSkill|Duration]"
+            }
+          },
+          "key": "52303",
+          "stats": [
+            "Grants Skill: <underline>{Sand of the Dunes}"
+          ]
+        }
+      ],
+      "34566": [
+        {
+          "child": true,
+          "key": "49874"
+        },
+        {
+          "child": true,
+          "key": "37"
+        },
+        {
+          "child": true,
+          "key": "1718"
+        }
+      ],
+      "36189": [
+        {
+          "grants": {
+            "Maraketh Standard": {
+              "description": "Your placed [Banner|Banners] periodically kick up [Whirlwind|Whirlwinds], [Slow|Slowing] enemies and [Blind|Blinding] them in its area of effect. Entering or leaving the [Whirlwind] collapses it, dealing damage, causing [Knockback] and [Buff|Buffing] nearby [Allies].",
+              "tags": "[Attack], [Buff], [Persistent], [Trigger], [AoESkill|AoE], [DurationSkill|Duration]"
+            }
+          },
+          "key": "20710",
+          "stats": [
+            "Grants Skill: <underline>{Maraketh Standard}"
+          ]
+        },
+        {
+          "grants": {
+            "Karui Standard": {
+              "description": "Your placed [Banner|Banners] periodically thrust [Earthen] protrusions from the ground. [Warcry|Warcries] performed near these protrusions will cause them to shatter, [Slam|Slamming] surrounding enemies and [Buff|Buffing] nearby [Allies].",
+              "tags": "[Attack], [Buff], [Persistent], [Trigger], [Melee], [Slam], [AoESkill|AoE], [DurationSkill|Duration]"
+            }
+          },
+          "key": "21650",
+          "stats": [
+            "Grants Skill: <underline>{Karui Standard}"
+          ]
+        },
+        {
+          "grants": {
+            "Vaal Standard": {
+              "description": "Your placed [Banner|Banners] periodically forms fields of [BloodGround|Blood Ground], dealing damage over time to enemies in its area of effect, and [Buff|Buffing] [Allies] that enter them for a short time.",
+              "tags": "[Spell], [Buff], [Persistent], [Trigger], [AoESkill|AoE], [Physical], [DurationSkill|Duration]"
+            }
+          },
+          "key": "44073",
+          "stats": [
+            "Grants Skill: <underline>{Vaal Standard}"
+          ]
+        },
+        {
+          "grants": {
+            "Ezomyte Standard": {
+              "description": "Your placed [Banner|Banners] apply the socketed [Curse] Skill to any enemies within their area.",
+              "tags": "[Buff], [Persistent], [AoESkill|AoE], [Aura], [Meta]"
+            }
+          },
+          "key": "55212",
+          "stats": [
+            "Grants Skill: <underline>{Ezomyte Standard}"
+          ]
+        },
+        {
+          "grants": {
+            "Kalguuran Standard": {
+              "description": "Your placed [Banner|Banners] periodically mark the ground with runes. These Runemarks explode when enemies approach dealing [Attack] damage that is not based on your [MartialWeapon|Weapon]'s damage, applying [Electrocute|Electrocution Buildup], and [Buff|Buffing] nearby [Allies].",
+              "tags": "[Attack], [Buff], [Persistent], [Trigger], [AoESkill|AoE], [Lightning], [DurationSkill|Duration], [Hazard]"
+            }
+          },
+          "key": "4106",
+          "stats": [
+            "Grants Skill: <underline>{Kalguuran Standard}"
+          ]
+        }
+      ],
+      "3781": [
+        {
+          "key": "63530",
+          "stats": [
+            "[Chaos] Damage from [Hit|Hits] also [Contributes|Contributes] to [Flammability] and [Ignite] [BuffMagnitude|Magnitudes]"
+          ]
+        },
+        {
+          "key": "48096",
+          "stats": [
+            "[Chaos] Damage from [Hit|Hits] also [Contributes|Contributes] to [Freeze] Buildup"
+          ]
+        },
+        {
+          "key": "53592",
+          "stats": [
+            "[Chaos] Damage from [Hit|Hits] also [Contributes|Contributes] to [Shock] Chance"
+          ]
+        },
+        {
+          "key": "42427",
+          "stats": [
+            "Grants [UnravellingBuff|Unravelling]"
+          ]
+        }
+      ],
+      "42151": [
+        {
+          "key": "15108",
+          "stats": [
+            "Grants Item: <underline>{Maligaro's Perfection}"
+          ]
+        },
+        {
+          "grants": {
+            "Izaro's Prototype": {
+              "description": "Raise Izaro's Prototype [Totem], which holds your [Hazard|Hazards] in stasis, preventing them from being triggered by enemies. It periodically releases a Pulse, triggering and [Rearm|Rearming] the [Hazard|Hazards].",
+              "tags": "[Totem], [AoESkill|AoE], [DurationSkill|Duration], [Nova]"
+            }
+          },
+          "key": "42117",
+          "stats": [
+            "Grants Skill: <underline>{Izaro's Prototype}"
+          ]
+        },
+        {
+          "grants": {
+            "Cadigan's Masterwork": {
+              "description": "You are accompanied by a Masterwork [ExpeditionSentinel|Verisium Sentry] that grants you random Runic Modifiers. The Modifiers granted change randomly between areas. ",
+              "tags": "[Buff], [Persistent]"
+            }
+          },
+          "key": "54955",
+          "stats": [
+            "Grants Skill: <underline>{Cadigan's Masterwork}"
+          ]
+        }
+      ],
+      "42416": [
+        {
+          "key": "59542",
+          "stats": [
+            "[Projectile|Projectiles] deal 0% more [Hit] damage to targets in the first 3.5 metres of their movement, scaling up with distance travelled to reach 20% after 7 metres"
+          ]
+        },
+        {
+          "key": "41875",
+          "stats": [
+            "[Projectile|Projectiles] deal 20% more [Hit] damage to targets in the first 3.5 metres of their movement, scaling down with distance travelled to reach 0% after 7 metres"
+          ]
+        }
+      ],
+      "52121": [
+        {
+          "key": "48839",
+          "stats": [
+            "15% more Damage while a single Rare or Unique enemy is in your [Presence]",
+            "15% less Damage taken while [Surrounded]"
+          ]
+        },
+        {
+          "key": "996",
+          "stats": [
+            "15% more Damage while [Surrounded]",
+            "15% less Damage taken while a single Rare or Unique enemy is in your [Presence]"
+          ]
+        }
+      ],
+      "52395": [
+        {
+          "key": "664",
+          "stats": [
+            "All [FlamesOfChayula|Flames of Chayula] that you manifest are [PurpleFlamesOfChayula|Purple]"
+          ]
+        },
+        {
+          "key": "26283",
+          "stats": [
+            "All [FlamesOfChayula|Flames of Chayula] that you manifest are [BlueFlamesOfChayula|Blue]"
+          ]
+        },
+        {
+          "key": "56331",
+          "stats": [
+            "All [FlamesOfChayula|Flames of Chayula] that you manifest are [RedFlamesOfChayula|Red]"
+          ]
+        }
+      ],
+      "57008": [
+        {
+          "key": "60964",
+          "stats": [
+            "Prevent 0.5% of Life Loss from [Hit|Hits] per [Rage], up to a maximum of 50%, then lose\nthat much Life over 4 seconds",
+            "30% less effects of [Rage]"
+          ]
+        },
+        {
+          "key": "14514",
+          "stats": [
+            "[LifeLeech|Life Leech] can [Overflow|Overflow] maximum Life",
+            "80% less amount of [LifeLeech|Life Leeched] while on Full Life"
+          ]
+        },
+        {
+          "key": "25284",
+          "stats": [
+            "[Deflect] [Hit|Hits] you take if you haven't [Deflect|Deflected] [Recently]",
+            "[Deflect|Deflecting] grants a Frenzy [Charges|Charge] if you haven't [Deflect|Deflected] [Recently]"
+          ]
+        }
+      ],
+      "57141": [
+        {
+          "grants": {
+            "Explosive Concoction": {
+              "description": "Consume charges from your Mana [Flask] to throw a flask that explodes, dealing [Fire] [Attack] damage in an area. Additional smaller flasks are thrown at nearby [Ignite|Ignited] Enemies. This damage is not based on your unarmed damage, so this is not considered an [UnarmedAttack|Unarmed Attack].",
+              "tags": "[Attack], [Projectile], [AoESkill|AoE], [Fire]"
+            }
+          },
+          "key": "38004",
+          "stats": [
+            "Grants Skill: <underline>{Explosive Concoction}"
+          ]
+        },
+        {
+          "grants": {
+            "Shattering Concoction": {
+              "description": "Consume charges from your Mana [Flask] to throw a flask that explodes, dealing [Cold] [Attack] damage in an area and inflicting [Exposure]. This damage is not based on your unarmed damage, so this is not considered an [UnarmedAttack|Unarmed Attack].",
+              "tags": "[Attack], [Projectile], [AoESkill|AoE], [Cold]"
+            }
+          },
+          "key": "18940",
+          "stats": [
+            "Grants Skill: <underline>{Shattering Concoction}"
+          ]
+        },
+        {
+          "grants": {
+            "Fulminating Concoction": {
+              "description": "Consume charges from your Mana [Flask] to throw a flask that explodes, dealing [Lightning] [Attack] damage in an area with high chance to [Shock]. This damage is not based on your unarmed damage, so this is not considered an [UnarmedAttack|Unarmed Attack].",
+              "tags": "[Attack], [Projectile], [AoESkill|AoE], [Lightning]"
+            }
+          },
+          "key": "56618",
+          "stats": [
+            "Grants Skill: <underline>{Fulminating Concoction}"
+          ]
+        },
+        {
+          "grants": {
+            "Acidic Concoction": {
+              "description": "Consume charges from your Mana [Flask] to throw a flask that explodes, dealing [Physical] [Attack] damage in an area and creating a cloud of flammable [NecroticPoison|Poisonous] gas if hitting a target that is [Poison|Poisoned]. The cloud will explode if hit by a [Detonator] Skill, creating a fiery blast. If a target that is hit is [Poison|Poisoned], all regular [Poison] on the target is transformed into [NecroticPoison|Necrotic Poison] and its duration is refreshed. This damage is not based on your unarmed damage, so this is not considered an [UnarmedAttack|Unarmed Attack].",
+              "tags": "[Attack], [Projectile], [AoESkill|AoE], [Physical], [DurationSkill|Duration], [Payoff]"
+            }
+          },
+          "key": "58379",
+          "stats": [
+            "Grants Skill: <underline>{Acidic Concoction}"
+          ]
+        },
+        {
+          "grants": {
+            "Bleeding Concoction": {
+              "description": "Consume charges from your Mana [Flask] to throw a flask that explodes, dealing [Physical] [Attack] damage in an area and [Aggravate|Aggravating Bleeding] on Enemies hit. This damage is not based on your unarmed damage, so this is not considered an [UnarmedAttack|Unarmed Attack].",
+              "tags": "[Attack], [Projectile], [AoESkill|AoE], [Physical]"
+            }
+          },
+          "key": "9710",
+          "stats": [
+            "Grants Skill: <underline>{Bleeding Concoction}"
+          ]
+        }
+      ],
+      "60287": [
+        {
+          "key": "32952",
+          "stats": [
+            "+2 to Level of all Skills with a [Strength] requirement"
+          ]
+        },
+        {
+          "key": "63259",
+          "stats": [
+            "+2 to Level of all Skills with a [Dexterity] requirement"
+          ]
+        },
+        {
+          "key": "37397",
+          "stats": [
+            "+2 to Level of all Skills with an [Intelligence] requirement"
+          ]
+        }
+      ],
+      "635": [
+        {
+          "grants": {
+            "Forge of the Molten One": {
+              "description": "Superheat your weapon and hurl it at the target location, encapsulating it in a molten sphere. Standing near the sphere periodically grants you Redblade-Forged, which is Consumed by your [Strike|Strikes] to unleash a fiery flare. [Slam|Slams] that hit the sphere cause an eruption of lava. Reusing this Skill recalls your weapon.",
+              "tags": "[Attack], [Trigger], [Melee], [AoESkill|AoE], [Fire], [DurationSkill|Duration]"
+            }
+          },
+          "key": "19007",
+          "stats": [
+            "Grants Skill: <underline>{Forge of the Molten One}"
+          ]
+        },
+        {
+          "grants": {
+            "Tempest of the Snowy Peaks": {
+              "description": "Coat your weapon in frost and hurl it at the target location, enveloping it in an icy Tempest. Non-[Return|Returning] [Projectile|Projectiles] that touch the Tempest are copied and [Trigger] a burst of ice at the end of their flight. [Slam|Slamming] the Tempest [Trigger|Triggers] bursts of ice under nearby enemies. Reusing this Skill recalls your weapon.",
+              "tags": "[Attack], [Trigger], [Melee], [AoESkill|AoE], [Cold], [DurationSkill|Duration]"
+            }
+          },
+          "key": "19993",
+          "stats": [
+            "Grants Skill: <underline>{Tempest of the Snowy Peaks}"
+          ]
+        },
+        {
+          "grants": {
+            "Conduit of the Stormy Seas": {
+              "description": "Charge your weapon and hurl it at the target location, creating an electrified Conduit. [Strike|Striking] the Conduit [Trigger|Triggers] Living Conduits to emerge and fire lightning bolts at enemies. [Projectile|Projectiles] that pass through the Conduit cause it to [Trigger] deadly Brinerot Arcs. Reusing this Skill recalls your weapon.",
+              "tags": "[Attack], [Trigger], [Melee], [Projectile], [AoESkill|AoE], [Lightning], [DurationSkill|Duration], [Chain|Chaining]"
+            }
+          },
+          "key": "20051",
+          "stats": [
+            "Grants Skill: <underline>{Conduit of the Stormy Seas}"
+          ]
+        }
+      ]
+    },
+    "owners": {
+      "10155": "18158",
+      "14424": "18158",
+      "14514": "57008",
+      "15108": "42151",
+      "176": "11312",
+      "18940": "57141",
+      "19007": "635",
+      "19496": "30726",
+      "19993": "635",
+      "20051": "635",
+      "20710": "36189",
+      "21650": "36189",
+      "25284": "57008",
+      "26283": "52395",
+      "32952": "60287",
+      "37397": "60287",
+      "38004": "57141",
+      "4106": "36189",
+      "41875": "42416",
+      "42117": "42151",
+      "42427": "3781",
+      "44073": "36189",
+      "48096": "3781",
+      "48839": "52121",
+      "49529": "30726",
+      "51605": "15622",
+      "52303": "30726",
+      "53147": "15622",
+      "53592": "3781",
+      "53928": "15622",
+      "54955": "42151",
+      "55212": "36189",
+      "56331": "52395",
+      "56618": "57141",
+      "58379": "57141",
+      "59542": "42416",
+      "60556": "18158",
+      "60964": "57008",
+      "63259": "60287",
+      "63530": "3781",
+      "664": "52395",
+      "7897": "11312",
+      "9043": "15622",
+      "9710": "57141",
+      "996": "52121"
+    },
+    "placeholders": [
+      "2714",
+      "36093",
+      "56149",
+      "65349"
+    ]
+  },
+  "revision": "c3f507bf285bbd00527606fc70a527d910cf7a0f"
+}

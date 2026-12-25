@@ -1,0 +1,33 @@
+@layer components {
+  @scope (.build-sharing) {
+    @layer defaults {
+      :scope {
+        display: grid;
+        gap: 1rem;
+        overflow-wrap: anywhere;
+      }
+    }
+    @layer elements {
+      #share-name {
+        font: 600 1.25rem / 1.25 var(--font-serif);
+        color: var(--color-primary);
+      }
+      #share-summary {
+        margin-top: 0.25rem;
+        font-size: 0.9375rem;
+        color: var(--color-text-muted);
+      }
+      #share-message {
+        color: var(--color-stat-value);
+      }
+      #share-error {
+        color: var(--color-danger-text);
+      }
+    }
+    @layer states {
+      :is(#share-error, #share-message):empty {
+        display: none;
+      }
+    }
+  }
+}

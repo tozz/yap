@@ -11,8 +11,10 @@ defmodule YapWeb.Endpoint do
     same_site: "Lax"
   ]
 
+  # Repeated milestone allocations can exceed Bandit's deflate expansion
+  # limit on otherwise small saves. Keep LiveView messages uncompressed.
   socket "/live", Phoenix.LiveView.Socket,
-    websocket: [connect_info: [:peer_data, :x_headers, session: @session_options], compress: true],
+    websocket: [connect_info: [:peer_data, :x_headers, session: @session_options]],
     longpoll: false
 
   # Serve at "/" the static files from "priv/static" directory.

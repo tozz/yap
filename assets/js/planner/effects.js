@@ -17,7 +17,7 @@ export function parseEffect(source) {
   return { parts, skill, text: parts.map((part) => part.label ?? part).join("") };
 }
 
-export function readEffects(node, lines, references, grants) {
+export function readEffects(node, lines, references, grants, owner = node) {
   node.effects = lines.map(parseEffect);
   node.stats = node.effects.map((effect) => effect.text);
   node.search = [node.name, ...node.stats].join(" ").toLowerCase();
@@ -35,7 +35,7 @@ export function readEffects(node, lines, references, grants) {
     for (const { id } of referenceParts(effect)) {
       if (!id) continue;
       if (!references.has(id)) references.set(id, new Set());
-      references.get(id).add(node);
+      references.get(id).add(owner);
     }
   }
 }

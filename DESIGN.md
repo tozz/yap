@@ -130,7 +130,7 @@ Ice identifies previews and stat values. Focus has its own brighter ring. Ruby, 
 
 Charcoal separates the map, header, inspector and overlays. Use warm ivory for names and muted ash for explanatory text.
 
-**The Route Rule.** Draw proposed links with a 6px dash and a 5px gap. Draw allocated links as continuous gold lines with a bright core.
+**The Route Rule.** Draw proposed links with a 6px dash and a 5px gap. Draw allocated links as continuous lines with a bright core. Shared allocations stay gold. Pair weapon set numerals with matching paths, socket rims and overview dots. Use rose for I, bright green for II and violet for III.
 
 ## Typography
 
@@ -158,13 +158,15 @@ Pair control and panel radii with `corner-shape: var(--control-corner-shape)`. C
 Keep shell structure in `@layer base`. Give each planner component its own `@scope` inside `@layer components`. Put the root in `defaults`, short part selectors in `elements` and interaction feedback in `states`.
 
 - **Class choices** pair a portrait with a name and affinities. A pressed choice gains a champagne edge, tint and checkmark. The example build stays a secondary action.
+- **Milestones** share a compact bottom bar with the point count. Add captures the current tree immediately. The list shows snapshots in creation order with inline rename and delete buttons. During preview, use ice for the selected title and keep Back to build separate from Use this tree. A phone sheet hides the bar and camera buttons.
+- **Sharing** uses a header action on desktop and the More menu on phones. Show the build name, spent points, milestone count, revision and patch before creating a link. Leave the URL selectable after success. On a shared tree show Read-only, replace Share with Save a copy and keep milestone browsing available.
 - **Buttons** use the shared [button styles](assets/css/components/buttons.css). Primary actions brighten on hover. Neutral squares hold map tools. Give each icon button an accessible name. Disabled buttons dim to 60% opacity.
 - **Search** accepts names and effects. Enter focuses the tree unless an arrow key has selected a result. A continuous ice-blue ring marks each match while the other sockets and paths dim. The [map styles](assets/css/components/planner/tree.css) give search a full row below 48rem.
 - **Map scale** keeps the tree and the central ascendancy in frame at the widest view. At small scales, socket artwork and rims become a single dot. Use a softer gold for idle dots and preserve the brightness of allocations and highlights. Hide the inscription when it becomes too small to read.
 - **Attribute totals** in the inspector double as buttons for choosing the travel attribute. Mark the pressed button with a gold border and tint. The class picker shows the same stats as read-only values.
 - **Effect text** uses a solid underline for expandable granted skills and a dotted underline for terms that find related passives. Hover and keyboard focus show a concise definition. Clicking a term starts a search.
 - **Node details** show effects, cost and the resulting total, then close after allocation or refund. If a change is unavailable, show its reason. Ctrl-click and Cmd-click skip details. Always list dependent nodes before confirming a branch refund.
-- **Point meters** show passive points as a continuous track and ascendancy points as segments. Keep the numeric totals visible beside each label.
+- **Point meters** show passive points as a continuous track and ascendancy points as segments. Show the full allowance for the pinned tree and keep the numeric totals visible beside each label.
 
 ## Do's and Don'ts
 

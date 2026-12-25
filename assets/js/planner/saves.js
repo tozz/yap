@@ -1,4 +1,25 @@
+import { transientStore } from "../components/live_socket_storage.js";
+import { snapshot } from "./milestones.js";
+
 const prefix = "yap:plan:1:";
+
+// Use the same projection when checking a lost reply and publishing a device
+// build. The database omits local metadata, preferences and draft state.
+export function persistedPlan(plan, sequence) {
+  const { id, revision, name, class: character, milestones } = plan;
+  const result = { class: character, id, name, revision, sequence, ...snapshot(plan) };
+  if (milestones) result.milestones = milestones.map((entry) => ({ ...snapshot(entry), title: entry.title }));
+  return result;
+}
+
+function savedExactly(initial, candidate) {
+  try {
+    return JSON.stringify(persistedPlan(initial, initial.sequence)) === JSON.stringify(persistedPlan(candidate, initial.sequence));
+  } catch {
+    // A damaged recovery record cannot prove that a write succeeded.
+    return false;
+  }
+}
 
 export function readLocal(storage, id) {
   const plan = JSON.parse(storage.getItem(prefix + id));
@@ -27,13 +48,19 @@ export function writeLocal(storage, plan) {
   if ((current?.sequence ?? 0) !== plan.sequence || (current && (current.revision !== plan.revision || current.class !== plan.class)))
     return { error: "conflict" };
   const next = { ...plan, sequence: plan.sequence + 1, updatedAt: Date.now() };
-  storage.setItem(prefix + plan.id, JSON.stringify(next));
+  try {
+    storage.setItem(prefix + plan.id, JSON.stringify(next));
+  } catch (error) {
+    if (error?.name === "QuotaExceededError") return { error: "quota" };
+    throw error;
+  }
   return { id: next.id, sequence: next.sequence };
 }
 
 // Make the read, revision check and write one critical section across tabs.
-export function saveLocal(plan) {
-  const write = () => writeLocal(localStorage, plan);
+export function saveLocal(plan, cancelled) {
+  // A queued lock can be granted after the user discarded this editor.
+  const write = () => (cancelled?.() ? { error: "cancelled" } : writeLocal(localStorage, plan));
   return navigator.locks ? navigator.locks.request(prefix + plan.id, write) : write();
 }
 
@@ -50,13 +77,15 @@ function interruptedDraft(key, id) {
   }
 }
 
-export function readBuild(key, { id, userId, plan }) {
+export function readBuild(key, { id, userId, plan, shared }) {
   const provided = JSON.parse(plan);
+  if (shared === "true") return { account: Boolean(userId), initial: provided };
   const saved = interruptedDraft(key, id);
   // Signed-in players can open a device build. A reload before the first
   // save may have no durable copy at all, so retain the original destination.
   const account = Boolean(userId && (provided || saved?.account));
-  const pending = saved?.account === account ? saved.plan : null;
+  const recovering = saved?.account === account;
+  let pending = recovering ? saved.plan : null;
   let initial = provided;
   if (!initial && !account) {
     try {
@@ -65,17 +94,23 @@ export function readBuild(key, { id, userId, plan }) {
       if (!pending) throw error;
     }
   }
-  return { account, initial: initial ?? pending, pending };
+  // Only the first outstanding write could have reached storage. Advance
+  // past it iff the next durable revision contains that exact request.
+  if (pending && initial?.sequence === pending.sequence + 1 && savedExactly(initial, saved.first ?? pending)) {
+    pending = savedExactly(initial, pending) ? null : { ...pending, sequence: initial.sequence };
+  }
+  return { account, initial: initial ?? pending, pending, recovering };
 }
 
-// Never send a later edit with an unacknowledged version. On failure keep
-// the exact request for retry, including when a reply was lost.
+// Never send a later edit with an unacknowledged version. A lost reply
+// requires retrying the exact same request.
 export class SaveQueue {
   pending = [];
   writing = false;
   failed = null;
 
-  constructor(sequence, write, notify) {
+  constructor(sequence, write, notify, cancelled = () => false) {
+    this.cancelled = cancelled;
     this.sequence = sequence;
     this.write = write;
     this.notify = notify;
@@ -93,13 +128,17 @@ export class SaveQueue {
   }
 
   async flush() {
-    if (this.writing || !this.pending.length) return;
+    if (this.cancelled() || this.writing || !this.pending.length) return;
+    // A failed local setItem wrote nothing. After an undo or deletion,
+    // retry the latest draft instead of blocking on the oversized one.
+    if (this.failed === "quota") this.pending = [this.pending.at(-1)];
     this.writing = true;
     this.failed = null;
     this.notify("saving");
     try {
       while (this.pending.length) {
         const result = await this.write({ ...this.pending[0], sequence: this.sequence });
+        if (this.cancelled()) return;
         if (result?.sequence !== this.sequence + 1) {
           this.failed = result?.error || "unavailable";
           break;
@@ -111,7 +150,7 @@ export class SaveQueue {
       this.failed = "unavailable";
     } finally {
       this.writing = false;
-      this.notify(this.failed || "saved");
+      if (!this.cancelled()) this.notify(this.failed || "saved");
     }
   }
 }
@@ -120,10 +159,37 @@ export function portraitUrl(name) {
   return `/images/yap/${encodeURIComponent(name.toLowerCase())}.webp`;
 }
 
-export async function saveCopy(hook, plan, account) {
+const pendingCopies = new WeakMap();
+
+// A push timeout can reload LiveView before there is a chance to retry.
+// Only keep a request ID and a fingerprint in the tab, never the private
+// source build. A shared snapshot already has an immutable identity.
+async function copyFingerprint(draft) {
+  const source = JSON.stringify({ ...draft, sequence: 0 });
+  const hash = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(source));
+  return btoa(String.fromCharCode(...new Uint8Array(hash)));
+}
+
+export async function saveCopy(hook, plan, account, { shared = false, action = hook } = {}) {
   const draft = { ...plan, name: `${Array.from(plan.name).slice(0, 53).join("")} (copy)` };
-  const result = account ? await hook.pushEvent("copy", draft) : await saveLocal({ ...draft, id: crypto.randomUUID(), sequence: 0 });
-  if (!result?.sequence) throw new Error("Copy failed");
+  let result;
+  if (account) {
+    if (!pendingCopies.has(action)) pendingCopies.set(action, transientStore(globalThis.window, "sessionStorage"));
+    const storage = pendingCopies.get(action);
+    const payload = shared ? {} : persistedPlan(draft, draft.sequence);
+    const source = shared ? plan.id : await copyFingerprint(payload);
+    const key = `yap:copy:${hook.el?.dataset?.userId}:${shared ? "shared" : action.id || "library"}:${source}`;
+    const previous = storage.getItem(key);
+    const id = /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/.test(previous) ? previous : crypto.randomUUID();
+    storage.setItem(key, id);
+    result = await hook.pushEvent("copy", { ...payload, copy_id: id });
+    // A changed destination cannot accept a retry. Keep it intact and let
+    // the next explicit copy start afresh. A lost reply still reuses the ID.
+    if ((result?.sequence || result?.error === "conflict") && storage.getItem(key) === id) storage.removeItem(key);
+  } else {
+    result = await saveLocal({ ...draft, id: crypto.randomUUID(), sequence: 0 });
+  }
+  if (!result?.sequence || !result.id) throw new Error("Copy failed");
   return `/builds/${result.id}`;
 }
 
@@ -131,7 +197,7 @@ export const LocalBuilds = {
   mounted() {
     const status = this.el.querySelector("p");
     const list = this.el.querySelector("ul");
-    const account = this.el.dataset.account === "true";
+    const account = Boolean(this.el.dataset.userId);
     try {
       const { builds, damaged } = listLocal(localStorage);
       builds.sort((a, b) => b.updatedAt - a.updatedAt);
@@ -144,7 +210,9 @@ export const LocalBuilds = {
         const text = document.createElement("span");
         const name = document.createElement("strong");
         name.textContent = plan.name;
-        text.append(name, `Level ${plan.level} · ${plan.class} · ${plan.version}`);
+        text.append(name, `${plan.class} · ${plan.version}`);
+        const count = plan.milestones?.length;
+        if (count) text.append(` · ${count} ${count === 1 ? "milestone" : "milestones"}`);
         link.href = `/builds/${encodeURIComponent(plan.id)}`;
         link.append(img, text);
         li.append(link);
@@ -161,7 +229,7 @@ export const LocalBuilds = {
                 status.textContent = "This device build is no longer available. Reload My builds to refresh the list.";
                 return;
               }
-              const url = await saveCopy(this, latest, true);
+              const url = await saveCopy(this, latest, true, { action: button });
               if (this.el.isConnected) location.assign(url);
             } catch {
               status.textContent = "Could not copy this build. Your local plan is unchanged.";

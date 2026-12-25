@@ -1,5 +1,21 @@
+import {
+  allocations,
+  attachChoices,
+  chosen,
+  missing,
+  prune,
+  reachable,
+  replaceAllocations,
+  restriction,
+  validAllocation,
+} from "./allocations.js";
 import { alternateBranches, nodeAt, pointPool } from "./ascendancies.js";
 import { readEffects } from "./effects.js";
+import { snapshot, validMilestones, validName, withSnapshot } from "./milestones.js";
+import { applyRoute, preview } from "./routes.js";
+
+export { points, roots } from "./allocations.js";
+export { applyRoute, preview } from "./routes.js";
 
 // Inset the whole branch uniformly. Its sockets, curved paths and hit
 // targets must scale together to keep dense pairs clear of one another.
@@ -99,6 +115,7 @@ export function makeTree(data, name, glossary) {
     readEffects(node, node.stats, references, grants);
     nodes.set(key, node);
   }
+  if (data.choices) attachChoices(nodes, data.choices, references);
   const edges = [];
   for (const node of nodes.values()) {
     for (const key of node.out) {
@@ -149,6 +166,7 @@ export function makeTree(data, name, glossary) {
     alternates: alternateBranches(ascendancies, nodes, references, grants),
     ascendancies,
     character,
+    choices: data.choices,
     defaultAttribute: Object.keys(character.base).sort((a, b) => character.base[b] - character.base[a])[0],
     definitions: { ...glossary?.terms, ...glossary?.patches?.[data.version] },
     edges: paths,
@@ -192,152 +210,16 @@ export function nodeType(node) {
   return node.ascendancyId ? "Ascendancy passive" : "Passive";
 }
 
-function restriction(node, plan) {
-  if (node.id.startsWith("QuestFlagRewardPassive")) return "Earned in the campaign. This reward cannot be allocated on the tree.";
-  if (node.id.startsWith("DeliriumAnoint_")) return "This effect requires an anointment.";
-  if (node.classStartIndex || node.isAscendancyStart) return "Starting sockets do not cost a point.";
-  if (node.isMastery) return "This artwork marks a group of passives.";
-  if (node.ascendancyId && node.ascendancyId !== plan.ascendancy) return "Requires a different ascendancy.";
-  if (node.unlockConstraint) return "Special unlock requirements are not supported yet.";
-  if (node.isBlighted) return "Requires a special jewel.";
-  if (node.isMultipleChoice || node.isMultipleChoiceOption || node.isMultipleChoiceVariant)
-    return "This passive requires a choice that is not supported yet.";
-  if (node.passivePointsGranted) return "Weapon set point conversions are not supported yet.";
-  return null;
-}
-
-export function points(tree, plan) {
-  const result = { ascendancy: 0, ascLimit: tree.limits.ascendancy, available: plan.level - 1 + plan.quests, passive: 0 };
-  for (const key of Object.keys(plan.allocated)) {
-    const node = tree.nodes.get(key);
-    if (!node.isFree) result[node.ascendancyId ? "ascendancy" : "passive"]++;
-    result.available += node.grantedPassivePoints || 0;
-  }
-  return result;
-}
-
-export function withinBudget(tree, plan) {
-  const p = points(tree, plan);
-  return p.passive <= p.available && p.ascendancy <= p.ascLimit;
-}
-
-export function roots(tree, plan) {
-  const start = tree.character.start;
-  return plan.ascendancy ? [start, tree.starts.get(plan.ascendancy)] : [start];
-}
-
-function reachable(tree, plan, skip) {
-  const visited = new Set(roots(tree, plan));
-  for (const key of visited) {
-    for (const next of tree.nodes.get(key).links) {
-      if (next.key !== skip && plan.allocated[next.key]) visited.add(next.key);
-    }
-  }
-  return visited;
-}
-
-export function validPlan(tree, plan) {
-  if (
-    plan.class !== tree.character.name ||
-    plan.revision !== tree.revision ||
-    !tree.starts.has(plan.ascendancy) ||
-    typeof plan.name !== "string" ||
-    plan.name.includes("\0") ||
-    !/[^\p{White_Space}\uFEFF]/u.test(plan.name) ||
-    Array.from(plan.name).length > 60 ||
-    !Number.isInteger(plan.quests) ||
-    plan.quests < 0 ||
-    plan.quests > tree.limits.quests ||
-    !Number.isInteger(plan.level) ||
-    plan.level < 1 ||
-    plan.level > tree.limits.level ||
-    !plan.allocated ||
-    typeof plan.allocated !== "object" ||
-    Array.isArray(plan.allocated)
-  )
-    return false;
-  for (const [key, choice] of Object.entries(plan.allocated)) {
-    const node = nodeAt(tree, key, plan.ascendancy);
-    if (!node || restriction(node, plan)) return false;
-    if (node.isGenericAttribute ? !["str", "dex", "int"].includes(choice) : choice !== true) return false;
-  }
-  return withinBudget(tree, plan) && reachable(tree, plan).size === Object.keys(plan.allocated).length + roots(tree, plan).length;
-}
-
-// Multi-source shortest path. Free ascendancy nodes stay in the current
-// frontier. All other nodes advance by one point.
-function pathTo(tree, plan, target) {
-  const pool = target.ascendancyId || null;
-  let frontier = [
-    tree.starts.get(pool),
-    ...Object.keys(plan.allocated).filter((k) => (nodeAt(tree, k, plan.ascendancy).ascendancyId || null) === pool),
-  ];
-  const parents = new Map(frontier.map((k) => [k, null]));
-  while (frontier.length) {
-    const later = [];
-    for (const key of frontier) {
-      if (key === target.key) {
-        const ids = [];
-        let from = key;
-        while (parents.get(from) !== null) {
-          ids.unshift(from);
-          from = parents.get(from);
-        }
-        return { from, ids };
-      }
-      for (const node of nodeAt(tree, key, plan.ascendancy).links) {
-        if (parents.has(node.key) || restriction(node, plan)) continue;
-        parents.set(node.key, key);
-        if (node.isFree) frontier.push(node.key);
-        else later.push(node.key);
-      }
-    }
-    frontier = later;
-  }
-  return null;
-}
-
-export function preview(tree, plan, key, branch = plan.ascendancy) {
-  const node = nodeAt(tree, key, branch);
-  const reason = restriction(node, plan);
-  if (reason) return { ids: [], reason };
-  const refund = Boolean(plan.allocated[key]);
-  let path;
-  if (refund) {
-    const connected = reachable(tree, plan, key);
-    path = { ids: Object.keys(plan.allocated).filter((k) => !connected.has(k)) };
-  } else {
-    path = pathTo(tree, plan, node);
-    if (!path) return { ids: [], reason: "No legal route from this starting point." };
-  }
-  const p = points(tree, plan);
-  const used = node.ascendancyId ? p.ascendancy : p.passive;
-  const limit = node.ascendancyId ? p.ascLimit : p.available;
-  let cost = 0;
-  let grants = 0;
-  let attributes = 0;
-  for (const k of path.ids) {
-    const n = tree.nodes.get(k);
-    if (!n.isFree) cost++;
-    grants += n.grantedPassivePoints || 0;
-    if (n.isGenericAttribute) attributes++;
-  }
-  const after = used + (refund ? -cost : cost);
-  const route = { ...path, after, attributes, cost, limit, refund, used };
-  if (after > limit) route.reason = `Needs ${cost} ${cost === 1 ? "point" : "points"}. Only ${limit - used} available.`;
-  if (refund && p.available - grants < p.passive && node.ascendancyId)
-    route.reason = "Refund the extra passive points granted by this branch first.";
-  return route;
-}
-
-export function applyRoute(tree, plan, route, attribute) {
-  if (!route || route.reason) return plan;
-  const allocated = { ...plan.allocated };
-  for (const key of route.ids) {
-    if (route.refund) delete allocated[key];
-    else allocated[key] = tree.nodes.get(key).isGenericAttribute ? attribute : true;
-  }
-  return { ...plan, allocated };
+// An editor reuses the already validated, immutable list until a milestone
+// changes. Loading, recovery and upgrades always check the whole plan.
+export function validPlan(tree, plan, previous) {
+  return (
+    plan.class === tree.character.name &&
+    plan.revision === tree.revision &&
+    validName(plan.name) &&
+    validAllocation(tree, plan) &&
+    (plan.milestones === previous?.milestones || validMilestones(tree, plan))
+  );
 }
 
 // A shared socket is listed once unless the alternate changes its text.
@@ -424,76 +306,137 @@ function changedEffects(before, after) {
 // Migration creates a candidate only. Never reuse a numeric key across exports.
 // Report disconnected dependants separately so pruning one branch is explicit.
 export function compare(tree, plan, latest) {
-  const candidate = { ...plan, allocated: {}, revision: latest.revision, version: latest.version };
+  const indexes = new Map();
+  const current = { ...plan };
+  delete current.milestones;
+  const result = compareAllocation(tree, current, latest, indexes);
+  if (!plan.milestones?.length) return result;
+  const entries = [];
+  const repaired = [];
+  const additions = [...(result.repair?.additions ?? [])];
+  const remaining = result.repair ? [] : [...result.detached];
+  for (const entry of plan.milestones) {
+    const step = compareAllocation(tree, withSnapshot(current, entry), latest, indexes);
+    const prefix = `${entry.title} · `;
+    entries.push({ ...snapshot(step.candidate), title: entry.title });
+    repaired.push({ ...snapshot(step.repair?.plan ?? step.candidate), title: entry.title });
+    result.changes.push(...step.changes.map((line) => prefix + line));
+    result.detached.push(...step.detached.map((line) => prefix + line));
+    result.effects.push(...step.effects.map((change) => ({ ...change, name: prefix + change.name })));
+    if (step.repair) additions.push(...step.repair.additions.map((line) => prefix + line));
+    else remaining.push(...step.detached.map((line) => prefix + line));
+  }
+  const candidate = { ...result.candidate, milestones: entries };
+  const fixed = { ...(result.repair?.plan ?? result.candidate), milestones: repaired };
+  const repair = additions.length && validPlan(latest, fixed) ? { additions, plan: fixed, remaining } : null;
+  return { ...result, candidate, repair, valid: validPlan(latest, candidate) };
+}
+
+function compareAllocation(tree, plan, latest, indexes) {
+  const draft = { ...plan, allocated: {}, revision: latest.revision, version: latest.version };
+  delete draft.sets;
   const changes = [];
   const effects = [];
   if (!latest.starts.has(plan.ascendancy)) {
     changes.push("Ascendancy unavailable on this version");
-    candidate.ascendancy = null;
+    draft.ascendancy = null;
   }
-  const index = new Map();
-  for (const key of latest.nodes.keys()) {
-    const node = nodeAt(latest, key, candidate.ascendancy);
-    index.set(node.id, node);
-  }
-  for (const [key, choice] of Object.entries(plan.allocated)) {
-    const before = nodeAt(tree, key, plan.ascendancy);
-    const after = index.get(before.id);
-    if (!after || restriction(after, candidate) || !!before.isGenericAttribute !== !!after.isGenericAttribute) {
-      changes.push(`Removed · ${before.name} (${before.id})`);
-      continue;
+  if (!indexes.has(draft.ascendancy)) {
+    const index = new Map();
+    for (const key of latest.nodes.keys()) {
+      const node = nodeAt(latest, key, draft.ascendancy);
+      index.set(node.id, node);
     }
-    if (before.name !== after.name) changes.push(`Renamed · ${before.name} → ${after.name}`);
-    const change = changedEffects(before, after);
-    if (change) effects.push(change);
-    candidate.allocated[after.key] = choice;
+    indexes.set(draft.ascendancy, index);
   }
-  const connected = reachable(latest, candidate);
-  const detached = [];
-  const repair = reconnect(latest, candidate, connected);
-  for (const key of Object.keys(candidate.allocated)) {
-    if (!connected.has(key)) {
-      detached.push(nodeAt(latest, key, candidate.ascendancy).name);
-      delete candidate.allocated[key];
+  const index = indexes.get(draft.ascendancy);
+  for (const [set, nodes] of [["", plan.allocated], ...Object.entries(plan.sets ?? {})]) {
+    const target = {};
+    const prefix = set ? `Set ${set} · ` : "";
+    for (const [key, choice] of Object.entries(nodes)) {
+      const before = nodeAt(tree, key, plan.ascendancy);
+      const after = index.get(before.id);
+      if (!after || restriction(after, draft, set) || !!before.isGenericAttribute !== !!after.isGenericAttribute) {
+        changes.push(`${prefix}Removed · ${before.name} (${before.id})`);
+        continue;
+      }
+      // Child sockets cross patches by game ID. Inline effects have their
+      // own exported effect IDs. Never default an unavailable option.
+      const option = before.options?.get(choice);
+      const value = option?.child ? index.get(option.id)?.key : choice;
+      if ((before.options || after.options) && (!option || !after.options?.has(value))) {
+        changes.push(`${prefix}Choice unavailable · ${before.name}`);
+        continue;
+      }
+      if (before.name !== after.name) changes.push(`${prefix}Renamed · ${before.name} → ${after.name}`);
+      const change = changedEffects(chosen(before, choice), chosen(after, value));
+      if (change) effects.push({ ...change, name: prefix + change.name });
+      target[after.key] = value;
+    }
+    if (!set) draft.allocated = target;
+    else if (Object.keys(target).length) {
+      draft.sets ??= {};
+      draft.sets[set] = target;
     }
   }
+  const { plan: candidate, removed } = prune(latest, draft);
+  const detached = removed.map(({ key, set }) => (set ? `Set ${set} · ` : "") + nodeAt(latest, key, draft.ascendancy).name);
+  const repair = removed.length ? reconnect(latest, draft) : null;
   return { candidate, changes, detached, effects, repair, valid: validPlan(latest, candidate) };
 }
 
 // Keep every surviving allocation if we can bridge its connected component
 // within budget. A proposed repair is a different draft and requires opt-in.
-function reconnect(tree, draft, connected) {
-  const plan = { ...draft, allocated: { ...draft.allocated } };
+function reconnect(tree, draft) {
+  let plan = draft;
   const additions = [];
+  // Repair Shared first, without taking a socket from a weapon set. Each
+  // set can then build on Shared, but never on the other sets' bridges.
+  const specialized = new Set(Object.values(draft.sets ?? {}).flatMap(Object.keys));
+  for (const set of [null, ...Object.keys(draft.sets ?? {})]) {
+    const nodes = { ...(set ? plan.sets[set] : plan.allocated) };
+    plan = replaceAllocations(plan, set, nodes);
+    if (!bridge(tree, plan, set, nodes, specialized, additions)) return null;
+  }
+  if (!additions.length || !validPlan(tree, plan)) return null;
+  return { additions, plan };
+}
+
+function bridge(tree, plan, set, nodes, specialized, additions) {
+  let connected = reachable(tree, plan, set);
   const attribute = tree.defaultAttribute;
-  while (connected.size < Object.keys(plan.allocated).length + roots(tree, plan).length) {
+  while (Object.keys(nodes).some((key) => !connected.has(key))) {
+    const active = allocations(plan, set);
     const parents = new Map(Array.from(connected, (k) => [k, null]));
     let frontier = [...connected];
     let end;
     while (frontier.length && !end) {
       const later = [];
       for (const key of frontier) {
-        if (!connected.has(key) && plan.allocated[key]) {
+        if (!connected.has(key) && nodes[key]) {
           end = key;
           break;
         }
         for (const node of nodeAt(tree, key, plan.ascendancy).links) {
-          if (parents.has(node.key) || restriction(node, plan)) continue;
+          if (parents.has(node.key) || (!set && specialized.has(node.key)) || restriction(node, plan, set)) continue;
+          if ((node.options && !nodes[node.key]) || missing(node, active, connected).length) continue;
           parents.set(node.key, key);
-          if (node.isFree || plan.allocated[node.key]) frontier.push(node.key);
+          if (node.isFree || nodes[node.key]) frontier.push(node.key);
           else later.push(node.key);
         }
       }
       frontier = later;
     }
-    if (!end) return null;
+    if (!end) return false;
     for (let k = parents.get(end); !connected.has(k); k = parents.get(k)) {
       const node = nodeAt(tree, k, plan.ascendancy);
-      plan.allocated[k] = node.isGenericAttribute ? attribute : true;
-      additions.push(node.name + (node.isGenericAttribute ? ` (${attribute.toUpperCase()})` : ""));
+      nodes[k] = node.isGenericAttribute ? attribute : true;
+      const label = node.name + (node.isGenericAttribute ? ` (${attribute.toUpperCase()})` : "");
+      additions.push(set ? `Set ${set} · ${label}` : label);
     }
-    connected = reachable(tree, plan);
+    const next = reachable(tree, plan, set);
+    if (next.size <= connected.size) return false;
+    connected = next;
   }
-  if (!additions.length || !validPlan(tree, plan)) return null;
-  return { additions, plan };
+  return true;
 }

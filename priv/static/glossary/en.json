@@ -123,6 +123,10 @@
       "Basic Jewel",
       "Basic Jewels do not affect nodes in a radius.\nBasic Jewels are Rubies, Emeralds, Sapphires and Diamonds."
     ],
+    "BeidatBuff": [
+      "Tribute of Beidat",
+      "Tribute of Beidat is a stacking Buff that grants:\nAll Spell Damage can Pin\nSpells remove a stack when Cast to Gain 2% of Damage as Extra Physical Damage against Pinned Enemies per stack"
+    ],
     "Bleeding": [
       "Bleeding",
       "Bleeding is an Ailment that deals Physical damage over time based on the Physical damage dealt by the inflicting Hit. By default, Bleeding lasts 5 seconds on players and 8 seconds on non-players. Damage from Bleeding bypasses Energy Shield."
@@ -150,6 +154,10 @@
     "BloodLoss": [
       "Blood Loss",
       "All Physical damage over time taken by a target (including Bleeding) is accumulated as Blood Loss.\nA target can never have more Blood Loss than the amount of Life it's missing."
+    ],
+    "BlueFlamesOfChayula": [
+      "Blue Flames of Chayula",
+      "Blue Flames of Chayula Leech 20% of your maximum Mana to you when collected."
     ],
     "BoneSkill": [
       "Bone Skills",
@@ -375,6 +383,10 @@
       "Energy Shield Recharge Rate",
       "Affects how quickly Energy Shield is recovered by Recharge once it starts Recharging."
     ],
+    "Earthen": [
+      "Earthen Formation",
+      "Earthen Formations are pieces of earth extruding from the ground, commonly formed by Slamming the ground.\nWarcries performed near the Earthen formations cause them to shatter, damaging surrounding enemies."
+    ],
     "Echo": [
       "Echoing Skills",
       "Clones of the player, such as Shades and Ancestral Spirits, can Echo Skills you are performing. The Echo deals 50% less damage, but is otherwise identical to the portion of the Skill you perform and is part of the same Skill use. Any damage dealt is dealt by you, not the clone."
@@ -434,6 +446,10 @@
     "ExceedChance": [
       "Chances in excess of 100%",
       "By default, chance-based stats cap at 100% chance for the result to occur. However, some chances can exceed 100%. Unless otherwise specified, a chance higher than 100% is equivalent to 100% chance - the chance always succeeds. But some effects may scale based on how high the chance is or how much it exceeds 100% by."
+    ],
+    "ExpeditionSentinel": [
+      "Verisium Sentry",
+      "Verisium Sentries are ancient remnants of Kalguuran technology found within Expeditions.\nWhen unearthed they follow the player, adding Runic Modifiers to Monsters throughout the area."
     ],
     "Exposure": [
       "Exposure",
@@ -867,6 +883,10 @@
       "Puppet Master",
       "Puppet Master is a stacking Buff which grants:\n10% increased Skill Speed with Command Skills\n10% reduced Movement Speed Penalty with Command Skills\nMinions deal 10% increased damage with Command Skills\nMinions have 2% increased Movement Speed\nMinions have 3% increased Skill Speed"
     ],
+    "PurpleFlamesOfChayula": [
+      "Purple Flame of Chayula",
+      "Purple Flames of Chayula provide a stacking Buff granting 7% of damage as extra Chaos damage. Stacks up to 10 times."
+    ],
     "Quality": [
       "Quality",
       "Quality grants small bonuses to an item depending on the type of item, up to a default maximum of 20%."
@@ -911,6 +931,10 @@
       "Recoup",
       "When you take damage from a Hit, Recoup causes you to recover an amount of the stated resource equal to a percentage of the damage you took over 8 seconds."
     ],
+    "RedFlamesOfChayula": [
+      "Red Flames of Chayula",
+      "Red Flames of Chayula Leech 20% of your maximum Life to you when collected."
+    ],
     "Reload": [
       "Crossbow Reloading",
       "Crossbow Ammunition needs to be reloaded once you have run out of bolts to fire. This occurs automatically if you run out of bolts, or can be performed manually be reusing the currently active Ammunition Skill. Once an Ammunition Skill has been deactivated for a duration equal to its Reload time, it passively Reloads."
@@ -930,6 +954,10 @@
     "Resistances": [
       "Resistances",
       "Resistances reduce damage taken of the corresponding damage type — Fire, Cold, Lightning or Chaos — up to a Maximum. Fire, Cold and Lightning Resistances are Elemental Resistances. Resistances can be improved with Equipment, Passives & Quest items."
+    ],
+    "Return": [
+      "Returning",
+      "Projectiles which Return will Return to the entity which originated them after reaching the end of their travel, or on hitting a final target."
     ],
     "RevealWeakness": [
       "Revealing Weaknesses",
@@ -1022,6 +1050,10 @@
     "SoaringGround": [
       "Soaring Ground",
       "Soaring Ground grants 30% increased Evasion Rating, 40% increased damage while on Full Life, and Onslaught to you or Allies standing on it. These effects Linger for 1 second.\nSoaring Ground has a 6 second base duration unless otherwise specified."
+    ],
+    "SoulEaterMonster": [
+      "Monster Soul Eater",
+      "Monsters with Soul Eater gain 1% increased Skill Speed and 2% less damage taken when a monster dies in their Presence, stacking up to 50 times. An eaten Soul is lost every 0.5 seconds if none have been eaten within the past 4 seconds."
     ],
     "Spear": [
       "Spears",
@@ -1195,6 +1227,10 @@
       "Unlucky",
       "Unlucky things are rolled twice and the worse result used."
     ],
+    "UnravellingBuff": [
+      "Unravelling",
+      "While affected by Unravelling, your Chaos Damage randomly either also contributes to Freeze buildup, Flammability and Ignite Magnitudes, or Shock chance - changing which it contributes to every two seconds."
+    ],
     "Valour": [
       "Valour",
       "Valour grants 1% more Armour and Evasion per 1 Valour. By default, you have 40 maximum Valour.\nWhile you have Valour, you may not gain Rage or Darkness. Any Valour gained while you have Rage instead removes an equal amount of Rage, and the same is true for Darkness."
@@ -1226,6 +1262,10 @@
     "WeaponSets": [
       "Weapon Sets",
       "Your character has two Weapon Sets that can be used independently by equipping items into both sets."
+    ],
+    "Whirlwind": [
+      "Whirlwinds",
+      "Whirlwinds Blind and Slow the movement speed of enemies within them. If their creator crosses the edge of the Whirlwind it collapses, damaging and Knocking Back enemies caught inside. The collapse deals Melee damage."
     ],
     "WindBlades": [
       "Wind Blades",

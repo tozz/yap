@@ -1,3 +1,4 @@
+import { allocations, chosen } from "./allocations.js";
 import { nodeAt } from "./ascendancies.js";
 
 // Combine only simple additive lines with identical qualifiers. Preserve
@@ -27,19 +28,22 @@ function category(name) {
   return defence.test(subject) ? "Defence" : "Other";
 }
 
-export function totals(tree, plan) {
+export function totals(tree, plan, set) {
   const attributes = { ...tree.character.base };
   const keys = Object.keys(attributes);
   const entries = [];
   const grouped = new Map();
-  for (const [id, choice] of Object.entries(plan.allocated)) {
-    const node = nodeAt(tree, id, plan.ascendancy);
+  for (const [id, choice] of Object.entries(allocations(plan, set))) {
+    const node = chosen(nodeAt(tree, id, plan.ascendancy), choice);
     for (const key of keys) attributes[key] += node[key] || 0;
     if (node.isGenericAttribute) {
       attributes[choice] += 5;
       continue;
     }
     for (const line of node.stats) {
+      // Choice prompts and introductions belong in the picker. Keep
+      // permanent benefits on the parent and the chosen option’s effects.
+      if (node.options && (/^(Select|Choose) /.test(line) || (line.endsWith(":") && node.stats.some((s) => s.startsWith("• "))))) continue;
       // Some exports list the Martial Artist's flat grant only in its text.
       const all = /^\+(\d+) to all Attributes$/.exec(line);
       if (all) {

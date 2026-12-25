@@ -3,6 +3,49 @@ defmodule YapWeb.PlannerLiveTest do
   import Phoenix.LiveViewTest
   alias Yap.Trees
 
+  test "the live socket accepts repetitive snapshots without deflate inflation limits" do
+    conn =
+      Plug.Test.conn(:get, "http://localhost/live/websocket?vsn=2.0.0")
+      |> Map.put(:req_headers, [{"host", "localhost"}])
+      |> put_req_header("connection", "Upgrade")
+      |> put_req_header("upgrade", "websocket")
+      |> put_req_header("sec-websocket-key", Base.encode64(:crypto.strong_rand_bytes(16)))
+      |> put_req_header("sec-websocket-version", "13")
+      |> put_req_header("sec-websocket-extensions", "permessage-deflate")
+      |> YapWeb.Endpoint.call([])
+
+    assert [{:websocket, {Phoenix.LiveView.Socket, _, opts}}] = Plug.Test.sent_upgrades(conn)
+    refute opts[:compress]
+  end
+
+  test "a full milestone list with three weapon sets survives saving, sharing and copying", %{conn: conn} do
+    %{conn: conn} = register_and_log_in_user(%{conn: conn})
+    {:ok, view, _} = live(conn, ~p"/")
+    view |> element("#class-duelist") |> render_click()
+    view |> element("#start-build") |> render_click()
+    assert "/builds/" <> id = assert_patch(view)
+
+    allocation = %{
+      "allocated" => %{"34463" => true, "50042" => true},
+      "ascendancy" => "Duelist1",
+      "sets" => %{"1" => %{"8478" => true}, "2" => %{"13437" => true}, "3" => %{"18262" => true}}
+    }
+
+    entries = List.duplicate(Map.put(allocation, "title", String.duplicate("🌟", 60)), 100)
+    draft = plan(view, id) |> Map.merge(allocation) |> Map.put("milestones", entries)
+    render_hook(view, "save", draft)
+    assert_reply view, %{sequence: 1}
+    render_hook(view, "share", %{source: "account", sequence: 1})
+    assert_reply view, %{path: path}
+    {:ok, reader, _} = live(conn, path)
+    copy = Ecto.UUID.generate()
+    render_hook(reader, "copy", %{copy_id: copy})
+    assert_reply reader, %{id: ^copy, sequence: 1}
+    {:ok, reopened, _} = live(conn, ~p"/builds/#{copy}")
+    assert %{"milestones" => ^entries, "sets" => sets} = plan(reopened, copy)
+    assert sets == allocation["sets"]
+  end
+
   test "a new head updates the default picker without changing an explicit version or an open build", %{conn: conn} do
     [latest, previous | _] = Trees.versions()
     {:ok, default_picker, _} = live(conn, ~p"/")
@@ -15,7 +58,8 @@ defmodule YapWeb.PlannerLiveTest do
     assert original["revision"] == latest.revision
 
     next = String.duplicate("e", 40)
-    on_exit(fn -> :persistent_term.erase({Trees, next}) end)
+    on_exit(fn -> :persistent_term.erase({Trees, :planner, next}) end)
+    {:ok, tree} = Trees.fetch(latest.revision)
     snapshot = Yap.Repo.get!(Trees.Snapshot, latest.revision)
 
     # This revision has no Sorceress, so an old example click must also
@@ -24,7 +68,7 @@ defmodule YapWeb.PlannerLiveTest do
       snapshot.graph
       |> :zlib.gunzip()
       |> JSON.decode!()
-      |> Map.put("revision", next)
+      |> Map.merge(%{"revision" => next, "choices" => tree.choices})
       |> Map.update!("classes", fn roster -> Enum.reject(roster, &(&1["name"] == "Sorceress")) end)
       |> JSON.encode!()
       |> :zlib.gzip()
@@ -67,6 +111,18 @@ defmodule YapWeb.PlannerLiveTest do
     assert "/builds/" <> id = assert_patch(view)
     refute has_element?(view, "#workspace-#{id}[data-user-id]")
     assert has_element?(view, "#node-search[aria-controls=search-results]")
+    assert has_element?(view, "#milestones #add-milestone")
+    assert has_element?(view, "#browse-milestones[popovertarget=milestone-picker]")
+    assert has_element?(view, "#milestone-picker[popover] #milestone-list")
+    assert has_element?(view, "#milestone-form #milestone-title[type=text]")
+    assert has_element?(view, "#milestone-title[pattern][required]")
+    assert has_element?(view, "#build-name[pattern][required]")
+    refute has_element?(view, "#milestone-title[maxlength], #build-name[maxlength]")
+    assert has_element?(view, "#preview-actions[hidden] #use-milestone")
+    refute has_element?(view, "#level-range, #budget, #edit-budget")
+    assert has_element?(view, "#node-choices")
+    assert has_element?(view, "#set-shared[aria-pressed=true]")
+    assert has_element?(view, "#set-3[hidden]")
     assert has_element?(view, "#passive-map[tabindex='-1'][aria-describedby=map-hint]")
     assert has_element?(view, "#build-inspector [role=group][aria-label='Travel attribute for new nodes']")
     refute has_element?(view, "#build-inspector select#travel-attribute")
@@ -78,6 +134,8 @@ defmodule YapWeb.PlannerLiveTest do
     end
 
     data = plan(view, id)
+    refute Map.has_key?(data, "level")
+    refute Map.has_key?(data, "quests")
     assert data["class"] == "Witch"
     assert data["revision"] == old.revision
     render_hook(view, "save", data)
@@ -95,14 +153,110 @@ defmodule YapWeb.PlannerLiveTest do
     render_hook(view, "save", draft)
     assert_reply view, %{sequence: 1}
     {:ok, library, _} = live(conn, ~p"/builds")
+    assert has_element?(library, "#device-builds[data-user-id='#{user.id}']")
     assert has_element?(library, "#account-builds a[href='/builds/#{id}']")
     {:ok, editor, _} = live(conn, ~p"/builds/#{id}")
     assert plan(editor, id)["sequence"] == 1
-    render_hook(editor, "copy", draft)
-    assert_reply editor, %{id: copy}
+    copy = Ecto.UUID.generate()
+    retry = Map.put(draft, "copy_id", copy)
+    render_hook(editor, "copy", retry)
+    assert_reply editor, %{id: ^copy, sequence: 1}
+    render_hook(editor, "copy", retry)
+    assert_reply editor, %{id: ^copy, sequence: 1}
     refute copy == id
     {:ok, other, _} = live(build_conn(), ~p"/builds/#{id}")
     assert plan(other, id) == nil
+  end
+
+  test "a shared account build is immutable and a signed-in visitor copies only the snapshot", %{conn: conn} do
+    %{conn: owner, user: author} = register_and_log_in_user(%{conn: conn})
+    {:ok, editor, _} = live(owner, ~p"/")
+    editor |> element("#start-build") |> render_click()
+    assert "/builds/" <> id = assert_patch(editor)
+    draft = plan(editor, id)
+    entry = %{"allocated" => %{}, "title" => "Intro", "ascendancy" => nil}
+    draft = Map.put(draft, "milestones", [entry])
+    assert has_element?(editor, "#share-build")
+    assert has_element?(editor, "#planner-more #share-build-mobile")
+    assert has_element?(editor, "#share-result[hidden] #share-url[readonly]")
+    render_hook(editor, "save", draft)
+    assert_reply editor, %{sequence: 1}
+    render_hook(editor, "share", %{source: "account", sequence: 2})
+    assert_reply editor, %{error: :conflict}
+    render_hook(editor, "share", %{source: "device", plan: %{draft | "sequence" => 1}})
+    assert_reply editor, %{error: :invalid}
+    render_hook(editor, "share", %{source: "account", sequence: 1, plan: %{"name" => "Private draft"}})
+    assert_reply editor, %{path: path}
+    assert "/s/" <> token = path
+    render_hook(editor, "save", %{draft | "sequence" => 1, "name" => "Later private edit"})
+    assert_reply editor, %{sequence: 2}
+    response = get(build_conn(), path) |> html_response(200) |> LazyHTML.from_document()
+    assert LazyHTML.attribute(LazyHTML.query(response, "meta[name=robots]"), "content") == ["noindex, nofollow"]
+    assert LazyHTML.attribute(LazyHTML.query(response, "meta[name=referrer]"), "content") == ["no-referrer"]
+    {:ok, reader, html} = live(build_conn(), path)
+    assert has_element?(reader, "#workspace-share-#{token}[data-shared=true]")
+    assert has_element?(reader, "#copy-shared")
+    assert has_element?(reader, "#milestones #browse-milestones")
+    refute has_element?(reader, "#add-milestone, #milestone-form, #use-milestone")
+    assert has_element?(reader, "#save-status", "Read-only")
+    refute has_element?(reader, "#share-build")
+    refute html =~ author.id
+    refute html =~ id
+    refute html =~ "Private draft"
+    refute html =~ "Later private edit"
+    public = plan(reader, "share-" <> token)
+    assert public["name"] == draft["name"]
+    assert public["sequence"] == 1
+    assert public["milestones"] == [entry]
+    render_hook(reader, "save", draft)
+    assert_reply reader, %{error: :invalid}
+    render_hook(reader, "share", %{source: "account", sequence: 1})
+    assert_reply reader, %{error: :invalid}
+
+    %{conn: recipient} = register_and_log_in_user(%{conn: build_conn()})
+    {:ok, other, _} = live(recipient, ~p"/builds/#{id}")
+    render_hook(other, "share", %{source: "account", sequence: 2})
+    assert_reply other, %{error: :conflict}
+    {:ok, shared, _} = live(recipient, path)
+    render_hook(shared, "save", draft)
+    assert_reply shared, %{error: :invalid}
+    render_hook(shared, "copy", %{"copy_id" => id})
+    assert_reply shared, %{error: :conflict}
+    render_hook(shared, "copy", %{"copy_id" => "invalid"})
+    assert_reply shared, %{error: :invalid}
+    copy = Ecto.UUID.generate()
+    request = %{"copy_id" => copy, "name" => "Tampered", "milestones" => []}
+    render_hook(shared, "copy", request)
+    assert_reply shared, %{id: ^copy, sequence: 1}
+    # A reply lost after commit must not create another account build on retry.
+    render_hook(shared, "copy", request)
+    assert_reply shared, %{id: ^copy, sequence: 1}
+    assert copy != id
+    {:ok, editable, _} = live(recipient, ~p"/builds/#{copy}")
+    saved = plan(editable, copy)
+    assert saved["name"] == draft["name"] <> " (copy)"
+    assert saved["milestones"] == [entry]
+    assert saved["revision"] == public["revision"]
+    assert Yap.Builds.shared(nil, token) == public
+  end
+
+  test "guests can share saved device plans and invalid links never open an editor", %{conn: conn} do
+    {:ok, view, _} = live(conn, ~p"/")
+    view |> element("#start-build") |> render_click()
+    assert "/builds/" <> id = assert_patch(view)
+    local = plan(view, id)
+    render_hook(view, "share", %{source: "device", plan: local})
+    assert_reply view, %{error: :invalid}
+    render_hook(view, "share", %{source: "device", plan: %{local | "sequence" => 3}})
+    assert_reply view, %{path: path}
+    {:ok, shared, _} = live(conn, path)
+    assert has_element?(shared, "#share-dialog", "on this device")
+    refute has_element?(shared, "#publish-build")
+    {:ok, invalid, _} = live(conn, ~p"/s/incomplete")
+    assert has_element?(invalid, "#unavailable-share")
+    refute has_element?(invalid, ".tree-workspace")
+    render_hook(invalid, "copy", local)
+    assert_reply invalid, %{error: :invalid}
   end
 
   defp plan(view, id) do

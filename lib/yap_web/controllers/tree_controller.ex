@@ -1,7 +1,7 @@
 defmodule YapWeb.TreeController do
   use YapWeb, :controller
 
-  @files %{"passives.json" => :graph, "skills.webp" => :skills}
+  @files %{"passives.json" => :graph, "choices.json" => :choices, "skills.webp" => :skills}
 
   def show(conn, %{"revision" => revision, "file" => file}) do
     with true <- Regex.match?(~r/^[0-9a-f]{40}$/, revision),
@@ -15,6 +15,8 @@ defmodule YapWeb.TreeController do
       _ -> send_resp(conn, 404, "Tree file unavailable")
     end
   end
+
+  defp deliver(conn, :choices, body), do: conn |> put_resp_content_type("application/json") |> send_resp(200, body)
 
   defp deliver(conn, :graph, body) do
     conn = conn |> put_resp_content_type("application/json") |> put_resp_header("vary", "accept-encoding")

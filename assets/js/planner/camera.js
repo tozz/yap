@@ -29,18 +29,28 @@ export class Camera {
   }
 
   resize(width, height) {
-    const overview = this.scale === this.minScale;
-    const centered = this.ascendancyCentered;
+    const view = this.view();
     this.width = width;
     this.height = height;
     if (!this.bounds || !width || !height) return;
-    // Leave room for the search field and level control above and below
+    // Leave room for the search field and milestone controls above and below
     // the outside edge of the tree. Phone layouts are limited by width.
     const availableWidth = width - Math.min(48, width * 0.08);
     const availableHeight = height - Math.min(144, height * 0.22);
     this.minScale = Math.min(availableWidth / this.bounds.width, availableHeight / this.bounds.height, 0.75);
-    if (overview) this.scale = this.minScale;
-    else if (centered) this.scale = this.ascendancyScale;
+    this.restore(view);
+  }
+
+  // An overview or centered medallion should still fit if the map was
+  // resized while the player was looking at a different tree.
+  view() {
+    return { centered: this.ascendancyCentered, overview: this.scale === this.minScale, scale: this.scale, x: this.x, y: this.y };
+  }
+
+  restore({ centered, overview, scale, x, y }) {
+    this.x = x;
+    this.y = y;
+    this.scale = overview ? this.minScale : centered ? this.ascendancyScale : scale;
     this.constrain();
   }
 

@@ -19,8 +19,7 @@
         cursor: grab;
       }
       .history,
-      .camera,
-      #map-level {
+      .camera {
         position: absolute;
         right: max(var(--map-inset), env(safe-area-inset-right));
         display: flex;
@@ -28,6 +27,7 @@
       }
       .history {
         top: var(--map-inset);
+        anchor-name: --planner-history;
       }
       .camera {
         bottom: max(var(--map-inset), env(safe-area-inset-bottom));
@@ -47,14 +47,6 @@
           rotate: 180deg;
           translate: 0 -50%;
         }
-      }
-      #map-level {
-        right: auto;
-        bottom: max(var(--map-inset), env(safe-area-inset-bottom));
-        left: 50%;
-        color: var(--color-primary);
-        white-space: nowrap;
-        translate: -50% 0;
       }
       #tree-loading,
       #save-error {
@@ -76,24 +68,29 @@
         translate: -50% -50%;
       }
       #save-error {
-        top: 6rem;
+        top: calc(anchor(--planner-history bottom) + 0.75rem);
+        z-index: auto;
         color: var(--color-danger-text);
+        translate: -50% 0;
       }
     }
     @layer modifiers {
-      @media (width < 48rem) {
+      @media (width < 27rem), (width < 48rem) and (height >= 30rem) {
         .history {
           top: calc(var(--map-inset) + 3.25rem);
         }
-        #map-level {
-          left: var(--map-inset);
-          max-width: calc(100% - 6rem);
-          padding-inline: 0.625rem;
+      }
+      @media (height < 30rem) {
+        #save-error {
+          left: max(var(--map-inset), env(safe-area-inset-left));
+          gap: 0.5rem;
+          max-width: calc(100% - 5.5rem - env(safe-area-inset-left) - env(safe-area-inset-right));
+          padding: 0.5rem 0.75rem;
           font-size: 0.9375rem;
           translate: none;
-        }
-        #save-error {
-          top: 10rem;
+          span {
+            flex: 1 1 11rem;
+          }
         }
       }
     }
@@ -117,7 +114,7 @@
         color: var(--color-primary);
         border-color: currentColor;
       }
-      :scope:has(#node-panel[data-sheet]:not([hidden])) :is(#map-level, .camera) {
+      :scope:has(#node-panel[data-sheet]:not([hidden])) :is(.milestones, .camera) {
         display: none;
       }
     }
@@ -219,7 +216,7 @@
           min-height: 2.75rem;
         }
       }
-      @media (width < 48rem) {
+      @media (width < 27rem), (width < 48rem) and (height >= 30rem) {
         :scope {
           right: max(var(--map-inset), env(safe-area-inset-right));
           width: auto;
@@ -285,7 +282,7 @@
         color: var(--color-text-muted);
         cursor: pointer;
       }
-      #node-effects {
+      :is(#node-effects, #node-choices) {
         line-height: 1.35;
         color: var(--color-stat-value);
       }
@@ -294,16 +291,16 @@
         text-decoration: underline;
         text-underline-offset: 0.16em;
       }
-      #node-effects summary {
+      :is(#node-effects, #node-choices) summary {
         color: inherit;
       }
-      #node-effects small {
+      :is(#node-effects, #node-choices) small {
         display: block;
         margin-top: 0.5rem;
         font-size: 0.875rem;
         color: var(--color-text-muted);
       }
-      #node-effects details p {
+      :is(#node-effects, #node-choices) details p {
         margin-top: 0.5rem;
         color: var(--color-text);
       }
@@ -317,6 +314,70 @@
         appearance: none;
         cursor: pointer;
       }
+      #node-choices {
+        display: grid;
+        gap: 1rem;
+        margin-top: 0.75rem;
+        strong {
+          display: block;
+          color: var(--color-text);
+        }
+        .option {
+          position: relative;
+          min-height: 2.75rem;
+          padding: 0.625rem 0.75rem;
+          margin-top: 0.5rem;
+          color: var(--color-text);
+          text-align: left;
+          background: var(--color-surface-sunken);
+          border: 1px solid var(--color-border-strong);
+          border-radius: var(--control-radius);
+          corner-shape: var(--control-corner-shape);
+          small {
+            margin-top: 0;
+            color: var(--color-primary);
+          }
+          p + p,
+          strong + p {
+            margin-top: 0.375rem;
+          }
+        }
+        .option:has(.pick) {
+          padding-inline-start: 2.25rem;
+          /* Leave interactive terms and disclosure toggles above the hit area. */
+          :is([data-reference], summary, details[open] p) {
+            position: relative;
+          }
+        }
+        .pick {
+          position: absolute;
+          inset: 0;
+          display: flex;
+          align-items: flex-start;
+          padding: 0.8125rem 0.625rem;
+          color: var(--color-text-muted);
+          border-radius: inherit;
+          corner-shape: inherit;
+          &::before {
+            width: 1rem;
+            height: 1rem;
+            padding: 0.1875rem;
+            content: "";
+            background-clip: content-box;
+            border: 1px solid currentColor;
+            border-radius: 50%;
+            corner-shape: round;
+          }
+        }
+      }
+      .commit:has(> button:not([hidden])) {
+        position: sticky;
+        bottom: 0;
+        z-index: 1;
+        padding-top: 0.75rem;
+        background: var(--color-surface-overlay);
+        box-shadow: 0 1rem var(--color-surface-overlay);
+      }
       #node-state {
         padding-top: 0.75rem;
         margin-top: 0.75rem;
@@ -325,7 +386,6 @@
         border-top: 1px solid var(--color-border-strong);
       }
       .form-element,
-      #node-action,
       > details {
         margin-top: 0.75rem;
       }
@@ -367,6 +427,20 @@
       }
     }
     @layer states {
+      .option:has(.pick:hover) {
+        border-color: var(--color-node-rim);
+      }
+      .option:has(.pick[aria-pressed="true"]),
+      .option[aria-current="true"]:not(:has(.pick)) {
+        background: var(--color-primary-soft);
+        border-color: var(--color-primary);
+      }
+      .pick[aria-pressed="true"] {
+        color: var(--color-primary);
+        &::before {
+          background-color: currentColor;
+        }
+      }
       [data-reference]:is(:focus-visible, :hover),
       summary:hover .skill {
         color: var(--color-primary-hover);
@@ -379,6 +453,9 @@
         text-decoration-color: var(--color-focus-ring);
         text-underline-offset: 0.2em;
         outline: none;
+      }
+      :scope:has(.commit > button:not([hidden])) {
+        scroll-padding-bottom: 4.5rem;
       }
       :scope[data-sheet] {
         bottom: max(0.5rem, env(safe-area-inset-bottom));
@@ -395,7 +472,6 @@
             padding-top: 0.375rem;
           }
           #node-state,
-          #node-action,
           .form-element {
             margin-top: 0.375rem;
           }

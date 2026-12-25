@@ -1,7 +1,7 @@
 defmodule Yap.Trees.Importer do
   @moduledoc "Builds a self-contained passive tree and icon index from a single GGG commit."
   import Bitwise, only: [band: 2, bsr: 2]
-  alias Yap.Trees.{Graph, Snapshot}
+  alias Yap.Trees.{Choices, Graph, Snapshot}
 
   defmodule InvalidExportError do
     defexception [:message]
@@ -48,8 +48,7 @@ defmodule Yap.Trees.Importer do
     for {_, %{"grantedSkill" => %{"typeLine" => name, "secDescrText" => description} = skill}} <- nodes,
         is_binary(description),
         into: %{} do
-      tags = for %{"name" => "[" <> _ = tags, "values" => []} <- skill["properties"] || [], do: tags
-      {name, %{description: description, tags: Enum.join(tags, ", ")}}
+      {name, Choices.grant(skill)}
     end
   end
 
@@ -201,7 +200,14 @@ defmodule Yap.Trees.Importer do
 
     skills = Map.merge(grants(real), grants(Map.take(data["skillOverrides"] || %{}, used)))
 
-    %{schema: 2, nodes: nodes, classes: roster, grants: skills, limits: %{quests: 24, ascendancy: 8, level: 100}}
+    %{
+      schema: 2,
+      nodes: nodes,
+      classes: roster,
+      choices: Choices.extract!(real, roster),
+      grants: skills,
+      limits: %{quests: 24, ascendancy: 8, level: 100}
+    }
   end
 
   defp available_nodes(raw) do

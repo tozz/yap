@@ -16,6 +16,12 @@ defmodule YapWeb.TreeControllerTest do
       assert decoded["grants"]["Abyssal Apparition"]["tags"] == "[Spell], [Trigger]"
       assert decoded["nodes"]["19530"]["stats"] == ["Grants Skill: <underline>{Bloodstalker}"]
 
+      choices = conn |> get(~p"/trees/#{v.revision}/choices.json") |> json_response(200)
+      assert choices["revision"] == v.revision
+      assert map_size(choices["choices"]["options"]) == 16
+      assert Enum.map(choices["choices"]["options"]["42416"], & &1["key"]) == ~w(59542 41875)
+      assert choices["choices"]["owners"]["20051"] == "635"
+
       assert <<"RIFF", _::32, "WEBP", _::binary>> =
                conn |> get(~p"/trees/#{v.revision}/skills.webp") |> response(200)
     end

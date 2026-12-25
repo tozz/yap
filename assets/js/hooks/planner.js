@@ -1,10 +1,14 @@
+import { setCount } from "../planner/allocations.js";
 import { showComparison } from "../planner/comparison.js";
 import { details } from "../planner/details.js";
 import { History } from "../planner/history.js";
 import { bindInspector } from "../planner/inspector.js";
+import { withSnapshot } from "../planner/milestones.js";
 import { Renderer } from "../planner/renderer.js";
 import { portraitUrl, readBuild, SaveQueue, saveCopy, saveLocal } from "../planner/saves.js";
 import { bindSearch } from "../planner/search.js";
+import { bindSharing } from "../planner/sharing.js";
+import { bindTimeline } from "../planner/timeline.js";
 import { exampleBuild, makeTree, validPlan } from "../planner/tree.js";
 
 async function loadTree(revision, name, signal) {
@@ -16,6 +20,11 @@ async function loadTree(revision, name, signal) {
   };
   const [data, glossary] = await Promise.all([load(`/trees/${revision}/passives.json`), load("/glossary/en.json").catch(() => null)]);
   if (data.revision !== revision) throw new Error("Tree mismatch");
+  if (!data.choices) {
+    const extra = await load(`/trees/${revision}/choices.json`);
+    if (extra.revision !== revision || !extra.choices) throw new Error("Missing passive choices");
+    data.choices = extra.choices;
+  }
   return makeTree(data, name, glossary);
 }
 
@@ -29,6 +38,8 @@ class Editor {
     this.hook = hook;
     this.tree = tree;
     this.account = account;
+    this.shared = hook.el.dataset.shared === "true";
+    this.set = null;
     this.signal = signal;
     const $ = (id) => hook.el.querySelector(`#${id}`);
     this.$ = $;
@@ -37,11 +48,15 @@ class Editor {
       $("announcement").textContent = text;
     };
     this.history = new History(initial.example ? exampleBuild(tree, initial) : initial);
-    this.queue = new SaveQueue(
-      initial.sequence,
-      (plan) => (account ? hook.pushEvent("save", plan) : saveLocal(plan)),
-      (status) => this.status(status),
-    );
+    const cancelled = () => signal.aborted || this.discarding;
+    this.queue = this.shared
+      ? null
+      : new SaveQueue(
+          initial.sequence,
+          (plan) => (account ? hook.pushEvent("save", plan) : saveLocal(plan, cancelled)),
+          (status) => this.status(status),
+          cancelled,
+        );
     this.map = new Renderer(
       $("passive-map"),
       tree,
@@ -63,39 +78,77 @@ class Editor {
         camera.focus(area, camera.width * (camera.width < 768 ? 0.48 : 0.39), camera.height * 0.56);
       }
     }
+    this.timeline = bindTimeline(this);
     this.details = details(this);
     this.inspector = bindInspector(this);
     this.search = bindSearch($("tree-search"), this.map, this.details.select, signal);
+    this.sharing = bindSharing(this);
     this.bind();
     this.render();
-    if (restored) this.queue.restore(this.plan);
+    if (this.shared) document.getElementById("save-status").textContent = "Read-only";
+    else if (restored) this.queue.restore(this.plan);
     else if (!initial.sequence) this.queue.enqueue(this.plan);
     else this.status("saved");
   }
 
   get plan() {
-    return this.history.current;
+    const preview = this.timeline?.preview;
+    const build = this.history.current;
+    return preview ? withSnapshot(build, preview) : build;
+  }
+
+  get readOnly() {
+    return !!this.shared || !!this.timeline?.preview;
   }
 
   get unsaved() {
-    return this.queue.pending.length > 0 && this.copied !== this.plan;
+    return !this.shared && this.queue.pending.length > 0 && this.copied !== this.history.current;
+  }
+
+  // LiveView can wait for a channel leave before calling destroyed(). A
+  // later listener may also veto the navigation after this editor agreed.
+  get discarding() {
+    return this.discarded?.plan === this.history.current && !this.discarded.event.defaultPrevented;
+  }
+
+  get copyBlocked() {
+    return !!this.copying || this.copied === this.history.current;
   }
 
   render() {
     const switched = this.map.plan.ascendancy !== this.plan.ascendancy;
-    this.map.update(this.plan);
+    if (Number(this.set) > setCount(this.tree, this.plan)) this.set = null;
+    this.map.update(this.plan, this.set);
     if (switched) {
       this.details.goTo(this.tree.starts.get(this.plan.ascendancy));
       this.search.refresh();
     }
     this.inspector.render();
     this.details.refresh();
-    this.$("undo").disabled = !this.history.past.length;
-    this.$("redo").disabled = !this.history.future.length;
+    this.timeline.render();
+    this.sharing.render();
+    if (this.queue?.failed) this.showSaveFailure();
+    this.$("undo").disabled = this.readOnly || !this.history.past.length;
+    this.$("redo").disabled = this.readOnly || !this.history.future.length;
   }
 
-  change(plan, { closeDetails = false } = {}) {
-    if (!validPlan(this.tree, plan)) {
+  change(plan, options) {
+    if (this.readOnly) return false;
+    return this.#commit(plan, options);
+  }
+
+  // List actions may be used during a preview. Always attach them to the
+  // editable build so renaming or deleting can never save a preview as current.
+  changeMilestones(entries) {
+    if (this.shared) return false;
+    const plan = { ...this.history.current };
+    if (entries.length) plan.milestones = entries;
+    else delete plan.milestones;
+    return this.#commit(plan);
+  }
+
+  #commit(plan, { closeDetails = false } = {}) {
+    if (!validPlan(this.tree, plan, this.history.current)) {
       this.announce("This edit is unavailable on the current tree.");
       return false;
     }
@@ -107,7 +160,7 @@ class Editor {
   }
 
   step(redo) {
-    if (!this.history.step(redo)) return;
+    if (this.readOnly || !this.history.step(redo)) return;
     this.render();
     this.announce(redo ? "Edit restored." : "Edit undone.");
     this.queue.enqueue(this.plan);
@@ -115,21 +168,36 @@ class Editor {
 
   status(state) {
     if (this.signal.aborted) return;
+    this.saveState = state;
+    this.sharing.render();
     const label = document.getElementById("save-status");
     const error = this.$("save-error");
     error.hidden = state === "saving" || state === "saved";
-    if (!error.hidden) {
-      const conflict = state === "conflict";
-      label.textContent = state === "interrupted" ? "Unsaved" : "Save failed";
-      const message = error.querySelector("span");
-      if (conflict) message.textContent = "Changed in another tab. Save a copy to keep both versions.";
-      else if (state === "interrupted") message.textContent = "Unsaved changes restored in this tab. Retry or save a copy.";
-      else message.textContent = "Save failed. Your edits are still in this tab.";
-      this.$("retry-save").hidden = conflict;
-    } else label.textContent = state === "saving" ? "Saving…" : this.account ? "Saved" : "Saved locally";
+    if (!error.hidden) this.showSaveFailure();
+    else if (state === "saving") label.textContent = "Saving…";
+    else this.timeline.render();
+  }
+
+  showSaveFailure() {
+    const conflict = this.saveState === "conflict";
+    const interrupted = this.saveState === "interrupted";
+    document.getElementById("save-status").textContent = interrupted ? "Unsaved" : "Save failed";
+    this.$("retry-save").hidden = conflict;
+    const message = this.$("save-error").querySelector("span");
+    if (this.saveState === "quota") {
+      message.textContent = "Device storage is full. Free up space or remove a milestone, then retry. Your edits are still in this tab.";
+      return;
+    }
+    const reason = conflict ? "Changed in another tab." : interrupted ? "Unsaved changes restored in this tab." : "Save failed.";
+    let action = "Your edits are still in this tab.";
+    if (conflict) action = "Save a copy to keep both versions.";
+    else if (interrupted) action = "Retry or save a copy.";
+    const text = `${reason} ${action}`;
+    if (message.textContent !== text) message.textContent = text;
   }
 
   async upgrade() {
+    if (this.readOnly) return;
     const { $, hook } = this;
     this.comparisonRequest?.abort();
     this.comparisonRequest = new AbortController();
@@ -154,15 +222,20 @@ class Editor {
   }
 
   async copy(plan, button) {
-    const source = this.plan;
+    if (this.shared) return;
+    const source = this.history.current;
     const upgrade = button.id === "apply-upgrade" ? this.comparisonRequest : null;
     const closed = () => upgrade && (upgrade.signal.aborted || !this.$("upgrade").open || this.$("upgrade").classList.contains("closing"));
     if (upgrade) this.$("repair").disabled = true;
+    else {
+      if (this.copyBlocked) return;
+      this.copying = true;
+    }
     button.disabled = true;
     try {
-      const url = await saveCopy(this.hook, plan, this.account);
+      const url = await saveCopy(this.hook, plan, this.account, { action: button });
       if (this.signal.aborted || closed()) return;
-      if (source !== this.plan) {
+      if (source !== this.history.current) {
         const message = "An earlier copy is in My builds. Your latest changes are still in this tab.";
         if (this.$("save-error").hidden) this.announce(message);
         else this.$("save-error").querySelector("span").textContent = message;
@@ -178,8 +251,16 @@ class Editor {
       if (upgrade) {
         this.$("repair").disabled = false;
         this.$("comparison").textContent = "Could not save your copy. Try again.";
-      } else this.status("unavailable");
+      } else {
+        this.copied = null;
+        this.status("unavailable");
+      }
       button.disabled = false;
+    } finally {
+      if (!upgrade) {
+        this.copying = false;
+        if (!this.signal.aborted) button.disabled = this.copyBlocked;
+      }
     }
   }
 
@@ -202,8 +283,8 @@ class Editor {
       $("expand").setAttribute("aria-label", expanded ? "Exit fullscreen" : "Expand map");
       $("build-inspector").inert = expanded;
     });
-    on("retry-save", "click", () => this.queue.flush());
-    on("save-copy", "click", (e) => this.copy(this.plan, e.currentTarget));
+    on("retry-save", "click", () => this.queue?.flush());
+    on("save-copy", "click", (e) => this.copy(this.history.current, e.currentTarget));
     on("compare-tree", "click", () => this.upgrade());
     on("upgrade", "close", () => {
       if ($("upgrade").open) return;
@@ -216,14 +297,17 @@ class Editor {
       "keydown",
       (event) => {
         if (event.defaultPrevented || event.isComposing) return;
-        if (document.querySelector("dialog[open], :popover-open:not(.tooltip-bubble), select:open")) return;
         const editing = event.target.matches("input,textarea,select,[contenteditable=true]");
+        const historyKey = !editing && (event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "z";
+        const overlay = document.querySelector("dialog[open], :popover-open:not(.tooltip-bubble), select:open");
+        if (overlay && !(historyKey && overlay === $("milestone-picker") && !this.readOnly)) return;
         if (event.key === "Escape") {
           if (!$("rename-form").hidden) this.inspector.endRename();
           else if (this.search.open()) this.search.close();
           else if ($("tree-map").inert) this.inspector.drawer(false);
           else if (this.details.visible()) this.details.dismiss();
           else if (event.target === this.search.input && this.search.input.value) this.search.clear();
+          else if (this.timeline.preview) this.timeline.back();
           else if ($("tree-map").hasAttribute("data-expanded")) $("expand").click();
           else return;
           event.preventDefault();
@@ -231,9 +315,11 @@ class Editor {
           event.preventDefault();
           this.inspector.drawer(false);
           this.search.input.select();
-        } else if (!editing && (event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "z") {
+        } else if (historyKey) {
           event.preventDefault();
+          overlay?.hidePopover();
           this.step(event.shiftKey);
+          if (overlay) $(this.plan.milestones?.length ? "browse-milestones" : "add-milestone").focus();
         }
       },
       { signal },
@@ -250,7 +336,7 @@ class Editor {
       "phx:before-navigate",
       (event) => {
         if (event.defaultPrevented || !this.unsaved) return;
-        if (window.confirm("Leave this build and discard your unsaved changes?")) this.discarded = this.plan;
+        if (window.confirm("Leave this build and discard your unsaved changes?")) this.discarded = { event, plan: this.history.current };
         else event.preventDefault();
       },
       { signal },
@@ -261,12 +347,13 @@ class Editor {
 export const Planner = {
   destroyed() {
     const { editor } = this;
-    if (!this.controller.signal.aborted && this.el.isConnected && editor?.unsaved && editor.discarded !== editor.plan) {
+    if (!this.controller.signal.aborted && this.el.isConnected && editor?.unsaved && !editor.discarding) {
       try {
-        const plan = { ...editor.plan, sequence: editor.queue.sequence };
-        window.sessionStorage.setItem(this.recoveryKey, JSON.stringify({ account: editor.account, plan }));
+        const plan = { ...editor.history.current, sequence: editor.queue.sequence };
+        const first = editor.queue.pending.length > 1 ? editor.queue.pending[0] : undefined;
+        window.sessionStorage.setItem(this.recoveryKey, JSON.stringify({ account: editor.account, first, plan }));
       } catch {
-        window.addEventListener("beforeunload", warnBeforeLeaving, { once: true });
+        window.addEventListener("beforeunload", warnBeforeLeaving);
       }
     }
     this.controller.abort();
@@ -282,7 +369,7 @@ export const Planner = {
       retry.hidden = true;
       let draft;
       try {
-        const { account, initial, pending } = readBuild(this.recoveryKey, this.el.dataset);
+        const { account, initial, pending, recovering } = readBuild(this.recoveryKey, this.el.dataset);
         draft = initial;
         if (!draft || draft.id !== id) throw new Error("Missing build");
         loading.querySelector("span").textContent = `Loading tree ${draft.version}…`;
@@ -299,7 +386,7 @@ export const Planner = {
         if (restored) draft = pending;
         else if (!validPlan(tree, draft)) throw new Error("Invalid build");
         this.editor = new Editor(this, tree, draft, { account, restored, signal });
-        if (pending) {
+        if (recovering) {
           try {
             window.sessionStorage.removeItem(this.recoveryKey);
           } catch {
@@ -322,7 +409,8 @@ export const Planner = {
     return load();
   },
   reconnected() {
-    if (this.editor && this.editor.queue.failed !== "interrupted") this.editor.queue.flush();
+    const queue = this.editor?.queue;
+    if (queue && queue.failed !== "interrupted") queue.flush();
   },
   updated() {
     this.editor?.inspector.render();

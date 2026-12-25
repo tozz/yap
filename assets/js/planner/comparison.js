@@ -1,6 +1,12 @@
 import { element } from "./search.js";
 import { compare, points } from "./tree.js";
 
+function allocations(plan) {
+  return [plan, ...(plan.milestones ?? [])]
+    .flatMap((entry) => [entry.allocated, ...Object.values(entry.sets ?? {})])
+    .reduce((count, nodes) => count + Object.keys(nodes).length, 0);
+}
+
 function counted(names) {
   const counts = new Map();
   for (const name of names) counts.set(name, (counts.get(name) || 0) + 1);
@@ -27,29 +33,31 @@ export function showComparison(editor, next) {
   const checkbox = $("repair");
   checkbox.closest(".form-element").hidden = !repair;
   checkbox.checked = false;
+  const rescued = detached.length - (repair?.remaining?.length ?? 0);
   if (repair) {
     $("repair-hint").textContent =
-      `Keep ${detached.length} more ${detached.length === 1 ? "allocation" : "allocations"} by adding ${counted(repair.additions).join(", ")}.`;
+      `Keep ${rescued} more ${rescued === 1 ? "allocation" : "allocations"} by adding ${counted(repair.additions).join(", ")}.`;
   }
-  const detachedNames = counted(detached);
+
   const rows = [...changes.map((text) => element("li", text)), ...effects.map(effectChange)];
   const version =
     tree.version === next.version ? `${tree.revision.slice(0, 8)} → ${next.revision.slice(0, 8)}` : `${tree.version} → ${next.version}`;
   checkbox.onchange = () => {
     const repairing = repair && checkbox.checked;
     editor.candidate = repairing ? repair.plan : candidate;
-    const kept = Object.keys(candidate.allocated).length + (repairing ? detached.length : 0);
+    const kept = allocations(candidate) + (repairing ? rescued : 0);
+    const detachedNames = counted(repairing ? (repair.remaining ?? []) : detached);
     const p = points(next, editor.candidate);
     button.disabled = !repairing && !valid;
     comparison.replaceChildren(
-      element("strong", `${version} · ${kept} of ${Object.keys(plan.allocated).length} allocations retained`),
+      element(
+        "strong",
+        `${version} · ${kept} of ${allocations(plan)} allocations retained${plan.milestones?.length ? " across the build and milestones" : ""}`,
+      ),
       element("p", `${p.passive} / ${p.available} passive points · ${p.ascendancy} / ${p.ascLimit} ascendancy points`),
       element("p", button.disabled ? "Resolve the point or class conflict before upgrading." : "Your original stays on its current tree."),
     );
-    $("changes").replaceChildren(
-      ...rows,
-      ...detachedNames.map((name) => element("li", `${repairing ? "Reconnected" : "Disconnected"} · ${name}`)),
-    );
+    $("changes").replaceChildren(...rows, ...detachedNames.map((name) => element("li", `Disconnected · ${name}`)));
   };
   checkbox.onchange();
 }

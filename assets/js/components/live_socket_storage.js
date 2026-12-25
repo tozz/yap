@@ -1,6 +1,6 @@
-// Only LiveView's own navigation and connection metadata may fall back to
-// memory. Guest saves still need real storage and must report write failures.
-function socketStore(browser, name) {
+// Transient navigation and retry metadata may fall back to memory. Build
+// saves and recovery drafts need real storage and must report write failures.
+export function transientStore(browser, name) {
   let memory;
   function call(method, ...args) {
     if (!memory) {
@@ -25,5 +25,5 @@ function socketStore(browser, name) {
 }
 
 export function liveSocketStorage(browser = window) {
-  return { localStorage: socketStore(browser, "localStorage"), sessionStorage: socketStore(browser, "sessionStorage") };
+  return { localStorage: transientStore(browser, "localStorage"), sessionStorage: transientStore(browser, "sessionStorage") };
 }

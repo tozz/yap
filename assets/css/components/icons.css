@@ -129,6 +129,18 @@
       :scope.fa-light-bookmark {
         --mask-image: url("../../icons/fontawesome/light/bookmark.svg");
       }
+      :scope.fa-light-ellipsis {
+        --mask-image: url("../../icons/fontawesome/light/ellipsis.svg");
+      }
+      :scope.fa-light-share-nodes {
+        --mask-image: url("../../icons/fontawesome/light/share-nodes.svg");
+      }
+      :scope.fa-light-copy {
+        --mask-image: url("../../icons/fontawesome/light/copy.svg");
+      }
+      :scope.fa-light-link {
+        --mask-image: url("../../icons/fontawesome/light/link.svg");
+      }
       :scope.fa-light-sliders {
         --mask-image: url("../../icons/fontawesome/light/sliders.svg");
       }
@@ -143,6 +155,9 @@
       }
       :scope.fa-light-minus {
         --mask-image: url("../../icons/fontawesome/light/minus.svg");
+      }
+      :scope.fa-light-trash-can {
+        --mask-image: url("../../icons/fontawesome/light/trash-can.svg");
       }
       :scope.fa-light-pencil {
         --mask-image: url("../../icons/fontawesome/light/pencil.svg");
