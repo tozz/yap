@@ -5,15 +5,10 @@ defmodule Yap.Gems do
   or previewing an upgrade. Existing plans always use the selected SHA.
   """
   import Ecto.Query
-  alias Yap.Gems.{Importer, Snapshot}
+  alias Yap.Gems.{Importer, Scaling, Snapshot}
   alias Yap.{Repo, Trees}
 
-  def patch(version) do
-    case Regex.run(~r/\A(\d+\.\d+\.\d+)[a-z]?\z/, version) do
-      [_, patch] -> patch
-      _ -> nil
-    end
-  end
+  defdelegate patch(version), to: Yap.GameData
 
   def latest do
     Repo.all(
@@ -101,13 +96,14 @@ defmodule Yap.Gems do
   defp install(snapshot) do
     fields = Map.take(snapshot, Snapshot.__schema__(:fields))
 
-    case Repo.insert_all(Snapshot, [fields], on_conflict: :nothing, conflict_target: :revision) do
-      {1, _} ->
-        Trees.publish_catalog()
-        true
+    {:ok, inserted} =
+      Repo.transact(fn ->
+        {count, _} = Repo.insert_all(Snapshot, [fields], on_conflict: :nothing, conflict_target: :revision)
+        if count == 1, do: Scaling.install!(snapshot.revision, snapshot.scaling)
+        {:ok, count == 1}
+      end)
 
-      {0, _} ->
-        false
-    end
+    if inserted, do: Trees.publish_catalog()
+    inserted
   end
 end

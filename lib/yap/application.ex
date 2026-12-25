@@ -13,6 +13,7 @@ defmodule Yap.Application do
       {DNSCluster, query: Application.get_env(:yap, :dns_cluster_query) || :ignore},
       {Phoenix.PubSub, name: Yap.PubSub},
       {Task.Supervisor, name: Yap.AuthEmailSupervisor},
+      {Task.Supervisor, name: Yap.Calculations.Supervisor},
       Yap.Trees.Refresher,
       # Start to serve requests, typically the last entry
       YapWeb.Endpoint

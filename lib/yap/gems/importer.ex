@@ -4,72 +4,24 @@ defmodule Yap.Gems.Importer do
   Read support families from Path of Building as text, never as executable Lua.
   """
 
-  alias Yap.Gems.Snapshot
+  alias Yap.GameData
+  alias Yap.Gems.{Scaling, Snapshot}
+  import Yap.GameData, only: [get!: 1]
 
-  @repo "repoe-fork/poe2"
-  @pob "PathOfBuildingCommunity/PathOfBuilding-PoE2"
   @first ~U[2026-12-17 03:02:03Z]
   @family_sources %{
     "1.0.0" => "2795edf810049af7fb4844d0282bc99d654640a3",
     "1.0.1" => "faa9f4320f54276b69c5deafcae220f9be78c65c"
   }
 
-  def releases! do
-    commits(@repo, "data")
-    |> Stream.take_while(&(DateTime.compare(&1.published_at, @first) != :lt))
-    |> Stream.flat_map(fn commit ->
-      case release(commit) do
-        nil -> []
-        release -> [release]
-      end
-    end)
-  end
-
-  def release(%{message: message} = commit) do
-    case Regex.run(~r/\A(?:\[skip ci\] )?Export ((\d+\.\d+\.\d+)(?:\.\d+)*)\z/, message) do
-      [_, version, patch] -> commit |> Map.drop([:message]) |> Map.merge(%{version: version, patch: patch})
-      _ -> nil
-    end
-  end
-
-  defp commits(repository, path) do
-    Stream.unfold(1, fn
-      :end ->
-        nil
-
-      page ->
-        url = "https://api.github.com/repos/#{repository}/commits"
-        entries = get!(url, params: [page: page, per_page: 100, path: path]) |> JSON.decode!()
-        next = if length(entries) == 100, do: page + 1, else: :end
-        {entries, next}
-    end)
-    |> Stream.concat()
-    |> Stream.map(fn %{"sha" => revision, "commit" => commit} ->
-      true = Regex.match?(~r/\A[0-9a-f]{40}\z/, revision)
-      {:ok, timestamp, 0} = DateTime.from_iso8601(commit["committer"]["date"])
-
-      %{
-        revision: revision,
-        message: commit["message"] |> String.split("\n", parts: 2) |> hd() |> String.trim(),
-        published_at: DateTime.truncate(timestamp, :second)
-      }
-    end)
-  end
-
-  defp get!(url, opts \\ []) do
-    case Req.get!(
-           url,
-           [decode_body: false, receive_timeout: 90_000, headers: [{"user-agent", "YAP-gem-importer"}]] ++ opts
-         ) do
-      %{status: 200, body: body} -> body
-      %{status: code} -> raise "Gem import failed for #{url} (HTTP #{code})"
-    end
-  end
+  defdelegate releases!(), to: GameData
+  defdelegate release(meta), to: GameData
+  defdelegate family_patch(message), to: GameData, as: :export_patch
 
   # Wait for the matching export instead of applying an older game's support families.
   defp family_source!(patch) do
     Map.get_lazy(@family_sources, patch, fn ->
-      commits(@pob, "src/Data/Gems.lua")
+      GameData.commits(GameData.repository(:pob), "src/Data/Gems.lua")
       |> Stream.take_while(&(DateTime.compare(&1.published_at, @first) != :lt))
       |> Enum.find_value(fn entry ->
         if family_patch(entry.message) == patch, do: entry.revision
@@ -77,28 +29,17 @@ defmodule Yap.Gems.Importer do
     end)
   end
 
-  # PoB uses both "1.0 Export" and "Export from 1.0.1" in its release
-  # history. A two-part release is the .0 patch, never a later hotfix.
-  def family_patch(message) do
-    with true <- Regex.match?(~r/\bexport\b|\badd new .+ data\b/i, message),
-         [[_, version]] <- Regex.scan(~r/(?<![\d.])(\d+\.\d+(?:\.\d+)?)(?!\d|\.\d)/, message) do
-      case String.split(version, ".") do
-        [_, _] -> version <> ".0"
-        [_, _, _] -> version
-      end
-    else
-      _ -> nil
-    end
-  end
-
   def download!(%{revision: revision} = meta) do
     source = family_source!(meta.patch)
     root = "https://raw.githubusercontent.com"
-    pob = "#{root}/#{@pob}/#{source}/src/Data"
+    pob = "#{root}/#{GameData.repository(:pob)}/#{source}/src/Data"
     families = get!("#{pob}/Gems.lua")
     effects = for file <- ~w(sup_dex sup_int sup_str other), do: get!("#{pob}/Skills/#{file}.lua")
-    read = fn file -> get!("#{root}/#{@repo}/#{revision}/data/#{file}.json") |> JSON.decode!() end
-    decode!(meta, read.("skill_gems"), read.("skills"), read.("gem_tags"), families, effects, source)
+    read = fn file -> get!("#{root}/#{GameData.repository(:repoe)}/#{revision}/data/#{file}.json") |> JSON.decode!() end
+    gems = read.("skill_gems")
+    skills = read.("skills")
+    snapshot = decode!(meta, gems, skills, read.("gem_tags"), families, effects, source)
+    %{snapshot | scaling: Scaling.extract!(gems, skills, snapshot.catalogue)}
   end
 
   def decode!(meta, gems, skills, tags, family_text, effects_text, source) do

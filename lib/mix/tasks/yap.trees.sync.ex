@@ -4,7 +4,7 @@ defmodule Mix.Tasks.Yap.Trees.Sync do
   @moduledoc """
   Fetch the latest GGG export and any missed revisions since last sync.
   Use --history to fill gaps in the supported exports back to 1.0.0c.
-  Also check for gem releases and missing artwork for all installed patches.
+  Also check for gem and gear releases and missing artwork for all installed patches.
   Published data and pictures are never replaced.
   """
   @requirements ["app.start"]
@@ -16,7 +16,10 @@ defmodule Mix.Tasks.Yap.Trees.Sync do
     results = [
       sync("tree", fn -> Yap.Trees.sync!(opts) end),
       sync("gem", &Yap.Gems.sync!/0),
-      sync("gem artwork", &Yap.Gems.Icons.sync!/0)
+      sync("gem scaling", &Yap.Gems.Scaling.sync!/0),
+      sync("gear", &Yap.Gear.sync!/0),
+      sync("gem artwork", &Yap.Gems.Icons.sync!/0),
+      sync("gear artwork", &Yap.Gear.Artwork.sync!/0)
     ]
 
     if :error in results, do: Mix.raise("One or more imports failed. Previously installed revisions remain available.")

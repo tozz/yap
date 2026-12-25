@@ -105,20 +105,35 @@ After each check Phoenix fills missing gem artwork, even when the catalogue has 
 
 The importer checks WebP structure and dimensions before saving images. It keeps successful downloads if others fail, then retries missing files on the next run. Open planners retry missing images when the server publishes artwork for their revision, when they reconnect or when you return to Skills.
 
-`YAP_REFRESH_TREES=false` disables automatic tree, gem and artwork checks. `mix yap.trees.sync` runs all three immediately.
+`YAP_REFRESH_TREES=false` disables the automatic checks for trees, gems, gear and their artwork. `mix yap.trees.sync` runs them all immediately.
 
 The first saved skill pins a catalogue to the build. The build and all its milestones use that revision, even if only one milestone contains skills. The browser reads it from `/gems/:revision`. Upgrade previews compare gems and flag missing or incompatible links before a new copy can be saved.
 
-Back up `tree_snapshots`, `gem_snapshots`, `gem_icons`, `gem_icon_links`, builds, revisions and `build_shares` together. Even device builds depend on the server retaining their pinned data. Never replace the content served for an existing revision.
+## Gear and server calculations
+
+The [Gear importer](lib/yap/gear/importer.ex) follows the same startup and six-hour schedule. The [offline seed](priv/gear) covers 1.0.0c and 1.0.1. Each revision combines a RePoE commit, an optional Path of Building item commit and a format version. The importer verifies source files against their Git manifests. It checks for explicitly versioned unique-item exports independently, so late supplements can create a new revision. Unlabelled corrections require a verified source pin. A failed import keeps earlier catalogues available.
+
+- Use `Yap.Gear.latest/0` to pick a revision for a new setup. Pass that exact revision to `Yap.Gear.fetch/1` for every operation on the setup. Use `search/3` and `item/2` for inventory lookups. Keep the kind and ID together. Several distinct uniques have the same name.
+- RePoE supplies equipment classes, requirements, base properties, granted skills, implicits, stat ranges and modifier pools. `ordinary_modifiers/2` excludes conditional and special rolls. A listed base or modifier alone cannot establish that an item drops or a particular combination can be crafted.
+- PoB supplies current unique-item descriptions, level overrides and implicit counts. The importer reads literal tables as text. It requires an unambiguous family, base and version. Some unique families report a single inventory size across different bases, so matched records use the verified base dimensions. Unmatched and ambiguous records remain available. Treat their effects as unknown.
+- `Yap.Gear.Artwork.asset/2` reads a revision and an item's art path. The seed contains 1,153 distinct inventory WebPs. Missing CDN textures return `nil` and retry independently of catalogue updates. A Git blob can be reused across patches. Unversioned CDN assignments are only reused within a patch.
+
+[Yap.Calculations](lib/yap/calculations.ex) prepares a validated tree, milestone, weapon set, passive choices, linked skills and a pinned Gear catalogue. Numeric passives must match the effective game ID and hash after overrides. The bundled RePoE exports include the 13 Abyssal Lich replacements in `ascendancies.json`. They lack the separate numeric records for class replacements. Inline choices with only descriptions also remain unresolved. Raw stat values can include conditions, display flags or skill grants. They cannot be summed as final bonuses.
+
+The gem importer saves per-level values, weapon restrictions and stat conversions separately in `gem_scaling`. The refresher fills installed gem revisions missing their private records. A comparison preloads the selected and passive-granted skills, then runs up to four workers per batch and returns results in candidate order. It uses the build's gem revision or, for a build without sockets, the exact RePoE revision on Gear. Missing skills are reported explicitly.
+
+Keep the catalogue, scaling, formulas, credentials and model calls on the server. Pass only purpose-specific display results to the browser. The calculation input omits build names and notes. No Gear or calculation routes, model calls or combat formulas are included.
+
+Back up `tree_snapshots`, `gem_snapshots`, `gem_scaling`, `gem_icons`, `gem_icon_links`, `gear_snapshots`, `gear_artwork`, `gear_artwork_links`, builds, revisions and `build_shares` together. Even device builds depend on the server retaining their pinned data. Never replace the content served for an existing revision.
 
 ## Current scope
 
-The planner includes the main passive tree and all 27 playable ascendancies. Multiple-choice passives, special unlocks and weapon sets are included. Item-specific anointments, item sockets and campaign reward effects are references only. Attribute totals include base values, flat bonuses and travel choices. The bonus list combines compatible additive lines and keeps conditional and multiplicative effects separate. Gear remains future work.
+The planner includes the main passive tree and all 27 playable ascendancies. Multiple-choice passives, special unlocks and weapon sets are included. Item-specific anointments, item sockets and campaign reward effects are references only. The existing browser sidebar totals base attributes, flat bonuses and travel choices. Its bonus list combines compatible additive lines and keeps conditional and multiplicative effects separate. Gear editing, milestone targets and equipped-item calculations remain future work.
 
 ## Development
 
 - Start PostgreSQL with `docker compose up -d postgres`.
-- Run `mix setup` with Elixir, Node and pnpm installed. For an existing checkout, run `mix ecto.migrate` and restart the Phoenix server to load the tree and gem refresher.
+- Run `mix setup` with Elixir, Node and pnpm installed. For an existing checkout, run `mix ecto.migrate` and restart the Phoenix server to load the refresh and comparison workers.
 - Start the app with `mix phx.server` or `iex -S mix phx.server` and open [YAP](http://localhost:4001).
 - Run `mix precommit` for compilation, formatting, ExUnit, Biome and the JavaScript tests. The tests use frozen snapshots and do not call GitHub.
 

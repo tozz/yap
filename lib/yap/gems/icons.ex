@@ -46,7 +46,7 @@ defmodule Yap.Gems.Icons do
     paths = source.sources!(revision, pending)
     files = paths |> Map.values() |> Enum.reject(&is_nil/1) |> Enum.uniq()
     known = cached(files, patch)
-    {downloaded, error} = files |> Enum.reject(&Map.has_key?(known, &1)) |> download(source)
+    {downloaded, error} = files |> Enum.reject(&Map.has_key?(known, &1)) |> Yap.Artwork.download(source, :gem)
     resolved = Map.merge(known, downloaded)
 
     links =
@@ -107,48 +107,4 @@ defmodule Yap.Gems.Icons do
 
   defp known_file({nil, urls}, _blobs, previous), do: Enum.find_value(urls, &previous[&1])
   defp known_file({sha, _}, blobs, _previous), do: MapSet.member?(blobs, sha) && %{sha: sha}
-
-  defp download(files, source) do
-    # Stop on a provider outage without blocking images from the other host.
-    {pinned, fallback} = Enum.split_with(files, fn {sha, _} -> is_binary(sha) end)
-    {images, error} = download_batch(pinned, source)
-    {others, fallback_error} = download_batch(fallback, source)
-    {Map.merge(images, others), error || fallback_error}
-  end
-
-  defp download_batch(files, source) do
-    tasks =
-      Task.async_stream(files, fn file -> {file, IconImporter.fetch(file, source)} end,
-        max_concurrency: 3,
-        timeout: 150_000,
-        on_timeout: :kill_task,
-        ordered: false
-      )
-
-    # An individual 5xx needn't prevent the rest of the patch from loading.
-    # Stop on rate limits or three consecutive failures from this host.
-    {images, reason, _} =
-      Enum.reduce_while(tasks, {%{}, nil, 0}, fn
-        {:ok, {_, :missing}}, {saved, error, _} ->
-          {:cont, {saved, error, 0}}
-
-        {:ok, {_, {:invalid, reason}}}, {saved, _, _} ->
-          {:cont, {saved, reason, 0}}
-
-        {:ok, {_, {:stop, reason}}}, {saved, _, _} ->
-          {:halt, {saved, reason, 0}}
-
-        {:ok, {_, {:error, reason}}}, {saved, _, count} ->
-          action = if count >= 2, do: :halt, else: :cont
-          {action, {saved, reason, count + 1}}
-
-        {:exit, _}, {saved, _, _} ->
-          {:halt, {saved, "Image download interrupted", 0}}
-
-        {:ok, {file, icon}}, {saved, error, _} ->
-          {:cont, {Map.put(saved, file, icon), error, 0}}
-      end)
-
-    {images, reason}
-  end
 end

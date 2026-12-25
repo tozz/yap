@@ -81,53 +81,7 @@ defmodule Yap.Gems.IconImporter do
     end
   end
 
-  def get(url) do
-    case Req.get!(url,
-           decode_body: false,
-           receive_timeout: 45_000,
-           retry: false,
-           headers: [{"user-agent", "YAP-gem-importer"}]
-         ) do
-      %{status: 200, body: body} -> {:ok, body}
-      %{status: code} when code in [404, 410] -> :missing
-      %{status: code} when code in [401, 403, 429] -> {:stop, "Gem artwork requests blocked (HTTP #{code})"}
-      %{status: code} -> raise "Gem artwork request failed (HTTP #{code})"
-    end
-  end
-
-  def fetch({expected, urls}, source \\ __MODULE__) do
-    Enum.reduce_while(urls, :missing, fn url, previous ->
-      case source.get(url) do
-        :missing ->
-          {:cont, previous}
-
-        {:stop, _} = error ->
-          {:halt, error}
-
-        {:ok, image} ->
-          try do
-            {:halt, verify!(image, expected, url)}
-          rescue
-            error in ArgumentError -> {:cont, {:invalid, Exception.message(error)}}
-          end
-      end
-    end)
-  rescue
-    error -> {:error, Exception.message(error)}
-  end
-
-  # Use Git's object ID for each file, so an unchanged picture can be
-  # shared across all gem ranks and releases without another download.
-  def verify!(image, expected, url) do
-    if byte_size(image) > 512_000, do: raise(ArgumentError, "Unexpected gem image size")
-    {width, height} = Yap.WebP.size!(image, static: true)
-
-    if width != height or width not in 16..512 do
-      raise ArgumentError, "Unexpected gem image dimensions"
-    end
-
-    sha = :crypto.hash(:sha, ["blob ", to_string(byte_size(image)), 0, image]) |> Base.encode16(case: :lower)
-    if expected && sha != expected, do: raise(ArgumentError, "Gem image does not match the pinned export")
-    %{sha: sha, image: image, url: url}
-  end
+  defdelegate get(url), to: Yap.Artwork
+  def fetch(file, source \\ __MODULE__), do: Yap.Artwork.fetch(file, source, :gem)
+  def verify!(image, expected, url), do: Yap.Artwork.verify!(image, expected, url, :gem)
 end

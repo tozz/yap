@@ -1,5 +1,5 @@
 defmodule Yap.WebP do
-  @moduledoc "Read tree and gem image dimensions before publishing a WebP."
+  @moduledoc "Read tree, gem and gear image dimensions before publishing a WebP."
   import Bitwise, only: [band: 2, bsl: 2, bsr: 2]
 
   # Read dimensions without decoding pixels. RIFF pads odd chunk sizes.

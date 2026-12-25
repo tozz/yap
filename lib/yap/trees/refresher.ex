@@ -21,7 +21,10 @@ defmodule Yap.Trees.Refresher do
     # cycles with no new catalogue or an unrelated tree import failure.
     refresh("Tree", fn -> Yap.Trees.sync!(history: true) end)
     refresh("Gem", &Yap.Gems.sync!/0)
+    refresh("Gem scaling", &Yap.Gems.Scaling.sync!/0)
+    refresh("Gear", &Yap.Gear.sync!/0)
     refresh("Gem artwork", &Yap.Gems.Icons.sync!/0)
+    refresh("Gear artwork", &Yap.Gear.Artwork.sync!/0)
 
     Process.send_after(self(), :refresh, :timer.hours(6))
     {:noreply, state}
