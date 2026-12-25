@@ -16,6 +16,7 @@
           <% sections = [
             {"tree", "Passive tree", "passive-map"},
             {"skills", "Skills", "skills-view"},
+            {"gear", "Gear", "gear-view"},
             {"notes", "Notes", "notes-view"}
           ] %>
           <span class="app-sections">
@@ -237,6 +238,7 @@
         data-latest={@latest.revision}
         data-version={@latest.version}
         data-gems={JSON.encode!(@gems)}
+        data-gear={JSON.encode!(@gear)}
         aria-label="Build planner"
       >
         <button id="dismiss-build" aria-label="Close build inspector" tabindex="-1"></button>
@@ -393,6 +395,7 @@
           <span :if={@live_action == :edit} id="map-edit-hint">Control-click or Command-click to allocate or refund.</span>
           Press slash to search. Plus and minus zoom.</span>
           <PlannerComponents.skills />
+          <PlannerComponents.gear />
           <PlannerComponents.notes shared={@live_action == :shared} />
           <div class="history" inert>
             <button
@@ -479,13 +482,14 @@
         <PlannerComponents.sharing shared={@live_action == :shared} account={@current_scope != nil} />
         <PlannerComponents.export_dialog />
         <PlannerComponents.gem_picker />
+        <PlannerComponents.gear_picker />
         <.dialog :if={@live_action == :edit} id="replace-milestone" size="sm">
           <:title>Replace milestone?</:title>
           <div class="milestone-comparison">
             <dl>
               <dt>Before · <span id="replace-title"></span></dt>
               <dd id="replace-before"></dd>
-              <dt>After · Current build</dt>
+              <dt>After · <span id="replace-source">Current build</span></dt>
               <dd id="replace-after"></dd>
             </dl>
             <p id="replace-changes"></p>

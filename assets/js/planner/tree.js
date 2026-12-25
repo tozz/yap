@@ -12,11 +12,13 @@ import {
 } from "./allocations.js";
 import { alternateBranches, nodeAt, pointPool } from "./ascendancies.js";
 import { readEffects } from "./effects.js";
+import { reportLockedGear, upgradeGear, validGear, validGearRevision } from "./gear.js";
 import { compareSkills, validGemRevision, validSkills } from "./gems.js";
 import {
   milestoneLabel,
   milestoneWithSnapshot,
   overviewLimit,
+  validBaseline,
   validMilestones,
   validName,
   validNotes,
@@ -236,6 +238,9 @@ export function validPlan(tree, plan, previous) {
     validAllocation(tree, plan) &&
     validGemRevision(tree, plan) &&
     validSkills(tree, plan) &&
+    validGearRevision(tree, plan) &&
+    validGear(tree, plan) &&
+    validBaseline(plan) &&
     (plan.milestones === previous?.milestones || validMilestones(tree, plan))
   );
 }
@@ -340,6 +345,7 @@ export function compare(tree, plan, latest) {
   const indexes = new Map();
   const current = { ...plan };
   delete current.milestones;
+  delete current.gear_baseline;
   const result = compareAllocation(tree, current, latest, indexes);
   if (!plan.milestones?.length) return result;
   let gemsAvailable = result.gemsAvailable;
@@ -364,6 +370,8 @@ export function compare(tree, plan, latest) {
   const candidate = { ...result.candidate, milestones: entries };
   const fixed = { ...(result.repair?.plan ?? result.candidate), milestones: repaired };
   if (plan.gem_revision) candidate.gem_revision = fixed.gem_revision = latest.catalogue?.revision;
+  if (plan.gear_revision) candidate.gear_revision = fixed.gear_revision = latest.equipment?.revision;
+  if (plan.gear_baseline !== undefined) candidate.gear_baseline = fixed.gear_baseline = plan.gear_baseline;
   const repair =
     gemsAvailable && additions.length && validPlan(latest, fixed) ? { ...fixedReport, additions, plan: fixed, remaining } : null;
   return { ...result, candidate, gemsAvailable, repair, valid: gemsAvailable && validPlan(latest, candidate) };
@@ -380,6 +388,7 @@ function compareAllocation(tree, plan, latest, indexes) {
   else delete draft.gem_revision;
   delete draft.sets;
   const changes = [];
+  upgradeGear(tree, latest, draft, changes);
   const mapped = [];
   if (!latest.starts.has(plan.ascendancy)) {
     changes.push("Ascendancy unavailable on this version");
@@ -423,12 +432,12 @@ function compareAllocation(tree, plan, latest, indexes) {
     }
   }
   const { plan: candidate, removed } = prune(latest, draft);
-  const report = upgradeReport(candidate, mapped, changes);
+  const report = upgradeReport(latest, candidate, mapped, changes);
   const gemsAvailable = compareSkills(tree, latest, candidate, report.changes);
   const detached = removed.map(({ key, set }) => (set ? `Set ${set} · ` : "") + nodeAt(latest, key, draft.ascendancy).name);
   const repair = gemsAvailable && removed.length ? reconnect(latest, draft) : null;
   if (repair) {
-    Object.assign(repair, upgradeReport(repair.plan, mapped, changes));
+    Object.assign(repair, upgradeReport(latest, repair.plan, mapped, changes));
     compareSkills(tree, latest, repair.plan, repair.changes);
   }
   return { ...report, candidate, detached, gemsAvailable, repair, valid: gemsAvailable && validPlan(latest, candidate) };
@@ -436,8 +445,9 @@ function compareAllocation(tree, plan, latest, indexes) {
 
 // A repair can restore the path to Wisdom. Compare only the effects kept
 // by this particular draft, including each weapon set's final travel choices.
-function upgradeReport(plan, mapped, common) {
+function upgradeReport(tree, plan, mapped, common) {
   const changes = [...common];
+  reportLockedGear(tree, plan, changes);
   const effects = [];
   for (const { after, before, choice, prefix, set } of mapped) {
     const value = set ? plan.sets?.[set]?.[after.key] : plan.allocated[after.key];

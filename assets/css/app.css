@@ -272,7 +272,7 @@
         display: none;
       }
     }
-    @media (width < 30rem) {
+    @media (width < 36rem) {
       .app-sections {
         display: none;
       }

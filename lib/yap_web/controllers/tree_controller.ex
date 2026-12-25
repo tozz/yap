@@ -3,6 +3,18 @@ defmodule YapWeb.TreeController do
 
   @files %{"passives.json" => :graph, "choices.json" => :choices, "skills.webp" => :skills}
 
+  def gear_icon(conn, %{"revision" => revision, "file" => file}) do
+    with true <- Regex.match?(~r/\A[0-9a-f]{64}\z/, revision),
+         [_, key] <- Regex.run(~r/\A([\w-]{1,684})\.webp\z/, file),
+         {:ok, path} <- Base.url_decode64(key, padding: false),
+         true <- Regex.match?(~r/\AArt\/2DItems\/(?:[\w -]+\/)*[\w -]+\.webp\z/, path),
+         body when is_binary(body) <- Yap.Gear.Artwork.asset(revision, path) do
+      immutable(conn, :gear_icon, body)
+    else
+      _ -> conn |> put_resp_header("cache-control", "no-store") |> send_resp(404, "Gear image unavailable")
+    end
+  end
+
   def gem_icon(conn, %{"revision" => revision, "file" => file}) do
     with true <- Regex.match?(~r/\A[0-9a-f]{40}\z/, revision),
          [_, key] <- Regex.run(~r/\A(\w{1,255})\.webp\z/, file),

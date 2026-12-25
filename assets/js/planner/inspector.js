@@ -1,5 +1,6 @@
 import { budget, setCount } from "./allocations.js";
 import { pointPool } from "./ascendancies.js";
+import { latestGear } from "./gear.js";
 import { latestGems } from "./gems.js";
 import { element } from "./search.js";
 import { totals } from "./stats.js";
@@ -148,7 +149,9 @@ export function bindInspector(editor) {
       `${editor.shared ? `Revision ${plan.sequence} · ` : ""}Tree ${tree.version} · ${tree.revision.slice(0, 8)}`;
     const latest = latestGems(workspace.dataset, tree.version);
     const changed = plan.gem_revision && latest && latest !== plan.gem_revision;
-    $("compare-tree").hidden = editor.readOnly || (tree.revision === workspace.dataset.latest && !changed);
+    const gear = latestGear(workspace.dataset, tree.version);
+    const gearChanged = plan.gear_revision && gear && gear !== plan.gear_revision;
+    $("compare-tree").hidden = editor.readOnly || (tree.revision === workspace.dataset.latest && !changed && !gearChanged);
   }
   return { drawer, endRename, render };
 }

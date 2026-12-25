@@ -54,6 +54,9 @@ export function bindExport(editor) {
     } else if (snapshot?.skills && latest && latest !== source.gem_revision) {
       warning.textContent = "A newer gem catalogue is available. Changed or removed gems may be missing in the current game.";
     } else warning.textContent = "";
+    if (snapshot?.gear) {
+      warning.textContent = `${warning.textContent} Gear targets stay in YAP. Use a share link to include them.`.trim();
+    }
     warning.hidden = !warning.textContent;
   }
 

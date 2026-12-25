@@ -5,10 +5,10 @@ defmodule Yap.Builds.Plan do
   the chosen effect ID. Weapon sets contain only their own allocations.
   """
 
-  alias Yap.Builds.{Allocation, Skills}
+  alias Yap.Builds.{Allocation, Gear, Skills}
 
-  @allocation ~w(ascendancy allocated sets skills)
-  @keys ~w(class name notes milestones gem_revision) ++ @allocation
+  @allocation ~w(ascendancy allocated sets skills gear)
+  @keys ~w(class name notes milestones gem_revision gear_revision gear_baseline) ++ @allocation
   @milestone_keys ~w(title notes) ++ @allocation
   @max_milestones 100
 
@@ -33,7 +33,9 @@ defmodule Yap.Builds.Plan do
          true <- Allocation.valid?(tree, character, plan),
          {:ok, gems} <- Skills.catalogue(tree, plan),
          true <- Skills.valid?(tree, gems, plan),
-         true <- milestones?(tree, character, plan, gems) do
+         {:ok, gear} <- Gear.catalogue(tree, plan),
+         true <- Gear.valid?(tree, gear, plan),
+         true <- milestones?(tree, character, plan, gems, gear) do
       {:ok, Map.take(plan, @keys)}
     else
       _ -> {:error, :invalid}
@@ -61,20 +63,28 @@ defmodule Yap.Builds.Plan do
 
   # Captures inherit the class and tree pin. Their order is the author's,
   # including after a respec, and titles need not be unique.
-  defp milestones?(tree, character, plan, gems) do
+  defp milestones?(tree, character, plan, gems, gear) do
     milestones = Map.get(plan, "milestones", [])
 
     is_list(milestones) and length(milestones) <= @max_milestones and
+      valid_baseline?(plan, length(milestones)) and
       Enum.all?(milestones, fn
         %{"title" => title} = entry ->
           valid_name?(title) and valid_notes?(entry, 2_000) and
             Enum.all?(Map.keys(entry), &(&1 in @milestone_keys)) and
-            Allocation.valid?(tree, character, entry) and Skills.valid?(tree, gems, entry)
+            Allocation.valid?(tree, character, entry) and Skills.valid?(tree, gems, entry) and
+            Gear.valid?(tree, gear, entry)
 
         _ ->
           false
       end)
   end
+
+  # Earlier restored builds compare with their source. Zero means the
+  # first milestone was removed, leaving no earlier comparison.
+  defp valid_baseline?(%{"gear_baseline" => n}, count), do: is_integer(n) and n >= 0 and n < count
+
+  defp valid_baseline?(_, _), do: true
 
   # Count Unicode code points like the editor. PostgreSQL jsonb rejects NUL.
   defp valid_name?(name) when is_binary(name) and byte_size(name) in 1..256 do

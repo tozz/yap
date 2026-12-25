@@ -77,8 +77,12 @@ defmodule Yap.Gear.Sync do
     fields = Map.take(imported, Snapshot.__schema__(:fields))
 
     case Repo.insert_all(Snapshot, [fields], on_conflict: :nothing, conflict_target: :revision, log: false) do
-      {1, _} -> :installed
-      {0, _} -> :known
+      {1, _} ->
+        Trees.publish_catalog()
+        :installed
+
+      {0, _} ->
+        :known
     end
   rescue
     error -> {:error, reason(error)}

@@ -1,6 +1,6 @@
 # YAP · Yet Another Planner
 
-YAP is an independent Path of Exile 2 build planner built with Phoenix LiveView and PostgreSQL. Choose a class or open **Explore Arc Stormweaver**, plan a route on the passive tree, then open **Skills** to link gems. Save milestones, write a guide in **Notes** or export a snapshot for the game.
+YAP is an independent Path of Exile 2 build planner built with Phoenix LiveView and PostgreSQL. Choose a class or open **Explore Arc Stormweaver**, plan a route on the passive tree, link gems in **Skills** and plan item targets in **Gear**. Save milestones, write a guide in **Notes** or export a snapshot for the game.
 
 ## Planning and saving
 
@@ -40,20 +40,33 @@ Open **Skills** beside **Passive tree**. Pick a level 1 suggestion for your clas
 
 The planner shows gem cutting levels and tiers. It does not simulate equipment requirements, total Spirit usage, triggered skills inside Meta gems or damage.
 
+## Gear
+
+Choose a slot and search by item type, base or unique name. Use the arrow keys to browse results and Enter to choose one. **Save target** makes one undoable edit. **Clear target** leaves the slot unplanned.
+
+- Choose **Any Bow** to leave the base open, or choose a specific base such as **Crude Bow**. Rank up to six priorities. Use the arrows to reorder them. The suggestions come from ordinary modifier pools. A broad type combines suggestions from different bases, so check the final combination in game.
+- Mark a unique **Essential** if the build depends on it, or **Upgrade** if it improves the build. **Add interim item** suggests what to use while looking for it. Changing a target also lets you keep the earlier choice as the interim item. It never satisfies an essential requirement.
+- Armour, jewellery, belt, flasks and charms are shared. Each weapon set has a main and off hand. Manifold Master adds set III. Review the affected targets before refunding it.
+- A target is a recommendation. Pair restrictions, exact rolls, sockets and item bonuses are outside the editor. The sidebar continues to show tree bonuses.
+
+The first milestone shows starting gear. Later previews compare with the preceding milestone. The editable build compares with the last milestone you added or applied with **Use milestone**. For example, going back to Act 4 keeps items first added at 48 points out of the comparison. Clearing a helmet that Act 4 already had still shows **Cleared**. If you delete the comparison milestone, YAP uses its predecessor.
+
+**New**, **Changed** and **Cleared** include changes to priority order, importance and interim items. Select a changed slot to see its previous target, or use **Changes only** to hide unchanged slots. If titles repeat, use the milestone number to identify the comparison.
+
 ## Milestones
 
-**Add milestone** saves the current tree, ascendancy, choices, weapon sets, skills and linked supports. Keep editing the same build. The title starts with the spent passive count, such as **33 points**. Choose the pencil to name it **Act 2**, or the trash can to delete it. You can save up to 100 milestones in creation order, including ones with fewer points after a respec.
+**Add milestone** saves the current tree, ascendancy, choices, weapon sets, skills, linked supports and gear targets. Keep editing the same build. The title starts with the spent passive count, such as **33 points**. Choose the pencil to name it **Act 2**, or the trash can to delete it. You can save up to 100 milestones in creation order, including ones with fewer points after a respec.
 
-Open **Milestones** and choose a title to preview that snapshot across the tree, Skills and Notes. The numbers match the order in Notes and Export, even when titles repeat. Use the arrows to compare snapshots. **Back to build** returns to the latest editable build, including the previous map view and selected weapon set.
+Open **Milestones** and choose a title to preview that snapshot across the tree, Skills, Gear and Notes. The numbers match the order in Notes and Export, even when titles repeat. Use the arrows to compare snapshots. **Back to build** returns to the latest editable build, including the previous map view and selected weapon set.
 
-- **Use milestone** applies the saved tree and skills to the current build. It keeps the overview and all milestones.
-- **Replace** updates one milestone with the current build’s tree and skills. Check **Before** and **After**, then choose **Replace milestone**. The title, position, instructions and all other milestones stay intact. If the milestone already matches, Replace is disabled.
+- **Use milestone** applies the saved tree, skills and gear to the current build. It keeps the overview and all milestones.
+- **Replace** updates one milestone with the current build’s tree, skills and gear. Check **Before** and **After**, then choose **Replace milestone**. The title, position, instructions and all other milestones stay intact. If the milestone already matches, Replace is disabled.
 
 Either change takes one **Undo** to reverse.
 
 ## Notes
 
-Open **Notes** beside Skills. On narrow phones, tap the current section at the top and choose **Notes**. Write the build overview and scroll through the milestones in order. Each milestone has its own instructions, even if titles repeat. The overview allows 8,000 characters and each milestone allows 2,000, measured in UTF-16 units.
+Open **Notes** beside Gear. On narrow phones, tap the current section at the top and choose **Notes**. Write the build overview and scroll through the milestones in order. Each milestone has its own instructions, even if titles repeat. The overview allows 8,000 characters and each milestone allows 2,000, measured in UTF-16 units.
 
 Typing saves after a short pause or when you leave a field. **Undo** and **Redo** apply to grouped edits. In a text field, keyboard undo uses the browser’s text history. Go **Back to build** to edit while previewing. Deleting a milestone removes its instructions and Undo restores both.
 
@@ -61,7 +74,7 @@ Typing saves after a short pause or when you leave a field. **Undo** and **Redo*
 
 Choose **Share → Create link** after the build saves. On a phone, open **More → Share**. The dialog identifies the spent points, milestone count, revision and tree. The link only appears after YAP stores the snapshot. Use **Copy link** or select the field and copy it manually.
 
-Device builds stay on your device until you ask YAP to upload a snapshot or copy the build to your account. For account builds, the server publishes the acknowledged revision it has on file. The link includes the saved name, class, allocations, weapon sets, skills, supports and milestones. It omits private drafts, previous revisions, account information and the original build ID.
+Device builds are saved in the browser. Gear lookups send search terms, slot and item references to YAP. The full plan is sent when you share a snapshot or copy the build to your account. For account builds, the server publishes the acknowledged revision it has on file. The link includes the saved name, class, allocations, weapon sets, skills, supports, gear targets and milestones. It omits private drafts, previous revisions, account information and the original build ID.
 
 **Include notes** starts unchecked. Select it to share the overview and all milestone instructions. Device builds omit private notes before upload. The server also removes excluded notes before storing a link.
 
@@ -70,6 +83,8 @@ Anyone with the link can explore the snapshot and **Save a copy**. Copies includ
 ## Native game export
 
 Choose **Export build** beside Share or under More on a small screen. Select the current build or a single named milestone, then choose **Download .build**. When you open Export build during a preview, that milestone is selected. Export works locally for saved device builds, account builds and read-only links. It never publishes a link or changes the build.
+
+The export review flags any gear targets in the selected snapshot. Use a YAP link to share them while in-game inventory mappings await verification.
 
 **Include notes** adds the overview to the file’s `description`. For a milestone, it also adds that stage’s instructions. This choice resets when you switch snapshots or reopen Export build and is independent of Share.
 
@@ -111,6 +126,8 @@ The first saved skill pins a catalogue to the build. The build and all its miles
 
 ## Gear and server calculations
 
+The first target pins a Gear revision independently of gems. Current gear and all milestones use that pin until every target is cleared. Upgrade a copy to move to a newer catalogue. Base and type IDs carry over directly. Unique variants must match by game ID and visual identity. A missing item or priority blocks the copy and identifies the affected slot.
+
 The [Gear importer](lib/yap/gear/importer.ex) follows the same startup and six-hour schedule. The [offline seed](priv/gear) covers 1.0.0c and 1.0.1. Each revision combines a RePoE commit, an optional Path of Building item commit and a format version. The importer verifies source files against their Git manifests. It checks for explicitly versioned unique-item exports independently, so late supplements can create a new revision. Unlabelled corrections require a verified source pin. A failed import keeps earlier catalogues available.
 
 - Use `Yap.Gear.latest/0` to pick a revision for a new setup. Pass that exact revision to `Yap.Gear.fetch/1` for every operation on the setup. Use `search/3` and `item/2` for inventory lookups. Keep the kind and ID together. Several distinct uniques have the same name.
@@ -122,13 +139,13 @@ The [Gear importer](lib/yap/gear/importer.ex) follows the same startup and six-h
 
 The gem importer saves per-level values, weapon restrictions and stat conversions separately in `gem_scaling`. The refresher fills installed gem revisions missing their private records. A comparison preloads the selected and passive-granted skills, then runs up to four workers per batch and returns results in candidate order. It uses the build's gem revision or, for a build without sockets, the exact RePoE revision on Gear. Missing skills are reported explicitly.
 
-Keep the catalogue, scaling, formulas, credentials and model calls on the server. Pass only purpose-specific display results to the browser. The calculation input omits build names and notes. No Gear or calculation routes, model calls or combat formulas are included.
+Keep the catalogue, scaling, formulas, credentials and model calls on the server. Pass only purpose-specific display results to the browser. The calculation input omits build names and notes. The public `/gear/:revision/icons/:file` endpoint serves only versioned WebPs. The planner requests paged results and display details through LiveView. The catalogue itself, calculations and model credentials stay off the client.
 
 Back up `tree_snapshots`, `gem_snapshots`, `gem_scaling`, `gem_icons`, `gem_icon_links`, `gear_snapshots`, `gear_artwork`, `gear_artwork_links`, builds, revisions and `build_shares` together. Even device builds depend on the server retaining their pinned data. Never replace the content served for an existing revision.
 
 ## Current scope
 
-The planner includes the main passive tree and all 27 playable ascendancies. Multiple-choice passives, special unlocks and weapon sets are included. Item-specific anointments, item sockets and campaign reward effects are references only. The existing browser sidebar totals base attributes, flat bonuses and travel choices. Its bonus list combines compatible additive lines and keeps conditional and multiplicative effects separate. Gear editing, milestone targets and equipped-item calculations remain future work.
+The planner includes the main passive tree and all 27 playable ascendancies. Multiple-choice passives, special unlocks and weapon sets are included. Item-specific anointments, item sockets and campaign reward effects are references only. The existing browser sidebar totals base attributes, flat bonuses and travel choices. Its bonus list combines compatible additive lines and keeps conditional and multiplicative effects separate. Equipped-item calculations remain future work.
 
 ## Development
 

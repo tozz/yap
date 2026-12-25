@@ -46,6 +46,11 @@ export function showComparison(editor, next) {
     const gems = `Gems ${tree.catalogue.version} → ${next.catalogue.version}`;
     version = tree.revision === next.revision ? gems : `${version} · ${gems}`;
   }
+  if (plan.gear_revision) {
+    const label = (source) => `${source.version} (${source.revision.slice(0, 8)})`;
+    const gear = `Gear ${label(tree.equipment)} → ${label(next.equipment)}`;
+    version = tree.revision === next.revision && !plan.gem_revision ? gear : `${version} · ${gear}`;
+  }
   checkbox.onchange = () => {
     const repairing = repair && checkbox.checked;
     const { changes, effects } = repairing ? repair : result;
@@ -63,7 +68,7 @@ export function showComparison(editor, next) {
       element("p", `${p.passive} / ${p.available} passive points · ${p.ascendancy} / ${p.ascLimit} ascendancy points`),
       element(
         "p",
-        button.disabled ? "Resolve any point, class or gem conflicts before upgrading." : "Your original stays on its current tree.",
+        button.disabled ? "Resolve any point, class, gear or gem conflicts before upgrading." : "Your original stays on its current tree.",
       ),
     );
     $("changes").replaceChildren(...rows, ...detachedNames.map((name) => element("li", `Disconnected · ${name}`)));

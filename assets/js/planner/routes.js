@@ -11,6 +11,7 @@ import {
   withinBudget,
 } from "./allocations.js";
 import { nodeAt } from "./ascendancies.js";
+import { setTarget, thirdSet } from "./gear.js";
 
 // Multi-source shortest path. Free nodes and already-paid sockets along
 // the route stay in the current frontier. Other nodes cost one point.
@@ -109,6 +110,8 @@ export function preview(tree, plan, key, branch = plan.ascendancy, { set = null,
         const names = affected.map((row) => tree.catalogue.gems.get(row.id).name);
         route.reason = `In Skills, switch ${names.join(", ")} to All sets, I or II before refunding Manifold Master.`;
       }
+      route.cleared = thirdSet.filter((slot) => plan.gear?.[slot]);
+      for (const slot of route.cleared) route.plan = setTarget(route.plan, plan.gear_revision, slot, null);
     }
     return route;
   }

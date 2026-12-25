@@ -1,8 +1,9 @@
 defmodule YapWeb.PlannerLive do
   use YapWeb, :live_view
 
-  alias Yap.{Builds, Gems, Trees}
+  alias Yap.{Builds, Gear, Gems, Trees}
   alias Yap.Builds.Plan
+  alias Yap.Gear.Picker
   alias YapWeb.PlannerComponents
   require Logger
 
@@ -22,13 +23,20 @@ defmodule YapWeb.PlannerLive do
 
   defp catalog(socket) do
     versions = Trees.versions()
-    assign(socket, latest: hd(versions), versions: Map.new(versions, &{&1.revision, &1}), gems: Gems.latest())
+
+    assign(socket,
+      latest: hd(versions),
+      versions: Map.new(versions, &{&1.revision, &1}),
+      gems: Gems.latest(),
+      gear: Gear.latest()
+    )
   end
 
   @impl true
-  def handle_info({:gem_icons, revision}, socket) do
+  def handle_info({kind, revision}, socket) when kind in [:gem_icons, :gear_icons] do
     if socket.assigns.live_action in [:edit, :shared] do
-      {:noreply, push_event(socket, "gem-icons", %{revision: revision})}
+      event = if kind == :gem_icons, do: "gem-icons", else: "gear-icons"
+      {:noreply, push_event(socket, event, %{revision: revision})}
     else
       {:noreply, socket}
     end
@@ -117,6 +125,28 @@ defmodule YapWeb.PlannerLive do
     name = if example?, do: "Sorceress", else: socket.assigns.selected["name"]
     draft = Plan.new(tree, name, example?)
     {:noreply, socket |> assign(pending: draft) |> push_patch(to: ~p"/builds/#{draft["id"]}")}
+  end
+
+  def handle_event(
+        event,
+        %{"tree" => tree, "revision" => revision} = params,
+        %{assigns: %{live_action: action}} = socket
+      )
+      when event in ~w(gear_search gear_items) and action in [:edit, :shared] do
+    reply =
+      with %{version: version} <- socket.assigns.versions[tree],
+           {:ok, picker} <- Picker.fetch(version, revision) do
+        case event do
+          "gear_search" -> Picker.search(picker, params)
+          "gear_items" -> Picker.details(picker, params)
+        end
+      else
+        _ -> %{error: :invalid}
+      end
+
+    {:reply, reply, socket}
+  rescue
+    _ in [DBConnection.ConnectionError, Postgrex.Error] -> {:reply, %{error: :unavailable}, socket}
   end
 
   def handle_event("save", %{"id" => id} = plan, %{assigns: %{build_id: id, live_action: :edit}} = socket) do

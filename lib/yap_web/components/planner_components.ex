@@ -35,6 +35,125 @@ defmodule YapWeb.PlannerComponents do
     """
   end
 
+  def gear(assigns) do
+    ~H"""
+    <section class="gear-plan" id="gear-view" aria-labelledby="gear-heading" hidden>
+      <header class="toolbar">
+        <h2 id="gear-heading" tabindex="-1">Gear</h2>
+        <span id="gear-count"></span>
+      </header>
+      <div class="scroll" id="gear-scroll">
+        <div class="setup">
+          <div class="context">
+            <p id="gear-status" role="status"></p>
+            <button type="button" class="btn sm" id="gear-filter" aria-pressed="false" hidden>Changes only</button>
+          </div>
+          <div id="gear-slots"></div>
+          <p id="gear-version"></p>
+        </div>
+      </div>
+    </section>
+    """
+  end
+
+  def gear_picker(assigns) do
+    ~H"""
+    <.dialog id="gear-picker">
+      <:title>Gear target</:title>
+      <div class="gear-editor">
+        <section id="gear-search" aria-label="Find an item" hidden>
+          <.input
+            type="search"
+            name="gear-query"
+            value=""
+            placeholder="Search items and types"
+            aria-label="Search item types, bases and uniques"
+            autocomplete="off"
+            maxlength="80"
+            aria-controls="gear-results"
+          />
+          <div class="filters" role="group" aria-label="Item type">
+            <button
+              :for={{kind, label} <- [{"all", "All"}, {"rare", "Types & bases"}, {"unique", "Uniques"}]}
+              type="button"
+              id={"gear-#{kind}"}
+              aria-pressed="false"
+            >{label}</button>
+            <span id="gear-found" role="status"></span>
+          </div>
+          <div class="feedback">
+            <p id="gear-search-message" role="alert"></p>
+            <button type="button" class="btn sm" id="gear-retry" aria-describedby="gear-search-message" hidden>Retry</button>
+          </div>
+          <div class="options" id="gear-options">
+            <ul id="gear-results" aria-label="Available items"></ul>
+            <p id="gear-empty" hidden>No matches. Try another name or filter.</p>
+            <button class="btn sm" id="gear-more" type="button" hidden>Show more</button>
+          </div>
+        </section>
+        <div id="gear-details" hidden>
+          <p id="gear-cleared" hidden>Target cleared</p>
+          <section :for={{part, label} <- [{"target", "Target"}, {"interim", "Interim item"}]} id={"gear-#{part}"} hidden>
+            <h3 :if={part == "interim"}>Until then</h3>
+            <div class="item">
+              <div id={"#{part}-item"} class="identity" tabindex="-1"></div>
+              <div class="actions" id={"#{part}-actions"}>
+                <button type="button" class="btn sm" id={"change-#{part}"} aria-label={"Change #{String.downcase(label)}"}>Change</button>
+                <button
+                  :if={part == "interim"}
+                  type="button"
+                  class="btn sm ghost icon-only"
+                  id="remove-interim"
+                  aria-label="Remove interim item"
+                ><span class="icon fa-light-trash-can" aria-hidden="true" /></button>
+              </div>
+            </div>
+            <div :if={part == "target"} id="gear-importance" hidden>
+              <div class="btn-group" role="group" aria-label="Unique importance">
+                <button type="button" class="btn sm" id="gear-upgrade" aria-pressed="false">Upgrade</button>
+                <button type="button" class="btn sm" id="gear-essential" aria-pressed="false">Essential</button>
+              </div>
+              <span id="importance-help"></span>
+            </div>
+            <div id={"#{part}-effects"}></div>
+            <div id={"#{part}-priorities"} class="priorities" hidden>
+              <h3>Stat priorities</h3>
+              <ol id={"#{part}-stats"} aria-label={"#{label} priorities"}></ol>
+              <div id={"#{part}-add"}>
+                <.input
+                  type="select"
+                  name={"#{part}-stat"}
+                  value=""
+                  options={[]}
+                  aria-label={"Add #{String.downcase(label)} priority"}
+                />
+              </div>
+            </div>
+          </section>
+          <div id="interim-options" class="actions" hidden>
+            <button class="btn sm soft" type="button" id="add-interim">
+              <span class="icon fa-light-plus" aria-hidden="true" /> Add interim item
+            </button>
+            <button class="btn sm ghost" type="button" id="keep-interim" hidden></button>
+          </div>
+          <section id="previous-gear" hidden>
+            <h3 id="previous-gear-title"></h3>
+            <div id="previous-items"></div>
+          </section>
+        </div>
+        <p class="sr-only" id="gear-announcement" role="status"></p>
+      </div>
+      <:footer>
+        <p id="gear-message" role="alert"></p>
+        <button type="button" class="btn sm ghost" id="clear-gear" hidden>Clear target</button>
+        <button type="button" class="btn" id="gear-back" hidden>Back</button>
+        <button type="button" class="btn" id="cancel-gear" phx-click={close_dialog("gear-picker")}>Cancel</button>
+        <button type="button" class="btn primary" id="save-gear" hidden>Save target</button>
+      </:footer>
+    </.dialog>
+    """
+  end
+
   def gem_picker(assigns) do
     ~H"""
     <.dialog id="gem-picker" size="md">
@@ -282,7 +401,7 @@ defmodule YapWeb.PlannerComponents do
           :if={!@shared}
           id="use-milestone"
           type="button"
-          title="Replace the current tree and skills. You can undo this."
+          title="Replace the current tree, skills and gear. You can undo this."
         >
           Use milestone
         </button>

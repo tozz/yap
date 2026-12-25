@@ -3,7 +3,7 @@ import { setCount } from "./allocations.js";
 export const maxSkills = 9;
 export const maxSupports = 5;
 
-function patch(version) {
+export function patch(version) {
   return /^(\d+\.\d+\.\d+)[a-z]?$/.exec(version)?.[1];
 }
 

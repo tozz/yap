@@ -2,6 +2,7 @@ import { attributes, chosen, socketVariant } from "./allocations.js";
 import { nodeAt } from "./ascendancies.js";
 import { clamp } from "./camera.js";
 import { effectLine } from "./effects.js";
+import { itemName, slotNames } from "./gear.js";
 import { radius as nodeRadius } from "./renderer.js";
 import { element } from "./search.js";
 import { bindTravel } from "./travel.js";
@@ -18,7 +19,7 @@ function describe(route) {
 function actionLabel(route) {
   if (route.change) return route.removed.length ? "Review change" : "Change choice";
   if (!route.refund) return route.via ? "Allocate" : "Allocate path";
-  if (route.reassigned.length) return "Review refund";
+  if (route.reassigned.length || route.cleared?.length) return "Review refund";
   return route.ids.length > 1 ? `Review refund (${route.ids.length})` : "Refund";
 }
 
@@ -373,7 +374,7 @@ export function details(editor) {
     const { ids } = route;
     if (route.unresolved) return select(node);
     const count = route.reassigned?.length;
-    if (count || (route.refund && ids.length > 1) || (route.change && ids.length)) {
+    if (count || route.cleared?.length || (route.refund && ids.length > 1) || (route.change && ids.length)) {
       $("confirm-refund").textContent = count ? "Refund and switch" : route.change ? "Change and refund" : "Refund branch";
       const single = route.refund && ids.length === 1;
       $("refund-title").textContent = single ? `Refund ${node.name}?` : "Refund branch?";
@@ -385,8 +386,14 @@ export function details(editor) {
         const subject = count === 1 ? "1 travel node" : `${count} travel nodes`;
         summary.push(`${subject} will stay allocated and switch to ${tree.defaultAttribute.toUpperCase()}.`);
       }
-      $("refund-summary").textContent = summary.join(" ");
       const rows = single ? [] : route.removed.map(({ key, set }) => (set ? `Set ${set} · ` : "") + shown(key).name);
+      if (route.cleared?.length) {
+        summary.push("Losing weapon set III will clear these gear targets. You can undo this change.");
+        for (const slot of route.cleared) {
+          rows.push(`${slotNames[slot]} · ${itemName(tree.equipment.items.get(editor.plan.gear[slot].item))}`);
+        }
+      }
+      $("refund-summary").textContent = summary.join(" ");
       const switches = new Map();
       for (const { set, value } of route.reassigned) {
         const effect = (set ? `Set ${set} · ` : "") + tree.travel.get(value).text;

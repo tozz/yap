@@ -5,7 +5,7 @@ export function bindSections(editor) {
   const trigger = document.getElementById("current-section");
   const label = document.getElementById("section-label");
   const menu = document.getElementById("planner-sections");
-  const tabs = ["tree", "skills", "notes"].map((key) => ({
+  const tabs = ["tree", "skills", "gear", "notes"].map((key) => ({
     key,
     option: document.getElementById(`view-${key}-mobile`),
     tab: document.getElementById(`view-${key}`),
@@ -33,6 +33,7 @@ export function bindSections(editor) {
     if ($("tree-map").hasAttribute("data-expanded")) $("expand").click();
     active = key;
     $("skills-view").hidden = key !== "skills";
+    $("gear-view").hidden = key !== "gear";
     $("notes-view").hidden = key !== "notes";
     $("tree-search").hidden = key !== "tree";
     $("map-hint").hidden = key !== "tree";
@@ -43,7 +44,8 @@ export function bindSections(editor) {
     if (key === "skills") {
       editor.skills.retryIcons();
       editor.skills.refresh();
-    } else if (key === "notes") editor.notes.render();
+    } else if (key === "gear") editor.gear.refresh();
+    else if (key === "notes") editor.notes.render();
     else editor.map.draw();
   }
 
@@ -58,7 +60,7 @@ export function bindSections(editor) {
       { signal },
     );
   }
-  matchMedia("(width >= 30rem)").addEventListener(
+  matchMedia("(width >= 36rem)").addEventListener(
     "change",
     ({ matches }) => {
       if (!matches || !menu.matches(":popover-open")) return;

@@ -1,5 +1,6 @@
 import { dialogInteractive } from "../hooks/dialog.js";
 import { budget } from "./allocations.js";
+import { gearCount } from "./gear.js";
 import { skillCount } from "./gems.js";
 import {
   maxMilestones,
@@ -60,17 +61,22 @@ export function bindTimeline(editor) {
     if (asc) parts.push(`${asc} ascendancy ${asc === 1 ? "point" : "points"}`);
     parts.push(skillCount(plan));
     if (supports) parts.push(`${supports} ${supports === 1 ? "support" : "supports"}`);
+    if (plan.gear) parts.push(gearCount(plan));
     return parts.join(" · ");
   }
 
-  function review(index, label) {
+  function review(index, label, using = false) {
     const entry = entries()[index];
     if (!entry || snapshotKey(current()) === snapshotKey(entry)) return;
-    replacing = { build: current(), index, label };
-    $("replace-title").textContent = label;
-    $("replace-before").textContent = summary(entry);
-    $("replace-after").textContent = summary(current());
-    $("replace-changes").textContent = replacementChanges(tree, entry, current());
+    replacing = { build: current(), index, label, using };
+    const [before, after] = using ? [current(), entry] : [entry, current()];
+    $("replace-milestone-title").textContent = using ? "Use milestone?" : "Replace milestone?";
+    $("confirm-replace").textContent = using ? "Use milestone" : "Replace milestone";
+    $("replace-title").textContent = using ? "Current build" : label;
+    $("replace-source").textContent = using ? label : "Current build";
+    $("replace-before").textContent = summary(before);
+    $("replace-after").textContent = summary(after);
+    $("replace-changes").textContent = replacementChanges(tree, before, after);
     picker.hidePopover();
     browse.focus({ preventScroll: true });
     $("replace-milestone").dispatchEvent(new CustomEvent("dialog:open"));
@@ -84,7 +90,7 @@ export function bindTimeline(editor) {
     open.className = "view";
     open.append(element("span", label));
     const points = pointLabel(tree, entry);
-    const summary = [points !== entry.title && points, entry.skills && skillCount(entry)].filter(Boolean);
+    const summary = [points !== entry.title && points, entry.skills && skillCount(entry), entry.gear && gearCount(entry)].filter(Boolean);
     if (summary.length) open.append(element("small", summary.join(" · ")));
     open.onclick = () => show(index);
     item.append(open);
@@ -104,10 +110,10 @@ export function bindTimeline(editor) {
     });
     const remove = action(`Delete ${label}`, "trash-can", () => {
       const updated = entries().toSpliced(index, 1);
-      if (index === selected) returnToBuild(updated);
+      if (index === selected) returnToBuild(updated, index);
       else {
         if (index < selected) selected--;
-        editor.changeMilestones(updated);
+        editor.changeMilestones(updated, index);
       }
       if (rows.length) rows[Math.min(index, rows.length - 1)].open.focus();
       else {
@@ -137,7 +143,7 @@ export function bindTimeline(editor) {
       add.disabled = steps.length >= maxMilestones;
       add.title = add.disabled
         ? `Delete a milestone to add another (limit ${maxMilestones}).`
-        : "Save the current tree and skills as a milestone";
+        : "Save the current tree, skills and gear as a milestone";
     }
     $("previous-milestone").hidden = $("next-milestone").hidden = !preview || steps.length < 2;
     $("previous-milestone").disabled = selected <= 0;
@@ -181,7 +187,12 @@ export function bindTimeline(editor) {
     editor.render();
     browse.focus({ preventScroll: true });
     const points = pointLabel(tree, entry);
-    const info = [rows[index].label, points !== entry.title && points, entry.skills && skillCount(entry)].filter(Boolean);
+    const info = [
+      rows[index].label,
+      points !== entry.title && points,
+      entry.skills && skillCount(entry),
+      entry.gear && gearCount(entry),
+    ].filter(Boolean);
     editor.announce(`Previewing ${info.join(" · ")}. Your build is unchanged.`);
   }
 
@@ -190,10 +201,10 @@ export function bindTimeline(editor) {
     selected = -1;
   }
 
-  function returnToBuild(remaining) {
+  function returnToBuild(remaining, removedIndex) {
     exit();
     editor.set = original.set;
-    if (remaining) editor.changeMilestones(remaining);
+    if (remaining) editor.changeMilestones(remaining, removedIndex);
     else editor.render();
     // Changing ascendancy reframes the map during render.
     camera.restore(original.view);
@@ -220,35 +231,52 @@ export function bindTimeline(editor) {
       rows.at(-1).open.focus();
       editor.announce(`Added ${entry.title}. Keep building or rename the milestone.`);
     });
-    on("use-milestone", "click", () => {
+    function useMilestone() {
       const entry = entries()[selected];
       if (!entry) return;
+      const restored = withSnapshot(current(), entry);
+      // Remember the source even as the user edits its tree, skills or
+      // equipment. A later milestone must never supply earlier gear.
+      if (selected < entries().length - 1) restored.gear_baseline = selected + 1;
+      else delete restored.gear_baseline;
       exit();
-      if (snapshotKey(current()) === snapshotKey(entry)) {
+      if (snapshotKey(current()) === snapshotKey(entry) && restored.gear_baseline === current().gear_baseline) {
         editor.render();
         editor.announce("Back to the build. It already matches this milestone.");
-      } else if (editor.change(withSnapshot(current(), entry))) {
-        editor.announce(`Using ${entry.title}. Undo to return to your previous build.`);
+      } else if (editor.change(restored)) {
+        const message = `Using ${entry.title}. Undo to return to your previous build.`;
+        if (replacing?.using) replacing.message = message;
+        else editor.announce(message);
       }
       browse.focus({ preventScroll: true });
+    }
+    on("use-milestone", "click", () => {
+      const step = entries()[selected];
+      if (!step) return;
+      const populated = (plan, n) => plan.gear?.[`main${n}`] || plan.gear?.[`off${n}`];
+      if ([1, 2, 3].some((n) => populated(current(), n) && !populated(step, n))) {
+        review(selected, rows[selected].label, true);
+      } else useMilestone();
     });
     on("replace-milestone", "close", () => {
       if ($("replace-milestone").open) return;
       // The planner's live region is inert while the modal animates out.
-      if (replacing?.applied) {
-        editor.announce(`Replaced ${replacing.label} with the current build. Undo to restore the previous milestone.`);
-      }
+      if (replacing?.message) editor.announce(replacing.message);
       replacing = null;
     });
     on("confirm-replace", "click", () => {
       const dialog = $("replace-milestone");
       if (!dialogInteractive(dialog)) return;
-      if (replacing?.build === current()) {
+      if (replacing?.using) {
+        if (replacing.build === current() && selected === replacing.index) useMilestone();
+      } else if (replacing?.build === current()) {
         const { index } = replacing;
         const updated = entries().with(index, milestoneWithSnapshot(entries()[index], current()));
         if (selected >= 0) returnToBuild(updated);
         else editor.changeMilestones(updated);
-        replacing.applied = entries() === updated;
+        if (entries() === updated) {
+          replacing.message = `Replaced ${replacing.label} with the current build. Undo to restore the previous milestone.`;
+        }
       }
       dialog.dispatchEvent(new CustomEvent("dialog:close"));
     });
@@ -282,6 +310,14 @@ export function bindTimeline(editor) {
 
   return {
     back,
+    get gearComparison() {
+      const steps = entries();
+      const index = (selected < 0 ? (current().gear_baseline ?? steps.length) : selected) - 1;
+      const entry = steps[index];
+      if (!entry) return {};
+      const repeated = new Set(steps.map((step) => step.title)).size < steps.length;
+      return { entry, label: repeated ? milestoneLabel(entry, index) : entry.title };
+    },
     get preview() {
       return current().milestones?.[selected];
     },

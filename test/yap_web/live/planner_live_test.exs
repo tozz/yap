@@ -26,6 +26,60 @@ defmodule YapWeb.PlannerLiveTest do
     revision = Yap.Gems.latest()["1.0.1"]
     send(view.pid, {:gem_icons, revision})
     assert_push_event view, "gem-icons", %{revision: ^revision}
+    gear = Yap.Gear.latest()["1.0.1"]
+    send(view.pid, {:gear_icons, gear})
+    assert_push_event view, "gear-icons", %{revision: ^gear}
+    assert plan(view, id) == draft
+  end
+
+  test "the Gear editor fetches only paged matches and display details for a compatible pin", %{conn: conn} do
+    {:ok, view, _} = live(conn, ~p"/")
+    view |> element("#start-build") |> render_click()
+    assert "/builds/" <> id = assert_patch(view)
+    draft = plan(view, id)
+    revision = Yap.Gear.latest()["1.0.1"]
+    assert has_element?(view, "#workspace-#{id}[data-gear*='#{revision}']")
+    assert has_element?(view, "#view-gear[aria-controls='gear-view']", "Gear")
+    assert has_element?(view, "#view-gear-mobile", "Gear")
+    assert has_element?(view, "#gear-view[hidden] #gear-slots")
+    assert has_element?(view, "#gear-picker #gear-query[aria-controls='gear-results']")
+    assert has_element?(view, "#gear-picker select#target-stat")
+    assert has_element?(view, "#gear-picker select#interim-stat")
+    assert has_element?(view, "#gear-picker #save-gear")
+    assert has_element?(view, "#gear-search #gear-search-message[role=alert] + #gear-retry")
+    refute has_element?(view, "#gear-options #gear-retry")
+    assert has_element?(view, "#gear-picker .dialog-footer #gear-message[role=alert]")
+    pin = %{tree: draft["revision"], revision: revision}
+    params = Map.merge(pin, %{slot: "main1", kind: "unique", query: "Widowhail", offset: 0})
+    render_hook(view, "gear_search", params)
+    assert_reply view, %{items: [result], total: 1}
+    assert %{id: "unique:214", name: "Widowhail", icon: url} = result
+    assert Map.keys(result) |> Enum.sort() == [:detail, :icon, :id, :name]
+    assert url =~ "/gear/#{revision}/icons/"
+    image = get(conn, url)
+    assert <<"RIFF", _::32, "WEBP", _::binary>> = response(image, 200)
+    assert get_resp_header(image, "content-type") == ["image/webp"]
+    assert get_resp_header(image, "cache-control") == ["public, max-age=31536000, immutable"]
+    assert get_resp_header(image, "set-cookie") == []
+    missing = get(conn, ~p"/gear/#{revision}/icons/invalid.webp")
+    assert response(missing, 404)
+    assert get_resp_header(missing, "cache-control") == ["no-store"]
+    assert Phoenix.Router.route_info(YapWeb.Router, "GET", "/gear/#{revision}", "localhost") == :error
+    render_hook(view, "gear_items", Map.put(pin, :items, ["type:Bow", "unique:214"]))
+    assert_reply view, %{revision: ^revision, items: items}
+    assert items["type:Bow"].stats["LocalIncreasedAttackSpeed"] =~ "Attack Speed"
+    assert hd(items["unique:214"].effects) =~ "Equipped Quiver"
+    assert Map.keys(items["unique:214"]) |> Enum.sort() == [:detail, :effects, :icon, :id, :name, :slots, :stats]
+
+    for invalid <- [
+          %{params | tree: "missing"},
+          %{params | revision: Yap.Gear.latest()["1.0.0"]},
+          %{params | query: []}
+        ] do
+      render_hook(view, "gear_search", invalid)
+      assert_reply view, %{error: :invalid}
+    end
+
     assert plan(view, id) == draft
   end
 
@@ -45,16 +99,29 @@ defmodule YapWeb.PlannerLiveTest do
     gem_revision = Yap.Gems.latest()["1.0.1"]
     skills = [%{"id" => "SkillGemSpark", "set" => "13", "supports" => ["SupportGemAcceleration"]}]
     allocation = Map.put(allocation, "skills", skills)
+    gear_revision = Yap.Gear.latest()["1.0.1"]
+
+    gear = %{
+      "main3" => %{"item" => "unique:214", "importance" => "essential"},
+      "off3" => %{"item" => "type:Quiver", "stats" => ["LightningDamage"]}
+    }
+
+    allocation = Map.put(allocation, "gear", gear)
     entries = List.duplicate(Map.put(allocation, "title", String.duplicate("🌟", 60)), 100)
 
     draft =
-      plan(view, id) |> Map.merge(allocation) |> Map.merge(%{"milestones" => entries, "gem_revision" => gem_revision})
+      plan(view, id)
+      |> Map.merge(allocation)
+      |> Map.merge(%{"milestones" => entries, "gem_revision" => gem_revision, "gear_revision" => gear_revision})
 
     render_hook(view, "save", draft)
     assert_reply view, %{sequence: 1}
     render_hook(view, "share", %{source: "account", sequence: 1})
     assert_reply view, %{path: path}
     {:ok, reader, _} = live(conn, path)
+    assert has_element?(reader, "#view-gear", "Gear")
+    render_hook(reader, "gear_items", %{tree: draft["revision"], revision: gear_revision, items: ["unique:214"]})
+    assert_reply reader, %{items: %{"unique:214" => %{name: "Widowhail"}}}
     copy = Ecto.UUID.generate()
     render_hook(reader, "copy", %{copy_id: copy})
     assert_reply reader, %{id: ^copy, sequence: 1}
@@ -64,6 +131,7 @@ defmodule YapWeb.PlannerLiveTest do
              plan(reopened, copy)
 
     assert sets == allocation["sets"]
+    assert %{"gear_revision" => ^gear_revision, "gear" => ^gear} = plan(reopened, copy)
   end
 
   test "a new head updates the default picker without changing an explicit version or an open build", %{conn: conn} do

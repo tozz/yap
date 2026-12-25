@@ -2,6 +2,8 @@ import { setCount } from "../planner/allocations.js";
 import { showComparison } from "../planner/comparison.js";
 import { details } from "../planner/details.js";
 import { bindExport } from "../planner/export.js";
+import { latestGear, loadEquipment, usesGear } from "../planner/gear.js";
+import { bindGear } from "../planner/gear_editor.js";
 import { latestGems, loadGems, usesGems } from "../planner/gems.js";
 import { History } from "../planner/history.js";
 import { bindInspector } from "../planner/inspector.js";
@@ -90,6 +92,7 @@ class Editor {
     this.sharing = bindSharing(this);
     this.exporter = bindExport(this);
     this.skills = bindSkills(this);
+    this.gear = bindGear(this);
     this.notes = bindNotes(this);
     this.sections = bindSections(this);
     this.bind();
@@ -136,6 +139,7 @@ class Editor {
     this.sharing.render();
     this.exporter.render();
     this.skills.render();
+    this.gear.render();
     this.notes.render();
     this.renderHistory();
   }
@@ -154,9 +158,15 @@ class Editor {
 
   // List actions may be used during a preview. Always attach them to the
   // editable build so renaming or deleting can never save a preview as current.
-  changeMilestones(entries) {
+  changeMilestones(entries, removedIndex) {
     if (this.shared) return false;
     const plan = { ...this.history.current };
+    // The baseline counts the captures up to the restored stage. Deleting
+    // that stage falls back to its predecessor, including zero at the start.
+    if (plan.gear_baseline !== undefined) {
+      if (removedIndex !== undefined && removedIndex < plan.gear_baseline) plan.gear_baseline--;
+      if (entries.length > plan.milestones.length || plan.gear_baseline >= entries.length) delete plan.gear_baseline;
+    }
     if (entries.length) plan.milestones = entries;
     else delete plan.milestones;
     return this.#commit(plan);
@@ -167,6 +177,10 @@ class Editor {
     if (plan.gem_revision && !usesGems(plan)) {
       plan = { ...plan };
       delete plan.gem_revision;
+    }
+    if (plan.gear_revision && !usesGear(plan)) {
+      plan = { ...plan };
+      delete plan.gear_revision;
     }
     if (!validPlan(this.tree, plan, this.history.current)) {
       this.announce("This edit is unavailable on the current tree.");
@@ -244,6 +258,14 @@ class Editor {
           return;
         }
         next.catalogue = await loadGems(next, revision, signal);
+      }
+      if (this.plan.gear_revision) {
+        const revision = latestGear(hook.el.dataset, next.version);
+        if (!revision) {
+          if (!signal.aborted) $("comparison").textContent = `Waiting for Gear data for ${version}. Your original build is unchanged.`;
+          return;
+        }
+        next.equipment = await loadEquipment(hook, next, this.plan, signal, revision);
       }
       if (!signal.aborted) showComparison(this, next);
     } catch {
@@ -349,6 +371,7 @@ class Editor {
           event.preventDefault();
           this.inspector.drawer(false);
           if (!$("skills-view").hidden) this.skills.browse();
+          else if (!$("gear-view").hidden) this.gear.browse();
           else this.search.input.select();
         } else if (historyKey) {
           event.preventDefault();
@@ -404,6 +427,7 @@ export const Planner = {
       retry.hidden = true;
       let draft;
       let loadingGems = false;
+      let loadingGear = false;
       try {
         const { account, initial, pending, recovering } = readBuild(this.recoveryKey, this.el.dataset);
         draft = initial;
@@ -427,6 +451,12 @@ export const Planner = {
             loading.querySelector("span").textContent = "Loading saved gems…";
             tree.catalogue = await loadGems(tree, plan.gem_revision, signal);
           }
+          if (plan.gear_revision) {
+            loadingGear = true;
+            loading.querySelector("span").textContent = "Loading saved gear…";
+            tree.equipment = await loadEquipment(this, tree, plan, signal);
+            if (!tree.equipment) return false;
+          }
           return validPlan(tree, plan);
         };
         const restored = pending && (await validate(pending));
@@ -434,6 +464,7 @@ export const Planner = {
         else if (!(await validate(draft))) throw new Error("Invalid build");
         if (signal.aborted) return;
         if (!draft.gem_revision) delete tree.catalogue;
+        if (!draft.gear_revision) delete tree.equipment;
         this.editor = new Editor(this, tree, draft, { account, restored, signal });
         if (recovering) {
           try {
@@ -448,7 +479,7 @@ export const Planner = {
       } catch (error) {
         if (signal.aborted) return;
         loading.querySelector("span").textContent = draft
-          ? `Unable to open ${loadingGems ? "the saved gems and " : ""}tree ${draft.version}. Your build is unchanged.`
+          ? `Unable to open ${loadingGear ? "the saved gear and " : loadingGems ? "the saved gems and " : ""}tree ${draft.version}. Your build is unchanged.`
           : "This build isn’t available on this device or account.";
         retry.hidden = false;
         console.warn("Planner load failed", error);
@@ -459,6 +490,7 @@ export const Planner = {
   },
   reconnected() {
     this.editor?.skills.retryIcons();
+    this.editor?.gear.retryIcons();
     const queue = this.editor?.queue;
     if (queue && queue.failed !== "interrupted") queue.flush();
   },
@@ -466,5 +498,6 @@ export const Planner = {
     this.editor?.inspector.render();
     this.editor?.exporter.render();
     this.editor?.skills.refresh();
+    this.editor?.gear.refresh();
   },
 };

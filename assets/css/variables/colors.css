@@ -226,6 +226,7 @@
     --color-on-primary: var(--color-yap-brass-950);
     --color-focus-ring: var(--color-yap-ice-100);
     --color-stat-value: var(--color-yap-ice-200);
+    --color-gear-changed: oklch(from var(--color-stat-value) l c h / 12%);
     --color-path-idle: var(--color-yap-brass-600);
     --color-path-allocated: var(--color-yap-brass-300);
     --color-path-core: var(--color-yap-brass-50);

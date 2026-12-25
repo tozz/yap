@@ -114,7 +114,7 @@
         color: var(--color-primary);
         border-color: currentColor;
       }
-      :scope:has(:is(#skills-view, #notes-view):not([hidden])) {
+      :scope:has(:is(#skills-view, #gear-view, #notes-view):not([hidden])) {
         display: grid;
         grid-template-rows: minmax(0, 1fr) auto auto;
         grid-template-columns: minmax(0, 1fr);

@@ -1,3 +1,4 @@
+import { gearCount } from "./gear.js";
 import { skillCount } from "./gems.js";
 import { milestoneLabel, milestoneNoteLimit, overviewLimit, pointLabel, validNotes } from "./milestones.js";
 
@@ -128,7 +129,9 @@ export function bindNotes(editor) {
       item.hidden = shared && !entry.notes?.trim();
       title.textContent = milestoneLabel(entry, index);
       const points = pointLabel(tree, entry);
-      summary.textContent = points === entry.title ? skillCount(entry) : `${points} · ${skillCount(entry)}`;
+      summary.textContent = [points !== entry.title && points, skillCount(entry), entry.gear && gearCount(entry)]
+        .filter(Boolean)
+        .join(" · ");
       update(entry.notes);
       if (entry === preview) item.setAttribute("aria-current", "step");
       else item.removeAttribute("aria-current");

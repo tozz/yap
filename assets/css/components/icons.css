@@ -177,6 +177,39 @@
       :scope.fa-light-crosshairs {
         --mask-image: url("../../icons/fontawesome/light/crosshairs.svg");
       }
+      :scope.fa-light-sword {
+        --mask-image: url("../../icons/fontawesome/light/sword.svg");
+      }
+      :scope.fa-light-shield {
+        --mask-image: url("../../icons/fontawesome/light/shield.svg");
+      }
+      :scope.fa-light-helmet-battle {
+        --mask-image: url("../../icons/fontawesome/light/helmet-battle.svg");
+      }
+      :scope.fa-light-vest {
+        --mask-image: url("../../icons/fontawesome/light/vest.svg");
+      }
+      :scope.fa-light-hand-fist {
+        --mask-image: url("../../icons/fontawesome/light/hand-fist.svg");
+      }
+      :scope.fa-light-boot {
+        --mask-image: url("../../icons/fontawesome/light/boot.svg");
+      }
+      :scope.fa-light-gem {
+        --mask-image: url("../../icons/fontawesome/light/gem.svg");
+      }
+      :scope.fa-light-ring-diamond {
+        --mask-image: url("../../icons/fontawesome/light/ring-diamond.svg");
+      }
+      :scope.fa-light-flask-round-potion {
+        --mask-image: url("../../icons/fontawesome/light/flask-round-potion.svg");
+      }
+      :scope.fa-light-clover {
+        --mask-image: url("../../icons/fontawesome/light/clover.svg");
+      }
+      :scope.fa-light-chain-horizontal {
+        --mask-image: url("../../icons/fontawesome/light/chain-horizontal.svg");
+      }
     }
   }
 }

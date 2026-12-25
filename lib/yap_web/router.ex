@@ -33,6 +33,10 @@ defmodule YapWeb.Router do
     get "/:revision/icons/:file", TreeController, :gem_icon
   end
 
+  scope "/gear", YapWeb do
+    get "/:revision/icons/:file", TreeController, :gear_icon
+  end
+
   # Other scopes may use custom stacks.
   # scope "/api", YapWeb do
   #   pipe_through :api

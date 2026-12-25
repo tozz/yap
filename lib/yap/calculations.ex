@@ -43,6 +43,7 @@ defmodule Yap.Calculations do
          true <- is_nil(plan["gem_revision"]) or GameData.valid_sha?(plan["gem_revision"]),
          {:ok, tree} <- Trees.fetch(revision),
          {:ok, validated} <- Plan.validate(tree, plan),
+         true <- is_nil(validated["gear_revision"]) or validated["gear_revision"] == gear_revision,
          {:ok, state} <- state(validated, milestone),
          true <- available?(tree, state, weapon),
          {:ok, gear} <- Gear.fetch(gear_revision),

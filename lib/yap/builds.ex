@@ -175,8 +175,8 @@ defmodule Yap.Builds do
           b.id == ^id and b.sequence == ^seq and
             b.revision == ^sha and r.plan["class"] == ^class
 
-    # A passive-only plan can acquire or drop its pin. While any snapshot
-    # uses gems, changing the catalogue requires a separate upgraded copy.
+    # Each pin can be acquired or dropped independently. Changing a
+    # catalogue still used by a snapshot requires an upgraded copy.
     query =
       case plan["gem_revision"] do
         nil ->
@@ -184,6 +184,15 @@ defmodule Yap.Builds do
 
         revision ->
           from [_, r] in query, where: is_nil(r.plan["gem_revision"]) or r.plan["gem_revision"] == ^revision
+      end
+
+    query =
+      case plan["gear_revision"] do
+        nil ->
+          query
+
+        revision ->
+          from [_, r] in query, where: is_nil(r.plan["gear_revision"]) or r.plan["gear_revision"] == ^revision
       end
 
     {count, _} = Repo.update_all(query, inc: [sequence: 1], set: [updated_at: DateTime.utc_now(:microsecond)])

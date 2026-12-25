@@ -81,6 +81,7 @@ defmodule Yap.Gear.Artwork do
 
     icons = downloads |> Map.values() |> Enum.uniq_by(& &1.sha) |> Enum.sort_by(& &1.sha)
     count = store(revision, icons, links, map_size(paths))
+    if count > 0, do: Yap.Trees.publish_catalog({:gear_icons, revision})
 
     # Some inventory paths have no public texture yet. A CDN 404 is
     # retryable on the next cycle, even with no new release. A missing

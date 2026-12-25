@@ -1,4 +1,5 @@
 import { transientStore } from "../components/live_socket_storage.js";
+import { gearReferences, orderedGear, usesGear } from "./gear.js";
 import { snapshot } from "./milestones.js";
 
 const prefix = "yap:plan:1:";
@@ -6,14 +7,18 @@ const prefix = "yap:plan:1:";
 // Use the same projection when checking a lost reply and publishing a device
 // build. The database omits local metadata, preferences and draft state.
 export function persistedPlan(plan, sequence, { includeNotes = true } = {}) {
+  if ((plan.gear_revision !== undefined || usesGear(plan)) && !gearReferences(plan)) throw new Error("Invalid Gear data");
   const { id, revision, name, class: character, milestones } = plan;
   function project(source) {
     const result = snapshot(source);
+    if (source.gear) result.gear = orderedGear(source.gear);
     if (includeNotes && source.notes !== undefined) result.notes = source.notes;
     return result;
   }
   const result = { class: character, id, name, revision, sequence, ...project(plan) };
   if (plan.gem_revision) result.gem_revision = plan.gem_revision;
+  if (plan.gear_revision) result.gear_revision = plan.gear_revision;
+  if (plan.gear_baseline !== undefined) result.gear_baseline = plan.gear_baseline;
   if (milestones) result.milestones = milestones.map((entry) => ({ ...project(entry), title: entry.title }));
   return result;
 }
@@ -54,7 +59,8 @@ export function writeLocal(storage, plan) {
   if (
     (current?.sequence ?? 0) !== plan.sequence ||
     (current && (current.revision !== plan.revision || current.class !== plan.class)) ||
-    (current?.gem_revision && plan.gem_revision && current.gem_revision !== plan.gem_revision)
+    (current?.gem_revision && plan.gem_revision && current.gem_revision !== plan.gem_revision) ||
+    (current?.gear_revision && plan.gear_revision && current.gear_revision !== plan.gear_revision)
   )
     return { error: "conflict" };
   const next = { ...plan, sequence: plan.sequence + 1, updatedAt: Date.now() };

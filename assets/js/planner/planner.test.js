@@ -13,7 +13,7 @@ import { effectLine, parseEffect, readEffects } from "./effects.js";
 import { Renderer } from "./renderer.js";
 import { LocalBuilds } from "./saves.js";
 import { bindSearch } from "./search.js";
-import { makeEdge } from "./tree.js";
+import { makeEdge, validPlan } from "./tree.js";
 
 test("missing and mismatched tree versions preserve the draft and retry the same revision", async (t) => {
   const draft = { class: "Ranger", id: "draft", name: "Untouched", revision: "a".repeat(40), version: "1.0.0c" };
@@ -357,6 +357,7 @@ async function mountPlanner(
     build = {},
     session,
     extraGems = {},
+    gearEvents,
   } = {},
 ) {
   const $ = detailControls();
@@ -376,6 +377,7 @@ async function mountPlanner(
   const el = $("workspace");
   el.dataset = { id: plan.id, latest: revision, plan: JSON.stringify(plan), shared: String(shared), userId: account ? "owner" : undefined };
   el.dataset.gems = JSON.stringify({ "1.0.1": gemRevision });
+  if (gearEvents) el.dataset.gear = JSON.stringify({ "1.0.1": gearRevision });
   $("planner-more").matches = () => false;
   const picker = $("milestone-picker");
   picker.showPopover = () => {
@@ -391,6 +393,7 @@ async function mountPlanner(
   for (const [section, label] of [
     ["tree", "Passive tree"],
     ["skills", "Skills"],
+    ["gear", "Gear"],
     ["notes", "Notes"],
   ]) {
     $(`view-${section}`).textContent = label;
@@ -402,8 +405,10 @@ async function mountPlanner(
       },
     },
   };
-  for (const id of ["share-dialog", "export-dialog", "replace-milestone"]) driveDialog(t, $(id));
-  el.querySelector = (selector) => rowControl($("skill-rows"), selector.slice(1)) ?? $(selector.slice(1));
+  $("gear-view").hidden = true;
+  for (const id of ["share-dialog", "export-dialog", "replace-milestone", "gear-picker"]) driveDialog(t, $(id));
+  el.querySelector = (selector) =>
+    rowControl($("skill-rows"), selector.slice(1)) ?? rowControl($("gear-slots"), selector.slice(1)) ?? $(selector.slice(1));
   el.querySelectorAll = () => [];
   $("node-panel").hidden = $("hover").hidden = true;
   const canvas = Object.assign($("passive-map"), {
@@ -456,7 +461,11 @@ async function mountPlanner(
             : (extraGems[url] ?? {}),
     ok: true,
   }));
-  const hook = { ...Planner, el, pushEvent: (_, draft) => ({ sequence: draft.sequence + 1 }) };
+  const hook = {
+    ...Planner,
+    el,
+    pushEvent: (name, draft) => (name.startsWith("gear_") ? gearEvents(name, draft) : { sequence: draft.sequence + 1 }),
+  };
   t.after(() => {
     hook.destroyed();
     for (const key of Object.keys(globals)) delete globalThis[key];
@@ -494,6 +503,536 @@ function driveDialog(t, dialog) {
   driver.mounted();
   t.after(() => driver.destroyed());
 }
+
+const gearRevision = "a".repeat(64);
+const bow = { item: "type:Bow", stats: ["speed"] };
+const uniqueBow = { importance: "essential", interim: bow, item: "unique:214" };
+const quiver = { item: "type:Quiver", stats: ["dex", "damage"] };
+const optionsByKey = new Map([
+  ["type:Bow", { name: "Any Bow", slots: ["main1", "main2", "main3"], stats: { speed: "Attack Speed" } }],
+  [
+    "unique:214",
+    { effects: ["Quiver bonus"], icon: "/gear/test/icons/item.webp", name: "Widowhail", slots: ["main1", "main2", "main3"], stats: {} },
+  ],
+  ["type:Quiver", { name: "Any Quiver", slots: ["off1", "off2", "off3"], stats: { damage: "Lightning damage", dex: "Dexterity" } }],
+  ["type:Boots", { name: "Any Boots", slots: ["boots"], stats: { speed: "Movement Speed" } }],
+  ["unique:51", { name: "Alpha's Howl", slots: ["helmet"], stats: {} }],
+  ["base:Coat", { name: "Adorned Coat", slots: ["body"], stats: {} }],
+  ["base:Cuffs", { name: "Aged Cuffs", slots: ["gloves"], stats: {} }],
+  ["type:Ring", { name: "Any Ring", slots: ["ring1", "ring2"], stats: { life: "Maximum Life" } }],
+]);
+
+async function gearResponse(name, { items, revision, slot, kind }) {
+  const format = (id) => ({ detail: "Item type", effects: [], id, ...optionsByKey.get(id) });
+  if (name === "gear_items") return { items: Object.fromEntries(items.map((id) => [id, format(id)])), revision, version: "1.0.1" };
+  const page = [...optionsByKey.keys()]
+    .map(format)
+    .filter((row) => row.slots.includes(slot) && (kind === "all" || (kind === "unique") === row.id.startsWith("unique:")));
+  return { items: page, total: page.length };
+}
+
+async function openGear(t, options) {
+  const instance = await mountPlanner(t, { gearEvents: gearResponse, ...options });
+  const { $ } = instance;
+  const slot = (key) => rowControl($("gear-slots"), `slot-${key}`);
+  const dialog = $("gear-picker");
+  document.createElement = (tag) => {
+    const control = new ElementStub();
+    control.tag = tag;
+    control.click = () => control.onclick?.();
+    control.focus = () => {
+      document.activeElement = control;
+    };
+    return control;
+  };
+  $("view-gear").click();
+  async function pick(index = 0) {
+    await settle();
+    const button = $("gear-results").children[index].children[0];
+    button.onclick();
+    await settle();
+    assert.equal($("gear-details").hidden, false);
+  }
+  return { ...instance, dialog, pick, slot };
+}
+
+test("Gear captures targets, ranked priorities and an interim item, compares adjacent milestones, and restores the entire plan", async (t) => {
+  const { $, editor, slot, pick, dialog } = await openGear(t, { character: "Ranger" });
+  assert.equal($("view-gear").attrs["aria-current"], "page");
+  assert.equal($("gear-version").textContent, "Gear · aaaaaaaa");
+  assert.equal($("gear-view").hidden, false);
+  assert.equal($("passive-map").inert, true);
+  assert.equal(slot("main3"), undefined);
+  assert.equal(editor.plan.gear_revision, undefined);
+  slot("main1").onclick();
+  await pick();
+  $("target-stat").change("speed");
+  assert.equal(editor.plan.gear, undefined);
+  $("save-gear").click();
+  assert.equal(dialog.open, false);
+  assert.deepEqual(editor.plan.gear, { main1: bow });
+  assert.equal($("gear-version").textContent, "Gear 1.0.1 · aaaaaaaa");
+  assert.equal(editor.plan.gear_revision, gearRevision);
+  slot("off1").onclick();
+  await pick();
+  $("target-stat").change("dex");
+  $("target-stat").change("damage");
+  $("save-gear").click();
+  assert.equal(editor.history.past.length, 2);
+  assert.deepEqual(editor.plan.gear.off1, quiver);
+  $("add-milestone").click();
+  renameMilestone($, 0, "Act 2");
+  const act = editor.plan.milestones[0];
+  slot("main1").onclick();
+  $("change-target").click();
+  $("gear-unique").click();
+  await pick();
+  $("gear-essential").click();
+  assert.equal($("keep-interim").hidden, false);
+  $("keep-interim").click();
+  assert.equal($("interim-stats").children.length, 1);
+  $("save-gear").click();
+  assert.deepEqual(editor.plan.gear.main1, uniqueBow);
+  assert.deepEqual(act.gear.main1, bow);
+  assert.equal(slot("main1").dataset.change, "Changed");
+  slot("off1").onclick();
+  $("target-stats").children[1].children[1].onclick();
+  $("save-gear").click();
+  assert.deepEqual(editor.plan.gear.off1.stats, ["damage", "dex"]);
+  assert.deepEqual(act.gear.off1.stats, ["dex", "damage"]);
+  assert.equal(slot("off1").dataset.change, "Changed");
+  assert.equal($("gear-status").textContent, "2 changes since Act 2");
+  $("add-milestone").click();
+  renameMilestone($, 1, "First maps");
+  const build = editor.plan;
+  assert.equal($("gear-filter").hidden, true);
+  milestone($, 0).open.onclick();
+  assert.equal(editor.readOnly, true);
+  assert.equal(slot("main1").dataset.change, undefined);
+  assert.equal(slot("boots"), undefined);
+  $("next-milestone").click();
+  assert.equal(slot("main1").dataset.change, "Changed");
+  slot("main1").onclick();
+  assert.equal($("gear-interim").hidden, false);
+  assert.equal($("previous-gear").hidden, false);
+  assert.match($("previous-gear-title").textContent, /Act 2/);
+  assert.equal($("save-gear").hidden, true);
+  assert.equal($("target-actions").hidden, true);
+  dialog.close();
+  $("previous-milestone").click();
+  $("use-milestone").click();
+  assert.deepEqual(editor.plan.gear, act.gear);
+  assert.equal(editor.plan.milestones, build.milestones);
+  editor.step(false);
+  assert.equal(editor.plan, build);
+  milestone($).replace.onclick();
+  assert.match($("replace-changes").textContent, /Main hand I · Any Bow → Widowhail/);
+  assert.match($("replace-changes").textContent, /Off hand I · Any Quiver · Changes priorities/);
+  $("confirm-replace").click();
+  assert.deepEqual(editor.plan.milestones[0].gear, build.gear);
+  assert.equal(editor.plan.milestones[0].title, "Act 2");
+  assert.equal(editor.plan.milestones[1], build.milestones[1]);
+  editor.step(false);
+  assert.equal(editor.plan, build);
+});
+
+test("cleared slots retain the previous target, independent rings and milestone-only pins survive Undo", async (t) => {
+  const { $, editor, slot, pick } = await openGear(t);
+  for (const key of ["ring1", "ring2", "boots"]) {
+    slot(key).onclick();
+    await pick();
+    if (key === "ring1") $("target-stat").change("life");
+    $("save-gear").click();
+  }
+  assert.deepEqual(editor.plan.gear.ring1.stats, ["life"]);
+  assert.deepEqual(editor.plan.gear.ring2.stats, []);
+  $("add-milestone").click();
+  slot("ring1").onclick();
+  $("clear-gear").click();
+  assert.equal(slot("ring1").dataset.change, "Cleared");
+  assert.ok(slot("ring2"));
+  $("gear-filter").click();
+  assert.equal(slot("ring2"), undefined);
+  slot("ring1").onclick();
+  assert.equal($("previous-gear").hidden, false);
+  assert.equal($("gear-cleared").hidden, false);
+  $("save-gear").click();
+  await pick();
+  $("save-gear").click();
+  assert.deepEqual(editor.plan.gear.ring1.stats, []);
+  $("gear-filter").click();
+  for (const key of ["ring1", "ring2", "boots"]) {
+    slot(key).onclick();
+    $("clear-gear").click();
+  }
+  assert.equal(editor.plan.gear, undefined);
+  assert.equal(editor.plan.gear_revision, gearRevision);
+  milestone($).remove.onclick();
+  assert.equal(editor.plan.gear_revision, undefined);
+  editor.step(false);
+  assert.equal(editor.plan.gear_revision, gearRevision);
+  assert.equal(slot("boots").dataset.change, "Cleared");
+});
+
+test("a read-only shared guide loads only pinned item details and recomputes changes after an empty milestone", async (t) => {
+  const steps = [
+    { allocated: {}, ascendancy: null, gear: { main1: uniqueBow }, title: "First" },
+    { allocated: {}, ascendancy: null, title: "Second" },
+  ];
+  const events = t.mock.fn(gearResponse);
+  const { $, editor, slot } = await openGear(t, {
+    build: { gear_revision: gearRevision, milestones: steps },
+    gearEvents: events,
+    shared: true,
+  });
+  assert.equal(events.mock.callCount(), 1);
+  assert.equal(events.mock.calls[0].arguments[0], "gear_items");
+  assert.deepEqual(events.mock.calls[0].arguments[1].items, ["unique:214", "type:Bow"]);
+  assert.equal(slot("main1"), undefined);
+  milestone($, 1).open.onclick();
+  assert.equal(slot("main1").dataset.change, "Cleared");
+  slot("main1").onclick();
+  assert.equal($("previous-gear").hidden, false);
+  assert.equal($("save-gear").hidden, true);
+  $("gear-picker").close();
+  $("previous-milestone").click();
+  assert.equal(slot("main1").dataset.change, undefined);
+  slot("main1").onclick();
+  assert.equal($("gear-interim").hidden, false);
+  assert.equal($("clear-gear").hidden, true);
+  assert.equal(editor.queue, null);
+  assert.equal(events.mock.callCount(), 1);
+});
+
+test("using Act 4 never compares its helmet to the gloves and coat added at 48 points", async (t) => {
+  const helmet = { importance: "upgrade", item: "unique:51" };
+  const body = { item: "base:Coat", stats: [] };
+  const gloves = { item: "base:Cuffs", stats: [] };
+  const act3 = { allocated: {}, ascendancy: null, title: "Act 3" };
+  const act4 = { ...act3, gear: { helmet }, title: "Act 4" };
+  const last = { ...act3, gear: { body, gloves, helmet }, title: "48 points" };
+  const build = { gear: last.gear, gear_revision: gearRevision, milestones: [act3, act4, last] };
+  const { $, editor, slot, tree } = await openGear(t, { build });
+  milestone($, 1).open.onclick();
+  assert.equal(slot("helmet").dataset.change, "New");
+  assert.equal(slot("gloves"), undefined);
+  $("next-milestone").click();
+  assert.equal(slot("gloves").dataset.change, "New");
+  assert.equal(slot("body").dataset.change, "New");
+  $("previous-milestone").click();
+  $("use-milestone").click();
+  assert.equal(editor.readOnly, false);
+  assert.deepEqual(editor.plan.gear, act4.gear);
+  assert.equal(slot("gloves").dataset.change, undefined);
+  assert.equal(slot("body").dataset.change, undefined);
+  assert.equal($("gear-status").textContent, "No changes since Act 4");
+  editor.step(false);
+  assert.equal($("gear-status").textContent, "No changes since 48 points");
+  editor.step(true);
+  slot("helmet").onclick();
+  $("clear-gear").click();
+  assert.equal(slot("helmet").dataset.change, "Cleared");
+  assert.equal(slot("gloves").dataset.change, undefined);
+  assert.equal($("gear-status").textContent, "1 change since Act 4");
+  const earlier = editor.plan;
+  assert.equal(validPlan(tree, earlier), true);
+  assert.equal(earlier.gear_baseline, 2);
+  assert.deepEqual(earlier.milestones[2].gear.gloves, gloves);
+  $("add-milestone").click();
+  assert.equal(editor.plan.gear_baseline, undefined);
+  assert.equal($("gear-status").textContent, "No changes since 0 points");
+  editor.step(false);
+  milestone($, 0).remove.onclick();
+  assert.equal(editor.plan.gear_baseline, 1);
+  assert.equal($("gear-status").textContent, "1 change since Act 4");
+  milestone($, 0).remove.onclick();
+  assert.equal(slot("gloves").dataset.change, undefined);
+  assert.equal(editor.plan.gear_baseline, 0);
+  editor.step(false);
+  renameMilestone($, 0, "Later");
+  assert.equal($("gear-status").textContent, "1 change since Later");
+  milestone($, 1).open.onclick();
+  assert.equal(slot("gloves").dataset.change, "New");
+  $("use-milestone").click();
+  assert.equal(editor.plan.gear_baseline, undefined);
+  assert.equal($("gear-status").textContent, "No changes since 48 points");
+});
+
+test("the earlier comparison survives applying and editing a milestone before the first gear target", async (t) => {
+  const steps = ["Act 4", "48 points"].map((title) => ({ allocated: {}, ascendancy: null, title }));
+  const { $, editor, slot, pick } = await openGear(t, { build: { milestones: steps } });
+  milestone($, 0).open.onclick();
+  $("use-milestone").click();
+  assert.equal(editor.plan.gear_revision, undefined);
+  assert.equal($("gear-status").textContent, "No changes since Act 4");
+  slot("boots").onclick();
+  await pick();
+  $("save-gear").click();
+  assert.equal($("gear-status").textContent, "1 change since Act 4");
+  slot("boots").onclick();
+  $("clear-gear").click();
+  assert.equal(editor.plan.gear_revision, undefined);
+  assert.equal($("gear-status").textContent, "No changes since Act 4");
+  editor.step(false);
+  milestone($, 0).replace.onclick();
+  $("confirm-replace").click();
+  assert.equal($("gear-status").textContent, "No changes since Act 4");
+  assert.equal(slot("boots").dataset.change, undefined);
+});
+
+test("duplicate milestone titles identify the previous Gear snapshot by its position", async (t) => {
+  const steps = [bow, uniqueBow].map((main1) => ({ allocated: {}, ascendancy: null, gear: { main1 }, title: "0 points" }));
+  const build = { gear: { main1: bow }, gear_revision: gearRevision, milestones: steps };
+  const { $, dialog, slot } = await openGear(t, { build });
+  assert.equal($("gear-status").textContent, "1 change since 2. 0 points");
+  slot("main1").onclick();
+  assert.equal($("previous-gear-title").textContent, "Previously · 2. 0 points");
+  dialog.close();
+  milestone($, 1).open.onclick();
+  assert.equal($("gear-status").textContent, "1 change since 1. 0 points");
+  slot("main1").onclick();
+  assert.equal($("previous-gear-title").textContent, "Previously · 1. 0 points");
+});
+
+test("comparison labels remain distinct when a title itself looks like a numbered milestone", async (t) => {
+  const steps = ["Act 1", "Act 1", "1. Act 1"].map((title) => ({ allocated: {}, ascendancy: null, gear: { main1: bow }, title }));
+  const { $ } = await openGear(t, { build: { gear_revision: gearRevision, milestones: steps } });
+  assert.equal($("gear-status").textContent, "1 change since 3. 1. Act 1");
+  milestone($, 1).open.onclick();
+  assert.equal($("gear-status").textContent, "No changes since 1. Act 1");
+});
+
+test("immediate Enter in Gear waits for the current search and cancels when the user types again or moves on", async (t) => {
+  const waiting = new Map(),
+    picks = [];
+  const gearEvents = async (name, data) => {
+    if (name === "gear_items") {
+      picks.push(...data.items);
+      return gearResponse(name, data);
+    }
+    const reply = Promise.withResolvers();
+    waiting.set(data.query, reply);
+    return reply.promise;
+  };
+  const { $, slot } = await openGear(t, { gearEvents });
+  const input = $("gear-query");
+  input.focus = () => {
+    document.activeElement = input;
+  };
+  slot("main1").onclick();
+  const search = (text, key) => {
+    input.value = text;
+    input.dispatchEvent(new Event("input"));
+    input.key(key);
+    assert.ok(waiting.has(text));
+  };
+  const results = { items: [{ detail: "Any base", id: "type:Bow", name: "Any Bow" }], total: 1 };
+  search("bow", "Enter");
+  search("any", "ArrowDown");
+  waiting.get("bow").resolve(results);
+  waiting.get("any").resolve(results);
+  await settle();
+  assert.equal(document.activeElement, $("gear-results").children[0].children[0]);
+  input.focus();
+  search("any b", "Enter");
+  input.dispatchEvent(new Event("blur"));
+  input.focus();
+  waiting.get("any b").resolve(results);
+  await settle();
+  assert.deepEqual(picks, []);
+  search("any bow", "Enter");
+  input.key("Enter");
+  waiting.get("any bow").resolve(results);
+  await settle();
+  assert.deepEqual(picks, ["type:Bow"]);
+  assert.equal($("gear-details").hidden, false);
+});
+
+test("a failed selection during Show more keeps the next page reachable and ignores stale pages", async (t) => {
+  const slow = Promise.withResolvers();
+  let page = 0;
+  const gearEvents = async (name, data) => {
+    if (name === "gear_items") return { error: "unavailable" };
+    const item = { detail: "Any base", id: "type:Bow", name: "Any Bow" };
+    if (!data.offset) return { items: [item], total: 2 };
+    if (++page === 1) return slow.promise;
+    return { items: [{ ...item, id: "unique:214", name: "Widowhail" }], total: 2 };
+  };
+  const { $, slot } = await openGear(t, { gearEvents });
+  slot("main1").onclick();
+  await settle();
+  $("gear-more").click();
+  $("gear-results").children[0].children[0].onclick();
+  await settle();
+  slow.resolve({ items: [], total: 1 });
+  await settle();
+  assert.equal($("gear-retry").hidden, false);
+  assert.match($("gear-search-message").textContent, /load that item/);
+  assert.equal($("gear-more").hidden, false);
+  $("gear-more").click();
+  await settle();
+  assert.equal($("gear-results").children.length, 2);
+  assert.equal($("gear-search-message").textContent, "");
+  assert.equal($("gear-retry").hidden, true);
+  assert.equal($("gear-more").hidden, true);
+});
+
+test("stale searches, late selections and closing animations cannot commit a gear draft", async (t) => {
+  const deferred = Promise.withResolvers();
+  let selected = false;
+  const gearEvents = async (name, data) => {
+    if (name === "gear_search" && data.kind === "all") return deferred.promise;
+    if (name === "gear_items" && !selected) return { error: "unavailable" };
+    return gearResponse(name, data);
+  };
+  const { $, dialog, editor, slot } = await openGear(t, { gearEvents });
+  slot("main1").onclick();
+  $("gear-unique").click();
+  await settle();
+  deferred.resolve({ items: [], total: 0 });
+  await settle();
+  assert.equal($("gear-results").children.length, 1);
+  $("gear-results").children[0].children[0].onclick();
+  await settle();
+  assert.equal($("gear-retry").hidden, false);
+  assert.equal(editor.plan.gear_revision, undefined);
+  selected = true;
+  $("gear-retry").onclick();
+  await settle();
+  assert.equal($("gear-details").hidden, false);
+  dialog.classList.add("closing");
+  $("save-gear").click();
+  assert.equal(editor.plan.gear, undefined);
+  dialog.classList.remove("closing");
+  dialog.close();
+  assert.equal(editor.history.past.length, 0);
+});
+
+test("clearing a whole set on Use and refunding Manifold Master both require review and undo as a single edit", async (t) => {
+  const build = {
+    allocated: { 34463: true, 50042: true },
+    ascendancy: "Duelist1",
+    gear: { main3: uniqueBow, off3: quiver },
+    gear_revision: gearRevision,
+    milestones: [{ allocated: {}, ascendancy: null, title: "Early" }],
+  };
+  const { $, editor, slot, click } = await openGear(t, { build, character: "Duelist" });
+  assert.ok(slot("main3"));
+  assert.equal(slot("off3").dataset.change, "New");
+  milestone($).open.onclick();
+  $("use-milestone").click();
+  assert.equal($("replace-milestone").open, true);
+  assert.match($("replace-changes").textContent, /Main hand III · Clears Widowhail/);
+  assert.match($("replace-changes").textContent, /Off hand III · Clears Any Quiver/);
+  const exit = pendingReply();
+  const review = $("replace-milestone");
+  document.getAnimations = () => [{ effect: { target: review }, finished: exit.promise }];
+  $("confirm-replace").click();
+  assert.equal(review.open, true);
+  assert.doesNotMatch($("announcement").textContent, /Using Early/);
+  exit.resolve();
+  await settle();
+  assert.equal(review.open, false);
+  assert.match($("announcement").textContent, /Using Early.*Undo/);
+  document.getAnimations = () => [];
+  assert.equal(editor.plan.gear, undefined);
+  assert.equal(editor.plan.gear_revision, undefined);
+  editor.step(false);
+  assert.ok(slot("off3"));
+  $("add-milestone").click();
+  $("view-tree").click();
+  driveDialog(t, $("refund"));
+  click("50042", { metaKey: true });
+  assert.equal($("refund").open, true);
+  assert.deepEqual(editor.plan.gear, build.gear);
+  assert.match($("refund-summary").textContent, /clear these gear targets/);
+  assert.deepEqual(
+    $("refund-nodes").children.map((x) => x.textContent),
+    ["Main hand III · Widowhail", "Off hand III · Any Quiver"],
+  );
+  $("confirm-refund").click();
+  assert.equal(editor.plan.gear, undefined);
+  assert.equal(editor.plan.gear_revision, gearRevision);
+  $("view-gear").click();
+  assert.equal(slot("main3").dataset.change, "Cleared");
+  slot("main3").onclick();
+  assert.equal($("save-gear").hidden, true);
+  $("gear-picker").close();
+  editor.step(false);
+  assert.deepEqual(editor.plan.gear, build.gear);
+  assert.equal(editor.plan.allocated["50042"], true);
+});
+
+test("clearing the final filtered target reveals its row when focus returns to the full list", async (t) => {
+  const build = {
+    gear: { ring2: { item: "type:Ring", stats: [] } },
+    gear_revision: gearRevision,
+    milestones: [{ allocated: {}, ascendancy: null, title: "Act 2" }],
+  };
+  const { $, slot } = await openGear(t, { build });
+  $("gear-filter").click();
+  assert.equal(slot("main1"), undefined);
+  slot("ring2").onclick();
+  const make = document.createElement;
+  document.createElement = (tag) => {
+    const node = make(tag);
+    const focus = node.focus;
+    node.focus = (options) => {
+      focus();
+      node.prevented = !!options?.preventScroll;
+    };
+    return node;
+  };
+  $("clear-gear").click();
+  assert.ok(slot("main1"));
+  assert.equal(document.activeElement, slot("ring2"));
+  assert.equal(slot("ring2").prevented, false);
+});
+
+test("refreshing a catalogue keeps the pinned revision for Undo, refusal to switch pins, and a new-copy upgrade", async (t) => {
+  const build = { gear: { main1: uniqueBow }, gear_revision: gearRevision };
+  const { $, slot, editor, tree } = await openGear(t, { build });
+  const next = "b".repeat(64);
+  editor.hook.el.dataset.gear = JSON.stringify({ "1.0.1": next });
+  editor.hook.updated();
+  assert.equal(tree.equipment.revision, gearRevision);
+  assert.equal($("compare-tree").hidden, false);
+  slot("main1").onclick();
+  $("clear-gear").click();
+  assert.equal(editor.plan.gear_revision, undefined);
+  editor.hook.updated();
+  assert.equal(tree.equipment.revision, gearRevision);
+  editor.step(false);
+  assert.deepEqual(editor.plan.gear, build.gear);
+  driveDialog(t, $("upgrade"));
+  await editor.upgrade();
+  assert.equal(editor.candidate.gear_revision, next);
+  assert.equal($("apply-upgrade").disabled, false);
+  assert.deepEqual(editor.candidate.gear, build.gear);
+  assert.equal(editor.plan.gear_revision, gearRevision);
+});
+
+test("a gear-only change to interim priorities can be undone and the closed dialog never writes queued edits", async (t) => {
+  const build = {
+    gear: { main1: uniqueBow },
+    gear_revision: gearRevision,
+    milestones: [{ allocated: {}, ascendancy: null, gear: { main1: uniqueBow }, title: "Intro" }],
+  };
+  const { $, slot, editor } = await openGear(t, { build });
+  slot("main1").onclick();
+  $("interim-stats").children[0].children[3].onclick();
+  $("save-gear").click();
+  assert.deepEqual(editor.plan.gear.main1.interim.stats, []);
+  assert.deepEqual(editor.plan.milestones[0].gear.main1, uniqueBow);
+  assert.equal(slot("main1").dataset.change, "Changed");
+  assert.equal(milestone($).replace.disabled, false);
+  milestone($).replace.onclick();
+  assert.match($("replace-changes").textContent, /Changes interim item/);
+  $("replace-milestone").close();
+  editor.step(false);
+  assert.equal(slot("main1").dataset.change, undefined);
+  assert.equal(milestone($).replace.disabled, true);
+});
 
 async function openSkills(t, options) {
   const instance = await mountPlanner(t, options);
@@ -1363,11 +1902,20 @@ test("damaged or mismatched recovery data never replaces a saved device build", 
   window.localStorage.setItem("yap:plan:1:spark", JSON.stringify(editor.plan));
   window.sessionStorage = tabStorage();
   const draft = { ...editor.plan, name: "Damaged draft", sequence: 0 };
+  const gearDraft = { ...draft, gear: { main1: bow }, gear_revision: gearRevision };
   for (const raw of [
     "broken",
     JSON.stringify({ account: false, plan: { ...draft, sequence: -1 } }),
     JSON.stringify({ account: false, plan: { ...draft, class: "Other" } }),
     JSON.stringify({ account: false, plan: { ...draft, allocated: { missing: true } } }),
+    ...[
+      { gear_revision: "xyz" },
+      { gear: {} },
+      { gear: { main1: null } },
+      { milestones: [null] },
+      { milestones: {} },
+      { gear: { main1: { item: null } } },
+    ].map((fields) => JSON.stringify({ account: false, plan: { ...gearDraft, ...fields } })),
   ]) {
     window.sessionStorage.setItem(recoveryKey, raw);
     const reloaded = { ...Planner, el, pushEvent: t.mock.fn() };
@@ -1378,6 +1926,28 @@ test("damaged or mismatched recovery data never replaces a saved device build", 
     assert.equal(reloaded.pushEvent.mock.callCount(), 0);
     reloaded.destroyed();
   }
+});
+
+test("a failed equipment lookup leaves the interrupted edit intact and retry restores it", async (t) => {
+  const { $, editor } = await mountPlanner(t);
+  const { el, recoveryKey } = editor.hook;
+  editor.hook.destroyed();
+  const plan = { ...editor.plan, gear: { main1: uniqueBow }, gear_revision: gearRevision };
+  window.sessionStorage = tabStorage();
+  window.sessionStorage.setItem(recoveryKey, JSON.stringify({ account: true, plan }));
+  const pushEvent = t.mock.fn(gearResponse);
+  pushEvent.mock.mockImplementationOnce(async () => ({ error: "unavailable" }));
+  const reloaded = { ...Planner, el, pushEvent };
+  t.mock.method(console, "warn", () => {});
+  await reloaded.mounted();
+  assert.ok(window.sessionStorage.getItem(recoveryKey));
+  assert.equal(reloaded.editor, undefined);
+  $("retry-tree").click();
+  await settle();
+  assert.equal(window.sessionStorage.getItem(recoveryKey), null);
+  assert.deepEqual(reloaded.editor.plan.gear, plan.gear);
+  assert.equal(reloaded.editor.queue.failed, "interrupted");
+  reloaded.destroyed();
 });
 
 test("a failed tree request keeps an interrupted draft available for retry", async (t) => {
@@ -2808,7 +3378,7 @@ test("the open phone menu closes and returns focus to Notes when the full tabs a
   const menu = $("planner-sections");
   const tab = $("view-notes");
   tab.focus = t.mock.fn();
-  const wider = () => matchMedia("(width >= 30rem)").dispatchEvent(Object.assign(new Event("change"), { matches: true }));
+  const wider = () => matchMedia("(width >= 36rem)").dispatchEvent(Object.assign(new Event("change"), { matches: true }));
   menu.matches = () => false;
   wider();
   assert.equal(tab.focus.mock.callCount(), 0);

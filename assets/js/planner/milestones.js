@@ -1,11 +1,12 @@
 import { budget, validAllocation } from "./allocations.js";
 import { nodeAt } from "./ascendancies.js";
+import { gearSummary, orderedGear, usesGear, validGear } from "./gear.js";
 import { setName, usesGems, validSkills } from "./gems.js";
 
 export const maxMilestones = 100;
 export const overviewLimit = 8000;
 export const milestoneNoteLimit = 2000;
-const fields = ["title", "notes", "ascendancy", "allocated", "sets", "skills"];
+const fields = ["title", "notes", "ascendancy", "allocated", "sets", "skills", "gear"];
 
 export function validNotes(text, limit) {
   return text === undefined || (typeof text === "string" && text.length <= limit && text.isWellFormed() && !text.includes("\0"));
@@ -30,10 +31,11 @@ export function milestoneLabel(entry, index) {
   return `${index + 1}. ${entry.title}`;
 }
 
-export function snapshot({ allocated, ascendancy, sets, skills }) {
+export function snapshot({ allocated, ascendancy, sets, skills, gear }) {
   const entry = { allocated, ascendancy };
   if (sets) entry.sets = sets;
   if (skills) entry.skills = skills;
+  if (gear) entry.gear = gear;
   return entry;
 }
 
@@ -52,8 +54,14 @@ function skillKey({ id, set, supports }) {
 
 const branches = ["1", "2", "3"];
 
-export function snapshotKey({ ascendancy, allocated, sets, skills }) {
-  return JSON.stringify([ascendancy, allocated, ...branches.map((set) => sets?.[set] ?? {}), skills?.map(skillKey)]);
+export function snapshotKey({ ascendancy, allocated, sets, skills, gear }) {
+  return JSON.stringify([
+    ascendancy,
+    allocated,
+    ...branches.map((set) => sets?.[set] ?? {}),
+    skills?.map(skillKey),
+    gear && orderedGear(gear),
+  ]);
 }
 
 function passiveChoice(node, value) {
@@ -127,17 +135,23 @@ export function replacementChanges(tree, before, after) {
   if (changed.length > 2) changes.push(`Changes ${changed.length} skill setups`);
   else changes.push(...changed.map((id) => skillChange(name, from.get(id), to.get(id))));
   if (reordered([...from.keys()], [...to.keys()])) changes.push("Reorders skills");
-  return changes.join("\n");
+  return changes.concat(gearSummary(tree, before, after)).join("\n");
 }
 
-// Clear weapon sets and skills that didn't exist in the chosen snapshot.
+// Clear weapon sets, skills and gear absent from the chosen snapshot.
 export function withSnapshot(build, entry) {
   const plan = { ...build };
   delete plan.sets;
   delete plan.skills;
+  delete plan.gear;
   const result = { ...plan, ...snapshot(entry) };
   if (!usesGems(result)) delete result.gem_revision;
+  if (!usesGear(result)) delete result.gear_revision;
   return result;
+}
+
+export function validBaseline({ gear_baseline: position, milestones }) {
+  return position === undefined || (Number.isInteger(position) && position >= 0 && position < (milestones?.length ?? 0));
 }
 
 export function validMilestones(tree, plan) {
@@ -152,7 +166,8 @@ export function validMilestones(tree, plan) {
         validNotes(entry.notes, milestoneNoteLimit) &&
         Object.keys(entry).every((key) => fields.includes(key)) &&
         validAllocation(tree, entry) &&
-        validSkills(tree, entry),
+        validSkills(tree, entry) &&
+        validGear(tree, entry),
     )
   );
 }
