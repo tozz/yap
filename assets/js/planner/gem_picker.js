@@ -146,11 +146,10 @@ export function bindGemPicker(editor, commit) {
       li.id = `gem-option-${index}`;
       li.setAttribute("role", "option");
       li.setAttribute("aria-selected", "false");
-      li.append(
-        gemIcon(gem),
-        gemInfo(gem),
-        element("small", gem === session.current ? "Linked" : gem.lineage ? "Lineage" : `${session.skill ? "Tier" : "Lv."} ${gem.level}`),
-      );
+      li.append(gemIcon(gem), gemInfo(gem));
+      // Without tags, gemInfo already includes the tier, level or Lineage label.
+      if (gem === session.current) li.append(element("small", "Linked"));
+      else if (gem.tags.length) li.append(element("small", gem.lineage ? "Lineage" : `${session.skill ? "Tier" : "Lv."} ${gem.level}`));
       li.onclick = () => {
         if (interactive()) select(index);
       };

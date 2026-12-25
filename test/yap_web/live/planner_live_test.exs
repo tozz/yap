@@ -69,7 +69,18 @@ defmodule YapWeb.PlannerLiveTest do
     assert_reply view, %{revision: ^revision, items: items}
     assert items["type:Bow"].stats["LocalIncreasedAttackSpeed"] =~ "Attack Speed"
     assert hd(items["unique:214"].effects) =~ "Equipped Quiver"
-    assert Map.keys(items["unique:214"]) |> Enum.sort() == [:detail, :effects, :icon, :id, :name, :slots, :stats]
+    assert items["unique:214"].unique_name == "Widowhail"
+
+    assert Map.keys(items["unique:214"]) |> Enum.sort() == [
+             :detail,
+             :effects,
+             :icon,
+             :id,
+             :name,
+             :slots,
+             :stats,
+             :unique_name
+           ]
 
     for invalid <- [
           %{params | tree: "missing"},
@@ -283,6 +294,8 @@ defmodule YapWeb.PlannerLiveTest do
     assert has_element?(editor, "[data-gems*='#{Yap.Gems.latest()["1.0.1"]}']")
     assert has_element?(editor, "#planner-more #export-build-mobile")
     assert has_element?(editor, "#export-dialog select#export-snapshot")
+    assert has_element?(editor, "#export-dialog #export-gear[hidden] #export-gear-list")
+    assert has_element?(editor, "#export-dialog #export-variants[hidden]")
     assert has_element?(editor, "#export-dialog #export-download[download][hidden]")
     assert has_element?(editor, "#planner-more #share-build-mobile")
     assert has_element?(editor, "#share-result[hidden] #share-url[readonly]")

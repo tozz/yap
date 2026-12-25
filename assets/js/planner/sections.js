@@ -60,18 +60,17 @@ export function bindSections(editor) {
       { signal },
     );
   }
-  matchMedia("(width >= 36rem)").addEventListener(
-    "change",
-    ({ matches }) => {
-      if (!matches || !menu.matches(":popover-open")) return;
-      menu.hidePopover();
-      tabs.find(({ key }) => key === active).tab.focus({ preventScroll: true });
-    },
-    { signal },
-  );
+  // Follow the rendered trigger, including text-only resizing.
+  const observer = new ResizeObserver(([entry]) => {
+    if (entry.contentRect.width || !menu.matches(":popover-open")) return;
+    menu.hidePopover();
+    tabs.find(({ key }) => key === active).tab.focus({ preventScroll: true });
+  });
+  observer.observe(trigger);
   signal.addEventListener(
     "abort",
     () => {
+      observer.disconnect();
       active = "tree";
       update();
     },

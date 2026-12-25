@@ -55,8 +55,21 @@
         font-weight: 600;
         cursor: pointer;
       }
-      #export-warning {
+      #export-warning,
+      #export-variants {
         color: var(--color-warning-text);
+      }
+      #export-gear-list {
+        padding: 0;
+        margin: 0;
+        list-style: none;
+        strong {
+          color: var(--color-primary);
+        }
+        span {
+          display: block;
+          white-space: pre-line;
+        }
       }
       details p,
       .hint {
@@ -88,7 +101,7 @@
       }
     }
     @layer states {
-      summary:hover,
+      summary:is(:hover, :focus-visible),
       details[open] summary {
         color: var(--color-primary);
       }

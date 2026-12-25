@@ -84,7 +84,9 @@ Anyone with the link can explore the snapshot and **Save a copy**. Copies includ
 
 Choose **Export build** beside Share or under More on a small screen. Select the current build or a single named milestone, then choose **Download .build**. When you open Export build during a preview, that milestone is selected. Export works locally for saved device builds, account builds and read-only links. It never publishes a link or changes the build.
 
-The export review flags any gear targets in the selected snapshot. Use a YAP link to share them while in-game inventory mappings await verification.
+**Gear hints** shows the recommendations that will appear on inventory slots. The file includes every target in the chosen snapshot, even with **Changes only** active. It keeps priority order, Essential or Upgrade labels and interim items. A snapshot with only Gear can also be exported. A YAP link retains the full guide and artwork.
+
+YAP maps the [inventory IDs](https://github.com/LocalIdentity/poe2-data/blob/main/data/inventories.json) for each hand and ring separately. The [belt row](https://github.com/PraedythXIV/poe2-build-converter/blob/main/ARCHITECTURE.md) uses `Flask1` with `slot_x` 0 for life, 1 for mana and 2–4 for charms. For a unique, the pinned [RePoE ID](https://github.com/repoe-fork/repoe/blob/2eadb162ab0486f3610926c549d9442ab7e53e55/RePoE/parser/poe2/uniques.py) supplies `unique_name`. Renamed items keep their display name in the hint. Shared keys such as Guiding Palm get a text hint with the variant label and a warning in the review. Interim items only appear in the hint. Game-client import remains unverified.
 
 **Include notes** adds the overview to the file’s `description`. For a milestone, it also adds that stage’s instructions. This choice resets when you switch snapshots or reopen Export build and is independent of Share.
 
@@ -92,7 +94,7 @@ The [game's experimental v1 format](https://www.pathofexile.com/developer/docs/g
 
 Shared passives omit `weapon_set`. Sets I and II use 1 and 2, following [existing planner exports](https://github.com/cvenzin/poe2-skilltree/blob/main/docs/weapon-set-support.md). The file includes skill gems and their supports in order. Skill weapon assignments appear as in-game tips because the format has no set field for skills. Lineage gems also get a drop-only reminder.
 
-The format currently excludes Meta gems and has no documented set III marker. If the selected snapshot uses either, YAP identifies the affected skills or passives and blocks the download. You can still choose a compatible milestone. Path of Building uses a separate format.
+The inventory has `Weapon3` and `Offhand3` for third-set targets. YAP blocks downloads for Meta gems and set III passive or skill assignments, identifying the affected choices. You can still choose a compatible milestone. Path of Building uses a separate format.
 
 ## Tree history
 

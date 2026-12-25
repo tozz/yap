@@ -168,6 +168,25 @@ defmodule Yap.GearTargetsTest do
     assert picker.items["unique:462"].slots == ~w(main1 main2 main3)
   end
 
+  test "export uses distinct Words keys and leaves shared unique names for text hints" do
+    revisions = Gear.latest()
+
+    for patch <- ~w(1.0.0 1.0.1) do
+      revision = Map.fetch!(revisions, patch)
+      {:ok, pinned} = Picker.fetch(patch, revision)
+      keys = ["unique:214", "unique:93", "unique:364", "unique:365", "type:Ring", @bow]
+      %{items: items} = Picker.details(pinned, %{"items" => keys})
+
+      assert items["unique:214"].unique_name == "Widowhail"
+      assert %{name: "Pledge of Absolution", unique_name: "Aerisvane's Wings"} = items["unique:93"]
+      refute Map.has_key?(pinned.items["unique:93"].summary, :unique_name)
+
+      for key <- ["unique:364", "unique:365", "type:Ring", @bow] do
+        refute Map.has_key?(items[key], :unique_name)
+      end
+    end
+  end
+
   test "search includes the item type when a unique has a specific base name", %{picker: picker} do
     params = %{"slot" => "main1", "query" => "One Hand Mace", "kind" => "unique", "offset" => 0}
     assert Enum.any?(Picker.search(picker, params).items, &(&1.name == "Mjölner"))

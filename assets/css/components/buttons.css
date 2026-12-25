@@ -15,16 +15,14 @@
         text-decoration: none;
         cursor: pointer;
         user-select: none;
-        outline: 2px solid transparent;
-        outline-offset: 2px;
         background: var(--color-control);
         border: 1px solid var(--color-control-border);
         border-radius: var(--control-radius);
         corner-shape: var(--control-corner-shape);
         transition:
-          background 0.2s ease-out,
-          border-color 0.2s ease-out,
-          box-shadow 0.2s ease-out;
+          background var(--duration-feedback, 0.2s) ease-out,
+          border-color var(--duration-feedback, 0.2s) ease-out,
+          box-shadow var(--duration-feedback, 0.2s) ease-out;
       }
     }
 
@@ -115,7 +113,7 @@
         color: var(--color-link);
         background: transparent;
         border: 0;
-        transition: color 0.2s ease-out;
+        transition: color var(--duration-feedback, 0.2s) ease-out;
       }
 
       /* No chrome until hovered — dense toolbars, table row actions */
@@ -222,7 +220,7 @@
         box-shadow: 0 3px 2px -2px var(--color-shadow);
       }
 
-      :scope:hover.link {
+      :scope:is(:hover, :focus-visible).link {
         color: var(--color-link-hover);
         text-decoration: underline;
       }
@@ -230,10 +228,6 @@
       :scope.soft:hover {
         background: var(--color-control-hover);
         border-color: var(--color-control-border-hover);
-      }
-
-      :scope:focus-visible {
-        outline-color: var(--color-focus-ring);
       }
 
       :scope.primary:hover {
@@ -283,7 +277,19 @@
         opacity: 0.6;
       }
 
-      :scope.no-border:hover {
+      :scope:focus-visible:not(.link) {
+        border-color: var(--color-focus-border);
+      }
+
+      :scope.primary:focus-visible:not(.soft, .link) {
+        border-color: var(--color-on-primary);
+      }
+
+      :scope:focus-visible:where(.ghost, .no-border) {
+        background-color: var(--color-control-hover);
+      }
+
+      :scope.no-border:is(:hover, :focus-visible) {
         border-color: transparent;
       }
 

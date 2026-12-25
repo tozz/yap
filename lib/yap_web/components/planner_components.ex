@@ -293,10 +293,16 @@ defmodule YapWeb.PlannerComponents do
         </div>
         <p id="export-error" role="alert"></p>
         <p id="export-warning" role="status" hidden></p>
+        <p id="export-variants" role="status" hidden></p>
         <details id="export-tips" hidden>
           <summary>Choices to make in-game</summary>
           <p>Look for in-game tips and make these choices manually.</p>
           <ul id="export-list"></ul>
+        </details>
+        <details id="export-gear" hidden>
+          <summary>Gear hints</summary>
+          <p>Hover over the marked slots in your inventory to see these recommendations.</p>
+          <ul id="export-gear-list"></ul>
         </details>
         <p class="hint">
           Save this file in Path of Exile 2’s <strong>BuildPlanner</strong>

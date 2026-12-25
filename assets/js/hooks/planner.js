@@ -17,6 +17,7 @@ import { bindSharing } from "../planner/sharing.js";
 import { bindSkills } from "../planner/skills.js";
 import { bindTimeline } from "../planner/timeline.js";
 import { exampleBuild, makeTree, validPlan } from "../planner/tree.js";
+import { dialogInteractive } from "./dialog.js";
 
 async function loadTree(revision, name, signal) {
   if (!/^[0-9a-f]{40}$/.test(revision)) throw new Error("Missing revision");
@@ -215,21 +216,17 @@ class Editor {
     else this.timeline.render();
   }
 
-  showSaveFailure() {
+  showSaveFailure(copyFailed = false) {
     const conflict = this.saveState === "conflict";
     const interrupted = this.saveState === "interrupted";
     document.getElementById("save-status").textContent = interrupted ? "Unsaved" : "Save failed";
     this.$("retry-save").hidden = conflict;
     const message = this.$("save-error").querySelector("span");
-    if (this.saveState === "quota") {
-      message.textContent = "Device storage is full. Free up space or remove a milestone, then retry. Your edits are still in this tab.";
-      return;
-    }
-    const reason = conflict ? "Changed in another tab." : interrupted ? "Unsaved changes restored in this tab." : "Save failed.";
-    let action = "Your edits are still in this tab.";
-    if (conflict) action = "Save a copy to keep both versions.";
-    else if (interrupted) action = "Retry or save a copy.";
-    const text = `${reason} ${action}`;
+    let text = "Save failed. Your edits are still in this tab.";
+    if (conflict) text = "Changed in another tab. Save a copy to keep both versions.";
+    else if (interrupted) text = "Unsaved changes restored in this tab. Retry or save a copy.";
+    else if (this.saveState === "quota") text = "Device storage is full. Free up space or remove a milestone, then retry.";
+    if (copyFailed) text += " Could not save a copy.";
     if (message.textContent !== text) message.textContent = text;
   }
 
@@ -275,10 +272,11 @@ class Editor {
   }
 
   async copy(plan, button) {
-    if (this.shared) return;
+    if (this.shared || !plan || button.disabled) return;
     const source = this.history.current;
     const upgrade = button.id === "apply-upgrade" ? this.comparisonRequest : null;
-    const closed = () => upgrade && (upgrade.signal.aborted || !this.$("upgrade").open || this.$("upgrade").classList.contains("closing"));
+    const closed = () => upgrade && (upgrade.signal.aborted || !dialogInteractive(this.$("upgrade")));
+    if (closed()) return;
     if (upgrade) this.$("repair").disabled = true;
     else {
       if (this.copyBlocked) return;
@@ -306,7 +304,10 @@ class Editor {
         this.$("comparison").textContent = "Could not save your copy. Try again.";
       } else {
         this.copied = null;
-        this.status("unavailable");
+        // A retry or reconnect may already have saved the original.
+        // Only the queue reports its status and controls Share and Export.
+        if (this.queue.failed) this.showSaveFailure(true);
+        else this.announce("Could not save a copy.");
       }
       button.disabled = false;
     } finally {
@@ -358,11 +359,12 @@ class Editor {
         const overlay = document.querySelector("dialog[open], :popover-open:not(.tooltip-bubble), select:open");
         if (overlay && !(historyKey && overlay === $("milestone-picker") && !this.readOnly)) return;
         if (event.key === "Escape") {
-          if (!$("rename-form").hidden) this.inspector.endRename();
-          else if (this.search.open()) this.search.close();
+          if (this.search.open()) this.search.close();
+          else if (!$("rename-form").hidden && $("rename-form").contains(event.target)) this.inspector.endRename();
           else if ($("tree-map").inert) this.inspector.drawer(false);
           else if (this.details.visible()) this.details.dismiss();
           else if (event.target === this.search.input && this.search.input.value) this.search.clear();
+          else if (map.hover) this.details.hint(null);
           else if (this.timeline.preview) this.timeline.back();
           else if ($("tree-map").hasAttribute("data-expanded")) $("expand").click();
           else return;

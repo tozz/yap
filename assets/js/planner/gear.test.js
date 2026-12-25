@@ -2,7 +2,8 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import { gunzipSync } from "node:zlib";
-import { changeLabel, gearSummary, loadEquipment, validTarget } from "./gear.js";
+import { gameFile } from "./game_file.js";
+import { changeLabel, gearSummary, loadEquipment, slots, validTarget } from "./gear.js";
 import { gearIcon, retryGearIcons } from "./gear_picker.js";
 import { snapshotKey } from "./milestones.js";
 import { persistedPlan, readBuild, readLocal, writeLocal } from "./saves.js";
@@ -73,6 +74,98 @@ function equipment(revision, moved = "unique:111") {
 }
 
 const tree = { ...makeTree(data, "Ranger"), equipment: equipment(pin) };
+
+test("native gear hints map every slot once, keeping the belt row and unlocked weapon sets distinct", () => {
+  const locations = {
+    amulet: "Amulet1",
+    belt: "Belt1",
+    body: "BodyArmour1",
+    boots: "Boots1",
+    charm1: "Flask1/2",
+    charm2: "Flask1/3",
+    charm3: "Flask1/4",
+    gloves: "Gloves1",
+    helmet: "Helm1",
+    life: "Flask1/0",
+    main1: "Weapon1",
+    main2: "Weapon2",
+    main3: "Weapon3",
+    mana: "Flask1/1",
+    off1: "Offhand1",
+    off2: "Offhand2",
+    off3: "Offhand3",
+    ring1: "Ring1",
+    ring2: "Ring2",
+  };
+  assert.deepEqual(Object.keys(locations).sort(), slots);
+  const duelist = { ...makeTree(data, "Duelist"), equipment: equipment(pin) };
+  const gear = {};
+  for (const slot of slots) {
+    const item = `type:${slot}`;
+    duelist.equipment.items.set(item, { id: item, name: slot, slots: [slot], stats: {} });
+    gear[slot] = { item, stats: [] };
+  }
+  const build = { ...plan, allocated: { 34463: true, 50042: true }, ascendancy: "Duelist1", class: "Duelist", gear };
+  const report = gameFile(duelist, build);
+  assert.deepEqual(report.errors, []);
+  const actual = report.file.inventory_slots.map(({ inventory_id, slot_x, slot_y, additional_text }) => {
+    assert.equal(slot_y ?? 0, 0);
+    return [additional_text, slot_x === undefined ? inventory_id : `${inventory_id}/${slot_x}`];
+  });
+  assert.equal(new Set(actual.map(([, position]) => position)).size, slots.length);
+  assert.deepEqual(Object.fromEntries(actual), locations);
+  assert.equal(gameFile(duelist, { ...build, allocated: {} }).file, undefined);
+});
+
+test("the selected unique uses its game key, while ordered interim stats and the display name stay in one hint", () => {
+  const eq = equipment(pin);
+  eq.items.get(unique.item).unique_name = "Original name";
+  const report = gameFile({ ...tree, equipment: eq }, plan, 0);
+  assert.deepEqual(report.errors, []);
+  assert.deepEqual(report.file.inventory_slots, [
+    {
+      additional_text: "My ring · Essential\n\nUntil then · Any Ring\n1. Maximum Life\n2. Fire Resistance",
+      inventory_id: "Ring1",
+      unique_name: "Original name",
+    },
+  ]);
+  assert.equal(report.textOnly.size, 0);
+  assert.match(report.summary, /1 gear target$/);
+  assert.doesNotMatch(JSON.stringify(report.file), /Private|type:|unique:|item_class|importance|gear_revision/);
+  assert.equal(gameFile(tree, plan).file, undefined);
+  assert.equal(gameFile(tree, { ...plan, gear_revision: next }, 0).file, undefined);
+});
+
+test("a variant and an interim unique are text hints and never choose a different named unique", () => {
+  const eq = equipment(pin);
+  eq.items.get(unique.item).variant = "Variant 2";
+  eq.items.set("unique:200", { id: "unique:200", name: "Other", slots: ["ring1", "ring2"], stats: {}, unique_name: "Other" });
+  const interim = { item: "unique:200" };
+  const gear = { ring1: { ...unique, interim }, ring2: { ...ring, interim } };
+  const report = gameFile({ ...tree, equipment: eq }, { ...plan, gear });
+  assert.deepEqual(report.file.inventory_slots, [
+    { additional_text: "My ring (Variant 2) · Essential\n\nUntil then · Other", inventory_id: "Ring1" },
+    { additional_text: "Any Ring\n1. Maximum Life\n2. Fire Resistance\n\nUntil then · Other", inventory_id: "Ring2" },
+  ]);
+  assert.deepEqual([...report.textOnly], ["Ring 1 · My ring (Variant 2)"]);
+  const invalid = { ...plan, gear: { ring1: { ...ring, stats: ["missing"] }, ring2: unique } };
+  assert.equal(gameFile(tree, invalid).file, undefined);
+});
+
+test("the same base with different interim priorities needs one warning, and a distinct Words key needs none", () => {
+  const eq = equipment(pin);
+  const rare = { ...ring, item: "base:GoldRing" };
+  eq.items.set(rare.item, { ...eq.items.get(ring.item), id: rare.item, name: "Gold Ring", variant: "Variant 2" });
+  Object.assign(eq.items.get(unique.item), { unique_name: "Distinct", variant: "Variant 1" });
+  const gear = {
+    ring1: { ...rare, interim: { ...rare, stats: ["fire"] } },
+    ring2: { importance: "upgrade", item: unique.item },
+  };
+  const report = gameFile({ ...tree, equipment: eq }, { ...plan, gear });
+  assert.deepEqual([...report.textOnly], ["Ring 1 · Gold Ring (Variant 2)"]);
+  assert.match(report.file.inventory_slots[0].additional_text, /Maximum Life.*Until then.*1. Fire Resistance/s);
+  assert.equal(report.file.inventory_slots[1].unique_name, "Distinct");
+});
 
 test("the browser rejects forged slots, unknown priority ids, invalid nested targets and unpinned milestones", () => {
   assert.equal(validPlan(tree, plan), true);

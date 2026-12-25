@@ -124,11 +124,9 @@
     --color-accent-soft-border: light-dark(var(--color-orange-200), var(--color-orange-800));
     --color-accent-text: light-dark(var(--color-orange-700), var(--color-orange-300));
 
-    --color-focus-border: var(--color-focus-ring);
-
-    /* Focus — the ring itself, plus the softer halo inputs use outside it */
-    --color-focus-ring: light-dark(var(--color-blue-500), var(--color-blue-400));
-    --color-focus-ring-soft: light-dark(oklch(from var(--color-blue-500) l c h / 45%), oklch(from var(--color-blue-400) l c h / 55%));
+    /* Keyboard feedback stays inside the control. */
+    --color-focus-border: light-dark(var(--color-blue-500), var(--color-blue-400));
+    --color-focus-tint: oklch(from var(--color-focus-border) l c h / 14%);
 
     /*
      * ─── Component tokens ───
@@ -224,7 +222,7 @@
     --color-primary-text: var(--color-yap-brass-200);
     --color-primary-icon: var(--color-yap-brass-200);
     --color-on-primary: var(--color-yap-brass-950);
-    --color-focus-ring: var(--color-yap-ice-100);
+    --color-focus-border: var(--color-yap-brass-400);
     --color-stat-value: var(--color-yap-ice-200);
     --color-gear-changed: oklch(from var(--color-stat-value) l c h / 12%);
     --color-path-idle: var(--color-yap-brass-600);
@@ -256,13 +254,12 @@
     --color-entwined-area: oklch(from var(--color-yap-violet-300) l c h / 6%);
     --color-path-preview: var(--color-stat-value);
     --color-path-glow: oklch(from var(--color-yap-brass-400) l c h / 32%);
-    --color-node-selected: var(--color-focus-ring);
+    --color-node-selected: var(--color-yap-ice-100);
     --color-link: var(--color-primary);
     --color-link-hover: var(--color-primary-hover);
     --color-scrim: oklch(from var(--color-map-ground) l c h / 76%);
     --color-wash: oklch(from var(--color-map-ground) l c h / 94%);
     --color-clear: oklch(from var(--color-map-ground) l c h / 0%);
     --color-control-tint: oklch(from var(--color-primary) l c h / 12%);
-    --color-focus-ring-soft: oklch(from var(--color-focus-ring) l c h / 36%);
   }
 }

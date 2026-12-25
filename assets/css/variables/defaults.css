@@ -131,6 +131,9 @@
       --bar-height: 3.5rem;
       --map-inset: 0.75rem;
     }
+    @media (height < 30rem) {
+      --map-inset: min(0.75rem, 12px);
+    }
     @media (prefers-reduced-motion: reduce) {
       --duration-feedback: 0ms;
       --duration-panel: 0ms;

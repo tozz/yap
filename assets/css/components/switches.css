@@ -105,9 +105,8 @@
         }
       }
 
-      :scope:has(input:focus-visible) .track {
-        outline: 2px solid var(--color-focus-ring);
-        outline-offset: 2px;
+      :scope:has(input:focus-visible) {
+        background-color: var(--color-focus-tint);
       }
 
       :scope:has(input:disabled) {

@@ -7,7 +7,8 @@ colors:
   on-primary: "oklch(20% 0.02 74)"
   path-allocated: "oklch(83% 0.124 77)"
   path-preview: "oklch(89% 0.047 210)"
-  focus-ring: "oklch(90% 0.08 211)"
+  node-selected: "oklch(90% 0.08 211)"
+  focus-border: "oklch(78% 0.143 68)"
   node-rim: "oklch(63% 0.046 78)"
   map-ground: "oklch(16% 0.007 258)"
   header: "oklch(19% 0.007 258)"
@@ -124,7 +125,7 @@ Champagne marks actions, selected classes and spent points. Pair `--color-primar
 
 ### Secondary
 
-Ice identifies previews and stat values. Focus has its own brighter ring. Ruby, jade and azure gems accompany STR, DEX and INT. Use the danger role for errors and branch refund confirmation.
+Ice identifies previews, the selected socket and stat values. Use subtle tints and warm border highlights for focused controls. Ruby, jade and azure gems accompany STR, DEX and INT. Use the danger role for errors and branch refund confirmation.
 
 ### Neutral
 
@@ -159,9 +160,10 @@ Keep shell structure in `@layer base`. Give each planner component its own `@sco
 
 - **Class choices** pair a portrait with a name and affinities. A pressed choice gains a champagne edge, tint and checkmark. The example build stays a secondary action.
 - **Skills** shares the inspector, history and milestone bar with Passive tree. Use one row per skill with expandable details, weapon set buttons and five linked sockets. Show the same gem artwork in sockets, search results and previews. Keep the attribute colour on the support rim and use initials only when the image fails. On narrow screens, place support names together below the sockets so long names stay readable. The [gem picker](assets/css/components/planner/gem-picker.css) pairs search and filters with a list and a description of the selected gem. Stack the list above the description on phones.
-- **Milestones** share a compact bottom bar with the point count. Add captures the tree and skills together. The list shows snapshots in creation order with inline rename and delete buttons. During preview, use ice for the selected title and keep Back to build separate from Use milestone. A phone sheet hides the bar and camera buttons.
+- **Gear** groups targets by slot and weapon set. Show the item, its most important stats and any interim choice. Compare a milestone with its predecessor. Keep Changes only local to the list.
+- **Milestones** share a compact bottom bar with the point count. Add captures the tree, skills and gear together. The list shows snapshots in creation order with inline rename and delete buttons. During preview, use ice for the selected title and keep Back to build separate from Use milestone. A phone sheet hides the bar and camera buttons.
 - **Sharing** uses a header action on desktop and the More menu on phones. Show the build name, spent points, milestone count, revision and patch before creating a link. Leave the URL selectable after success. On a shared tree show Read-only, replace Share with Save a copy and keep milestone browsing available.
-- **Export build** is the gold action beside Share and moves into More on narrow screens. Confirm the saved revision, tree version and one snapshot. Number milestones in creation order so duplicate titles remain distinct. Show blockers above the expandable in-game choices. Keep Download .build available only for a complete file.
+- **Export build** is the gold action beside Share and moves into More on narrow screens. Confirm the saved revision, pinned data versions and one snapshot. Number milestones in creation order so duplicate titles remain distinct. Show blockers and warnings above the expandable choices and Gear hints. Keep Notes opt-in and enable Download .build only for a complete file.
 - **Buttons** use the shared [button styles](assets/css/components/buttons.css). Primary actions brighten on hover. Neutral squares hold map tools. Give each icon button an accessible name. Disabled buttons dim to 60% opacity.
 - **Search** accepts names and effects. Enter focuses the tree unless an arrow key has selected a result. A continuous ice-blue ring marks each match while the other sockets and paths dim. The [map styles](assets/css/components/planner/tree.css) give search a full row below 48rem.
 - **Map scale** keeps the tree and the central ascendancy in frame at the widest view. At small scales, socket artwork and rims become a single dot. Use a softer gold for idle dots and preserve the brightness of allocations and highlights. Hide the inscription when it becomes too small to read.
@@ -174,7 +176,7 @@ Keep shell structure in `@layer base`. Give each planner component its own `@sco
 
 ### Do
 
-- **Do** keep keyboard focus distinct from the selected socket with a dashed outer ring.
+- **Do** use a single socket highlight for keyboard and pointer navigation. Keep ordinary controls free of extra outlines.
 - **Do** use the planner’s feedback and panel durations, which fall to zero with reduced motion.
 
 ### Don't

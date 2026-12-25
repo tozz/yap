@@ -10,7 +10,7 @@ import { Camera } from "./camera.js";
 import { showComparison } from "./comparison.js";
 import { details } from "./details.js";
 import { effectLine, parseEffect, readEffects } from "./effects.js";
-import { Renderer } from "./renderer.js";
+import { Renderer, radius } from "./renderer.js";
 import { LocalBuilds } from "./saves.js";
 import { bindSearch } from "./search.js";
 import { makeEdge, validPlan } from "./tree.js";
@@ -224,6 +224,7 @@ function detailControls() {
           },
           id,
           offsetHeight: 285,
+          offsetTop: id === "node-panel" ? 497 : 12,
           offsetWidth: 320,
           querySelector() {
             return this;
@@ -406,7 +407,7 @@ async function mountPlanner(
     },
   };
   $("gear-view").hidden = true;
-  for (const id of ["share-dialog", "export-dialog", "replace-milestone", "gear-picker"]) driveDialog(t, $(id));
+  for (const id of ["share-dialog", "export-dialog", "replace-milestone", "gear-picker", "refund"]) driveDialog(t, $(id));
   el.querySelector = (selector) =>
     rowControl($("skill-rows"), selector.slice(1)) ?? rowControl($("gear-slots"), selector.slice(1)) ?? $(selector.slice(1));
   el.querySelectorAll = () => [];
@@ -441,8 +442,13 @@ async function mountPlanner(
       }
     },
     ResizeObserver: class {
+      constructor(notify) {
+        this.notify = notify;
+      }
       disconnect() {}
-      observe() {}
+      observe(element) {
+        element.resize = (width) => this.notify([{ contentRect: { width } }]);
+      }
     },
     requestAnimationFrame: () => 1,
     window: Object.assign(new ElementStub(), { localStorage: storage, location: { origin: "https://yap.test" }, sessionStorage: session }),
@@ -512,11 +518,18 @@ const optionsByKey = new Map([
   ["type:Bow", { name: "Any Bow", slots: ["main1", "main2", "main3"], stats: { speed: "Attack Speed" } }],
   [
     "unique:214",
-    { effects: ["Quiver bonus"], icon: "/gear/test/icons/item.webp", name: "Widowhail", slots: ["main1", "main2", "main3"], stats: {} },
+    {
+      effects: ["Quiver bonus"],
+      icon: "/gear/test/icons/item.webp",
+      name: "Widowhail",
+      slots: ["main1", "main2", "main3"],
+      stats: {},
+      unique_name: "Widowhail",
+    },
   ],
   ["type:Quiver", { name: "Any Quiver", slots: ["off1", "off2", "off3"], stats: { damage: "Lightning damage", dex: "Dexterity" } }],
   ["type:Boots", { name: "Any Boots", slots: ["boots"], stats: { speed: "Movement Speed" } }],
-  ["unique:51", { name: "Alpha's Howl", slots: ["helmet"], stats: {} }],
+  ["unique:51", { name: "Alpha's Howl", slots: ["helmet"], stats: {}, unique_name: "Alpha's Howl" }],
   ["base:Coat", { name: "Adorned Coat", slots: ["body"], stats: {} }],
   ["base:Cuffs", { name: "Aged Cuffs", slots: ["gloves"], stats: {} }],
   ["type:Ring", { name: "Any Ring", slots: ["ring1", "ring2"], stats: { life: "Maximum Life" } }],
@@ -701,7 +714,94 @@ test("a read-only shared guide loads only pinned item details and recomputes cha
   assert.equal($("gear-interim").hidden, false);
   assert.equal($("clear-gear").hidden, true);
   assert.equal(editor.queue, null);
+  $("export-build-mobile").click();
+  const file = JSON.parse(await resolveObjectURL($("export-download").href).text());
+  assert.deepEqual(file.inventory_slots, [
+    {
+      additional_text: "Widowhail · Essential\n\nUntil then · Any Bow\n1. Attack Speed",
+      inventory_id: "Weapon1",
+      unique_name: "Widowhail",
+    },
+  ]);
   assert.equal(events.mock.callCount(), 1);
+});
+
+test("native downloads include only the selected snapshot's full gear even with Changes only active", async (t) => {
+  const helmet = { importance: "upgrade", item: "unique:51" };
+  const act3 = { allocated: { 4739: true }, ascendancy: null, title: "Act 3" };
+  const act4 = { ...act3, gear: { helmet }, notes: "Private instructions", title: "Act 4" };
+  const gear = { body: { item: "base:Coat", stats: [] }, gloves: { item: "base:Cuffs", stats: [] }, helmet };
+  const last = { ...act3, gear, title: "48 points" };
+  const build = { gear, gear_revision: gearRevision, milestones: [act3, act4, last] };
+  const { $, editor, slot } = await openGear(t, { build });
+  const original = editor.plan;
+  const link = $("export-download");
+  const read = async () => JSON.parse(await resolveObjectURL(link.href).text());
+  milestone($, 2).open.onclick();
+  const preview = editor.timeline.preview;
+  $("gear-filter").click();
+  assert.equal(slot("helmet"), undefined);
+  $("export-build").click();
+  assert.match($("export-summary").textContent, /3 gear targets/);
+  assert.equal($("export-gear").hidden, false);
+  assert.equal($("export-gear-list").children.length, 3);
+  assert.deepEqual(
+    (await read()).inventory_slots.map((e) => e.inventory_id),
+    ["Helm1", "BodyArmour1", "Gloves1"],
+  );
+  const url = link.href;
+  $("export-snapshot").change("1");
+  assert.equal(resolveObjectURL(url), undefined);
+  assert.match($("export-version").textContent, /Gear 1.0.1 \(aaaaaaaa\)/);
+  assert.equal($("export-gear-list").children.length, 1);
+  assert.deepEqual(
+    $("export-gear-list").children[0].children.map((el) => el.textContent),
+    ["Helmet", "Alpha's Howl · Upgrade"],
+  );
+  const act4File = await read();
+  assert.equal(act4File.description, undefined);
+  $("export-gear").open = true;
+  includeNotes($, "export", true);
+  assert.equal($("export-gear").open, true);
+  assert.equal((await read()).description, act4.notes);
+  assert.deepEqual((await read()).inventory_slots, act4File.inventory_slots);
+  assert.deepEqual(act4File.inventory_slots, [
+    { additional_text: "Alpha's Howl · Upgrade", inventory_id: "Helm1", unique_name: "Alpha's Howl" },
+  ]);
+  $("export-snapshot").change("0");
+  assert.equal($("export-gear").hidden, true);
+  assert.equal($("export-gear-list").children.length, 0);
+  assert.doesNotMatch($("export-version").textContent, /Gear/);
+  assert.equal((await read()).inventory_slots, undefined);
+  assert.equal(editor.history.current, original);
+  assert.equal(editor.timeline.preview, preview);
+});
+
+test("live Gear updates preserve the download, variant warning and open review, without affecting earlier snapshots", async (t) => {
+  const build = {
+    gear: { main1: uniqueBow },
+    gear_revision: gearRevision,
+    milestones: [{ allocated: { 4739: true }, ascendancy: null, title: "Early" }],
+  };
+  const { $, editor, tree } = await openGear(t, { build });
+  tree.equipment.items.set("unique:214", { name: "Guiding Palm", slots: ["main1"], stats: {}, variant: "Variant 2" });
+  $("export-build").click();
+  const url = $("export-download").href;
+  assert.ok(url);
+  assert.equal($("export-warning").hidden, true);
+  assert.equal($("export-variants").hidden, false);
+  assert.match($("export-variants").textContent, /Main hand I · Guiding Palm \(Variant 2\)/);
+  $("export-gear").open = true;
+  editor.hook.el.dataset.gear = JSON.stringify({ "1.0.1": "b".repeat(64) });
+  editor.hook.updated();
+  assert.match($("export-warning").textContent, /newer Gear/);
+  assert.equal($("export-gear").open, true);
+  assert.equal($("export-download").href, url);
+  assert.equal($("export-variants").hidden, false);
+  $("export-snapshot").change("0");
+  assert.equal($("export-warning").hidden, true);
+  assert.equal($("export-variants").hidden, true);
+  assert.equal($("export-gear").open, false);
 });
 
 test("using Act 4 never compares its helmet to the gloves and coat added at 48 points", async (t) => {
@@ -848,6 +948,21 @@ test("immediate Enter in Gear waits for the current search and cancels when the 
   assert.equal($("gear-details").hidden, false);
 });
 
+test("Show more respects focus moving back to the Gear search before the next page arrives", async (t) => {
+  const slow = pendingReply();
+  const item = { detail: "Any base", id: "type:Bow", name: "Any Bow" };
+  const gearEvents = async (_, { offset }) => (offset ? slow.promise : { items: [item], total: 2 });
+  const { $, slot } = await openGear(t, { gearEvents });
+  slot("main1").onclick();
+  await settle();
+  $("gear-more").click();
+  document.activeElement = $("gear-query");
+  slow.resolve({ items: [{ ...item, id: "unique:214", name: "Widowhail" }], total: 2 });
+  await settle();
+  assert.equal($("gear-results").children.length, 2);
+  assert.equal(document.activeElement.id, "gear-query");
+});
+
 test("a failed selection during Show more keeps the next page reachable and ignores stale pages", async (t) => {
   const slow = Promise.withResolvers();
   let page = 0;
@@ -875,6 +990,7 @@ test("a failed selection during Show more keeps the next page reachable and igno
   assert.equal($("gear-search-message").textContent, "");
   assert.equal($("gear-retry").hidden, true);
   assert.equal($("gear-more").hidden, true);
+  assert.equal(document.activeElement.id, "gear-result-1");
 });
 
 test("stale searches, late selections and closing animations cannot commit a gear draft", async (t) => {
@@ -941,7 +1057,6 @@ test("clearing a whole set on Use and refunding Manifold Master both require rev
   assert.ok(slot("off3"));
   $("add-milestone").click();
   $("view-tree").click();
-  driveDialog(t, $("refund"));
   click("50042", { metaKey: true });
   assert.equal($("refund").open, true);
   assert.deepEqual(editor.plan.gear, build.gear);
@@ -1064,6 +1179,20 @@ async function openSkills(t, options) {
   await settle();
   return { ...instance, dialog, find, search };
 }
+
+test("the gem picker shows one tier for untagged supports and still marks the linked gem", async (t) => {
+  const { $, find, search } = await openSkills(t, { build: { gem_revision: gemRevision, skills: [sparkRow] } });
+  find("support-0-0").onclick();
+  const list = $("gem-results");
+  assert.ok(descendants(list).some((entry) => entry.textContent === "Linked"));
+  search("Efficiency II");
+  const option = list.children.find((row) => descendants(row).some((entry) => entry.textContent === "Efficiency II"));
+  assert.ok(option);
+  const text = descendants(option)
+    .map((entry) => entry.textContent)
+    .join(" ");
+  assert.equal(text.match(/Tier 4/g)?.length, 1);
+});
 
 test("sockets, result rows and previews use local art and a failed image keeps the link usable", async (t) => {
   const { $, find, editor } = await openSkills(t, { build: { gem_revision: gemRevision, skills: [sparkRow] } });
@@ -1736,6 +1865,21 @@ test("the upgrade preview only warns about Wisdom effects lost by the selected r
   assert.deepEqual(warnings(), fallback);
 });
 
+test("dismissing an upgrade prevents a queued activation from saving a copy", async (t) => {
+  const { $, editor } = await mountPlanner(t);
+  const dialog = $("upgrade");
+  driveDialog(t, dialog);
+  await editor.upgrade();
+  const exit = pendingReply();
+  document.getAnimations = () => [{ effect: { target: dialog }, finished: exit.promise }];
+  editor.hook.pushEvent = t.mock.fn(() => ({ error: "unavailable" }));
+  dialog.dispatchEvent(new Event("cancel"));
+  assert.ok(dialog.classList.contains("closing"));
+  await editor.copy(editor.candidate, $("apply-upgrade"));
+  assert.equal(editor.hook.pushEvent.mock.callCount(), 0);
+  exit.resolve();
+});
+
 test("the upgrade choice stays locked during a copy and closing the dialog cancels navigation", async (t) => {
   const { $, editor } = await mountPlanner(t);
   const copy = pendingReply();
@@ -1986,6 +2130,40 @@ test("unavailable session storage leaves a final reload warning for an interrupt
   for (let attempt = 0; attempt < 2; attempt++) assert.equal(window.dispatchEvent(new Event("beforeunload", { cancelable: true })), false);
 });
 
+test("a failed copy preserves the original save error and cannot undo a successful retry", async (t) => {
+  const { $, editor } = await mountPlanner(t);
+  const button = $("save-copy");
+  editor.hook.pushEvent = () => ({ error: "conflict" });
+  await editor.queue.enqueue(editor.plan);
+  await editor.copy(editor.plan, button);
+  assert.equal(editor.saveState, "conflict");
+  assert.ok($("retry-save").hidden);
+  assert.match($("save-error").textContent, /another tab/);
+  assert.match($("save-error").textContent, /Could not save a copy/);
+
+  const requested = pendingReply();
+  const delayed = pendingReply();
+  editor.hook.pushEvent = (event) => {
+    if (event === "copy") {
+      requested.resolve();
+      return delayed.promise;
+    }
+    return { error: "unavailable" };
+  };
+  await editor.queue.flush();
+  const copying = editor.copy(editor.plan, button);
+  await requested.promise;
+  editor.hook.pushEvent = () => ({ sequence: 2 });
+  await editor.queue.flush();
+  delayed.resolve({ error: "unavailable" });
+  await copying;
+  assert.equal(editor.saveState, "saved");
+  assert.equal(editor.unsaved, false);
+  assert.ok($("save-error").hidden);
+  assert.equal($("export-build").disabled, false);
+  assert.equal($("share-build").disabled, false);
+});
+
 test("an edit made while saving a recovery copy is never discarded by the late reply", async (t) => {
   const { $, editor } = await mountPlanner(t);
   const copy = pendingReply();
@@ -2035,6 +2213,19 @@ test("an edit made while saving a recovery copy is never discarded by the late r
   assert.equal($("save-copy").disabled, false);
 });
 
+test("resizing a closed drawer leaves keyboard focus in the current task", async (t) => {
+  const { $ } = await mountPlanner(t);
+  const toggle = $("open-build");
+  toggle.focus = t.mock.fn();
+  const breakpoint = matchMedia("(width < 75rem)");
+  breakpoint.matches = true;
+  breakpoint.dispatchEvent(new Event("change"));
+  assert.equal(toggle.focus.mock.callCount(), 0);
+  toggle.click();
+  $("close-build").click();
+  assert.equal(toggle.focus.mock.callCount(), 1);
+});
+
 test("the drawer remains operable when LiveView refreshes workspace data", async (t) => {
   const { $, editor } = await mountPlanner(t);
   const toggle = $("open-build");
@@ -2075,7 +2266,7 @@ test("jumping to a start moves the keyboard to the displayed point pool without 
   $("to-ascendancy").click();
   enterMap();
   canvas.key("ArrowUp");
-  assert.equal(map.focus, null);
+  assert.equal(map.focus, tree.starts.get("Sorceress1"));
   canvas.key("ArrowDown");
   assert.equal(tree.nodes.get(map.focus).ascendancyId, "Sorceress1");
   assert.equal($("hover").hidden, false);
@@ -2086,6 +2277,97 @@ test("jumping to a start moves the keyboard to the displayed point pool without 
   canvas.key("ArrowUp");
   assert.equal(map.focus, "44871");
   assert.deepEqual(editor.plan.allocated, {});
+});
+
+test("repeating Enter after a search cannot open an unmarked passive", async (t) => {
+  const { canvas, editor, map } = await mountPlanner(t);
+  const { input } = editor.search;
+  input.value = "Spell Damage";
+  input.dispatchEvent(new Event("input"));
+  input.key("Enter");
+  canvas.dispatchEvent(Object.assign(new Event("focus"), { relatedTarget: input }));
+  assert.ok(map.marks.size);
+  assert.equal(map.focus, null);
+  canvas.key("Enter");
+  assert.equal(editor.details.visible(), false);
+  canvas.key("ArrowUp");
+  assert.ok(map.focus);
+  const focused = map.focus;
+  canvas.key("Enter");
+  assert.equal(map.selected, focused);
+});
+
+test("returning from search to arrow navigation unpins the old passive before showing the next", async (t) => {
+  const { canvas, click, editor, map } = await mountPlanner(t);
+  click("4739");
+  canvas.dispatchEvent(Object.assign(new Event("focus"), { relatedTarget: editor.search.input }));
+  canvas.key("ArrowUp");
+  assert.equal(map.selected, null);
+  assert.equal(map.hover, "18845");
+  canvas.key("Enter");
+  assert.equal(map.selected, "18845");
+});
+
+test("the keyboard opens the socket indicated by the current pointer hint", async (t) => {
+  const { canvas, editor, map, pointer, tree } = await mountPlanner(t);
+  canvas.dispatchEvent(Object.assign(new Event("focus"), { relatedTarget: editor.search.input }));
+  canvas.key("ArrowUp");
+  assert.equal(map.focus, "44871");
+  map.visible = [{ node: tree.nodes.get("4739"), r: 10, x: 550, y: 390 }];
+  pointer("pointermove");
+  assert.equal(map.hover, "4739");
+  canvas.key("Enter");
+  assert.equal(map.selected, "4739");
+  assert.equal(editor.history.past.length, 0);
+});
+
+test("Escape dismisses a search without cancelling a rename in the drawer", async (t) => {
+  const { $, editor } = await mountPlanner(t);
+  document.querySelector = () => null;
+  $("open-build").click();
+  $("build-name").select = t.mock.fn();
+  $("rename-build").click();
+  $("build-name").value = "New name";
+  $("close-build").click();
+  const { input } = editor.search;
+  input.value = "Spell Damage";
+  input.matches = () => true;
+  input.dispatchEvent(new Event("input"));
+  const keydown = new Event("keydown", { cancelable: true });
+  Object.defineProperties(keydown, { key: { value: "Escape" }, target: { value: input } });
+  document.dispatchEvent(keydown);
+  assert.equal(editor.search.open(), false);
+  assert.equal($("rename-form").hidden, false);
+  assert.equal($("build-name").value, "New name");
+});
+
+test("Escape clears the passive tooltip without losing keyboard navigation", async (t) => {
+  const { $, canvas, editor, map } = await mountPlanner(t);
+  document.querySelector = () => null;
+  editor.search.close();
+  canvas.matches = (selector) => selector === ":focus-visible";
+  canvas.key("ArrowUp");
+  const key = map.focus;
+  assert.ok(key);
+  assert.equal($("hover").hidden, false);
+  const keydown = new Event("keydown", { cancelable: true });
+  Object.defineProperties(keydown, { key: { value: "Escape" }, target: { value: canvas } });
+  document.dispatchEvent(keydown);
+  assert.equal($("hover").hidden, true);
+  canvas.key("Enter");
+  assert.equal(map.selected, key);
+});
+
+test("arrow navigation unpinning another ascendancy stays on the restored branch", async (t) => {
+  const { canvas, editor, map, tree } = await mountPlanner(t, { ascendancy: "Witch3b", character: "Witch" });
+  editor.details.select(tree.nodes.get("35535"), editor.search.input);
+  assert.equal(map.ascendancy, "Druid2");
+  canvas.dispatchEvent(Object.assign(new Event("focus"), { relatedTarget: editor.search.input }));
+  canvas.key("ArrowDown");
+  assert.equal(map.ascendancy, "Witch3b");
+  assert.notEqual(tree.nodes.get(map.focus)?.ascendancyId, "Druid2");
+  canvas.key("Enter");
+  assert.equal(map.ascendancy, "Witch3b");
 });
 
 test("keyboard focus returns to the restored view after exploring another ascendancy", async (t) => {
@@ -2505,9 +2787,6 @@ test("the travel preference is local to the build and invalid stored values fall
 test("both direct and previewed branch refunds require confirmation and undo as a single edit", async (t) => {
   const { $, click, editor } = await mountPlanner(t);
   const dialog = $("refund");
-  dialog.addEventListener("dialog:open", () => {
-    dialog.open = true;
-  });
   click("1755", { ctrlKey: true });
   const allocated = editor.plan;
   for (const quick of [true, false]) {
@@ -2519,15 +2798,14 @@ test("both direct and previewed branch refunds require confirmation and undo as 
     assert.match($("refund-summary").textContent, /Spell Damage and 2 dependent nodes/);
     assert.equal($("refund-nodes").children.length, 3);
     $("confirm-refund").dispatchEvent(new Event("click"));
-    dialog.open = false;
-    dialog.dispatchEvent(new Event("close"));
+    assert.equal(dialog.open, false);
     assert.deepEqual(editor.plan.allocated, {});
     assert.equal(editor.details.visible(), false);
     editor.step(false);
     assert.equal(editor.plan, allocated);
   }
   click("4739", { metaKey: true });
-  dialog.dispatchEvent(new Event("close"));
+  dialog.close();
   $("confirm-refund").dispatchEvent(new Event("click"));
   assert.equal(editor.plan, allocated);
   click("4739", { metaKey: true });
@@ -2535,6 +2813,28 @@ test("both direct and previewed branch refunds require confirmation and undo as 
   $("confirm-refund").dispatchEvent(new Event("click"));
   assert.deepEqual(editor.plan.allocated, {});
   assert.equal(editor.history.past.length, 0);
+});
+
+test("a cancelled branch refund ignores activations during exit and a stale close after reopening", async (t) => {
+  const { $, click, editor } = await mountPlanner(t);
+  click("1755", { ctrlKey: true });
+  const before = editor.plan;
+  const dialog = $("refund");
+  const exit = pendingReply();
+  document.getAnimations = () => [{ effect: { target: dialog }, finished: exit.promise }];
+  click("4739", { ctrlKey: true });
+  dialog.dispatchEvent(new Event("cancel"));
+  assert.ok(dialog.classList.contains("closing"));
+  $("confirm-refund").click();
+  assert.equal(editor.plan, before);
+  assert.equal(editor.history.past.length, 1);
+  exit.resolve();
+  await settle();
+  document.getAnimations = () => [];
+  click("4739", { ctrlKey: true });
+  dialog.dispatchEvent(new Event("close"));
+  $("confirm-refund").click();
+  assert.deepEqual(editor.plan.allocated, {});
 });
 
 test("modified drags, secondary clicks and ambiguous zoom taps do not change a build", async (t) => {
@@ -2554,6 +2854,126 @@ test("modified drags, secondary clicks and ambiguous zoom taps do not change a b
   assert.ok(map.camera.scale > before);
   assert.equal(editor.details.visible(), false);
   assert.equal(editor.history.past.length, 0);
+});
+
+test("a same-tree phone search retains the original camera through a desktop resize", async (t) => {
+  const { $, editor, map, tree } = await mountPlanner(t);
+  const { camera } = map;
+  camera.resize(390, 778);
+  const home = tree.nodes.get("4739");
+  camera.focus(home);
+  editor.details.select(tree.nodes.get("19104"), editor.search.input);
+  camera.resize(1024, 708);
+  editor.details.reposition();
+  $("close-node").click();
+  assert.deepEqual(camera.position(home), { x: 512, y: 354 });
+});
+
+test("shrinking the desktop map reveals a pinned node again without undoing an ordinary pan", async (t) => {
+  const { editor, map, tree } = await mountPlanner(t);
+  const node = tree.nodes.get("19104");
+  const { camera } = map;
+  camera.resize(1300, 881);
+  camera.focus(node, 80, 105);
+  editor.details.select(node);
+  camera.resize(960, 660);
+  editor.details.reposition();
+  const { x, y } = camera.position(node);
+  assert.ok(x > 40 && x < 920 && y > 70 && y < 592);
+  camera.pan(-700, -400);
+  const panned = camera.view();
+  editor.details.reposition();
+  assert.deepEqual(camera.view(), panned);
+});
+
+test("a touch inside a painted choice beats the padded hit zone of a nearby child", async (t) => {
+  const { editor, map, pointer, tree } = await mountPlanner(t, { ascendancy: "Duelist1", character: "Duelist" });
+  map.camera.resize(390, 778);
+  map.camera.scale = 0.4;
+  map.camera.focus(tree.nodes.get("34566"));
+  map.visible = ["34566", "37"].map((key) => {
+    const node = tree.nodes.get(key);
+    return { node, r: radius(node, map.camera.scale), ...map.camera.position(node) };
+  });
+  const touch = { clientX: 214, clientY: 400, pointerType: "touch" };
+  pointer("pointerdown", touch);
+  pointer("pointerup", touch);
+  assert.equal(map.selected, "34566");
+  assert.equal(map.route.picks["34566"], undefined);
+  assert.equal(editor.history.past.length, 0);
+  editor.details.dismiss();
+  map.camera.zoom(0.1);
+  const before = map.camera.scale;
+  map.visible = map.visible.map(({ node }, i) => ({ node, r: 1, x: 214 + 4 * i, y: 400 }));
+  pointer("pointerdown", touch);
+  pointer("pointerup", touch);
+  assert.ok(map.camera.scale > before);
+  assert.equal(editor.details.visible(), false);
+});
+
+test("a landscape sheet keeps the selected keystone clear of both controls and restores the zoom", async (t) => {
+  const { $, editor, map, tree } = await mountPlanner(t);
+  const { camera } = map;
+  const node = tree.sockets.find((socket) => socket.name === "Hollow Palm Technique");
+  camera.resize(568, 254);
+  camera.zoom(5);
+  const view = camera.view();
+  Object.assign($("tree-search"), { offsetHeight: 44, offsetTop: 12 });
+  Object.assign($("node-panel"), { offsetHeight: 126, offsetTop: 120 });
+  editor.details.select(node, editor.search.input);
+  const r = radius(node, camera.scale);
+  const { y } = camera.position(node);
+  assert.ok(y - r > 56 && y + r < 120);
+  $("close-node").click();
+  assert.deepEqual(camera.view(), view);
+});
+
+test("phone gestures only move the camera and a tap still requires an explicit path action", async (t) => {
+  const { $, editor, map, pointer, tree } = await mountPlanner(t);
+  const camera = map.camera;
+  camera.resize(390, 778);
+  const touch = (type, pointerId, clientX) => pointer(type, { clientX, clientY: 390, pointerId, pointerType: "touch" });
+  map.visible = [{ node: tree.nodes.get("1755"), r: 10, x: 205, y: 390 }];
+  const scale = camera.scale;
+  touch("pointerdown", 1, 150);
+  touch("pointerdown", 2, 205);
+  touch("pointermove", 1, 105);
+  touch("pointerup", 1, 105);
+  touch("pointerup", 2, 205);
+  assert.ok(camera.scale > scale);
+  touch("pointerdown", 1, 150);
+  touch("pointermove", 1, 205);
+  touch("pointerup", 1, 205);
+  assert.equal(editor.details.visible(), false);
+  assert.equal(editor.history.past.length, 0);
+
+  const view = camera.view();
+  const tap = () => {
+    touch("pointerdown", 1, 205);
+    touch("pointerup", 1, 205);
+  };
+  const limits = tree.limits;
+  tree.limits = { ...limits, level: 3, quests: 0 };
+  tap();
+  assert.ok($("node-panel").hasAttribute("data-sheet"));
+  assert.ok($("node-action").hidden);
+  assert.match($("node-state").textContent, /Only 2 available/);
+  $("close-node").click();
+  assert.deepEqual(camera.view(), view);
+  tree.limits = limits;
+  tap();
+  assert.equal($("node-action").hidden, false);
+  assert.equal(editor.history.past.length, 0);
+  $("node-action").click();
+  assert.deepEqual(camera.view(), view);
+  const path = editor.plan;
+  assert.deepEqual(path.allocated, { 1755: true, 4739: true, 18845: true });
+  assert.equal($("passive-meter").value, 3);
+  $("undo").click();
+  assert.equal($("passive-meter").value, 0);
+  $("redo").click();
+  assert.equal(editor.plan, path);
+  assert.equal($("passive-meter").value, 3);
 });
 
 test("Right from Eagle Eye continues forwards across the gap, then follows the next link", async (t) => {
@@ -2591,6 +3011,7 @@ test("arrow keys never reverse at a dead end or jump between passive and ascenda
     ["Left", "x", -1],
     ["Right", "x", 1],
   ]) {
+    editor.details.hint(null);
     map.focus = origin.key;
     for (let i = 0; i < 6; i++) {
       const current = tree.nodes.get(map.focus);
@@ -2937,6 +3358,12 @@ test("idle dots stay muted through minimum zoom while allocations and previews s
     map[key] = "a";
     render(2);
     assert.equal(calls[0].color, "--color-node-rim");
+    assert.equal(calls.filter((c) => c.color === "--color-node-selected").length, 1);
+    render(2, new Set(["a"]));
+    assert.deepEqual(
+      calls.filter((c) => c.x === 1).map((c) => c.color),
+      ["--color-node-rim", "--color-path-core"],
+    );
     map[key] = null;
   }
   render(5.1);
@@ -3378,12 +3805,14 @@ test("the open phone menu closes and returns focus to Notes when the full tabs a
   const menu = $("planner-sections");
   const tab = $("view-notes");
   tab.focus = t.mock.fn();
-  const wider = () => matchMedia("(width >= 36rem)").dispatchEvent(Object.assign(new Event("change"), { matches: true }));
+  const trigger = $("current-section");
   menu.matches = () => false;
-  wider();
+  trigger.resize(0);
   assert.equal(tab.focus.mock.callCount(), 0);
   menu.matches = (selector) => selector === ":popover-open";
-  wider();
+  trigger.resize(100);
+  assert.equal(tab.focus.mock.callCount(), 0);
+  trigger.resize(0);
   assert.equal(menu.hidePopover.mock.callCount(), 1);
   assert.equal(tab.focus.mock.callCount(), 1);
   assert.equal(tab.attrs["aria-current"], "page");

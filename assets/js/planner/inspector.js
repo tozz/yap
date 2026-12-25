@@ -35,7 +35,13 @@ export function bindInspector(editor) {
     else if (breakpoint.matches) toggle.focus();
   }
   toggle.addEventListener("click", () => drawer(!$("tree-map").inert), { signal });
-  breakpoint.addEventListener("change", () => drawer(false), { signal });
+  breakpoint.addEventListener(
+    "change",
+    () => {
+      if ($("tree-map").inert) drawer(false);
+    },
+    { signal },
+  );
   on("dismiss-build", "click", () => drawer(false));
   on("close-build", "click", () => drawer(false));
   on("rename-build", "click", () => {

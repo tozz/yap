@@ -30,7 +30,6 @@ const palette = [
   "node-rim",
   "node-idle-dot",
   "node-selected",
-  "focus-ring",
   "text-muted",
   "danger-text",
   ...Object.values(gems),
@@ -99,6 +98,8 @@ function edgeLine(ctx, camera, edge) {
     ctx.lineTo(b.x, b.y);
   }
 }
+
+const detailedTapScale = 0.4;
 
 export class Renderer {
   gesture = new Gesture();
@@ -226,6 +227,7 @@ export class Renderer {
 
   paint() {
     const { ctx, camera, layer, active, selected, route, marks } = this;
+    const inspecting = selected ?? this.hover ?? this.focus;
     const style = getComputedStyle(this.canvas);
     const colors = Object.fromEntries(palette.map((name) => [name, style.getPropertyValue(`--color-${name}`).trim()]));
     const shared = {
@@ -252,7 +254,7 @@ export class Renderer {
         arc(ctx, x, y, size, colors["entwined-area"]);
         arc(ctx, x, y, size, colors["entwined-edge"], 1.25);
       }
-      const candidate = this.tree.nodes.get(selected ?? this.hover ?? this.focus);
+      const candidate = this.tree.nodes.get(inspecting);
       if (!this.set && candidate?.isKeystone && !active.has(candidate.key)) {
         const { x, y } = camera.position(candidate);
         ctx.setLineDash([5, 5]);
@@ -269,7 +271,7 @@ export class Renderer {
       const { x, y } = camera.position(socket);
       const margin = socket.classStartIndex ? 355 * scale : 180;
       if (x < -margin || y < -margin || x > w + margin || y > h + margin) continue;
-      const node = socket.variants?.find((n) => n.key === selected || n.key === this.focus) ?? socketVariant(socket, this.nodes, marks);
+      const node = socket.variants?.find((n) => n.key === inspecting) ?? socketVariant(socket, this.nodes, marks);
       const match = marks?.has(node.searchKey ?? node.key) || socket.variants?.some((n) => marks?.has(n.key));
       visible.push({ match, node, r: radius(node, scale), x, y });
     }
@@ -353,7 +355,7 @@ export class Renderer {
         const rim = allocated ? path.rim : onPath ? colors["path-preview"] : colors["node-rim"];
         // Keep idle dots opaque so the links underneath cannot show through.
         if (r <= 5) {
-          const highlighted = match || onPath || node.key === selected || node.key === this.hover || node.key === this.focus;
+          const highlighted = match || onPath || node.key === inspecting;
           const dot = allocated ? path.dot : highlighted ? rim : colors["node-idle-dot"];
           arc(ctx, x, y, Math.max(0.55, r), dot);
           continue;
@@ -389,19 +391,13 @@ export class Renderer {
 
     ctx.globalAlpha = 1;
     for (const { node, x, y, r, match } of visible) {
-      const key = node.key;
-      const inspecting = key === selected || key === this.hover;
-      if (match) {
+      if (node.key === inspecting) {
+        arc(ctx, x, y, r + 4, colors[marks ? "path-core" : "node-selected"], 2);
+      } else if (match) {
         // Stay inside half the smallest gap between adjacent rims. Keep a
         // visible target even when the map has collapsed to subpixel dots.
         const stroke = Math.max(1.3, Math.min(2.4, r * 0.23));
         arc(ctx, x, y, Math.max(2, r + scale * 4 - stroke / 2), colors["path-preview"], stroke);
-      }
-      if (inspecting) arc(ctx, x, y, r + 4, colors[marks ? "path-core" : "node-selected"], 2);
-      if (key === this.focus) {
-        ctx.setLineDash([3, 3]);
-        arc(ctx, x, y, r + 8, colors["focus-ring"], 2);
-        ctx.setLineDash([]);
       }
     }
   }
@@ -421,10 +417,16 @@ export class Renderer {
   }
 
   hits(point, touch) {
-    return this.visible
+    const hits = this.visible
       .map((h) => ({ ...h, d: Math.hypot(h.x - point.x, h.y - point.y) }))
       .filter((h) => h.d <= Math.max(h.r + 3, touch ? 22 : 7))
       .sort((a, b) => a.d - b.d);
+    if (touch && hits.length > 1 && this.camera.scale >= detailedTapScale) {
+      // Enlarged touch targets fill gaps between sockets, never a neighbour's face.
+      const direct = hits.filter((h) => h.d <= h.r);
+      if (direct.length) return direct;
+    }
+    return hits;
   }
 
   bind(signal) {
@@ -471,7 +473,7 @@ export class Renderer {
       if (!gesture.end(e.pointerId, p)) return;
       const hits = this.hits(p, e.pointerType !== "mouse");
       if (!hits.length) events.select(null);
-      else if (hits.length > 1 && hits[1].d - hits[0].d < 8 && camera.scale < 0.4) {
+      else if (hits.length > 1 && hits[1].d - hits[0].d < 8 && camera.scale < detailedTapScale) {
         camera.zoom(2.5, p.x, p.y);
         this.draw();
       } else if (quickEdit || e.ctrlKey || e.metaKey) events.quickEdit(hits[0].node);

@@ -101,9 +101,8 @@
         translate: 0 -2px;
       }
 
-      :scope.interactive:focus-within {
-        outline: 2px solid var(--color-focus-ring);
-        outline-offset: 2px;
+      :scope.interactive:has(:focus-visible) {
+        border-color: var(--color-focus-border);
       }
 
       @media (prefers-reduced-motion: reduce) {

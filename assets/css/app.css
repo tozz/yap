@@ -7,11 +7,23 @@
  * `[data-phx-session]` `display: contents`, so `.app` is still a body child.
  */
 @layer base {
+  @media (forced-colors: none) {
+    .app :focus,
+    .skip-link:focus {
+      outline: none;
+    }
+  }
+
   .app {
     display: grid;
     grid-template-rows: auto 1fr;
     min-height: 100dvh;
     background: var(--color-background);
+
+    :where(a, button, summary):focus-visible {
+      background-color: var(--color-focus-tint);
+      border-color: var(--color-focus-border);
+    }
   }
 
   .app-header {
@@ -93,15 +105,12 @@
   .app.yap {
     grid-template-columns: minmax(0, 1fr);
     padding-top: env(safe-area-inset-top);
+    container: planner / inline-size;
     :is(h1, h2, h3) {
       font-family: var(--font-serif);
     }
     button:enabled {
       cursor: pointer;
-    }
-    :focus-visible {
-      outline: 2px solid var(--color-focus-ring);
-      outline-offset: 3px;
     }
     .app-header {
       background: var(--color-header);
@@ -120,6 +129,7 @@
       display: flex;
       gap: 0.55rem;
       align-items: center;
+      min-height: 44px;
       font: 600 1.75rem / 1 var(--font-serif);
       color: var(--color-primary);
       letter-spacing: 0.06em;
@@ -138,6 +148,7 @@
       gap: 1.25rem;
       align-items: center;
       justify-content: flex-end;
+      min-width: 0;
       height: 100%;
       > a {
         display: inline-flex;
@@ -182,6 +193,7 @@
     }
     .app-account {
       inset: calc(var(--bar-height) + 0.25rem) 1rem auto auto;
+      max-width: calc(100dvw - 2rem);
       padding: 0.75rem;
       margin: 0;
       color: var(--color-text);
@@ -192,6 +204,8 @@
       corner-shape: var(--control-corner-shape);
       > * {
         display: block;
+        align-content: center;
+        min-height: 44px;
         padding: 0.5rem;
       }
     }
@@ -204,10 +218,14 @@
     .app-planner-more {
       display: none;
     }
-    @media (width < 75rem) {
+    /* The drawer follows the inspector breakpoint. Navigation also
+       responds to the actual font size when text alone is enlarged. */
+    @container planner (width < 79rem) {
       .app-game {
         display: none;
       }
+    }
+    @media (width < 75rem) {
       #open-build {
         display: inline-flex;
         gap: 0.5rem;
@@ -215,7 +233,7 @@
         min-height: 2.75rem;
       }
     }
-    @media (width < 56rem) {
+    @container planner (width < 56rem) {
       .app-header-inner,
       .app-planner-nav {
         gap: 0.75rem;
@@ -224,7 +242,7 @@
         padding-inline: max(env(safe-area-inset-left), 0.75rem) max(env(safe-area-inset-right), 0.75rem);
       }
     }
-    @media (width < 72rem) {
+    @container planner (width < 75rem) {
       &:has(.tree-workspace) {
         #my-builds,
         .app-planner-action {
@@ -238,9 +256,9 @@
         }
       }
     }
-    @media (width < 48rem) {
-      &:has(.tree-workspace) {
-        --bar-height: 4.125rem;
+    @container planner (width < 50rem) {
+      &:has(.tree-workspace) :is(.app-header, .app-main) {
+        --bar-height: min(4.125rem, 96px);
       }
       .app-brand {
         gap: 0.25rem;
@@ -249,6 +267,7 @@
       .app-current {
         display: grid;
         align-content: center;
+        min-width: 0;
         height: 100%;
         margin-inline: auto;
         text-align: center;
@@ -258,7 +277,7 @@
         height: auto;
       }
       .app-section {
-        min-height: 2.75rem;
+        min-height: min(2.75rem, 56px);
         font-size: 1rem;
         line-height: 1.2;
       }
@@ -272,7 +291,7 @@
         display: none;
       }
     }
-    @media (width < 36rem) {
+    @container planner (width < 36rem) {
       .app-sections {
         display: none;
       }
@@ -281,7 +300,7 @@
         gap: 0.5rem;
         align-items: center;
         justify-content: center;
-        min-height: 2.75rem;
+        min-height: min(2.75rem, 56px);
         margin-inline: auto;
         font: 400 1rem var(--font-serif);
         color: var(--color-primary);
@@ -296,13 +315,35 @@
         gap: 0.375rem;
       }
     }
-    @media (width < 23rem) {
+    @container planner (width < 23rem) {
       #open-build {
         justify-content: center;
-        min-width: 2.75rem;
+        min-width: 44px;
         span:last-child {
           display: none;
         }
+      }
+    }
+    @container planner (width < 20rem) {
+      .app-header-inner {
+        --control-height: 44px;
+        --spacing: 4px;
+        padding-inline: max(env(safe-area-inset-left), 0.375rem) max(env(safe-area-inset-right), 0.375rem);
+      }
+      .app-header-inner,
+      .app-planner-nav {
+        gap: 0.125rem;
+      }
+      .app-section-picker {
+        gap: 0.25rem;
+        white-space: normal;
+      }
+      #my-builds span:last-child {
+        display: none;
+      }
+      #my-builds {
+        justify-content: center;
+        min-width: 44px;
       }
     }
   }

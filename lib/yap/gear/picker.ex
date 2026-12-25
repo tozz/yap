@@ -112,7 +112,12 @@ defmodule Yap.Gear.Picker do
   defp details(nil), do: nil
 
   defp details(item) do
-    Map.merge(item.summary, %{stats: item.stats, slots: item.slots, effects: item.effects})
+    details = Map.merge(item.summary, %{stats: item.stats, slots: item.slots, effects: item.effects})
+
+    case item.unique_name do
+      nil -> details
+      name -> Map.put(details, :unique_name, name)
+    end
   end
 
   defp source(nil, _), do: {:ok, nil}
@@ -141,6 +146,7 @@ defmodule Yap.Gear.Picker do
     classes = Enum.group_by(bases, fn {_, base} -> base["item_class"] end)
     base_variants = variant_labels(bases)
     unique_variants = variant_labels(uniques)
+    word_counts = Enum.frequencies_by(uniques, fn {_, item} -> item["game_id"] end)
 
     pools =
       bases
@@ -196,7 +202,12 @@ defmodule Yap.Gear.Picker do
 
         effects = Enum.map(item["effects"] || [], &plain/1)
         unique = summary("unique:" <> id, item["name"], detail, icon(revision, item), unique_variants[id])
-        entry(unique, class, slots, %{}, effects)
+
+        # RePoE's id comes from Words.Text. The displayed Words.Text2
+        # can change independently. A shared key can't identify a variant.
+        word = item["game_id"]
+        unique_name = if word_counts[word] == 1, do: word
+        entry(unique, class, slots, %{}, effects, unique_name)
       end
 
     variants = Enum.group_by(uniques, fn {_, item} -> identity(item) end, fn {id, _} -> "unique:" <> id end)
@@ -208,7 +219,7 @@ defmodule Yap.Gear.Picker do
     if variant, do: Map.put(summary, :variant, variant), else: summary
   end
 
-  defp entry(%{id: id, name: name, detail: detail} = summary, class, slots, stats, effects) do
+  defp entry(%{id: id, name: name, detail: detail} = summary, class, slots, stats, effects, unique_name \\ nil) do
     order = {not String.starts_with?(id, "type:"), normalize(name), id}
 
     {id,
@@ -216,6 +227,7 @@ defmodule Yap.Gear.Picker do
        order: order,
        search: normalize(name <> " " <> detail <> " " <> label(class)),
        summary: summary,
+       unique_name: unique_name,
        stats: stats,
        effects: effects,
        slots: slots

@@ -17,7 +17,7 @@
         align-content: center;
         align-items: center;
         min-height: calc(2.75rem + var(--map-inset) * 2);
-        padding: 0.5rem calc(var(--map-inset) + 6.5rem) 0.5rem max(var(--map-inset), env(safe-area-inset-left));
+        padding: 0.5rem calc(var(--map-inset) + var(--history-space)) 0.5rem max(var(--map-inset), env(safe-area-inset-left));
         border-bottom: 1px solid var(--color-border);
         h2 {
           font-size: 1.5rem;
@@ -107,7 +107,7 @@
           grid-template-columns: minmax(0, 1fr);
           padding-right: var(--map-inset);
           h2 {
-            padding-right: 6.5rem;
+            padding-right: var(--history-space);
             line-height: 2.75rem;
           }
           p {

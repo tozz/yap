@@ -4,6 +4,11 @@
       :scope {
         --animation-duration: 0.3s;
         --backdrop-blur: 2px;
+        --dialog-gutter: max(env(safe-area-inset-left), env(safe-area-inset-right));
+        --dialog-height: calc(100dvh - env(safe-area-inset-top) - env(safe-area-inset-bottom));
+        inset-block: env(safe-area-inset-top) env(safe-area-inset-bottom);
+        max-width: 100dvw;
+        max-height: var(--dialog-height);
         overflow: visible;
         background: transparent;
         opacity: 0;
@@ -20,13 +25,21 @@
 
       @media (max-height: 700px) {
         :scope {
-          padding-bottom: 10vh;
+          padding-bottom: calc(var(--dialog-height) * 0.1);
         }
       }
 
       @media (max-height: 500px) {
         :scope {
-          padding-bottom: 1rem;
+          padding-bottom: min(1rem, 5dvh);
+        }
+      }
+
+      @media (max-width: 500px), (max-height: 500px) {
+        :scope {
+          --spacing: 4px;
+          --control-height: min(2.75rem, 48px);
+          --control-height-sm: min(2.75rem, 44px);
         }
       }
     }
@@ -146,11 +159,11 @@
       :scope {
         display: flex;
         flex-direction: column;
-        width: 90dvw;
+        width: min(90dvw, 100dvw - 2 * var(--dialog-gutter));
         max-width: var(--container-lg);
-        max-height: 90dvh;
+        max-height: calc(var(--dialog-height) * 0.9);
         margin-inline: auto;
-        overflow: hidden;
+        overflow-y: auto;
         background: var(--color-surface-raised);
         border: 1px solid var(--color-border);
         border-radius: var(--radius-lg);
@@ -204,6 +217,7 @@
         font-weight: var(--font-weight-semibold);
         line-height: var(--text-lg--line-height);
         color: var(--color-text);
+        overflow-wrap: anywhere;
       }
     }
   }
@@ -222,13 +236,13 @@
         cursor: pointer;
         border-radius: 50%;
         corner-shape: var(--control-corner-shape);
-        transition: background 0.2s ease-out;
+        transition: background var(--duration-feedback, 0.2s) ease-out;
       }
     }
 
     @layer states {
-      :scope:hover {
-        background: var(--color-surface-overlay);
+      :scope:is(:hover, :focus-visible) {
+        background: var(--color-control-hover);
       }
     }
   }
@@ -241,6 +255,9 @@
         padding: 0 calc(var(--spacing) * 4) calc(var(--spacing) * 4);
         overflow-y: auto;
         overscroll-behavior: contain;
+        @media (height < 30rem) {
+          min-height: min(8rem, 33dvh);
+        }
       }
     }
   }
@@ -250,11 +267,18 @@
       :scope {
         display: flex;
         flex: 0 0 auto;
+        flex-wrap: wrap;
         gap: calc(var(--spacing) * 4);
         align-items: center;
         justify-content: space-between;
         padding: calc(var(--spacing) * 4);
         background: var(--color-surface-overlay);
+      }
+    }
+    @layer elements {
+      > .btn {
+        max-inline-size: 100%;
+        overflow-wrap: anywhere;
       }
     }
   }

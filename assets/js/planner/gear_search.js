@@ -129,7 +129,9 @@ export function bindGearSearch(editor, identity, select) {
       const key = pendingKey;
       pendingKey = undefined;
       if (key && !offset && items.length && document.activeElement === input) firstResult(key);
-      if (offset > 0 && items.length) focus(offset);
+      // Hiding Show more can return focus to the document. Respect any
+      // other control the player moved to while waiting for this page.
+      if (offset > 0 && items.length && [more, retry, dialog, document.body].includes(document.activeElement)) focus(offset);
     } catch {
       if (active(token)) failed("Couldn’t search items. Check your connection and retry.", () => page(offset, ++request));
     }

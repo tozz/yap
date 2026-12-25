@@ -1,5 +1,6 @@
 import { dialogInteractive } from "../hooks/dialog.js";
 import { gameFile } from "./game_file.js";
+import { latestGear } from "./gear.js";
 import { latestGems } from "./gems.js";
 import { milestoneLabel } from "./milestones.js";
 import { element } from "./search.js";
@@ -44,19 +45,27 @@ export function bindExport(editor) {
     const snapshot = snapshots.value === "-1" ? source : source.milestones?.[snapshots.value];
     const version = editor.shared ? source.sequence : editor.queue.sequence;
     const gems = snapshot?.skills ? ` · Gems ${tree.catalogue.version} (${source.gem_revision.slice(0, 8)})` : "";
-    $("export-version").textContent = `Revision ${version} · Tree ${tree.version} (${tree.revision.slice(0, 8)})${gems}`;
+    const gear = snapshot?.gear ? ` · Gear ${tree.equipment.version} (${source.gear_revision.slice(0, 8)})` : "";
+    $("export-version").textContent = `Revision ${version} · Tree ${tree.version} (${tree.revision.slice(0, 8)})${gems}${gear}`;
     const { dataset } = editor.hook.el;
-    const latest = latestGems(dataset, tree.version);
+    const gemsPin = snapshot?.skills && latestGems(dataset, tree.version);
+    const gearPin = snapshot?.gear && latestGear(dataset, tree.version);
     const warning = $("export-warning");
+    const messages = [];
     if (tree.revision !== dataset.latest) {
-      const affected = snapshot?.skills ? "passives and gems" : "passives";
-      warning.textContent = `This snapshot uses an older tree. Changed or removed ${affected} may be missing in the current game.`;
-    } else if (snapshot?.skills && latest && latest !== source.gem_revision) {
-      warning.textContent = "A newer gem catalogue is available. Changed or removed gems may be missing in the current game.";
-    } else warning.textContent = "";
-    if (snapshot?.gear) {
-      warning.textContent = `${warning.textContent} Gear targets stay in YAP. Use a share link to include them.`.trim();
+      const affected = ["passives"];
+      if (snapshot?.skills) affected.push("gems");
+      if (snapshot?.gear) affected.push("gear");
+      messages.push(
+        `This snapshot uses an older tree. Changed or removed ${new Intl.ListFormat("en").format(affected)} may be missing in the current game.`,
+      );
+    } else {
+      if (gemsPin && gemsPin !== source.gem_revision)
+        messages.push("A newer gem catalogue is available. Changed or removed gems may be missing in the current game.");
+      if (gearPin && gearPin !== source.gear_revision)
+        messages.push("A newer Gear catalogue is available. Some item hints may be out of date.");
     }
+    warning.textContent = messages.join(" ");
     warning.hidden = !warning.textContent;
   }
 
@@ -65,7 +74,10 @@ export function bindExport(editor) {
     if (!source || source !== editor.history.current || !available()) return;
     const error = $("export-error");
     const tips = $("export-tips");
-    tips.open = false;
+    const gear = $("export-gear");
+    const variants = $("export-variants");
+    gear.hidden = true;
+    variants.hidden = true;
     tips.hidden = true;
     error.textContent = "";
     $("export-summary").textContent = "";
@@ -77,6 +89,18 @@ export function bindExport(editor) {
       const items = Array.from(report.tips, ([text, count]) => element("li", count === 1 ? text : `${text} × ${count}`));
       $("export-list").replaceChildren(...items);
       tips.hidden = items.length === 0;
+      const hints = Array.from(report.gear, ([slot, entry]) => {
+        const row = document.createElement("li");
+        row.append(element("strong", slot), element("span", entry.additional_text));
+        return row;
+      });
+      $("export-gear-list").replaceChildren(...hints);
+      gear.hidden = !hints.length;
+      if (report.textOnly.size) {
+        const names = new Intl.ListFormat("en").format(report.textOnly);
+        variants.textContent = `The game file uses text hints for ${names}. Share a YAP link to show the exact variants.`;
+        variants.hidden = false;
+      }
       if (!report.file) {
         const actions = [...report.errors];
         if (source.milestones?.length) actions.push("Choose another snapshot to export.");
@@ -97,6 +121,8 @@ export function bindExport(editor) {
   function selectSnapshot() {
     if (!source) return;
     notes.checked = false;
+    $("export-gear").open = false;
+    $("export-tips").open = false;
     const index = Number(snapshots.value);
     const entry = source.milestones?.[index];
     const parts = [];

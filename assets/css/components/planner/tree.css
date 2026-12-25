@@ -2,7 +2,9 @@
   @scope (.tree-map) {
     @layer defaults {
       :scope {
+        --history-space: min(6.5rem, 120px);
         position: relative;
+        container: map / size;
         overflow: clip;
         background: var(--color-map-ground);
         isolation: isolate;
@@ -20,10 +22,14 @@
       }
       .history,
       .camera {
+        --spacing: min(0.25rem, 5px);
         position: absolute;
         right: max(var(--map-inset), env(safe-area-inset-right));
         display: flex;
-        gap: 0.5rem;
+        gap: min(0.5rem, 10px);
+        > .btn {
+          min-height: min(var(--control-height), 48px);
+        }
       }
       .history {
         top: var(--map-inset);
@@ -34,7 +40,7 @@
         flex-direction: column;
       }
       #expand {
-        margin-left: 0.5rem;
+        margin-left: min(0.5rem, 10px);
       }
       #node-tip {
         position: absolute;
@@ -68,13 +74,27 @@
         translate: -50% -50%;
       }
       #save-error {
-        top: calc(anchor(--planner-history bottom) + 0.75rem);
+        top: calc(anchor(--planner-history bottom) + min(0.75rem, 12px));
         z-index: auto;
+        gap: min(0.5rem, 8px);
+        max-height: 30%;
+        padding: min(0.5rem, 8px) min(0.75rem, 12px);
+        overflow-y: auto;
+        overscroll-behavior: contain;
         color: var(--color-danger-text);
         translate: -50% 0;
+        span {
+          flex: 1 1 9rem;
+        }
       }
     }
     @layer modifiers {
+      @media (pointer: coarse), (height < 30rem) {
+        #save-error {
+          --control-height-sm: 44px;
+          --spacing: 4px;
+        }
+      }
       @media (width < 27rem), (width < 48rem) and (height >= 30rem) {
         .history {
           top: calc(var(--map-inset) + 3.25rem);
@@ -83,21 +103,16 @@
       @media (height < 30rem) {
         #save-error {
           left: max(var(--map-inset), env(safe-area-inset-left));
-          gap: 0.5rem;
-          max-width: calc(100% - 5.5rem - env(safe-area-inset-left) - env(safe-area-inset-right));
-          padding: 0.5rem 0.75rem;
+          max-width: calc(100% - 88px - env(safe-area-inset-left) - env(safe-area-inset-right));
           font-size: 0.9375rem;
           translate: none;
-          span {
-            flex: 1 1 11rem;
-          }
         }
       }
     }
     @layer states {
       :scope[data-expanded] {
         position: fixed;
-        inset: 0;
+        inset: env(safe-area-inset-top) 0 0;
         z-index: 20;
       }
       canvas:active {
@@ -105,10 +120,6 @@
       }
       canvas[data-hover] {
         cursor: pointer;
-      }
-      canvas:focus-visible {
-        /* Keyboard focus is drawn around the current passive. */
-        outline: none;
       }
       #expand[aria-pressed="true"] {
         color: var(--color-primary);
@@ -137,20 +148,45 @@
           translate: none;
         }
         #save-error {
-          gap: 0.5rem;
           max-height: 25dvh;
-          padding: 0.5rem 0.75rem;
-          overflow-y: auto;
-          span {
-            flex: 1 1 11rem;
-          }
         }
         .milestones {
           margin-block: 0.5rem max(var(--map-inset), env(safe-area-inset-bottom));
         }
+        @container map (height < 16rem) {
+          .history {
+            flex-direction: column;
+          }
+          .milestones {
+            margin-top: 4px;
+          }
+        }
       }
       :scope:has(#node-panel[data-sheet]:not([hidden])) :is(.milestones, .camera) {
         display: none;
+      }
+    }
+  }
+
+  /* When the keyboard or landscape view leaves little height, scroll the
+     toolbar with its section. Keep history in a separate strip beside it. */
+  @scope (.gear-plan, .skill-loadout, .build-notes) {
+    @layer modifiers {
+      @container map (height < 16rem) {
+        :scope {
+          --history-space: 0px;
+          display: block;
+          padding-right: calc(60px + max(var(--map-inset), env(safe-area-inset-right)));
+          overflow-y: auto;
+          overscroll-behavior: contain;
+        }
+        .toolbar {
+          min-height: 60px;
+          padding-block: 0.25rem;
+        }
+        .scroll {
+          overflow: visible;
+        }
       }
     }
   }
@@ -162,7 +198,7 @@
         top: var(--map-inset);
         left: max(var(--map-inset), env(safe-area-inset-left));
         z-index: 2;
-        width: min(21.25rem, 100% - 13rem);
+        width: min(21.25rem, 100% - var(--search-tools, 13rem) - env(safe-area-inset-left) - env(safe-area-inset-right));
       }
     }
     @layer elements {
@@ -204,7 +240,7 @@
         display: grid;
         grid-template-rows: auto minmax(0, 1fr);
         width: 100%;
-        max-height: min(31rem, 100dvh - 10rem);
+        max-height: min(31rem, 100cqh - 100% - var(--map-inset) * 2 - 0.5rem);
         overflow: clip;
         background: var(--color-surface-overlay);
         border: 1px solid var(--color-control-border);
@@ -255,6 +291,27 @@
         :scope {
           right: max(var(--map-inset), env(safe-area-inset-right));
           width: auto;
+        }
+      }
+      @container map (height < 16rem) {
+        :scope {
+          --control-height: 48px;
+          --search-tools: 220px;
+        }
+        input {
+          min-height: 48px;
+          padding-inline: 48px;
+        }
+        > .icon {
+          left: 12px;
+          width: 24px;
+          height: 24px;
+        }
+        #clear-search {
+          width: 44px;
+        }
+        kbd {
+          display: none;
         }
       }
     }
@@ -462,7 +519,7 @@
       }
     }
     @layer states {
-      .option:has(.pick:hover) {
+      .option:has(.pick:is(:hover, :focus-visible)) {
         border-color: var(--color-node-rim);
       }
       .option:has(.pick[aria-pressed="true"]),
@@ -482,21 +539,14 @@
         text-decoration-style: solid;
         text-decoration-color: currentColor;
       }
-      #node-name:focus-visible {
-        text-decoration: underline;
-        text-decoration-thickness: 1px;
-        text-decoration-color: var(--color-focus-ring);
-        text-underline-offset: 0.2em;
-        outline: none;
-      }
       :scope:has(.commit > button:not([hidden])) {
         scroll-padding-bottom: 4.5rem;
       }
       :scope[data-sheet] {
         bottom: max(0.5rem, env(safe-area-inset-bottom));
         left: 50%;
-        width: min(33rem, 100% - 1rem);
-        max-height: min(55%, 100% - 8rem);
+        width: min(33rem, 100% - 1rem - 2 * max(env(safe-area-inset-left), env(safe-area-inset-right)));
+        max-height: min(55%, 100% - min(8rem, 128px));
         translate: -50% 0;
         @media (height < 30rem) {
           padding: 0.625rem 0.875rem;
@@ -511,8 +561,30 @@
             margin-top: 0.375rem;
           }
         }
+        @container map (height < 16rem) {
+          --control-height: 48px;
+          --control-height-sm: 44px;
+          --spacing: 4px;
+          padding: 8px 12px;
+          scroll-padding-bottom: 60px;
+          .close {
+            top: 4px;
+            right: 4px;
+            width: 44px;
+            height: 44px;
+          }
+          h2 {
+            padding-right: 40px;
+          }
+          .commit {
+            padding-top: 4px;
+            @container map (height < 236px) {
+              position: static;
+            }
+          }
+        }
       }
-      li button:hover {
+      li button:is(:hover, :focus-visible) {
         text-decoration: underline;
       }
     }

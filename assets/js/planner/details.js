@@ -1,3 +1,4 @@
+import { dialogInteractive } from "../hooks/dialog.js";
 import { attributes, chosen, socketVariant } from "./allocations.js";
 import { nodeAt } from "./ascendancies.js";
 import { clamp } from "./camera.js";
@@ -73,6 +74,7 @@ export function details(editor) {
   let choicePlan;
   let picks = {};
   let sheetSize;
+  let panelSize;
   let focusPanel;
   const viewStart = () => (map.ascendancy && camera.ascendancyCentered ? tree.starts.get(map.ascendancy) : home);
   let keyboardKey = viewStart();
@@ -103,11 +105,18 @@ export function details(editor) {
   function place(element, node, transient = false) {
     const { width: w, height: h } = camera;
     const sheet = !transient && (w < 768 || h < 390);
+    if (!transient && !sheet) {
+      if (panelSize && (panelSize.width !== w || panelSize.height !== h)) {
+        reveal(node, false);
+        focusPanel = true;
+      }
+      panelSize = { height: h, width: w };
+    }
     if (!transient && !sheet && sheetSize) {
       // Leaving the phone layout should keep a temporary branch visible
       // and reserve the build's original view for when the preview closes.
       if (map.ascendancy !== editor.plan.ascendancy) camera.centerAscendancy();
-      else restoreCamera();
+      else if (previousCamera) camera.restore(previousCamera);
       reveal(node, returnTo !== map.canvas);
       sheetSize = null;
       focusPanel = true;
@@ -118,14 +127,24 @@ export function details(editor) {
     const height = element.offsetHeight;
     let p = camera.position(node);
     if (sheet) {
+      panelSize = null;
       rememberCamera();
       element.style.left = "";
       element.style.top = "";
       element.removeAttribute("data-side");
-      const size = [height, w, h].join("/");
+      const search = $("tree-search");
+      const top = search.offsetTop + search.offsetHeight;
+      const bottom = element.offsetTop;
+      const size = [top, bottom, w, h].join("/");
       if (focusPanel || sheetSize !== size) {
-        const y = Math.max(80, (h - height + 70) / 2);
-        if (p.y > h - height - radius - 16 || p.y < 70 + radius || p.x < 35 || p.x > w - 55) camera.focus(node, w * 0.42, y);
+        // A short landscape viewport can leave less than a keystone's
+        // diameter between the search field and the sheet.
+        const margin = radius + 6;
+        if (p.y + margin > bottom || p.y - margin < top || p.x < margin || p.x > w - margin) {
+          const room = (bottom - top) / 2 - 6;
+          if (room > 0 && room < radius) camera.scale = Math.max(camera.minScale, room / nodeRadius(node, 1));
+          camera.focus(node, w * 0.42, (top + bottom) / 2);
+        }
       }
       focusPanel = false;
       sheetSize = size;
@@ -300,6 +319,7 @@ export function details(editor) {
     if (!selected) return;
     selected = null;
     map.selected = null;
+    map.focus = null;
     map.route = null;
     map.showAscendancy(editor.plan.ascendancy);
     const focused = shown(keyboardKey);
@@ -308,6 +328,7 @@ export function details(editor) {
     $("node-tip").hidden = true;
     restoreCamera();
     sheetSize = null;
+    panelSize = null;
     if (restore) {
       const target = returnTo;
       const restoreFocus = () => target.focus({ preventScroll: true });
@@ -426,13 +447,14 @@ export function details(editor) {
     if (selected && map.route) act(selected, map.route);
   });
   on("confirm-refund", "click", () => {
+    if (!dialogInteractive($("refund"))) return;
     const pending = pendingRefund;
     pendingRefund = null;
     $("refund").dispatchEvent(new CustomEvent("dialog:close"));
     if (pending?.plan === editor.plan) commit(pending.route);
   });
   on("refund", "close", () => {
-    pendingRefund = null;
+    if (!$("refund").open) pendingRefund = null;
   });
   for (const id of ["neighbours", "variants", "requirements"]) {
     on(id, "click", (event) => {
@@ -461,7 +483,7 @@ export function details(editor) {
         target = nodes.find((node) => map.active.has(node.key)) || nodes[0];
       }
       if (target) keyboardKey = target.key;
-      if (fromSearch || !target) {
+      if ((fromSearch && map.marks) || !target) {
         hint(null);
         map.focus = null;
         map.draw();
@@ -480,17 +502,19 @@ export function details(editor) {
   });
   on("passive-map", "keydown", (e) => {
     if (e.altKey || e.ctrlKey || e.metaKey) return;
-    const node = shown(map.focus || keyboardKey);
+    if (selected && e.key.startsWith("Arrow")) dismiss(false);
+    const target = map.selected ?? map.hover ?? map.focus;
     if (e.key === "Enter") {
       e.preventDefault();
-      select(node);
+      if (target) select(shown(target));
+      else editor.announce("Use the arrow keys to focus a passive.");
     } else if (["+", "=", "-"].includes(e.key)) {
       e.preventDefault();
       camera.zoom(e.key === "-" ? 0.8 : 1.25);
       map.draw();
     } else if (e.key.startsWith("Arrow")) {
       e.preventDefault();
-      const next = nextPassive(node, map, e.key);
+      const next = nextPassive(shown(target ?? keyboardKey), map, e.key);
       if (!next) return;
       map.focus = next.key;
       keyboardKey = next.key;

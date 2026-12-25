@@ -25,7 +25,8 @@
         position: absolute;
         flex-direction: column;
         gap: 1px;
-        min-width: var(--container-3xs);
+        min-width: min(var(--container-3xs), 100dvw - 1rem);
+        max-width: calc(100dvw - 1rem);
         max-height: min(24rem, 60dvh);
         padding: var(--spacing);
         margin: var(--spacing) 0;
@@ -66,7 +67,7 @@
         border: 0;
         border-radius: var(--radius-md);
         corner-shape: var(--control-corner-shape);
-        transition: background 0.15s ease-out;
+        transition: background var(--duration-feedback, 0.15s) ease-out;
 
         .icon {
           --icon-width: 18px;
@@ -115,7 +116,7 @@
       }
 
       :scope.section-picker {
-        min-width: 11rem;
+        min-width: min(11rem, 100dvw - 1rem);
         position-area: block-end;
 
         .item {
@@ -136,26 +137,24 @@
         }
       }
 
-      .item:hover {
+      .item:is(:hover, :focus-visible) {
         color: var(--color-text);
         text-decoration: none;
         background: var(--color-dropdown-item-hover);
       }
 
-      .item.danger:hover {
+      .item.danger:is(:hover, :focus-visible) {
         color: var(--color-danger-text);
         background: var(--color-danger-soft);
-      }
-
-      .item:focus-visible {
-        outline: 2px solid var(--color-focus-ring);
-        outline-offset: -2px;
       }
 
       .item[aria-current],
       .item.active {
         color: var(--color-primary-text);
         background: var(--color-dropdown-item-active);
+        &:focus-visible {
+          background: var(--color-focus-tint);
+        }
       }
 
       :scope.section-picker .item[aria-current] {
@@ -164,7 +163,7 @@
       }
 
       /* Once the tabs replace the anchor, a fading menu would jump to the viewport corner. */
-      @media (width >= 30rem) {
+      @container planner (width >= 36rem) {
         :scope.section-picker {
           display: none;
           transition: none;
