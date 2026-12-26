@@ -1,0 +1,86 @@
+<section class="equipment-comparison" id="equipment-comparison" aria-labelledby="comparison-title">
+  <% item = @comparison.item %>
+  <% goal = @comparison.goal %>
+  <div class="heading">
+    <div>
+      <h2 tabindex="-1" id="comparison-title" phx-mounted={JS.focus()}>{item.name}</h2>
+      <p class="hint">
+        {ownership(item)} · {choice(item)} · Set {numeral(@set)}
+      </p>
+    </div>
+    <button type="button" id="back-to-discovery" class="btn sm" phx-click="back" phx-target={@myself}>
+      <span class="icon fa-light-chevron-left" aria-hidden="true" /> Back to Discover
+    </button>
+  </div>
+  <div class="context">
+    <strong>{Mechanics.label(@comparison.outcome)}</strong>
+    <span class="hint">
+      Level {goal.level} · {goal.campaign} campaign
+      <span :if={goal.ascendancy}> · {goal.ascendancy_points} Ascendancy</span>
+    </span>
+  </div>
+  <div class="scenarios" role="group" aria-label="Compare trees">
+    <button
+      :for={scenario <- scenarios()}
+      type="button"
+      class="case"
+      id={"scenario-#{scenario}"}
+      phx-click="scenario"
+      phx-value-scenario={scenario}
+      phx-target={@myself}
+      aria-pressed={to_string(@scenario == scenario)}
+      disabled={!@shown[scenario]}
+    >
+      <strong>{Experiment.title(scenario)}</strong>
+      <%= if option = @shown[scenario] do %>
+        <span class="cost">
+          {option.route.budget.passive} shared · {option.route.budget.ascendancy} Asc.
+        </span>
+        <span class="verdict" data-status={to_string(option.works?)}>{Experiment.status(option)}</span>
+        <span :if={option.verdict.status != :blocked} class="hint">{source_label(option)}</span>
+      <% else %>
+        <span class="warning">{failure(@comparison.rows[scenario].error)}</span>
+      <% end %>
+    </button>
+  </div>
+  <div class="reading">
+    <p role="status">{contrast(@shown)}</p>
+    <p :for={notice <- notices(@shown[@scenario])} class="warning">{notice}</p>
+    <p :if={@shown.current.kinship && !@shown[@scenario].kinship} class="hint">
+      Refunding Trusted Kinship removes 30% more reservation efficiency for companion skills
+      and the penalty of 20% less efficiency for other skills.
+    </p>
+    <details :if={@differences != []} id="replan-differences">
+      <summary>Compare both replans</summary>
+      <p class="hint">Without {item.name} → with {item.name} · Known bonuses at level {goal.level}</p>
+      <Results.changes :for={change <- @differences} change={change} />
+    </details>
+  </div>
+  <% options = @comparison.rows[@scenario].options %>
+  <div :if={length(options) > 1} class="variants" role="group" aria-label="Other paths found">
+    <span class="hint">Paths found</span>
+    <button
+      :for={{option, index} <- Enum.with_index(options)}
+      type="button"
+      class="path"
+      id={"trial-option-#{index}"}
+      phx-click="scenario"
+      phx-value-scenario={@scenario}
+      phx-value-index={index}
+      phx-target={@myself}
+      aria-pressed={to_string(@indices[@scenario] == index)}
+    >
+      {variant(option)} · {option.route.budget.passive} pts
+    </button>
+  </div>
+  <p class="hint">
+    <%= if @comparison.purpose == :fit do %>
+      No required passives. Both replans adjust your existing tree · {MapSet.size(goal.excluded)} excluded
+    <% else %>
+      Both replans use your saved goals in Routes · {map_size(goal.pins)} required · {MapSet.size(goal.excluded)} excluded
+      <span :for={key <- Yap.Calculations.Objective.priorities(goal)}>
+        · {Yap.Calculations.Objective.priority_label(key)} {goal.weights[key]}
+      </span>
+    <% end %>
+  </p>
+</section>

@@ -125,6 +125,7 @@ defmodule Yap.Calculations.Detours do
     asc = Ascendancy.suggestions(tree, request, profile, route)
 
     %{
+      score: Priorities.benefit(profile, keys),
       benefits: benefits(profile, keys),
       sources: sources,
       nearby: nearby,

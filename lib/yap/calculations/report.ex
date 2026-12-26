@@ -5,12 +5,26 @@ defmodule Yap.Calculations.Report do
   """
   alias Yap.Calculations.{Requirements, Rules}
 
+  def toxicity_effect, do: "Overwhelming Toxicity doubles your poison limit. Poisons have 50% less duration."
+
   def evaluate(input) do
     {passives, partial, evidence} = Rules.passives(input)
-    {totals, active, blocked, provisional} = Requirements.equip(input, passives)
+
+    %{totals: totals, active: active, issues: blocked, provisional: provisional, verified_totals: reliable} =
+      Requirements.assess(input, passives)
 
     totals = spirit(totals)
     verified = Map.drop(active, provisional)
+
+    restrictions =
+      for flag <- [:only_fire, :no_spirit],
+          Map.has_key?(totals, flag),
+          not Map.has_key?(passives, flag),
+          not Enum.any?(verified, fn {_, item} -> flag in item.flags end),
+          do: flag
+
+    confirmed = Map.drop(totals, restrictions)
+    limits = Map.merge(passives, Map.take(confirmed, [:no_spirit]))
     skills = Enum.map(input.skills, &skill(&1, input, active, totals, verified))
     main = verified["main" <> input.weapon_set]
     off = verified["off" <> input.weapon_set]
@@ -22,11 +36,21 @@ defmodule Yap.Calculations.Report do
       for {slot, item} <- Enum.sort(active), reduce: evidence do
         acc ->
           source = %{type: :item, key: slot, id: item.id, name: item.name}
-          Rules.evidence(acc, source, Rules.item(item, passives))
+          Rules.evidence(acc, source, Rules.item(item, limits))
       end
 
-    gaps = item_gaps(active, provisional, passives)
-    metrics = metrics(totals, effects, gaps)
+    gaps = item_gaps(active, provisional, limits)
+    blockers = Rules.blockers(confirmed)
+    possible = Rules.blockers(totals)
+
+    poison =
+      cond do
+        is_map_key(blockers, :poison) -> :blocked
+        is_map_key(possible, :poison) -> :provisional
+        true -> :available
+      end
+
+    metrics = metrics(totals, effects, gaps, blockers, possible)
 
     %{
       rules: Rules.version(),
@@ -36,9 +60,13 @@ defmodule Yap.Calculations.Report do
       effects: effects,
       metrics: metrics,
       blocked: blocked,
+      hand_conflict: Requirements.hand_conflict(input.equipment.items, input.weapon_set, passives),
+      blockers: blockers,
       shortfalls: Requirements.shortfalls(input, totals, blocked),
       skills: skills,
-      interactions: interactions(totals, skills, dual),
+      interactions:
+        interactions(reliable, skills, dual, passives, poison == :available) ++
+          grants(verified) ++ possible_restrictions(restrictions),
       coverage: %{
         passives: partial |> Enum.uniq() |> Enum.sort(),
         items: gaps,
@@ -46,6 +74,11 @@ defmodule Yap.Calculations.Report do
         missing: for({:skill, id} <- input.unresolved, do: id)
       },
       poison: %{
+        status: poison,
+        dual_daggers: dual,
+        uncertain_dual:
+          not dual and match?(%{type: "Dagger"}, active["main" <> input.weapon_set]) and
+            match?(%{type: "Dagger"}, active["off" <> input.weapon_set]),
         extra: extra,
         blocked_extra: if(lethal, do: extra, else: 0),
         opening_bonus: Map.get(totals, :poison, 0) + Map.get(totals, :opening, 0),
@@ -55,7 +88,7 @@ defmodule Yap.Calculations.Report do
     }
   end
 
-  defp spirit(%{no_spirit: 1} = totals) do
+  defp spirit(%{no_spirit: n} = totals) when n > 0 do
     totals |> Map.delete(:spirit_percent) |> Map.put(:spirit, 0)
   end
 
@@ -67,6 +100,11 @@ defmodule Yap.Calculations.Report do
 
   defp spirit(totals), do: totals
 
+  def unverified_slots(report) do
+    for({slot, %{unknown_requirements: true, transformed: false}} <- report.coverage.items, do: slot)
+    |> Enum.sort()
+  end
+
   def incomplete?(%{coverage: coverage, skills: skills}) do
     coverage.passives != [] or coverage.missing != [] or coverage.grants > 0 or
       Enum.any?(skills, &(&1.other_supports > 0 or &1.weapon == :unknown)) or
@@ -77,8 +115,7 @@ defmodule Yap.Calculations.Report do
 
   # A value is the sum of known contributions, not a projected character
   # total. Track missing rolls per stat, including those with no known value.
-  defp metrics(totals, effects, gaps) do
-    blocked = Rules.blockers(totals)
+  defp metrics(totals, effects, gaps, blocked, possible) do
     missing = for {slot, gap} <- gaps, key <- gap.unknown, do: {key, slot}
     sources = Enum.group_by(effects, & &1.stat)
 
@@ -90,15 +127,37 @@ defmodule Yap.Calculations.Report do
         cond do
           not is_map_key(totals, key) -> :unknown
           is_map_key(blocked, key) -> :blocked
-          Enum.any?(entries, &(&1.source.type == :item and gaps[&1.source.key].unknown_requirements)) -> :provisional
+          key in [:extra_poison, :double_poison] and totals[:lethal] == 1 -> :blocked
+          is_map_key(possible, key) or Enum.any?(entries, &uncertain?(&1, gaps)) -> :provisional
           unknown != [] -> :partial
-          key == :extra_poison and totals[:lethal] == 1 -> :blocked
           Enum.any?(entries, &(&1.condition != :always)) -> :conditional
           true -> :verified
         end
 
       {key, %{value: totals[key], status: status, sources: entries, unknown: unknown}}
     end
+  end
+
+  defp uncertain?(%{source: %{type: :item, key: slot}, stat: stat}, gaps) do
+    gap = gaps[slot]
+    gap.unknown_requirements or (gap.unique and not gap.reviewed and stat not in [:only_fire, :no_spirit])
+  end
+
+  defp uncertain?(_, _), do: false
+
+  # Carry the exact grant from a checked item into the per-set change list.
+  # Its presence says nothing about the skill's level, cost or uptime.
+  defp grants(verified) do
+    for {_, %{unique: true, reviewed: true} = item} <- Enum.sort(verified),
+        "Grants Skill: " <> grant <- item.effects,
+        do: "#{item.name} grants #{grant}."
+  end
+
+  defp possible_restrictions(flags) do
+    Enum.map(flags, fn
+      :only_fire -> "An unverified item may grant Avatar of Fire and prevent poison damage."
+      :no_spirit -> "An unverified item may set Spirit to zero."
+    end)
   end
 
   defp sources_for(%{no_spirit: entries}, :spirit), do: entries
@@ -127,7 +186,7 @@ defmodule Yap.Calculations.Report do
          unknown: unknown,
          outside: item.outside,
          unique: item.unique,
-         reviewed: item.flags != []
+         reviewed: item.unique and item.reviewed
        }}
     end
   end
@@ -160,6 +219,13 @@ defmodule Yap.Calculations.Report do
     {effects, primary, weapon, restrictions} = check_weapon(row, input, active, totals, verified)
     supports = Enum.flat_map(row.supports, fn key -> input.scaling[key]["effects"] || [] end)
     viper = primary["id"] == "ViperStrikePlayer" and input.gear["patch"] in ["1.0.0", "1.0.1"]
+    # A linked support can prevent chaos damage. Restrictions on a
+    # secondary effect such as Plague Burst belong to that effect alone.
+    no_chaos =
+      Enum.any?(supports, fn effect ->
+        effect["id"] == "SupportBrutalityPlayerThree" and
+          constants(effect)["base_deal_no_chaos_damage"] == 1
+      end)
 
     parts =
       for effect <- effects, viper, effect["id"] in ~w(ViperStrikePlayer TriggeredViperStrikeNovaPlayer) do
@@ -191,6 +257,7 @@ defmodule Yap.Calculations.Report do
       id: row.id,
       name: row.name,
       weapon: weapon,
+      no_chaos: no_chaos,
       requires: restrictions || [],
       parts: parts,
       supports: linked,
@@ -228,16 +295,21 @@ defmodule Yap.Calculations.Report do
 
   defp constants(_), do: %{}
 
-  defp interactions(totals, skills, dual) do
+  defp interactions(totals, skills, dual, passives, poison?) do
     lethal = totals[:lethal] == 1
 
     viper =
-      Enum.any?(skills, &(&1.weapon == :matched and Enum.any?(&1.parts, fn p -> p.poison and not p.triggered end)))
+      poison? and
+        Enum.any?(skills, fn skill ->
+          not skill.no_chaos and skill.weapon == :matched and
+            Enum.any?(skill.parts, fn p -> p.poison and not p.triggered end)
+        end)
 
     dual_bonus =
-      dual and
+      poison? and dual and
         Enum.any?(skills, fn skill ->
-          skill.weapon == :matched and Enum.any?(skill.parts, &(is_integer(&1.dual) and &1.dual > 0))
+          not skill.no_chaos and skill.weapon == :matched and
+            Enum.any?(skill.parts, &(is_integer(&1.dual) and &1.dual > 0))
         end)
 
     penalty =
@@ -256,28 +328,34 @@ defmodule Yap.Calculations.Report do
       {is_integer(penalty),
        "Each dagger hits separately on Viper Strike’s initial stab, with #{penalty}% less damage."},
       {totals[:hand_wraps] == 1, "Way of the Stonefist changes glove modifiers. Original glove bonuses are excluded."},
-      {totals[:no_spirit] == 1, "Embrace the Night sets Spirit to zero. Nightguard is not calculated."},
-      {totals[:no_spirit] != 1 and totals[:no_item_spirit] == 1,
+      {passives[:no_spirit] == 1, "Embrace the Night sets Spirit to zero. Nightguard is not calculated."},
+      {is_map_key(totals, :no_spirit) and passives[:no_spirit] != 1, "Kaom’s Heart sets Spirit to zero."},
+      {not is_map_key(totals, :no_spirit) and totals[:no_item_spirit] == 1,
        "Lead me through Grace excludes Spirit on equipment. Spirit from body armour defences is unverified."},
-      {totals[:no_spirit] != 1 and totals[:lord_of_wilds] == 1, "Lord of the Wilds halves Spirit."},
+      {not is_map_key(totals, :no_spirit) and totals[:lord_of_wilds] == 1, "Lord of the Wilds halves Spirit."},
       {lethal, "Lethal Venom blocks another ordinary poison until the current one expires."},
       {lethal and extra > 0, "Extra ordinary poison capacity is blocked. Any reductions to magnitude still apply."},
       {lethal and dual_bonus,
        "Dual wielding adds capacity to Viper Strike, but Lethal Venom still prevents a second ordinary poison."},
       {not lethal and dual_bonus, "Dual wielding adds poison capacity to Viper Strike’s initial hit."},
-      {is_map_key(totals, :opening), "The bonus against unpoisoned targets applies only while no poison is present."},
-      {lethal and Map.get(totals, :duration, 0) > 0,
+      {poison? and not lethal and totals[:double_poison] == 1, toxicity_effect()},
+      {poison? and is_map_key(totals, :opening),
+       "The bonus against unpoisoned targets applies only while no poison is present."},
+      {poison? and lethal and Map.get(totals, :duration, 0) > 0,
        "Longer ordinary poisons delay the chance to reapply as Necrotic Poison."},
       {viper and Map.get(totals, :poison_chance, 0) > 0,
        "Viper Strike already poisons on hit. Extra chance cannot improve that guarantee."},
-      {totals[:all_hit_damage] == 1,
+      {poison? and totals[:all_hit_damage] == 1,
        "Plaguefinger lets all hit damage contribute to poison magnitude. You cannot inflict elemental ailments."},
-      {is_map_key(totals, :necrotic_weapon),
+      {not poison? and totals[:all_hit_damage] == 1, "Plaguefinger prevents elemental ailments."},
+      {poison? and is_map_key(totals, :necrotic_weapon),
        "Poisons from Splinter of Lorrata are Necrotic. The spear prevents elemental damage."},
+      {not poison? and is_map_key(totals, :necrotic_weapon), "Splinter of Lorrata prevents elemental damage."},
       {totals[:distinct_companions] == 1,
        "Sylvan’s Effigy allows one companion of each type. Spirit and skill costs still apply."},
-      {is_map_key(totals, :two_companions) and not is_map_key(totals, :distinct_companions),
-       "Two different companion types are allowed. Check reservation costs before dropping a source."}
+      {passives[:two_companions] == 1, "Trusted Kinship allows two different companion types."},
+      {Map.get(totals, :two_companions, 0) > Map.get(passives, :two_companions, 0),
+       "Yriel’s Fostering allows two different companion types."}
     ]
     |> Enum.flat_map(fn {enabled, message} -> if enabled, do: [message], else: [] end)
     |> Enum.concat(Rules.warnings(Rules.blockers(totals)))

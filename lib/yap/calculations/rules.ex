@@ -5,7 +5,9 @@ defmodule Yap.Calculations.Rules do
   through to a similarly spelled additive stat.
   """
 
-  @version 3
+  alias Yap.Calculations.Mechanics.Passive
+
+  @version 4
   @stats %{
     "base_strength" => [:str],
     "base_dexterity" => [:dex],
@@ -70,6 +72,10 @@ defmodule Yap.Calculations.Rules do
     "cannot_poison_enemies_poisoned_by_non_necrotic_poison" => [:lethal],
     "non_necrotic_poison_%_chance_to_reapply_on_expiry" => [:reapply],
     "keystone_2_companions" => [:two_companions],
+    "reservation_efficiency_+%_of_companion_skills" => [:companion_efficiency],
+    "tame_beast_can_target_unique_beasts" => [:unique_beast],
+    "double_number_of_poison_you_can_inflict" => [:double_poison],
+    "pathfinder_poison_duration_+%_final" => [:final_poison_duration],
     "keystone_giants_blood" => [:giants_blood],
     "global_item_attribute_requirements_+%" => [:requirements],
     "global_weapon_attribute_requirements_+%" => [:weapon_requirements],
@@ -89,7 +95,7 @@ defmodule Yap.Calculations.Rules do
 
   # A converted stat cannot be counted towards its original goal. We
   # retain its source in the report without pricing the conversion.
-  @poison_damage [:poison, :opening, :duration, :slowed_duration, :faster]
+  @poison_damage ~w(poison opening duration slowed_duration faster extra_poison double_poison poison_chance opening_chance final_poison_duration reapply)a
   @restrictions [
     {:fixed_life, [:life, :life_percent], "Chaos Inoculation fixes maximum Life at 1."},
     {:no_critical_hits, [:critical_unique], "Resolute Technique prevents critical hits."},
@@ -104,7 +110,7 @@ defmodule Yap.Calculations.Rules do
   @flags Enum.map(@restrictions, &elem(&1, 0))
 
   def blockers(totals) do
-    for {flag, keys, message} <- @restrictions, totals[flag] == 1, key <- keys, reduce: %{} do
+    for {flag, keys, message} <- @restrictions, Map.get(totals, flag, 0) > 0, key <- keys, reduce: %{} do
       acc -> Map.update(acc, key, [message], &[message | &1])
     end
   end
@@ -299,6 +305,10 @@ defmodule Yap.Calculations.Rules do
   defp scope(:reapply), do: {:necrotic_poison_chance, :add, :ordinary_poison_expiry}
   defp scope(:lethal), do: {:ordinary_poison, :prevent, :ordinary_poison_present}
   defp scope(:extra_poison), do: {:poison_limit, :add, :always}
+  defp scope(:double_poison), do: {:poison_limit, :double, :always}
+  defp scope(:final_poison_duration), do: {:poison_duration, :multiply, :always}
+  defp scope(:unique_beast), do: {:unique_beast, :permission, :tame_beast}
+  defp scope(:companion_efficiency), do: {:reservation_efficiency, :increase, :companion_skills}
   defp scope(:poison), do: {:poison_magnitude, :increase, :always}
   defp scope(:area_of_effect), do: {:area_of_effect, :increase, :always}
   defp scope(:duration), do: {:poison_duration, :increase, :always}
@@ -378,7 +388,8 @@ defmodule Yap.Calculations.Rules do
     end
   end
 
-  defp read(%{source: %{"stats" => raw} = source}, %{gear: %{"patch" => patch}}) when patch in ["1.0.0", "1.0.1"] do
+  defp read(%{source: %{"stats" => raw} = source} = entry, %{gear: %{"patch" => patch}})
+       when patch in ["1.0.0", "1.0.1"] do
     # Embrace the Night also grants Nightguard. Only the Spirit restriction
     # is covered by this calculation.
     incomplete = source["granted_skill"] != nil or is_map_key(raw, "keystone_darkness")
@@ -396,7 +407,8 @@ defmodule Yap.Calculations.Rules do
       end
 
     # A reviewed restriction does not imply full keystone coverage.
-    {values, partial? or Enum.any?(@flags, &is_map_key(values, &1))}
+    reviewed = Passive.checked(entry, values)
+    {reviewed, reviewed != values or partial? or Enum.any?(@flags, &is_map_key(values, &1))}
   end
 
   defp read(%{source: nil, id: id, hash: hash, text: text, attributes: attributes}, %{
@@ -440,7 +452,7 @@ defmodule Yap.Calculations.Rules do
   # effects. An ignored blank must not make another source uncertain.
   def applies?(%{slot: "gloves"}, _, %{hand_wraps: 1}), do: false
   def applies?(_, :spirit, %{no_item_spirit: 1}), do: false
-  def applies?(_, :spirit, %{no_spirit: 1}), do: false
+  def applies?(_, :spirit, %{no_spirit: n}) when n > 0, do: false
   def applies?(_, _, _), do: true
 
   def item(item, passives) do

@@ -10,9 +10,9 @@ defmodule Yap.Calculations.Routes do
   alias Yap.Calculations.{Objective, Paths, Travel}
   alias Yap.Trees.Graph
 
-  def prepare(tree, class, original, goal) do
-    with :ok <- Objective.validate(tree, class, original, goal),
-         :ok <- Objective.ready(goal),
+  def prepare(tree, class, original, goal, purpose \\ :routes) do
+    with :ok <- Objective.validate(tree, class, original, goal, purpose),
+         :ok <- ready(goal, purpose),
          state = starting_state(tree, class, original, goal),
          :ok <- compatible_sets(state, goal),
          {:ok, required} <- dependencies(tree, state, goal) do
@@ -37,10 +37,11 @@ defmodule Yap.Calculations.Routes do
 
       request = %{
         class: class,
+        comparison: purpose in [:equipment, :fit],
         state: state,
         original: original["allocated"],
         goal: goal,
-        limits: Objective.allowance(tree, goal),
+        limits: allowance(tree, goal, purpose),
         required: required,
         branch: branch["start"],
         asc: asc,
@@ -53,6 +54,16 @@ defmodule Yap.Calculations.Routes do
       {:ok, Map.put(request, :retained, retained)}
     end
   end
+
+  # In an equipment experiment the item itself can be the only goal.
+  # The ordinary Routes workflow still requires a pin or weighted goal.
+  defp ready(%{kind: :route}, purpose) when purpose in [:equipment, :fit], do: :ok
+  defp ready(goal, _), do: Objective.ready(goal)
+
+  defp allowance(tree, goal, purpose) when purpose in [:equipment, :fit],
+    do: Objective.allowance(tree, %{goal | kind: :tree})
+
+  defp allowance(tree, goal, _), do: Objective.allowance(tree, goal)
 
   defp starting_state(_, _, state, %{origin: :class}), do: state |> Map.delete("sets") |> Map.put("allocated", %{})
 

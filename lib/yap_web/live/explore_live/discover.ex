@@ -1,0 +1,318 @@
+defmodule YapWeb.ExploreLive.Discover do
+  use YapWeb, :live_component
+  alias Yap.Explore
+  alias Yap.Calculations.Mechanics
+  alias Yap.Explore.Comparison
+  alias YapWeb.ExploreLive.{Experiment, Finder, Results}
+  import YapWeb.ExploreLive.Results, only: [numeral: 1, slot_name: 1]
+  embed_templates "discover/*"
+
+  @impl true
+  def update(assigns, socket) do
+    socket = assign(socket, assigns)
+
+    if Map.has_key?(socket.assigns, :discovery) do
+      {:ok, socket}
+    else
+      {:ok, socket |> assign(discovery: nil, selections: %{}, error: nil, job: nil, comparison: nil) |> refresh()}
+    end
+  end
+
+  defp refresh(socket) do
+    s = socket.assigns
+
+    case Explore.discover(s.current_scope, s.workspace, s.at, s.set, s.outcome, s.selections) do
+      {:ok, data} -> assign(socket, discovery: data, current: data.current, goal: data.current.outcome, error: nil)
+      _ -> assign(socket, error: "This snapshot could not be checked. Try another snapshot or reload the build.")
+    end
+  end
+
+  @impl true
+  def handle_event("cancel-comparison", _, %{assigns: %{job: job}} = socket) when not is_nil(job) do
+    {:noreply, socket |> cancel_async(job) |> assign(job: nil)}
+  end
+
+  def handle_event(_, _, %{assigns: %{job: job}} = socket) when not is_nil(job), do: {:noreply, socket}
+
+  def handle_event("back", _, socket), do: {:noreply, assign(socket, comparison: nil, shown: nil, differences: nil)}
+
+  def handle_event("scenario", params, %{assigns: %{comparison: %{rows: rows}}} = socket) do
+    scenario = Enum.find(scenarios(), &(to_string(&1) == params["scenario"]))
+    index = params["index"]
+
+    with %{options: [_ | _] = options} <- rows[scenario],
+         n when is_integer(n) <- choice_index(options, index, socket.assigns.indices[scenario]) do
+      {:noreply, show(socket, scenario, Map.put(socket.assigns.indices, scenario, n))}
+    else
+      _ -> {:noreply, socket}
+    end
+  end
+
+  def handle_event(_, _, %{assigns: %{comparison: data}} = socket) when not is_nil(data), do: {:noreply, socket}
+  def handle_event(_, _, %{assigns: %{discovery: nil}} = socket), do: {:noreply, socket}
+
+  def handle_event("compare", %{"source" => source}, socket) do
+    %{current_scope: scope, workspace: ws, at: at, set: set, goal: goal, selections: selections} = s = socket.assigns
+
+    case Enum.find(s.discovery.items, &(to_string(&1.role) == source)) do
+      nil ->
+        {:noreply, socket}
+
+      %{role: role, selected: %{value: choice}} ->
+        job = {:compare, role, make_ref()}
+
+        {:noreply,
+         socket
+         |> assign(job: job, error: nil)
+         |> start_async(job, fn -> Explore.compare_item(scope, ws, at, set, goal, role, choice, selections) end)}
+    end
+  end
+
+  def handle_event("choose-item", %{"choice" => choices}, socket) when is_map(choices) and map_size(choices) == 1 do
+    s = socket.assigns
+    [{role, value}] = Map.to_list(choices)
+
+    with %{options: options} = item <- Enum.find(s.discovery.items, &(to_string(&1.role) == role)),
+         true <- Enum.any?(options, &(&1.value == value)) do
+      {:noreply, socket |> assign(selections: Map.put(s.selections, item.role, value)) |> refresh()}
+    else
+      _ -> {:noreply, socket}
+    end
+  end
+
+  def handle_event("pin", %{"key" => key}, socket) do
+    s = socket.assigns
+    data = s.discovery
+
+    if Enum.any?(data.passives, &(&1.key == key and &1.availability == :available)) do
+      goal = data.objective
+      goal = %{goal | pins: Map.put(goal.pins, key, true)}
+
+      case Explore.save_goal(s.current_scope, s.workspace, s.at, goal) do
+        {:ok, ws} ->
+          send(self(), {:discovery_pin, ws.goals})
+          {:noreply, socket}
+
+        {:error, :stale} ->
+          send(self(), :stale_equipment)
+          {:noreply, socket}
+
+        _ ->
+          {:noreply, assign(socket, error: "Could not add that pin. Check the current goals in Routes.")}
+      end
+    else
+      {:noreply, socket}
+    end
+  rescue
+    _ in [DBConnection.ConnectionError, Postgrex.Error] ->
+      {:noreply, assign(socket, error: "Could not save your pin. Please try again.")}
+  end
+
+  def handle_event(_, _, socket), do: {:noreply, socket}
+
+  @impl true
+  def handle_async(job, {:ok, {:ok, comparison}}, %{assigns: %{job: job}} = socket) do
+    scenario = if comparison.rows.with_item.options == [], do: :direct, else: :with_item
+    indices = Map.new(scenarios(), &{&1, 0})
+
+    {:noreply, socket |> assign(job: nil, comparison: comparison) |> show(scenario, indices)}
+  end
+
+  def handle_async(job, {:ok, {:error, :stale}}, %{assigns: %{job: job}} = socket) do
+    send(self(), :stale_equipment)
+    {:noreply, assign(socket, job: nil)}
+  end
+
+  def handle_async(job, {:ok, {:error, reason}}, %{assigns: %{job: job}} = socket) do
+    {:noreply, assign(socket, job: nil, error: failure(reason))}
+  end
+
+  def handle_async(job, {:exit, _}, %{assigns: %{job: job}} = socket) do
+    {:noreply, assign(socket, job: nil, error: "The comparison was interrupted. Try again.")}
+  end
+
+  def handle_async(_, _, socket), do: {:noreply, socket}
+
+  defp choice_index(_, nil, current), do: current
+  defp choice_index(options, index, _), do: Enum.find(0..(length(options) - 1), &(to_string(&1) == index))
+
+  defp show(socket, scenario, indices) do
+    rows = socket.assigns.comparison.rows
+    shown = Map.new(rows, fn {key, row} -> {key, Enum.at(row.options, indices[key])} end)
+
+    differences =
+      if shown.with_item && shown.without_item do
+        Comparison.between(shown.without_item, shown.with_item)
+      else
+        []
+      end
+
+    assign(socket, indices: indices, scenario: scenario, shown: shown, differences: differences)
+  end
+
+  defp scenarios, do: [:current, :direct, :with_item, :without_item]
+
+  defp failure(:busy), do: "Another search is running. Please try again in a moment."
+  defp failure(:saved_goals), do: "This snapshot conflicts with saved goals. Check your targets in Routes."
+  defp failure(:set_node), do: "A target belongs to a weapon set. Check the pins in Routes."
+  defp failure(:set_limit), do: "The saved weapon sets exceed the point allowance."
+  defp failure(:conflict), do: "A required passive depends on an excluded node."
+  defp failure(:no_bonuses), do: "No available bonuses matched your priorities within this budget."
+  defp failure({:passive_limit, cost}), do: "Needs #{cost.passive} shared points. #{cost.limit} available."
+
+  defp failure({:ascendancy_limit, cost}),
+    do: "Needs #{cost.ascendancy} Ascendancy points. #{cost.ascendancy_limit} available."
+
+  defp failure(_), do: "No valid path found. Check the saved goals and point allowances in Routes."
+
+  defp variant(option) do
+    label = Experiment.sources(option.verdict) || "No active source"
+
+    if option.verdict.outcome == :three and option.kinship do
+      "#{label} + Trusted Kinship"
+    else
+      label
+    end
+  end
+
+  defp source_label(%{source: :blocked, verdict: verdict}) do
+    if Mechanics.permits?(verdict), do: "Still active · #{Experiment.sources(verdict)}"
+  end
+
+  defp source_label(%{source: :incompatible}), do: nil
+
+  defp source_label(option), do: Experiment.sources(option.verdict)
+
+  defp notices(option) do
+    trial = option.route.trial
+
+    equipment =
+      for {set, %{blocked: blocked, already_blocked: existing}} <- Enum.sort(option.route.changes),
+          {slot, reasons} <- Enum.sort(blocked),
+          slot not in existing or
+            (set == trial.set and (match?(%{slot: ^slot}, trial.equip) or option.source == :incompatible)),
+          do: "Set #{numeral(set)} · #{slot_name(slot)} · #{Enum.join(reasons, " ")}"
+
+    skills =
+      for {set, %{skills: changes}} <- Enum.sort(option.route.changes),
+          skill <- changes,
+          skill.weapon in [:missing, :unknown] do
+        if skill.weapon == :missing do
+          "Set #{numeral(set)} · #{skill.name} needs #{Enum.join(skill.requires, " or ")}."
+        else
+          "Set #{numeral(set)} · Check the weapon requirement for #{skill.name}."
+        end
+      end
+
+    lost = for {set, loss} <- option.losses, do: "Set #{numeral(set)} · #{lost_permission(loss)}"
+    equipment ++ skills ++ lost
+  end
+
+  defp lost_permission(:third), do: "Only two companion types remain."
+  defp lost_permission(:uncertain_third), do: "A third companion type is unverified."
+  defp lost_permission(:uncertain_second), do: "A second companion type is unverified."
+  defp lost_permission(:uncertain_goal), do: "This mechanic is now unverified."
+  defp lost_permission(:second), do: "Loses permission for multiple companion types."
+  defp lost_permission(:goal), do: "Loses this mechanic."
+
+  defp contrast(%{with_item: nil}), do: "No replan found with the item."
+  defp contrast(%{without_item: nil}), do: "No replan found without the item."
+
+  defp contrast(%{with_item: a, without_item: b}) do
+    cond do
+      a.works? and b.works? -> point_difference(a.route.budget, b.route.budget)
+      a.works? -> "Only the replan with the item has a working source."
+      b.works? -> "The replan without the item has a working source. Check the item’s restrictions."
+      a.verdict.blockers != [] -> hd(a.verdict.blockers)
+      true -> "Neither replan resolved the requirements. Check the details below."
+    end
+  end
+
+  defp point_difference(equipped, other) do
+    costs = [{"shared", equipped.passive - other.passive}, {"Ascendancy", equipped.ascendancy - other.ascendancy}]
+
+    changes =
+      for {type, cost} <- costs, cost != 0 do
+        direction = if cost < 0, do: "fewer", else: "more"
+        unit = if abs(cost) == 1, do: "point", else: "points"
+        "#{abs(cost)} #{direction} #{type} #{unit}"
+      end
+
+    case changes do
+      [] -> "Both replans use the same number of points."
+      _ -> "The replan with the item uses #{Enum.join(changes, " and ")}."
+    end
+  end
+
+  defp groups do
+    {companions, poison} = Enum.split(Mechanics.outcomes(), 2)
+    [{"Companions", companions}, {"Poison", poison}]
+  end
+
+  defp verdict(%{status: :blocked}), do: "Blocked in this set"
+  defp verdict(%{status: :missing}), do: "No active source"
+  defp verdict(%{status: :provisional}), do: "Requirements unverified"
+  defp verdict(%{status: :conditional}), do: "Conditional"
+  defp verdict(%{status: :allowed}), do: "Allowed in this set"
+
+  defp detail(:two), do: "Each companion must be a different type. Check Spirit before summoning."
+  defp detail(:three), do: "Combining two sources that allow two companions still leaves you at two."
+  defp detail(:stack), do: "Extra capacity lets ordinary poisons overlap. Each hit still needs a way to poison."
+  defp detail(:all_hits), do: "Count every damage type in a hit toward poison magnitude. The hit still needs to poison."
+
+  defp detail(:necrotic),
+    do: "Convert existing poison, reapply it on expiry or change the poison inflicted by a weapon."
+
+  defp effect(:effigy), do: "Allows one companion of each type. Grants Azmerian Wolf and Discipline."
+  defp effect(:fostering), do: "Allows two different companion types and adds 10–30 Spirit."
+  defp effect(:snakebite), do: "Allows one extra poison and adds a chance to poison on hit."
+  defp effect(:plaguefinger), do: "All hit damage contributes to poison magnitude. Prevents elemental ailments."
+  defp effect(:splinter), do: "Hits with this spear always inflict Necrotic Poison. You deal no elemental damage."
+  defp effect(:escalating), do: "Supported hits can apply one extra poison with 20% less duration."
+  defp effect(:viper), do: "With two daggers, the initial stab can inflict an extra poison."
+
+  defp effect(:bite),
+    do: "A dagger stab converts existing ordinary poisons to Necrotic Poison and refreshes their duration."
+
+  defp effect(:volley),
+    do: "Knives in a poisoned enemy spread the strongest poison as Necrotic Poison. Requires a dagger."
+
+  defp passive_label(:pinned), do: "Pinned in Routes"
+  defp passive_label(:excluded), do: "Excluded in Routes"
+  defp passive_label(:set), do: "Assigned to a weapon set"
+  defp passive_label(:mastery), do: "Set mastery · Master at Arms"
+  defp passive_label(:conflict), do: "Review incompatible goals in Routes"
+  defp passive_label(:full), do: "All pins in use"
+  defp passive_label({:requires, branch}), do: "Requires #{branch}"
+
+  defp skill_label(:active), do: "In this set"
+  defp skill_label(:weapon), do: "Needs a compatible weapon"
+  defp skill_label(:provisional), do: "Requirements or effects unverified"
+  defp skill_label(:minion), do: "No linked player hit"
+  defp skill_label(:no_chaos), do: "Chaos damage disabled"
+  defp skill_label(:necrotic_only), do: "Only a Necrotic hit"
+  defp skill_label(:dual), do: "Needs two daggers"
+  defp skill_label(:absent), do: "Not in this set"
+
+  defp ownership(%{equipped: true}), do: "Equipped"
+  defp ownership(%{instance: nil}), do: "Hypothetical"
+  defp ownership(_), do: "Owned"
+
+  defp choice(option) do
+    hand = slot_name(option.slot)
+
+    case option do
+      %{instance: nil} ->
+        hand
+
+      %{label: label, index: n} ->
+        name = if label in [nil, ""], do: "Copy #{n}", else: "#{n} · #{label}"
+        "#{name} · #{hand}"
+    end
+  end
+
+  defp requirements(req) do
+    attrs = for key <- [:str, :dex, :int], req[key] > 0, do: "#{req[key]} #{String.upcase(to_string(key))}"
+    Enum.join(["Level #{req.level}" | attrs], " · ")
+  end
+end

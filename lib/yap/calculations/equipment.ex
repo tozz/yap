@@ -84,7 +84,7 @@ defmodule Yap.Calculations.Equipment do
 
       item ->
         base = gear["bases"][item["base"]]
-        {bonuses, flags, outside} = unique_rules(item, gear)
+        {bonuses, flags, outside, reviewed} = unique_rules(item, gear)
 
         {:ok,
          %{
@@ -96,6 +96,7 @@ defmodule Yap.Calculations.Equipment do
            effects: item["effects"] || [],
            outside: outside,
            flags: flags,
+           reviewed: reviewed,
            unique: true
          }}
     end
@@ -115,8 +116,14 @@ defmodule Yap.Calculations.Equipment do
 
   defp unique_rules(item, gear) do
     case Yap.Calculations.Profiles.fetch(item, gear) do
-      {:ok, fields, flags, outside} -> {fields, flags, outside}
-      :unreviewed -> {@bonuses, [], item["effects"] || []}
+      {:ok, fields, flags, outside} ->
+        {fields, flags, outside, true}
+
+      :unreviewed ->
+        case Yap.Calculations.Profiles.restriction(item, gear) do
+          {flag, remaining} -> {@bonuses, [flag], remaining, false}
+          nil -> {@bonuses, [], item["effects"] || [], false}
+        end
     end
   end
 

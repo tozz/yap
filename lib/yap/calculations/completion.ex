@@ -108,7 +108,7 @@ defmodule Yap.Calculations.Completion do
     # Keep the original result for the equipment comparison. Exchanging a
     # low-scoring branch might remove an attribute needed by a weapon.
     for candidate <- Enum.uniq([nodes, revised, final, finished]),
-        map_size(candidate) > 0,
+        request.comparison or map_size(candidate) > 0,
         {:ok, result} <- [Routes.finish(tree, request, :complete, candidate)],
         do: result
   end

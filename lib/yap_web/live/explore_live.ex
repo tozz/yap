@@ -2,9 +2,9 @@ defmodule YapWeb.ExploreLive do
   use YapWeb, :live_view
 
   alias Yap.{Explore, Trees}
-  alias Yap.Calculations.Equipment
+  alias Yap.Calculations.{Equipment, Mechanics}
   alias Yap.Gear.Picker
-  alias YapWeb.ExploreLive.{Finder, Inventory, Results}
+  alias YapWeb.ExploreLive.{Discover, Finder, Inventory, Results}
   import YapWeb.ExploreLive.Results, only: [numeral: 1, slot_name: 1]
 
   @impl true
@@ -37,9 +37,17 @@ defmodule YapWeb.ExploreLive do
         socket.assigns.stale or (Map.has_key?(params, "sequence") and params["sequence"] != to_string(plan["sequence"]))
 
       at = if stale, do: :current, else: snapshot_index(workspace, params["milestone"])
-      view = if params["view"] == "routes", do: :routes, else: :equipment
 
-      {:noreply, socket |> assign(stale: stale, view: view) |> refresh(at, params["set"])}
+      view =
+        case params["view"] do
+          "routes" -> :routes
+          "discover" -> :discover
+          _ -> :equipment
+        end
+
+      outcome = Mechanics.parse(params["outcome"])
+
+      {:noreply, socket |> assign(stale: stale, view: view, outcome: outcome) |> refresh(at, params["set"])}
     else
       {:noreply, redirect(socket, to: ~p"/builds/#{id}/explore")}
     end
@@ -48,7 +56,7 @@ defmodule YapWeb.ExploreLive do
   @impl true
   def handle_event(_, _, %{assigns: %{stale: true}} = socket), do: {:noreply, socket}
 
-  def handle_event(view, _, socket) when view in ~w(equipment routes) do
+  def handle_event(view, _, socket) when view in ~w(equipment routes discover) do
     {:noreply, select(socket, view, socket.assigns.at, socket.assigns.set)}
   end
 
@@ -82,7 +90,14 @@ defmodule YapWeb.ExploreLive do
     {:noreply, select(socket, socket.assigns.view, socket.assigns.at, set)}
   end
 
-  def handle_event(_, _, %{assigns: %{view: :routes}} = socket), do: {:noreply, socket}
+  def handle_event("mechanic", %{"goal" => goal}, %{assigns: %{view: :discover}} = socket) do
+    case Mechanics.parse(goal) do
+      nil -> {:noreply, socket}
+      outcome -> {:noreply, select(assign(socket, outcome: outcome), :discover, socket.assigns.at, socket.assigns.set)}
+    end
+  end
+
+  def handle_event(_, _, %{assigns: %{view: view}} = socket) when view != :equipment, do: {:noreply, socket}
 
   def handle_event("viper-level", %{"level" => value}, socket) when is_binary(value) and byte_size(value) <= 2 do
     case {value, Integer.parse(value)} do
@@ -116,6 +131,11 @@ defmodule YapWeb.ExploreLive do
   @impl true
   def handle_info({:equipped, ws}, socket), do: {:noreply, updated(socket, ws)}
   def handle_info(:stale_equipment, socket), do: {:noreply, assign(socket, slot: nil, stale: true)}
+
+  def handle_info({:discovery_pin, goals}, socket) do
+    {:noreply, updated} = handle_info({:goals_saved, goals, :targets}, socket)
+    {:noreply, select(updated, :routes, updated.assigns.at, updated.assigns.set)}
+  end
 
   def handle_info({:goals_saved, goals, edit}, socket) do
     ws = socket.assigns.workspace
@@ -154,6 +174,7 @@ defmodule YapWeb.ExploreLive do
     ws = socket.assigns.workspace
     set = if requested in Explore.sets(ws, at), do: requested, else: "1"
     params = [sequence: ws.plan["sequence"], set: set, view: view]
+    params = if socket.assigns.outcome, do: Keyword.put(params, :outcome, socket.assigns.outcome), else: params
     params = if at == :current, do: params, else: Keyword.put(params, :milestone, at)
     push_patch(socket, to: ~p"/builds/#{ws.plan["id"]}/explore?#{params}", replace: true)
   end

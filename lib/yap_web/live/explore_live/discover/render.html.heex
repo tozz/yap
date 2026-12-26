@@ -1,0 +1,242 @@
+<div id={@id}>
+  <div :if={!@comparison} class="mechanic-discovery">
+    <p :if={@error} class="warning" role="alert">{@error}</p>
+    <div :if={@discovery} id="discover-view" class="workspace">
+      <nav aria-label="Mechanic goals">
+        <h2>Discover</h2>
+        <.form for={%{}} id="choose-mechanic" phx-change="mechanic">
+          <.input
+            type="select"
+            name="goal"
+            id="mechanic-goal"
+            label="Discover"
+            value={@goal}
+            options={Enum.map(Mechanics.outcomes(), fn {key, label, _} -> {label, key} end)}
+          />
+        </.form>
+        <div :for={{group, outcomes} <- groups()} class="group">
+          <h3>{group}</h3>
+          <button
+            :for={{key, label, _} <- outcomes}
+            id={"discover-#{key}"}
+            type="button"
+            class="outcome"
+            aria-pressed={to_string(key == @goal)}
+            phx-click="mechanic"
+            phx-value-goal={key}
+          >
+            {label}
+            <span class="icon fa-light-chevron-right" aria-hidden="true" />
+          </button>
+        </div>
+      </nav>
+      <section aria-labelledby="outcome-title">
+        <header id="current-mechanic">
+          <div class="line">
+            <h2 id="outcome-title">{Mechanics.label(@goal)}</h2>
+            <span class="hint">Set {numeral(@set)} · Level {@discovery.level}</span>
+          </div>
+          <p>{detail(@goal)}</p>
+          <p class="verdict" role="status" data-status={@current.status}>
+            <strong>{verdict(@current)}</strong>
+            <span :if={@current.names != [] and @current.status != :blocked}> · {Enum.join(@current.names, ", ")}</span>
+          </p>
+          <p :for={reason <- @current.blockers} class="warning">{reason}</p>
+          <p :if={@current.names != [] and @current.status == :blocked} class="hint">
+            {Experiment.sources(@current)}
+          </p>
+          <p :for={line <- @current.notes} :if={@goal not in [:two, :three]} class="hint">{line}</p>
+          <details :if={@discovery.existing.blocked != %{} or @discovery.existing.weapons != []}>
+            <summary>Current equipment and skill requirements</summary>
+            <p :for={{slot, messages} <- Enum.sort(@discovery.existing.blocked)} class="warning">
+              {slot_name(slot)} · {Enum.join(messages, " ")}
+            </p>
+            <div :for={skill <- @discovery.existing.weapons} class="requirement">
+              <span>{skill.name} ·</span>
+              <Results.weapon_check skill={skill} />
+            </div>
+          </details>
+        </header>
+
+        <section :if={@discovery.items != []} aria-labelledby="item-sources">
+          <h3 id="item-sources">Equipment</h3>
+          <article :for={item <- @discovery.items} class="item" id={"source-#{item.role}"}>
+            <span class="gear-art"><img src={item.icon} alt="" /></span>
+            <div class="description">
+              <div class="line">
+                <strong>{item.name}</strong>
+                <span class="status">
+                  {ownership(item.selected)}<span :if={item.target}> · {String.capitalize(item.target)} target</span>
+                </span>
+              </div>
+              <p>{effect(item.role)}</p>
+              <p class="hint">
+                <span :if={length(item.options) == 1}>{slot_name(item.selected.slot)} · </span>{requirements(
+                  item.trial.requirements
+                )}
+                <span :if={item.trial.displaced}> · Replaces {item.trial.displaced}</span>
+              </p>
+              <.form
+                :if={length(item.options) > 1}
+                id={"choose-#{item.role}"}
+                for={%{}}
+                phx-change="choose-item"
+                phx-target={@myself}
+              >
+                <.input
+                  type="select"
+                  name={"choice[#{item.role}]"}
+                  id={"pick-#{item.role}"}
+                  label={if item.selected.instance, do: "Copy and slot", else: "Try in"}
+                  disabled={!is_nil(@job)}
+                  value={item.selected.value}
+                  options={Enum.map(item.options, &{choice(&1), &1.value})}
+                />
+              </.form>
+              <p :if={length(item.options) == 1 and item.selected.label not in [nil, ""]} class="hint">
+                {item.selected.label}
+              </p>
+              <p :if={item.trial.rolls != []} class="hint">
+                {Enum.map_join(item.trial.rolls, " · ", fn {label, n} -> "#{label} #{n}" end)}
+              </p>
+              <p :for={issue <- item.trial.issues} class="warning">{issue}</p>
+              <p :for={slot <- item.trial.unverified} class="warning">{slot_name(slot)} · Requirements unverified</p>
+              <p :for={{slot, messages} <- Enum.sort(item.trial.blocked)} class="warning">
+                {slot_name(slot)} · {Enum.join(messages, " ")}
+              </p>
+              <div :for={skill <- item.trial.weapons} class="requirement">
+                <span>{skill.name} ·</span>
+                <Results.weapon_check skill={skill} />
+              </div>
+              <div :for={problem <- item.trial.affected} class="warning">
+                <strong>Set {numeral(problem.set)}</strong>
+                <p :for={slot <- problem.unverified}>{slot_name(slot)} · Requirements unverified</p>
+                <p :for={{slot, messages} <- Enum.sort(problem.blocked)}>
+                  {slot_name(slot)} · {Enum.join(messages, " ")}
+                </p>
+                <div :for={skill <- problem.weapons} class="requirement">
+                  <span>{skill.name} ·</span>
+                  <Results.weapon_check skill={skill} />
+                </div>
+              </div>
+              <p :if={item.trial.unknown != []} class="hint">Unknown rolls · {Enum.join(item.trial.unknown, ", ")}</p>
+              <%= if @job && elem(@job, 1) == item.role do %>
+                <div class="working">
+                  <span role="status">Replanning with and without {item.name}…</span>
+                  <button
+                    type="button"
+                    class="btn sm"
+                    id="cancel-comparison"
+                    phx-click="cancel-comparison"
+                    phx-target={@myself}
+                  >Cancel</button>
+                </div>
+              <% else %>
+                <button
+                  type="button"
+                  class="btn soft sm"
+                  id={"compare-#{item.role}"}
+                  aria-label={"Compare trees for #{item.name}"}
+                  phx-click="compare"
+                  phx-value-source={item.role}
+                  phx-target={@myself}
+                  disabled={!is_nil(@job)}
+                >
+                  Compare trees <span class="icon fa-light-chevron-right" aria-hidden="true" />
+                </button>
+              <% end %>
+            </div>
+          </article>
+        </section>
+
+        <section :if={@discovery.passives != []} aria-labelledby="passive-sources">
+          <h3 id="passive-sources">Passive tree</h3>
+          <article :for={source <- @discovery.passives} class="source" id={"source-#{source.role}"}>
+            <div class="line">
+              <strong>{source.name}</strong>
+              <span :if={source.role in @current.active} class="status">Allocated</span>
+            </div>
+            <p>{source.text}</p>
+            <button
+              :if={source.availability == :available}
+              type="button"
+              class="btn sm"
+              id={"pin-#{source.role}"}
+              disabled={!is_nil(@job)}
+              aria-label={"Pin #{source.name} in Routes"}
+              phx-click="pin"
+              phx-value-key={source.key}
+              phx-target={@myself}
+            >
+              <span class="icon fa-light-plus" aria-hidden="true" /> Pin in Routes
+            </button>
+            <p :if={source.availability != :available} class="hint">{passive_label(source.availability)}</p>
+          </article>
+        </section>
+
+        <section :if={@discovery.skills != []} aria-labelledby="skill-sources">
+          <h3 id="skill-sources">Skills and supports</h3>
+          <article :for={source <- @discovery.skills} class="source" id={"source-#{source.role}"}>
+            <div class="line">
+              <strong>{source.name}</strong>
+              <span class="status">{skill_label(@current.states[source.role])}</span>
+            </div>
+            <p>{effect(source.role)}</p>
+          </article>
+        </section>
+
+        <section :if={@goal in [:two, :three]} id="companion-reservation">
+          <h3>Spirit and companion skills</h3>
+          <p>{Experiment.spirit(@current.resources.spirit)}</p>
+          <p :for={gem <- @current.resources.sockets}>
+            {gem.name} · {if gem.spirit, do: "#{gem.spirit} base Spirit", else: "Reservation unknown"}
+          </p>
+          <p :for={line <- @current.notes} class="hint">{line}</p>
+          <p :if={not Enum.any?(@current.resources.sockets, & &1.companion)} class="hint">
+            No companion gem in this set. Check the skills granted by your equipment.
+          </p>
+          <p class="hint">
+            Permission alone cannot verify which beasts you can summon. Final reservation costs and granted skills are unverified.
+          </p>
+        </section>
+
+        <details :if={@discovery.related != []}>
+          <summary>
+            {if @goal == :necrotic, do: "Skills that apply Necrotic Poison directly", else: "Related passives"}
+          </summary>
+          <div :for={source <- @discovery.related} class="source">
+            <strong>{source.name}</strong>
+            <p>{source.text}</p>
+          </div>
+        </details>
+
+        <p class="hint coverage">
+          Only reviewed sources on this revision are shown. Gear targets and hypothetical items stay separate from your equipment.
+        </p>
+        <p :if={@discovery.missing != []} class="warning">
+          Some sources could not be verified against this build’s game data.
+        </p>
+      </section>
+    </div>
+  </div>
+  <%= if @comparison do %>
+    <.comparison
+      comparison={@comparison}
+      shown={@shown}
+      scenario={@scenario}
+      indices={@indices}
+      set={@set}
+      myself={@myself}
+      differences={@differences}
+    />
+    <.live_component
+      module={Finder}
+      id={"trial-#{@id}"}
+      workspace={@workspace}
+      current_scope={@current_scope}
+      at={@at}
+      set={@set}
+      experiment={@shown[@scenario]}
+    />
+  <% end %>
+</div>

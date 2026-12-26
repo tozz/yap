@@ -23,7 +23,8 @@ defmodule Yap.Explore.Routing do
     :insights,
     :saved_changes,
     :travel_changes,
-    :equipment_needs
+    :equipment_needs,
+    :trial
   ]
 
   def source(ws), do: {ws.owner, ws.plan["id"], ws.plan["sequence"], ws.revision, ws.version, ws.goals.version}
@@ -31,7 +32,12 @@ defmodule Yap.Explore.Routing do
   # Use one search on this server with at most two supervised workers.
   # A second tab gets a retryable result instead of an unbounded queue.
   def run(ws, at, goal) do
-    run = fn -> Yap.Gems.Scaling.with_cache(fn -> search(ws, at, goal) end) end
+    exclusive(fn -> search(ws, at, goal, :routes) end)
+  end
+
+  @doc false
+  def exclusive(fun) do
+    run = fn -> Yap.Gems.Scaling.with_cache(fun) end
 
     case :global.trans({__MODULE__, self()}, run, [node()], 0) do
       :aborted -> {:error, :busy}
@@ -39,14 +45,15 @@ defmodule Yap.Explore.Routing do
     end
   end
 
-  defp search(ws, at, goal) do
+  @doc false
+  def search(ws, at, goal, purpose) do
     with %{} = state <- Explore.snapshot(ws, at),
          {:ok, tree} <- Trees.fetch(ws.plan["revision"]),
-         {:ok, request} <- Routes.prepare(tree, ws.plan["class"], state, goal),
-         {:ok, profile} <- profile(ws, tree, request) do
+         {:ok, request} <- Routes.prepare(tree, ws.plan["class"], state, goal, purpose),
+         {:ok, profile} <- profile(ws, tree, request, purpose) do
       # A path with better transit nodes can reach a weapon set in fewer
       # purchases. Include it before deciding feasibility or the detour cap.
-      modes = if profile, do: Routes.modes(request) ++ [:efficient], else: Routes.modes(request)
+      modes = modes(request, purpose, profile)
 
       results =
         Calculations.compare(modes, fn
@@ -71,7 +78,7 @@ defmodule Yap.Explore.Routing do
 
       case for({_, {:ok, proposal}} <- distinct, do: proposal) do
         [] ->
-          {_, error} = List.last(distinct)
+          {_, error} = List.last(distinct, {:keep, {:error, :no_route}})
           error
 
         routes ->
@@ -89,27 +96,53 @@ defmodule Yap.Explore.Routing do
     end
   end
 
-  defp profile(_, _, %{goal: %{weights: weights}}) when map_size(weights) == 0, do: {:ok, nil}
+  # With no route goals, an item experiment can adjust attributes, add
+  # a branch or remove a conflicting passive. Don't erase the rest of the
+  # player's tree merely because the search has no explicit destinations.
+  defp modes(%{retained: kept}, :fit, _) when is_map(kept), do: [:keep]
+  defp modes(_, :fit, _), do: []
+  defp modes(request, _, nil), do: Routes.modes(request)
+  defp modes(request, _, _), do: Routes.modes(request) ++ [:efficient]
 
-  defp profile(ws, tree, request) do
+  defp profile(_, _, _, :fit), do: {:ok, nil}
+  defp profile(_, _, %{goal: %{weights: weights}}, _) when map_size(weights) == 0, do: {:ok, nil}
+
+  defp profile(ws, tree, request, _) do
     with {:ok, gear} <- Gear.fetch(ws.revision) do
       {:ok, Branches.prepare(tree, request, Priorities.prepare(tree, gear, request))}
     end
   end
 
-  defp prioritize(_, _, _, _, nil, routes), do: {routes, []}
+  defp prioritize(_, _, _, %{comparison: false}, nil, routes), do: {routes, []}
+
+  # Even without a weighted objective, try nearby attribute purchases.
+  # Recheck the item using the same dependency rules as a complete tree.
+  defp prioritize(ws, at, tree, request, nil, routes) do
+    needs = Enum.filter(routes, fn route -> elem(route.equipment_needs, 0) != [] end)
+
+    if needs == [] do
+      {routes, []}
+    else
+      {:ok, gear} = Gear.fetch(ws.revision)
+      profile = Branches.prepare(tree, request, Priorities.prepare(tree, gear, request))
+      recheck = &recheck(ws, request, &1, &2)
+
+      additional =
+        for route <- needs,
+            room = Detours.capacity(route) - route.budget.passive,
+            nodes <- Branches.fitting(tree, request, profile, route, room, recheck),
+            {:ok, next} <- [Routes.finish(tree, request, route.mode, nodes)],
+            {:ok, checked} <- [check(ws, at, tree, next, request)],
+            do: checked
+
+      {Enum.uniq_by(routes ++ additional, & &1.tree), []}
+    end
+  end
 
   defp prioritize(ws, at, tree, request, profile, routes) do
     # Re-evaluate only promising equipment branches, in the search
     # process. The path workers never need the player's private items.
-    recheck = fn route, nodes ->
-      plan = project(ws.plan, route, :copy)
-
-      case fit(ws, %{plan | "allocated" => nodes}, request) do
-        {:ok, {_, _, needs}} -> needs
-        _ -> :incompatible
-      end
-    end
+    recheck = &recheck(ws, request, &1, &2)
 
     {candidates, failures} =
       case request.goal.kind do
@@ -135,7 +168,7 @@ defmodule Yap.Explore.Routing do
                 {:ok, result} <- [check(ws, at, tree, route, request)],
                 do: result
 
-          complete_trees(profile, request.goal, checked ++ fitted)
+          complete_trees(profile, request, checked ++ fitted)
       end
 
     ranked =
@@ -146,11 +179,13 @@ defmodule Yap.Explore.Routing do
     {ranked, failures}
   end
 
-  defp complete_trees(profile, goal, routes) do
+  # In Discover the mechanic is a goal on both sides. A passive source
+  # may need a temporary pin while an item can work on the empty tree.
+  defp complete_trees(profile, request, routes) do
     ranked =
       routes
       |> Enum.filter(fn route ->
-        map_size(goal.pins) > 0 or
+        request.comparison or map_size(request.goal.pins) > 0 or
           Enum.any?(Priorities.totals(profile, route.tree["allocated"]), fn {_, value} -> value > 0 end)
       end)
       |> rank(profile)
@@ -247,10 +282,16 @@ defmodule Yap.Explore.Routing do
     Enum.any?(profile.keys, &(Map.get(right, &1, 0) > Map.get(left, &1, 0)))
   end
 
-  defp issues(route) do
-    Enum.sum_by(route.changes, fn
-      {_, :removed} -> 1
-      {_, change} -> map_size(change.blocked) + length(change.missing_weapons)
+  # Rank confirmed fits ahead of those that depend on provisional rolls,
+  # even when both fit on paper. Count the resulting state, not the delta.
+  @doc false
+  def issues(route) do
+    Enum.reduce(route.changes, {0, 0}, fn
+      {_, :removed}, {blocked, uncertain} ->
+        {blocked + 1, uncertain}
+
+      {_, change}, {blocked, uncertain} ->
+        {blocked + map_size(change.blocked) + length(change.missing_weapons), uncertain + change.unverified_count}
     end)
   end
 
@@ -273,6 +314,15 @@ defmodule Yap.Explore.Routing do
   defp fit(ws, plan, request) do
     with {:ok, inputs} <- loadouts(%{ws | plan: plan, level: request.goal.level || ws.level}) do
       {:ok, Travel.fit(request, plan["allocated"], inputs)}
+    end
+  end
+
+  defp recheck(ws, request, route, nodes) do
+    plan = project(ws.plan, route, :copy)
+
+    case fit(ws, %{plan | "allocated" => nodes}, request) do
+      {:ok, {_, _, needs}} -> needs
+      _ -> :incompatible
     end
   end
 
@@ -299,12 +349,18 @@ defmodule Yap.Explore.Routing do
     end
   end
 
-  defp compare(ws, at, tree, proposal, plan) do
+  @doc "Rebase a trial's deltas on the actual snapshot, including the swap itself."
+  def trial(ws, equipped, tree, %__MODULE__{} = proposal) do
+    compare(ws, proposal.at, tree, proposal, project(ws.plan, proposal, :copy), equipped)
+  end
+
+  defp compare(ws, at, tree, proposal, plan, equipped \\ nil) do
     scenario = %{ws | level: proposal.level || ws.level}
+    next = Map.put(equipped || ws, :plan, plan)
 
     with {:ok, _} <- Plan.validate(tree, plan),
-         {:ok, changes} <- differences(scenario, at, %{scenario | plan: plan}),
-         {:ok, saved} <- saved_changes(ws, at, plan, scenario.level) do
+         {:ok, changes} <- differences(scenario, at, %{next | level: scenario.level}),
+         {:ok, saved} <- saved_changes(ws, at, next, scenario.level) do
       delta = delta(tree, Explore.snapshot(ws, at), plan)
       {:ok, %{proposal | delta: delta, changes: changes, saved_changes: saved}}
     else
@@ -313,7 +369,7 @@ defmodule Yap.Explore.Routing do
   end
 
   defp saved_changes(%{level: level}, _, _, level), do: {:ok, nil}
-  defp saved_changes(ws, at, plan, _), do: differences(ws, at, %{ws | plan: plan})
+  defp saved_changes(ws, at, next, _), do: differences(ws, at, %{next | level: ws.level})
 
   defp differences(before, at, next) do
     old_sets = Explore.sets(before, at)

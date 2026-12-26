@@ -113,7 +113,7 @@ defmodule Yap.Builds.Allocation do
       limit: limit,
       ascendancy: ascendancy,
       ascendancy_limit: tree.limits["ascendancy"],
-      set_limit: min(limit - passive, campaign + converted)
+      set_limit: min(max(limit - passive, 0), campaign + converted)
     }
   end
 

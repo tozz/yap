@@ -5,7 +5,7 @@ defmodule YapWeb.ExploreLive.Finder do
   alias Yap.Builds.{Allocation, Plan}
   alias Yap.Calculations.Objective
   alias Yap.Explore.{Goals, Routing}
-  alias YapWeb.ExploreLive.{Passives, Results}
+  alias YapWeb.ExploreLive.{Experiment, Passives, Results}
 
   @impl true
   def update(assigns, socket) do
@@ -14,7 +14,8 @@ defmodule YapWeb.ExploreLive.Finder do
     local = socket.assigns[:workspace]
     ws = assigns.workspace
     ws = if local && local.goals.version > ws.goals.version, do: local, else: ws
-    refresh = is_nil(local) or ws.goals.version != local.goals.version
+    experiment = assigns[:experiment]
+    refresh = is_nil(local) or ws.goals.version != local.goals.version or experiment != socket.assigns[:experiment]
     socket = assign(socket, %{assigns | workspace: ws})
 
     if not refresh do
@@ -30,25 +31,33 @@ defmodule YapWeb.ExploreLive.Finder do
 
       {goal, conflict} = Goals.restore(tree, class, state, ws.goals)
 
-      goal = Objective.with_defaults(goal, tree, ws.level)
+      goal =
+        if experiment do
+          %{experiment.goal | ascendancy: experiment.route.tree["ascendancy"]}
+        else
+          Objective.with_defaults(goal, tree, ws.level)
+        end
 
-      {:ok,
-       socket
-       |> assign(
-         class: class,
-         limits: tree.limits,
-         revision: plan["revision"],
-         state: state,
-         conflict: conflict,
-         library: nil,
-         notice: nil,
-         branches: [{"No Ascendancy", ""} | Enum.map(branches, &{&1["name"], &1["id"]})],
-         locked: Objective.locked?(tree, state),
-         goal: goal,
-         job: nil,
-         confirm: nil
-       )
-       |> reset(goal)}
+      socket =
+        socket
+        |> assign(
+          experiment: experiment,
+          class: class,
+          limits: tree.limits,
+          revision: plan["revision"],
+          state: state,
+          conflict: conflict,
+          library: nil,
+          notice: nil,
+          branches: [{"No Ascendancy", ""} | Enum.map(branches, &{&1["name"], &1["id"]})],
+          locked: Objective.locked?(tree, state),
+          goal: goal,
+          job: nil,
+          confirm: nil
+        )
+        |> reset(goal)
+
+      {:ok, if(experiment, do: select(socket, experiment.route), else: socket)}
     end
   end
 
@@ -85,6 +94,15 @@ defmodule YapWeb.ExploreLive.Finder do
   end
 
   def handle_event(_, _, %{assigns: %{confirm: confirm}} = socket) when not is_nil(confirm), do: {:noreply, socket}
+
+  # A comparison uses the same inspector and save dialog, but never edits
+  # saved goals or turns a temporary search constraint into a saved pin.
+  def handle_event(event, _, %{assigns: %{experiment: %{route: route}}} = socket)
+      when event not in ["inspect", "uninspect"] and
+             not (event == "copy" and route.trial.copy?) and
+             not (event == "replace" and route.trial.replace?) do
+    {:noreply, socket}
+  end
 
   def handle_event("cancel", _, %{assigns: %{job: job}} = socket) when not is_nil(job) do
     {:noreply, socket |> cancel_async(job) |> assign(job: nil)}
@@ -275,7 +293,7 @@ defmodule YapWeb.ExploreLive.Finder do
     end
   end
 
-  def handle_event("copy", _, %{assigns: %{selected: %Routing{} = route}} = socket) do
+  def handle_event("copy", _, %{assigns: %{selected: %Routing{trial: nil} = route}} = socket) do
     confirm(socket, route, :copy)
   end
 
@@ -283,9 +301,11 @@ defmodule YapWeb.ExploreLive.Finder do
     confirm(socket, route, :milestone)
   end
 
-  def handle_event("replace", _, %{assigns: %{selected: %Routing{} = route}} = socket) do
-    case Explore.replacement(socket.assigns.current_scope, socket.assigns.workspace, route) do
-      {:ok, current} -> confirm(socket, current, :replace)
+  def handle_event(event, _, %{assigns: %{selected: %Routing{} = route}} = socket) when event in ["copy", "replace"] do
+    action = if event == "copy", do: :copy, else: :replace
+
+    case Explore.confirm_route(socket.assigns.current_scope, socket.assigns.workspace, route, action) do
+      {:ok, current} -> confirm(socket, current, action)
       {:error, reason} -> {:noreply, error(socket, reason)}
     end
   rescue
@@ -552,7 +572,8 @@ defmodule YapWeb.ExploreLive.Finder do
     for {show, text} <- [
           {reserved > 0, "#{points(reserved)} reserved for weapon sets."},
           {left > 0, "#{points(left)} left. Explore found no other matching path within this allowance."},
-          {is_nil(goal.ascendancy), "Choose an Ascendancy in Edit goals to include its passives."},
+          {is_nil(goal.ascendancy),
+           "Choose an Ascendancy in #{if route.trial, do: "Routes", else: "Edit goals"} to include its passives."},
           {ascendancy > 0, "#{points(ascendancy)} left in Ascendancy. #{unspent(route)}"},
           {missing != [], "No known gain for #{Enum.join(missing, ", ")}."}
         ],
@@ -560,6 +581,7 @@ defmodule YapWeb.ExploreLive.Finder do
         do: text
   end
 
+  defp unspent(%{trial: %{}, insights: %{decisions: [_ | _]}}), do: "Review the available notables in Routes."
   defp unspent(%{insights: %{decisions: [_ | _]}}), do: "Review the notables below to unlock more bonuses."
   defp unspent(_), do: "No further verified step matched your goals."
 
@@ -717,10 +739,10 @@ defmodule YapWeb.ExploreLive.Finder do
     s = socket.assigns
     # The current build can differ from both the milestone and its preview.
     changes =
-      if action == :replace and s.at != :current do
-        changes(s, route, s.workspace.plan)
-      else
-        Enum.filter(s.changes, & &1.set)
+      cond do
+        action == :replace and s.at != :current -> changes(s, route, s.workspace.plan)
+        route.trial -> s.changes
+        true -> Enum.filter(s.changes, & &1.set)
       end
 
     position = if action == :milestone, do: milestone_position(s, route)
@@ -853,6 +875,7 @@ defmodule YapWeb.ExploreLive.Finder do
 
     for {changed, label, names} <- [
           {true, "can no longer equip", Enum.map(blocked, &Results.slot_name/1)},
+          {true, "has unverified requirements for", Enum.map(change.unverified, &Results.slot_name/1)},
           {true, "now needs a compatible weapon for", Enum.uniq(new)},
           {false, "still cannot equip", Enum.map(existing, &Results.slot_name/1)},
           {false, "still needs a compatible weapon for", missing -- new}

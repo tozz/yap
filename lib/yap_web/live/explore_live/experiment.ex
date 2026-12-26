@@ -1,0 +1,136 @@
+defmodule YapWeb.ExploreLive.Experiment do
+  use YapWeb, :html
+  alias Yap.Calculations.Mechanics
+  import YapWeb.ExploreLive.Results, only: [numeral: 1, slot_name: 1]
+
+  def title(:current), do: "Starting tree"
+  def title(:direct), do: "Direct swap"
+  def title(:with_item), do: "Replan with item"
+  def title(:without_item), do: "Replan without"
+
+  def status(%{over?: true}), do: "Over budget"
+  def status(%{source: :blocked}), do: "Cannot equip"
+  def status(%{source: :incompatible}), do: "Incompatible weapons"
+  def status(%{source: :transformed}), do: "Modifiers replaced"
+  def status(%{source: :provisional}), do: "Requirements unclear"
+  def status(%{source: :absent}), do: "Inactive item"
+  def status(%{verdict: verdict}), do: status(verdict)
+  def status(%{status: :allowed}), do: "Allowed"
+  def status(%{status: :conditional}), do: "Conditional"
+  def status(%{status: :missing}), do: "No active source"
+  def status(%{status: :blocked}), do: "Blocked"
+  def status(%{status: :provisional}), do: "Unverified"
+
+  def sources(%{names: []}), do: nil
+
+  def sources(%{status: :blocked, outcome: :stack, names: names}),
+    do: "Extra capacity from #{Enum.join(names, " + ")}"
+
+  def sources(%{status: :blocked, names: names}), do: "Source · #{Enum.join(names, " + ")}"
+  def sources(verdict), do: Enum.join(verdict.names, " + ")
+
+  def spirit(%{value: n, status: :provisional}), do: "#{n} provisional Spirit"
+  def spirit(%{value: n, status: :partial}), do: "#{n} known Spirit, plus unknown rolls"
+  def spirit(%{value: n}) when is_integer(n), do: "#{n} Spirit from known sources"
+  def spirit(_), do: "Available Spirit unknown"
+
+  attr :option, :map, required: true
+  attr :set, :string, required: true
+
+  def overview(assigns) do
+    assigns = assign(assigns, trial: assigns.option.route.trial, result: assigns.option.verdict)
+
+    ~H"""
+    <h2 id="route-title">{title(@trial.scenario)}</h2>
+    <div id="trial-outcome" aria-live="polite">
+      <p>
+        <strong>Set {numeral(@set)} · {status(@option)}</strong>
+        <span :if={sources(@result)}> · {sources(@result)}</span>
+      </p>
+      <p :if={@option.over?} class="warning">This allocation exceeds the comparison’s point allowance.</p>
+      <p :for={reason <- @result.blockers} class="warning">{reason}</p>
+      <p :if={@option.source == :blocked && Mechanics.permits?(@result)} class="hint">
+        The other sources still apply independently of this item.
+      </p>
+      <p :if={@trial.displaced} class="hint">Replaces {@trial.displaced} in {slot_name(@trial.equip.slot)}.</p>
+      <p :if={@trial.scenario == :direct && @trial.equip.equipped} class="hint">
+        Already equipped. The direct swap leaves this snapshot unchanged.
+      </p>
+      <p :if={@trial.scenario == :without_item && @trial.equip} class="hint">
+        Uses your {@trial.equip.name} in {slot_name(@trial.equip.slot)}
+        <span :if={@trial.equip.label not in [nil, ""]}> · {@trial.equip.label}</span>
+      </p>
+      <p :for={slot <- @trial.empty} class="hint">{slot_name(slot)} is empty in this comparison.</p>
+      <p :for={{set, other} <- Enum.sort(@option.sets)} :if={set != @set} class="hint">
+        Set {numeral(set)} · {status(other.verdict)}
+        <span :if={sources(other.verdict)}> · {sources(other.verdict)}</span>
+      </p>
+      <p :if={@trial.outcome in [:two, :three]} class="hint">
+        {spirit(@result.resources.spirit)}. Final reservation costs are unverified.
+      </p>
+      <p :for={line <- @result.notes} class="hint">{line}</p>
+    </div>
+    """
+  end
+
+  defp save_slot("main" <> set = slot), do: "Set #{numeral(set)} · #{slot_name(slot)}"
+  defp save_slot("off" <> set = slot), do: "Set #{numeral(set)} · #{slot_name(slot)}"
+  defp save_slot(slot), do: slot_name(slot)
+
+  attr :trial, :map, required: true
+  attr :action, :atom, required: true
+  attr :level, :integer, required: true
+
+  def confirm(assigns) do
+    trial = assigns.trial
+    sets = Enum.sort_by(trial.applied, fn {set, _} -> {set != trial.set, set} end)
+    assigns = assign(assigns, item: trial.equip, after_save: sets)
+
+    ~H"""
+    <div id="trial-save-details">
+      <%= if @action == :copy do %>
+        <p :if={@item}>
+          <%= cond do %>
+            <% @trial.move_from && @trial.move_from.interim == :move -> %>
+              <strong>{@item.name}</strong> moves from {save_slot(@trial.move_from.slot)} to {save_slot(@item.slot)}.
+              The interim item moves with it. <span :if={@trial.target}>This replaces the destination target.</span>
+            <% @trial.target["item"] == @item.item -> %>
+              <strong>{save_slot(@item.slot)} · {@item.name}</strong> stays the Gear target.
+            <% @trial.target -> %>
+              <strong>{save_slot(@item.slot)} · {@item.name}</strong> replaces the Gear target.
+            <% true -> %>
+              <strong>{save_slot(@item.slot)} · {@item.name}</strong> becomes an essential Gear target.
+          <% end %>
+          <%= if @item.instance do %>
+            The copy equips your owned item<span :if={@item.label not in [nil, ""]}> “{@item.label}”</span>.
+          <% else %>
+            The item is hypothetical. Your equipped items stay unchanged.
+          <% end %>
+        </p>
+        <p :if={@trial.move_from && @trial.move_from.interim != :move}>
+          The copy removes this target from {save_slot(@trial.move_from.slot)}.
+          <span :if={@trial.move_from.interim == :promote}>The interim item takes its place.</span>
+        </p>
+        <p :if={@trial.guide_warning} class="warning">Check the Gear targets. {@trial.guide_warning}</p>
+        <p :for={slot <- @trial.empty}>The copy unequips the item in {save_slot(slot)}.</p>
+        <p :if={@trial.omit && elem(@trial.omit, 1) != []}>
+          The copy removes the tested item from Gear in {Enum.map_join(elem(@trial.omit, 1), ", ", &save_slot/1)}.
+          An interim item takes its place where available.
+        </p>
+      <% else %>
+        <p>Only the current passive tree changes. Skills, Gear, notes, milestones and equipped items stay unchanged.</p>
+      <% end %>
+      <div>
+        <strong>After saving · Level {@level} · {Mechanics.label(@trial.outcome)}</strong>
+        <p :for={{set, result} <- @after_save} id={"trial-saved-set-#{set}"}>
+          Set {numeral(set)} · {status(result)}
+          <span :if={sources(result)}> · {sources(result)}</span>
+        </p>
+        <p :for={reason <- Enum.uniq(Enum.flat_map(@after_save, fn {_, result} -> result.blockers end))} class="warning">
+          {reason}
+        </p>
+      </div>
+    </div>
+    """
+  end
+end

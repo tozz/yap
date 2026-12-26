@@ -22,6 +22,7 @@ defmodule YapWeb.ExploreLive.Results do
     {:armour_percent, "Armour modifier", "%"},
     {:spirit, "Spirit", ""},
     {:spirit_percent, "Spirit modifier", "%"},
+    {:companion_efficiency, "Companion reservation efficiency", "%"},
     {:requirements, "Item attribute requirements", "%"},
     {:weapon_requirements, "Martial weapon attribute requirements", "%"},
     {:focus_effect, "Bonuses from a focus", "%"},
@@ -40,6 +41,7 @@ defmodule YapWeb.ExploreLive.Results do
     {:poison_chance, "Chance to poison on hit", "%"},
     {:poison, "Poison magnitude", "%"},
     {:duration, "Poison duration", "%"},
+    {:final_poison_duration, "Poison duration multiplier adjustment", "%"},
     {:faster, "Faster poison damage", "%"},
     {:extra_poison, "Additional poison capacity", ""},
     {:opening, "Magnitude against unpoisoned enemies", "%"},
@@ -86,6 +88,7 @@ defmodule YapWeb.ExploreLive.Results do
       <p :for={{slot, messages} <- Enum.sort(@change.blocked)} class="warning">
         {slot_name(slot)} · {Enum.join(messages, " ")}
       </p>
+      <p :for={slot <- @change.unverified} class="warning">{slot_name(slot)} · Requirements unverified</p>
       <p :for={slot <- @change.unblocked}>{slot_name(slot)} now meets its known requirements.</p>
       <div :for={skill <- @change.skills}>
         <strong>{skill.name}</strong>

@@ -143,7 +143,7 @@ export const RouteMap = {
 
       tools.addEventListener("click", (event) => this.moveCamera(event.target.closest("button")?.dataset.action), { signal });
     } catch {
-      if (!signal.aborted) status.textContent = "Map unavailable. You can still search for passives and compare routes.";
+      if (!signal.aborted) status.textContent = "Map unavailable. You can still review the route details.";
     }
   },
   moveCamera(action) {

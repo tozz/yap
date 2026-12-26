@@ -155,6 +155,37 @@ The server checks item levels, attributes, hand conflicts, weapon restrictions a
 
 The [reviewed profiles](lib/yap/calculations/profiles.ex) match exact game identities, bases and effects for specific patches. Sync logs changed profiles and leaves them unverified. Run `Yap.Calculations.Profiles.pending(catalogue)` on any stored revision to see what requires review. Keep earlier contracts when reviewing a new revision. Unreviewed item text never becomes executable rules.
 
+### Discover mechanics
+
+Choose **Explore → Discover** and the outcome you want on a particular snapshot and weapon set. [Reviewed sources](lib/yap/calculations/mechanics/sources.ex) come from that build’s game data. Each equipment suggestion distinguishes an equipped item, an owned copy and a hypothetical item. Choose a copy and hand to inspect the requirements and any new problems across sets. A Gear target can suggest a slot without implying ownership. **Pin in Routes** adds a passive to the working goals.
+
+The default choice favors a worn copy that meets the comparison level and a compatible hand. You can override either choice. A shared item can change what another set can equip. Discover flags new requirements on those sets, including items that now depend on an unverified bonus.
+
+For a Spirit Walker, compare **Two different companions** with **Three different companions**. Trusted Kinship and Yriel’s Fostering grant the same limit. Sylvan’s Effigy allows one of each type. The Natural Order still limits unique tamed beasts to one. The [server checks](lib/yap/calculations/mechanics.ex) distinguish permission, known Spirit and base gem reservations. Final costs and which companions are actually summoned remain unverified.
+
+For a poison Assassin, compare ordinary stacking, all hit damage contributing to poison, and conversion to Necrotic Poison. Lethal Venom blocks ordinary stacking and has a chance to reapply a poison on expiry. Splinter of Lorrata affects the spear’s poisons. Viper Strike needs daggers. Extra capacity on a support is scoped to the supported hit. The first verified case is Escalating Poison linked to Viper Strike. Skills applying Necrotic Poison directly are listed separately.
+
+### Compare an item
+
+Select **Compare trees** beside a reviewed item in Discover. [The comparison](lib/yap/explore/comparison.ex) uses the same snapshot, weapon set, level and point allowances in all four views.
+
+| View | What changes |
+| --- | --- |
+| Starting tree | The selected snapshot with your actual equipment at the comparison level |
+| Direct swap | The chosen item and slot, with every passive left in place |
+| Replan with item | Adjust the shared tree with the chosen item equipped |
+| Replan without | Keep your equipment, removing the tested unique from this set if worn. Try passive alternatives and a relevant spare you own. |
+
+Both searches use the saved Routes settings. With no destinations or weighted tree to generate, Explore keeps the existing path where possible and tries travel changes or a branch to meet requirements. A temporary search can try refunding an unpinned conflicting passive or retaining a redundant source for its other effects. It preserves required and excluded sockets and existing weapon branches. The search is bounded. An unsuccessful search can miss a valid combination.
+
+Select a scenario or another path to inspect the tree. **Compare both replans** shows the differences between the two selected alternatives on every set. The map and change list compare the selected scenario with the original snapshot. Reviewed items show which skills they grant or take away. The effects of those skills, including their reservation costs and persistence after a weapon swap, remain unverified.
+
+**Save a copy** records the trial item as a Gear target. A real owned copy can be equipped on the new build. A hypothetical item never enters your collection. The without-item copy omits the tested unique in the affected slots and promotes an interim target when available. Moving Sylvan’s Effigy between hands keeps a compatible interim in its old slot. An interim sceptre can move with Effigy to keep the two as alternatives.
+
+**Replace current tree** changes the passives only, with confirmation and Undo. Both save dialogs show the outcome for each weapon set using the items the character will actually wear at the saved level. Expand the passive counts to check individual changes. The original goals stay independent of the temporary search constraints.
+
+See [planning with weapon sets](docs/explore-weapon-sets.md) for the next steps on skill recommendations, reservation costs and changes when switching sets.
+
 ### Find a passive route
 
 Choose **Explore → Routes** on a saved build or milestone. New builds open in **Complete tree**. Pick a target level and at least one goal weight. Switch to **Connect pins** to find paths to specific passives. Select a socket on the map or search by name or effect, then require or exclude it.

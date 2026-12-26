@@ -17,7 +17,7 @@ defmodule Yap.Calculations.Travel do
         true
 
       _ ->
-        request.goal.kind == :tree and not is_map_key(request.required, key) and
+        (request.goal.kind == :tree or request[:comparison] == true) and not is_map_key(request.required, key) and
           is_map_key(@attributes, request.original[key])
     end
   end
@@ -37,7 +37,7 @@ defmodule Yap.Calculations.Travel do
       |> Enum.sort()
 
     flexible = MapSet.new(sockets, &elem(&1, 1))
-    sets = Enum.map(inputs, &without_choices(&1, flexible))
+    sets = Enum.map(inputs, &without_choices(&1, flexible, request[:comparison]))
     preferred = Enum.frequencies_by(sockets, &elem(&1, 2))
     {blocked, missing, gaps} = check(sets, preferred)
     initial = {{length(blocked), missing, 0, 0, length(sockets)}, [], {gaps, 0}}
@@ -55,7 +55,7 @@ defmodule Yap.Calculations.Travel do
     {assigned, Enum.frequencies_by(changes, &elem(&1, 2)), remaining}
   end
 
-  defp without_choices(input, flexible) do
+  defp without_choices(input, flexible, comparison) do
     totals =
       for {key, entry} <- input.passives, reduce: %{} do
         acc ->
@@ -63,7 +63,7 @@ defmodule Yap.Calculations.Travel do
           Rules.add(acc, Rules.contributions(fixed, input))
       end
 
-    {input, totals}
+    {input, totals, comparison}
   end
 
   # Start with no reserved travel. The next useful distribution must
@@ -100,9 +100,9 @@ defmodule Yap.Calculations.Travel do
     gains = gains(counts)
 
     {blocked, missing, gaps} =
-      for {input, base} <- sets, reduce: {[], 0, []} do
+      for {input, base, comparison} <- sets, reduce: {[], 0, []} do
         {blocked, missing, goals} ->
-          {totals, issues, weapons} = loadout(input, Rules.add(base, gains))
+          {totals, issues, weapons} = loadout(input, Rules.add(base, gains), comparison)
           slots = for slot <- Map.keys(issues), do: {input.weapon_set, slot}
           {slots ++ blocked, missing + weapons, Requirements.shortfalls(input, totals, issues) ++ goals}
       end
@@ -110,13 +110,22 @@ defmodule Yap.Calculations.Travel do
     {blocked, missing, Enum.uniq(gaps)}
   end
 
-  defp loadout(%{skills: [_ | _]} = input, passives) do
+  # A provisional prerequisite may make an item look wearable. During
+  # comparison, search the independent thresholds that would prove it.
+  defp loadout(input, passives, true) do
+    result = Requirements.assess(input, passives)
+    verified = Map.drop(result.active, result.provisional)
+    missing = Report.missing_weapons(input, result.active, result.totals, verified)
+    {result.verified_totals, Map.merge(result.issues, result.dependencies), missing}
+  end
+
+  defp loadout(%{skills: [_ | _]} = input, passives, _) do
     {totals, active, issues, provisional} = Requirements.equip(input, passives)
     missing = Report.missing_weapons(input, active, totals, Map.drop(active, provisional))
     {totals, issues, missing}
   end
 
-  defp loadout(input, passives) do
+  defp loadout(input, passives, _) do
     {totals, _, issues} = Requirements.activate(input, passives)
     {totals, issues, 0}
   end

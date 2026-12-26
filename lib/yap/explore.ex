@@ -7,7 +7,7 @@ defmodule Yap.Explore do
   alias Yap.{Builds, Calculations, Gear, Repo, Trees}
   alias Yap.Builds.{Build, Plan}
   alias Yap.Calculations.Equipment
-  alias Yap.Explore.{Collection, Goals, Routing}
+  alias Yap.Explore.{Collection, Comparison, Discovery, Goals, Routing, Trial}
   alias Yap.Gear.Picker
   alias Yap.Users.Scope
 
@@ -76,6 +76,15 @@ defmodule Yap.Explore do
 
   def report(_, _, _, _), do: {:error, :unavailable}
 
+  def discover(scope, workspace, at, set, outcome \\ nil, selections \\ %{})
+
+  def discover(%Scope{user: %{id: owner}}, %__MODULE__{owner: owner} = ws, at, set, outcome, selections)
+      when is_binary(owner) and is_map(selections) do
+    Discovery.find(ws, at, set, outcome, selections)
+  end
+
+  def discover(_, _, _, _, _, _), do: {:error, :unavailable}
+
   @doc "Preview one swap, rechecking even the other sets that depend on the same item. No writes."
   def preview(
         %Scope{user: %{id: owner}},
@@ -124,25 +133,43 @@ defmodule Yap.Explore do
 
   @doc "Check the owner and all revisions around the search, without holding database locks during it."
   def routes(scope, expected, at, goal) do
+    checked_search(scope, expected, &Routing.run(&1, at, goal))
+  end
+
+  @doc "Compare a reviewed source on both sides of a replan. No inventory or build writes."
+  def compare_item(scope, expected, at, set, outcome, role, choice, selections \\ %{}) do
+    checked_search(scope, expected, &Comparison.run(&1, at, set, outcome, role, Map.put(selections, role, choice)))
+  end
+
+  defp checked_search(scope, expected, search) do
     with {:ok, ws} <- transact(scope, expected, fn _, _, ws -> {:ok, ws} end),
-         {:ok, results} <- Routing.run(ws, at, goal) do
+         {:ok, results} <- search.(ws) do
       transact(scope, ws, fn _, _, _ -> {:ok, results} end)
     end
   end
 
   def replacement(scope, expected, %Routing{} = proposal) do
+    confirm_route(scope, expected, proposal, :replace)
+  end
+
+  def confirm_route(scope, expected, %Routing{} = proposal, action) when action in [:copy, :replace] do
     with {:ok, ws} <- transact(scope, expected, fn _, _, ws -> {:ok, ws} end) do
-      Routing.replacement(ws, proposal)
+      cond do
+        proposal.source != Routing.source(ws) -> {:error, :stale}
+        proposal.trial -> Comparison.confirm(ws, proposal, action)
+        action == :replace -> Routing.replacement(ws, proposal)
+        true -> {:ok, proposal}
+      end
     end
   end
 
   @doc "Save only a server-held proposal. Private equipment is referenced separately from the copy."
   def apply_route(scope, expected, %Routing{} = proposal, action) do
     transact(scope, expected, fn plan, collection, ws ->
-      if proposal.source == Routing.source(ws) do
-        save_route(scope, plan, collection, ws.goals, proposal, action)
-      else
-        {:error, :stale}
+      cond do
+        proposal.source != Routing.source(ws) -> {:error, :stale}
+        not Trial.allowed?(proposal.trial, action) -> {:error, :invalid}
+        true -> save_route(scope, plan, collection, ws.goals, proposal, action)
       end
     end)
   end
@@ -151,9 +178,15 @@ defmodule Yap.Explore do
     copy =
       plan
       |> Routing.project(proposal, :copy)
+      |> Trial.copy_gear(proposal.trial, collection.gear_revision)
       |> Map.merge(%{"name" => name, "id" => Ecto.UUID.generate(), "sequence" => 0})
 
-    profile = Map.get(collection.loadouts, plan["id"], %{"slots" => %{}}) |> Map.put("sequence", 1)
+    profile =
+      collection.loadouts
+      |> Map.get(plan["id"], %{"slots" => %{}})
+      |> Trial.copy_equipment(proposal.trial)
+      |> Map.put("sequence", 1)
+
     cloned = Map.put(collection.loadouts, copy["id"], profile)
 
     with {:ok, 1} <- Builds.save(scope, copy),

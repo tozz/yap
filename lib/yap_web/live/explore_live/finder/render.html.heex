@@ -63,8 +63,8 @@
       <small>{status(@inspected, @selected, @goal, @set)}</small>
       <p :for={text <- @inspected.stats}>{text}</p>
       <p :if={@inspected.options != [] && @inspected.choice} id="socket-choice">{@inspected.choice}</p>
-      <p :if={!@inspected.targetable} class="hint">Only shared passives can be required or excluded.</p>
-      <div :if={@inspected.targetable} class="actions">
+      <p :if={!@experiment && !@inspected.targetable} class="hint">Only shared passives can be required or excluded.</p>
+      <div :if={!@experiment && @inspected.targetable} class="actions">
         <button
           :if={@inspected.options == []}
           type="button"
@@ -122,44 +122,53 @@
       {@error}
     </p>
     <%= if @selected do %>
-      <div class="line">
-        <h2 id="route-title">{if @goal.kind == :tree, do: "Best trees found", else: "Best routes found"}</h2>
-        <button type="button" class="btn sm" id="edit-route" phx-click="edit" phx-target={@myself}>Edit goals</button>
-      </div>
-      <p class="hint">
-        Level {@goal.level} · {points(@goal.campaign, "campaign point")}
-        <br />Gear checked at this level on every weapon set.
-      </p>
-      <p :if={@selected.changes[@set] == :removed} class="hint">
-        Set {Results.numeral(@set)} is removed. The map shows set I.
-      </p>
-      <p :if={map_size(@goal.weights) > 0} id="active-weights" class="hint">{weights(@goal)}</p>
-      <p :if={map_size(Map.delete(@goal.weights, :refunds)) > 0} class="hint">
-        Known modifiers from shared and Ascendancy passives. Final damage and survival depend on the rest of the build.
-      </p>
-      <div class="alternatives" role="group" aria-label="Preview a route">
-        <button
-          :for={route <- @routes}
-          type="button"
-          class="alternative"
-          id={"preview-#{route.mode}"}
-          phx-click="select"
-          phx-target={@myself}
-          phx-value-mode={route.mode}
-          aria-pressed={to_string(route.mode == @selected.mode)}
-        >
-          <strong>{label(route.mode)}</strong>
-          <span>{point_label(route)}</span>
-          <span class="gain">+{route.delta.totals.added}</span>
-          <span class="cost">−{route.delta.totals.refunded}</span>
-          <small :if={route.insights && map_size(Map.delete(@goal.weights, :refunds)) > 0}>
-            {if route.insights.benefits == [], do: "No matching known bonuses", else: benefits(route.insights.benefits)}
-          </small>
-        </button>
-      </div>
-      <p :for={{mode, reason} <- @skipped} class="hint">
-        <strong>{label(mode)} skipped.</strong> {message(reason, assigns)}
-      </p>
+      <%= if @experiment do %>
+        <Experiment.overview option={@experiment} set={@set} />
+        <p :if={@selected.insights && @selected.insights.benefits != []} class="hint">
+          {benefits(@selected.insights.benefits)} from shared and Ascendancy passives.
+        </p>
+      <% else %>
+        <div class="line">
+          <h2 id="route-title">{if @goal.kind == :tree, do: "Best trees found", else: "Best routes found"}</h2>
+          <button type="button" class="btn sm" id="edit-route" phx-click="edit" phx-target={@myself}>Edit goals</button>
+        </div>
+        <p class="hint">
+          Level {@goal.level} · {points(@goal.campaign, "campaign point")}
+          <br />Gear checked at this level on every weapon set.
+        </p>
+        <p :if={@selected.changes[@set] == :removed} class="hint">
+          Set {Results.numeral(@set)} is removed. The map shows set I.
+        </p>
+        <p :if={map_size(@goal.weights) > 0} id="active-weights" class="hint">{weights(@goal)}</p>
+        <p :if={map_size(Map.delete(@goal.weights, :refunds)) > 0} class="hint">
+          Known modifiers from shared and Ascendancy passives. Final damage and survival depend on the rest of the build.
+        </p>
+        <div class="alternatives" role="group" aria-label="Preview a route">
+          <button
+            :for={route <- @routes}
+            type="button"
+            class="alternative"
+            id={"preview-#{route.mode}"}
+            phx-click="select"
+            phx-target={@myself}
+            phx-value-mode={route.mode}
+            aria-pressed={to_string(route.mode == @selected.mode)}
+          >
+            <strong>{label(route.mode)}</strong>
+            <span>{point_label(route)}</span>
+            <span class="gain">+{route.delta.totals.added}</span>
+            <span class="cost">−{route.delta.totals.refunded}</span>
+            <small :if={route.insights && map_size(Map.delete(@goal.weights, :refunds)) > 0}>
+              {if route.insights.benefits == [],
+                do: "No matching known bonuses",
+                else: benefits(route.insights.benefits)}
+            </small>
+          </button>
+        </div>
+        <p :for={{mode, reason} <- @skipped} class="hint">
+          <strong>{label(mode)} skipped.</strong> {message(reason, assigns)}
+        </p>
+      <% end %>
       <div class="summary" aria-live="polite">
         <strong>{@selected.budget.passive} / {@selected.budget.limit} shared</strong>
         <span :if={@goal.ascendancy}>{@selected.budget.ascendancy} / {@selected.budget.ascendancy_limit} Ascendancy</span>
@@ -173,14 +182,15 @@
       <p :if={@selected.travel_changes != %{}} id="travel-changes" class="hint">
         Adjusted for equipment · {travel_changes(@selected.travel_changes)}
       </p>
-      <div :if={@goal.kind == :tree} id="tree-balance">
+      <div :if={@goal.kind == :tree && @selected.insights} id="tree-balance">
         <p :for={text <- balance(@selected, @goal)} class="hint">{text}</p>
       </div>
       <p :for={reason <- @selected.insights[:warnings] || []} class="warning">{reason}</p>
       <.requirements id="route-requirements" changes={@selected.changes} />
-      <div class="actions saves">
+      <div :if={!@experiment || @selected.trial.copy?} class="actions saves">
         <button type="button" class="btn primary" id="route-copy" phx-click="copy" phx-target={@myself}>Save a copy</button>
         <button
+          :if={!@experiment || @selected.trial.replace?}
           type="button"
           class="btn"
           id="route-replace"
@@ -189,10 +199,11 @@
           disabled={Routing.current_tree(@workspace.plan) == @selected.tree}
         >Replace current tree…</button>
       </div>
-      <p :if={Routing.current_tree(@workspace.plan) == @selected.tree} class="hint">
+      <p :if={!@experiment && Routing.current_tree(@workspace.plan) == @selected.tree} class="hint">
         This is already the current tree.
       </p>
       <button
+        :if={!@experiment}
         type="button"
         class="btn link sm milestone"
         id="route-milestone"
@@ -200,7 +211,7 @@
         phx-target={@myself}
         disabled={length(@workspace.plan["milestones"] || []) >= Plan.max_milestones()}
       >Save as milestone</button>
-      <p :if={length(@workspace.plan["milestones"] || []) >= Plan.max_milestones()} class="hint">
+      <p :if={!@experiment && length(@workspace.plan["milestones"] || []) >= Plan.max_milestones()} class="hint">
         {message(:milestone_limit, assigns)}
       </p>
       <details :if={@sources != []} id="route-sources" class="node-list" phx-mounted={JS.ignore_attributes("open")}>
@@ -226,7 +237,7 @@
             {"nearby", "route-nearby", "Nearby notables", @nearby}
           ]
         }
-        :if={entries != []}
+        :if={!@experiment && entries != []}
         id={id}
       >
         <h3>{title}</h3>
@@ -281,7 +292,7 @@
           <span class="icon fa-light-crosshairs" aria-hidden="true" />
         </button>
       </details>
-      <h3>Effect on your build</h3>
+      <h3>{if @experiment, do: "Compared with your snapshot", else: "Effect on your build"}</h3>
       <.comparison
         :for={set <- [@set | List.delete(Enum.sort(Map.keys(@selected.changes)), @set)]}
         :if={@selected.changes[set]}
@@ -587,10 +598,15 @@
       <% end %>
     </:title>
     <div class="route-confirmation">
+      <% route = @confirm.route %>
       <p :if={@error} class="warning" role="alert">{@error}</p>
       <%= case @confirm.action do %>
         <% :copy -> %>
-          <p>
+          <p :if={route.trial}>
+            Your original stays unchanged. The copy keeps your goals, notes and milestones.
+            <span :if={@at != :current}>Skills and Gear start from {source_name(@at, @state)}.</span>
+          </p>
+          <p :if={is_nil(route.trial)}>
             Your original stays unchanged. The copy keeps your Explore goals, notes and milestones,
             with the skills and Gear from {source_name(@at, @state)}.
             Equipped items stay in your private collection.
@@ -601,7 +617,9 @@
             Your current build and existing milestones stay unchanged.
           </p>
         <% :replace -> %>
-          <p>Only the current passive tree will change. Skills, Gear, notes and milestones stay as they are.</p>
+          <p :if={is_nil(route.trial)}>
+            Only the current passive tree will change. Skills, Gear, notes and milestones stay as they are.
+          </p>
           <p :if={@at != :current}>
             This tree started from {source_name(@at, @state)}.
           </p>
@@ -615,31 +633,48 @@
             </p>
           <% end %>
       <% end %>
-      <% route = @confirm.route %>
-      <p class="summary">
-        <span>{route.delta.totals.added} added</span>
-        · <span>{route.delta.totals.refunded} refunded</span>
-        · <span>{route.delta.totals.changed} changed</span>
-      </p>
-      <details :for={change <- @confirm.changes} open={length(change.entries) <= 5}>
-        <summary>{change.label} {length(change.entries)}</summary>
-        <p>{names(change)}</p>
-      </details>
+      <Experiment.confirm :if={route.trial} trial={route.trial} action={@confirm.action} level={@workspace.level} />
+      <%= if route.trial do %>
+        <details :if={@confirm.changes != []} id="trial-passives">
+          <summary>
+            {route.delta.totals.added} added · {route.delta.totals.refunded} refunded · {route.delta.totals.changed} changed
+          </summary>
+          <p :for={change <- @confirm.changes}>
+            <strong>{change.label} {length(change.entries)}</strong> · {names(change)}
+          </p>
+        </details>
+        <p :if={@confirm.changes == []}>No passive changes.</p>
+      <% else %>
+        <p class="summary">
+          <span>{route.delta.totals.added} added</span>
+          · <span>{route.delta.totals.refunded} refunded</span>
+          · <span>{route.delta.totals.changed} changed</span>
+        </p>
+        <details :for={change <- @confirm.changes} open={length(change.entries) <= 5}>
+          <summary>{change.label} {length(change.entries)}</summary>
+          <p>{names(change)}</p>
+        </details>
+      <% end %>
       <p :if={route.delta.ascendancy}>
         Ascendancy · {branch_name(@branches, route.tree["ascendancy"])}
       </p>
-      <p>Target level {@goal.level} · {points(@goal.campaign, "campaign point")}</p>
+      <p :if={is_nil(route.trial) or @goal.level != @workspace.level}>
+        Target level {@goal.level} · {points(@goal.campaign, "campaign point")}
+      </p>
       <.requirements
         :if={route.saved_changes}
         id="preview-requirements"
         changes={route.changes}
         except={route.saved_changes}
       />
-      <details :if={@confirm.action == :replace and @at != :current} open>
+      <details
+        :if={@confirm.action == :replace and (@at != :current or not is_nil(route.trial))}
+        open={is_nil(route.trial)}
+      >
         <summary>Changes to the current build</summary>
         <.comparison :for={{set, diff} <- Enum.sort(route.changes)} set={set} diff={diff} />
       </details>
-      <p :if={route.saved_changes}>Your character stays at level {@workspace.level}.</p>
+      <p :if={route.saved_changes && is_nil(route.trial)}>Your character stays at level {@workspace.level}.</p>
       <.requirements id="confirm-requirements" changes={route.saved_changes || route.changes} />
       <details :if={route.saved_changes}>
         <summary>Compare equipment</summary>
@@ -693,7 +728,7 @@
                 Replace current tree
             <% end %>
           </button>
-          <button type="button" class="btn" phx-click="dismiss" phx-target={@myself}>Cancel</button>
+          <button type="button" class="btn" id="cancel-route" phx-click="dismiss" phx-target={@myself}>Cancel</button>
         </div>
       </.form>
     </div>

@@ -119,7 +119,9 @@ defmodule Yap.Calculations.Objective do
 
   def set_conflict?(state, goal), do: Enum.any?(targets(goal), &set_node?(state, &1))
 
-  def validate(tree, class, state, %__MODULE__{pins: pins, excluded: %MapSet{} = excluded} = goal)
+  def validate(tree, class, state, goal, purpose \\ :routes)
+
+  def validate(tree, class, state, %__MODULE__{pins: pins, excluded: %MapSet{} = excluded} = goal, purpose)
       when is_map(pins) and goal.travel in ~w(str dex int) and goal.kind in [:route, :tree] do
     branch = branch(tree.classes[class], goal.ascendancy)
     pool = branch["base"] || branch["id"]
@@ -137,7 +139,7 @@ defmodule Yap.Calculations.Objective do
       not valid_weights?(goal.weights) ->
         {:error, :priority}
 
-      map_size(pins) > @max_pins or MapSet.size(excluded) > @max_exclusions ->
+      above_limit?(purpose, map_size(pins), MapSet.size(excluded)) ->
         {:error, :limit}
 
       goal.ascendancy != nil and is_nil(branch) ->
@@ -160,7 +162,14 @@ defmodule Yap.Calculations.Objective do
     end
   end
 
-  def validate(_, _, _, _), do: {:error, :invalid}
+  def validate(_, _, _, _, _), do: {:error, :invalid}
+
+  # Saved goals have already passed the player limits. A server-generated
+  # experiment may also require one source and avoid its verified blockers.
+  defp above_limit?(purpose, pins, excluded) when purpose in [:fit, :equipment],
+    do: pins > @max_pins + 1 or excluded > @max_exclusions + 4
+
+  defp above_limit?(_, pins, excluded), do: pins > @max_pins or excluded > @max_exclusions
 
   def available?(tree, key, pool, asc) do
     Allocation.eligible?(tree, key, pool, :shared) and tree.nodes[key]["unlockConstraint"]["ascendancy"] in [nil, asc]

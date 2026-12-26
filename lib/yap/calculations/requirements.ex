@@ -12,6 +12,12 @@ defmodule Yap.Calculations.Requirements do
   @paired @martial ++ ~w(Quiver Wand Sceptre)
 
   def equip(input, passives) do
+    result = assess(input, passives)
+    {result.totals, result.active, result.issues, result.provisional}
+  end
+
+  @doc "Retain the independent prerequisite check for evidence and attribute fitting."
+  def assess(input, passives) do
     main = "main" <> input.weapon_set
     off = "off" <> input.weapon_set
     {totals, active, issues} = activate(input, passives)
@@ -19,37 +25,78 @@ defmodule Yap.Calculations.Requirements do
     # Repeat with verified prerequisites only. A provisional ring can
     # unlock gloves for exploration, but cannot prove they are wearable.
     certain =
-      Map.reject(active, fn {_, item} ->
-        not is_map_key(item.requirements, :str) or is_nil(item.requirements.level) or
-          (item.unique and item.flags == []) or (item.slot == "gloves" and passives[:hand_wraps] == 1)
-      end)
+      for {slot, item} <- active,
+          verifiable?(item),
+          not (slot == "gloves" and passives[:hand_wraps] == 1),
+          into: %{} do
+        # A reviewed restriction can apply even when a unique's entered
+        # rolls are unverified. Those rolls cannot prove another item fits.
+        if item.unique and not item.reviewed do
+          {slot, %{item | values: %{}}}
+        else
+          {slot, item}
+        end
+      end
 
     # Shields and foci can stand alone. Check their actual attribute
     # dependencies below even if the main weapon is provisional.
     certain =
       if is_map_key(active, main) and not is_map_key(certain, main) and
-           match?(%{type: type} when type in @paired, certain[off]) do
+           paired?(certain[off]) do
         Map.delete(certain, off)
       else
         certain
       end
 
-    {_, missing} = apply_items(certain, input.attributes, passives, input.equipment.level, main)
+    {verified_totals, missing} = apply_items(certain, input.attributes, passives, input.equipment.level, main)
     verified = Map.drop(certain, Map.keys(missing))
     provisional = Map.keys(active) -- Map.keys(verified)
-    {totals, active, issues, provisional}
+
+    %{
+      totals: totals,
+      active: active,
+      issues: issues,
+      provisional: provisional,
+      verified_totals: verified_totals,
+      dependencies: missing
+    }
   end
 
   def activate(input, passives) do
     %{level: level, items: items} = input.equipment
     main = "main" <> input.weapon_set
     off = "off" <> input.weapon_set
-    rejected = pairing(items[main], items[off], passives)
+    rejected = hand_conflict(items, input.weapon_set, passives)
     candidates = if rejected, do: Map.delete(items, off), else: items
 
     {totals, unmet} = apply_items(candidates, input.attributes, passives, level, main)
     issues = if rejected, do: Map.put(unmet, off, [rejected]), else: unmet
     {totals, Map.drop(items, Map.keys(issues)), issues}
+  end
+
+  @doc "Check both hands together independently of attribute and level requirements."
+  def hand_conflict(items, set, passives), do: pairing(items["main" <> set], items["off" <> set], passives)
+
+  # A dependent off-hand item cannot become verified through a replan
+  # if its main weapon has no reviewed requirements or effects.
+  def verifiable_pair?(items, set, totals, level) do
+    main = items["main" <> set]
+
+    possible_pair?(items, set, totals, level) and
+      (is_nil(main) or not paired?(items["off" <> set]) or verifiable?(main))
+  end
+
+  defp verifiable?(item) do
+    is_map_key(item.requirements, :str) and not is_nil(item.requirements.level) and
+      not (item.unique and item.flags == [])
+  end
+
+  defp paired?(%{type: type}), do: type in @paired
+  defp paired?(_), do: false
+
+  defp possible_pair?(items, set, totals, level) do
+    is_nil(hand_conflict(items, set, totals)) and
+      not (paired?(items["off" <> set]) and above_level?(items["main" <> set], level))
   end
 
   defp pairing(_, nil, _), do: nil
@@ -116,15 +163,13 @@ defmodule Yap.Calculations.Requirements do
   def shortfalls(input, totals, blocked) do
     attrs = Rules.attributes(input.attributes, totals)
     %{items: items, level: level} = input.equipment
-    main = "main" <> input.weapon_set
     off = "off" <> input.weapon_set
-    rejected = pairing(items[main], items[off], totals)
+    possible = possible_pair?(items, input.weapon_set, totals, level)
 
     for slot <- Map.keys(blocked),
-        slot != off or is_nil(rejected),
+        slot != off or possible,
         item = items[slot],
         is_integer(item.requirements.level) and item.requirements.level <= level,
-        slot != off or item.type not in @paired or not above_level?(items[main], level),
         gaps = deficiencies(item, attrs, totals),
         gaps != [],
         choice <- alternatives(gaps, totals),

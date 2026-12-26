@@ -26,6 +26,10 @@ Notes combines a build overview and milestone instructions in one scrolling guid
 
 Players can share a read-only snapshot pinned to its saved revision, game tree, gem and gear data. Recipients can explore all milestones and save an independent copy. Players can download a local game file with inventory guidance for one saved snapshot after reviewing any limitations. Notes are private by default. Share can include the full guide. Game downloads can include the overview and the selected milestone’s instructions. Only expose implemented actions.
 
+Discover starts with the mechanic a player wants on a snapshot and weapon set. Show the sources and trade-offs, what the build already permits and which requirements are blocked or unverified. Keep hypothetical trials separate from owned equipment and pins separate from allocated passives.
+
+Let players compare their current tree, a direct swap and replans with and without the chosen item under the same goals and allowances. Show what an owned alternative could achieve. A private copy may include a Gear target and references to existing items. Replacing the current tree requires confirmation, preserves the equipment and guide, and supports Undo.
+
 ## Accessibility
 
 Support keyboard and touch, searchable node names and effects, connected neighbours, explicit actions and reduced motion. Indicate focus through subtle backgrounds and border highlights. Keep navigation independent of editing.

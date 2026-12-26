@@ -94,9 +94,44 @@ defmodule Yap.Calculations.Profiles do
 
   def fetch(_, _), do: :unreviewed
 
+  # A reviewed restriction can invalidate an otherwise useful combination.
+  # Keep the ordinary item form and unreviewed rolls for these partial
+  # profiles. In particular, a line granting extra poison capacity on a
+  # weapon with Avatar of Fire is not a reason to recommend that weapon.
+  @restrictions %{
+    "Kaom's Heart" => {"FourUniqueBodyStr14", "Armours/BodyArmours/FourBodyStr14", "You have no Spirit", :no_spirit},
+    "Xoph's Blood" => {"FourUniqueBreach4a", "Amulets/FourAmulet3", "Avatar of Fire", :only_fire},
+    "The Flame of Hope" => {"FourUniqueBow15", "Weapons/TwoHandWeapons/Bows/FourBow10", "Avatar of Fire", :only_fire}
+  }
+
+  def restriction(
+        %{
+          "status" => "matched",
+          "game_id" => id,
+          "visual_id" => visual,
+          "base" => "Metadata/Items/" <> base,
+          "effects" => effects
+        },
+        %{"patch" => patch}
+      )
+      when patch in ["1.0.0", "1.0.1"] and is_list(effects) do
+    with {^visual, ^base, line, flag} <- @restrictions[id],
+         true <- line in effects do
+      {flag, List.delete(effects, line)}
+    else
+      _ -> nil
+    end
+  end
+
+  def restriction(_, _), do: nil
+
   @doc "Compute the review queue from any immutable snapshot, including removed identities."
   def pending(%{"uniques" => uniques} = gear) do
-    reviewed = for {_, item} <- uniques, match?({:ok, _, _, _}, fetch(item, gear)), do: item["game_id"]
-    Enum.sort(Map.keys(@profiles) -- reviewed)
+    reviewed =
+      for {_, item} <- uniques,
+          match?({:ok, _, _, _}, fetch(item, gear)) or not is_nil(restriction(item, gear)),
+          do: item["game_id"]
+
+    Enum.sort((Map.keys(@profiles) ++ Map.keys(@restrictions)) -- reviewed)
   end
 end

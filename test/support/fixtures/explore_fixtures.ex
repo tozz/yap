@@ -12,6 +12,28 @@ defmodule Yap.ExploreFixtures do
   def ring, do: @ring
   def item(id, rolls \\ %{}), do: %{"item" => id, "rolls" => rolls}
 
+  # 24 ordinary points including Trusted Kinship next to Easy Going,
+  # plus two Spirit Walker points ending in The Natural Order.
+  def spirit_walker(revision \\ @tree) do
+    {:ok, tree} = Trees.fetch(revision)
+
+    travel =
+      Map.new(~w(1140 11825 15507 21280 2582 27500 27705 28050 34015 35901 48116 48401 54984 61312 63888), &{&1, "dex"})
+
+    nodes = Map.new(~w(10315 13828 27048 28475 31129 39495 39887 41861 45228 47375 63618), &{&1, true})
+
+    Plan.new(tree, "Huntress", false)
+    |> Map.merge(%{
+      "ascendancy" => "Huntress2",
+      "allocated" => Map.merge(nodes, travel),
+      "gem_revision" => Gems.latest()[Gems.patch(tree.version)],
+      "skills" => [
+        %{"id" => "SkillGemWolfPack", "set" => "all", "supports" => []},
+        %{"id" => "SkillGemTameBeast", "set" => "1", "supports" => []}
+      ]
+    })
+  end
+
   def shadow(keys \\ @path) do
     {:ok, tree} = Trees.fetch(@tree)
     nodes = Map.new(keys, fn key -> {key, if(tree.nodes[key]["isGenericAttribute"], do: "dex", else: true)} end)
