@@ -133,6 +133,61 @@ defmodule Yap.Calculations.CompletionTest do
     assert Keyword.fetch!(life.insights.benefits, :poison) < Keyword.fetch!(best.insights.benefits, :poison)
   end
 
+  test "longer branches can improve the poison trade-off at the same allowance", ctx do
+    ws = workspace_for(ctx.tree, ctx.plan)
+    weights = %{poison: 9, life_percent: 7, evasion_percent: 4}
+    [best | _] = run(ctx.tree, ws, %{ctx.goal | pins: %{}, weights: weights})
+
+    # The short search reached 245 poison and 618 evasion. Weigh both
+    # gains, so a large loss in evasion cannot pass on poison alone.
+    assert best.budget.passive == 108
+    assert Keyword.fetch!(best.insights.benefits, :poison) >= 261
+    assert Keyword.fetch!(best.insights.benefits, :evasion_percent) >= 614
+  end
+
+  test "a better short branch survives the wider search", %{tree: tree} do
+    ws = blank(tree, "Warrior")
+    weights = %{attack_damage: 9, skill_speed: 5, armour_percent: 7, life_percent: 5}
+    goal = %Objective{kind: :tree, ascendancy: "Warrior2", level: 85, campaign: 24, weights: weights}
+    [best | _] = run(tree, ws, goal)
+
+    # Searching only deeper trades too much armour for attack damage.
+    assert Keyword.fetch!(best.insights.benefits, :armour_percent) >= 843
+    assert Keyword.fetch!(best.insights.benefits, :attack_damage) >= 234
+  end
+
+  test "a deeper tree activating Blood Magic keeps the original Discover options", %{tree: tree} do
+    items = %{
+      "a" => item("unique:283"),
+      "b" => item("unique:300"),
+      "c" => item("base:Metadata/Items/Armours/Boots/FourBootsInt7Verisium")
+    }
+
+    slots = %{"body" => "a", "helmet" => "b", "boots" => "c"}
+    ws = %{blank(tree, "Shadow") | items: items, slots: slots, level: 54}
+
+    goal = %Objective{
+      kind: :tree,
+      level: 54,
+      campaign: 0,
+      pins: Map.new(~w(36778 36931 10364 20916 37691 12925 64462), &{&1, true}),
+      excluded: MapSet.new(["41861"]),
+      weights: %{armour_percent: 8, mana_regen: 1, generic_damage: 3}
+    }
+
+    assert {:ok, %{routes: [best | _] = choices}} = Routing.search(ws, :current, goal, :equipment, "1")
+    assert choices == Enum.uniq_by(choices, & &1.tree)
+    assert best.insights.benefits == [armour_percent: 138]
+    assert best.changes["1"].blockers[:mana_regen]
+    assert best.changes["1"].blocked["boots"]
+
+    # Only the deeper trial can wear the helmet. Its second pass must
+    # not displace either previous option before the mechanic check.
+    existing = for r <- choices, r.changes["1"].blocked["helmet"], do: r.insights.benefits
+    assert [armour_percent: 130] in existing
+    assert [armour_percent: 74, mana_regen: 93] in existing
+  end
+
   test "a new offshoot does not hide a better Evasion cluster one level later", %{tree: tree} do
     ws = blank(tree, "Shadow")
 

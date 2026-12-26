@@ -1,5 +1,6 @@
 defmodule YapWeb.ExploreLive.Results do
   use YapWeb, :html
+  alias Yap.Calculations.Objective
 
   @names %{
     "helmet" => "Helmet",
@@ -11,7 +12,7 @@ defmodule YapWeb.ExploreLive.Results do
     "ring1" => "Ring 1",
     "ring2" => "Ring 2"
   }
-  @metrics [
+  @equipment_metrics [
     {:life, "Maximum life", ""},
     {:life_percent, "Maximum life modifier", "%"},
     {:mana_percent, "Maximum mana modifier", "%"},
@@ -22,6 +23,7 @@ defmodule YapWeb.ExploreLive.Results do
     {:armour_percent, "Armour modifier", "%"},
     {:spirit, "Spirit", ""},
     {:spirit_percent, "Spirit modifier", "%"},
+    {:cost_efficiency, "Cost efficiency", "%"},
     {:companion_efficiency, "Companion reservation efficiency", "%"},
     {:requirements, "Item attribute requirements", "%"},
     {:weapon_requirements, "Martial weapon attribute requirements", "%"},
@@ -51,6 +53,15 @@ defmodule YapWeb.ExploreLive.Results do
     {:wither, "Chance to Wither on hit per Necrotic Poison", "%"},
     {:reapply, "Chance to reapply as Necrotic Poison on expiry", "%"}
   ]
+  # Every weighted passive bonus is also visible in the equipment report
+  # and in before/after comparisons. Keep more specific report labels.
+  @metrics @equipment_metrics ++
+             for(
+               {key, label, _} <- Objective.priorities(),
+               key != :refunds,
+               not List.keymember?(@equipment_metrics, key, 0),
+               do: {key, label, "%"}
+             )
 
   def metrics(report) do
     for {key, label, unit} <- @metrics, metric = report.metrics[key], is_integer(metric.value) do
@@ -60,6 +71,7 @@ defmodule YapWeb.ExploreLive.Results do
   end
 
   attr :change, :map, required: true
+  attr :weights, :map, default: %{}
 
   def changes(assigns) do
     attrs =
@@ -71,9 +83,11 @@ defmodule YapWeb.ExploreLive.Results do
       for {key, label, unit} <- @metrics,
           {old, next} <- List.wrap(assigns.change.metrics[key]),
           meaningful?(old, next),
-          do: {label, display(old, unit), display(next, unit)}
+          do: {key, {label, display(old, unit), display(next, unit)}}
 
-    assigns = assign(assigns, :rows, attrs ++ bonuses)
+    {goals, others} = Enum.split_with(bonuses, fn {key, _} -> Map.has_key?(assigns.weights, key) end)
+    goals = Enum.sort_by(goals, fn {key, _} -> assigns.weights[key] end, :desc)
+    assigns = assign(assigns, :rows, Keyword.values(goals) ++ attrs ++ Keyword.values(others))
 
     ~H"""
     <div class="build-changes">
@@ -125,6 +139,7 @@ defmodule YapWeb.ExploreLive.Results do
   defp display({n, :blocked}, unit), do: signed(n) <> unit <> " blocked"
   defp display({n, :partial}, unit), do: signed(n) <> unit <> " known"
   defp display({n, :provisional}, unit), do: signed(n) <> unit <> " provisional"
+  defp display({n, :conditional}, unit), do: signed(n) <> unit <> " conditional"
   defp display({n, _}, unit), do: signed(n) <> unit
 
   defp signed(value) when value > 0, do: "+#{value}"

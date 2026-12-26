@@ -7,6 +7,20 @@ defmodule Yap.Calculations.Requirements do
   alias Yap.Calculations.Rules
   alias Yap.Gear.Equipment
 
+  # Enough to reassess an immutable snapshot at another level without
+  # retaining the full game catalogue or loading skill data again.
+  @derive {Inspect, only: [:weapon_set]}
+  defstruct [:weapon_set, :attributes, :equipment, :passives]
+
+  def snapshot(input, passives) do
+    %__MODULE__{
+      weapon_set: input.weapon_set,
+      attributes: input.attributes,
+      equipment: input.equipment,
+      passives: passives
+    }
+  end
+
   @oversized ["Two Hand Mace", "Two Hand Sword", "Two Hand Axe"]
   @martial @oversized ++ ["One Hand Mace", "One Hand Sword", "One Hand Axe", "Dagger", "Claw", "Flail", "Spear"]
   @paired @martial ++ ~w(Quiver Wand Sceptre)
@@ -27,7 +41,7 @@ defmodule Yap.Calculations.Requirements do
     certain =
       for {slot, item} <- active,
           verifiable?(item),
-          not (slot == "gloves" and passives[:hand_wraps] == 1),
+          not Rules.transformed?(slot, passives),
           into: %{} do
         # A reviewed restriction can apply even when a unique's entered
         # rolls are unverified. Those rolls cannot prove another item fits.

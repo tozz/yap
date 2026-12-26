@@ -154,7 +154,7 @@ defmodule Yap.Explore.Comparison do
       for trial <- trials,
           equipped = Trial.preview(ctx.ws, trial),
           goal <- constraints do
-        case Routing.search(equipped, ctx.at, goal, ctx.purpose) do
+        case Routing.search(equipped, ctx.at, goal, ctx.purpose, ctx.set) do
           {:ok, %{routes: routes}} -> {:ok, trial, routes}
           error -> error
         end

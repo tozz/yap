@@ -1,8 +1,9 @@
 defmodule YapWeb.ExploreLive.Inventory do
   use YapWeb, :live_component
 
-  alias Yap.{Gear, Explore}
+  alias Yap.{Explore, Gear, Trees}
   alias Yap.Calculations.Equipment
+  alias Yap.Explore.Goals
   alias Yap.Gear.Picker
   alias YapWeb.ExploreLive.Results
 
@@ -10,6 +11,8 @@ defmodule YapWeb.ExploreLive.Inventory do
   def update(assigns, socket) do
     ws = assigns.workspace
     {:ok, picker} = Picker.fetch(ws.plan["version"], ws.revision)
+    {:ok, tree} = Trees.fetch(ws.plan["revision"])
+    {goal, _} = Goals.restore(tree, ws.plan["class"], Explore.snapshot(ws, assigns.at), ws.goals)
 
     selected = ws.slots[assigns.slot]
 
@@ -32,7 +35,7 @@ defmodule YapWeb.ExploreLive.Inventory do
     {:ok,
      socket
      |> assign(assigns)
-     |> assign(collection: owned, selected: selected, editing: nil, error: nil, deleting: nil)
+     |> assign(collection: owned, selected: selected, weights: goal.weights, editing: nil, error: nil, deleting: nil)
      |> search("", 0)}
   end
 
@@ -288,7 +291,7 @@ defmodule YapWeb.ExploreLive.Inventory do
                 </div>
                 <section id="equipment-preview" aria-live="polite">
                   <h3>If equipped</h3>
-                  <Results.changes :for={change <- @changes} change={change} />
+                  <Results.changes :for={change <- @changes} change={change} weights={@weights} />
                 </section>
                 <div class="form-actions">
                   <button type="button" class="btn" id="item-back" phx-click="back" phx-target={@myself}>Back</button>

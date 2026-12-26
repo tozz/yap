@@ -10,6 +10,7 @@ import { bindPageLoadingEvents, pageLoadingBar } from "./components/page_loading
 import { bindTooltips } from "./components/tooltips";
 // Hooks
 import { DialogHook } from "./hooks/dialog";
+import { GoalPicker } from "./hooks/goal_picker";
 import { Planner } from "./hooks/planner";
 import { RouteDetails, RouteMap } from "./hooks/route_map";
 import { LocalBuilds } from "./planner/saves";
@@ -17,7 +18,7 @@ import { LocalBuilds } from "./planner/saves";
 const csrfToken = document.querySelector("meta[name='csrf-token']").getAttribute("content");
 const liveSocket = new LiveSocket("/live", Socket, {
   ...liveSocketStorage(),
-  hooks: { ...colocatedHooks, Dialog: DialogHook, LocalBuilds, Planner, RouteDetails, RouteMap },
+  hooks: { ...colocatedHooks, Dialog: DialogHook, GoalPicker, LocalBuilds, Planner, RouteDetails, RouteMap },
   params: { _csrf_token: csrfToken },
 });
 

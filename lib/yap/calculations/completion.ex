@@ -10,9 +10,11 @@ defmodule Yap.Calculations.Completion do
   alias Yap.Calculations
   alias Yap.Calculations.{Ascendancy, Branches, Detours, Priorities, Routes}
 
-  @exchanges 4
+  # Widening a greedy search can change its very first purchase. Keep
+  # every ordinary trial and compete with it from the cheapest seed.
+  @standard %{depth: 8, shortlist: 4, exchanges: 4, swaps: 4}
+  @deep %{depth: 12, shortlist: 8, exchanges: 8, swaps: 8}
   @exchange_size 12
-  @swaps 4
 
   def search(tree, request, profile, routes, recheck) do
     # Give completed trees access to the same alternate paths as Connect
@@ -32,8 +34,7 @@ defmodule Yap.Calculations.Completion do
     initial = Enum.map(routes, &seed(tree, request, profile, &1))
     seeds = initial ++ Enum.map(combined, &seed(tree, request, profile, &1))
 
-    {start, capacity} =
-      Enum.min_by(seeds, fn {nodes, _} -> {map_size(nodes), Priorities.rank(profile, nodes)} end)
+    start = Enum.min_by(seeds, fn {nodes, _} -> {map_size(nodes), Priorities.rank(profile, nodes)} end)
 
     # Keep both the low-cost and the more complete equipment fixes.
     # Filling the rest of the tree may cover the other gaps by itself.
@@ -46,21 +47,30 @@ defmodule Yap.Calculations.Completion do
       end
 
     trials =
-      for {nodes, limit} <- seeds ++ Enum.take(fitted, 4), uniq: true do
-        {:clusters, nodes, limit}
+      for seed <- seeds ++ Enum.take(fitted, 4), uniq: true do
+        {:clusters, seed, @standard}
       end
 
     first = if profile.factors[:refunds] && MapSet.size(profile.original) > 0, do: :first_goal, else: :short
-    strategies = [{first, start, capacity}, {:spread, start, capacity}, {:reserve, start, capacity} | trials]
+    strategies = [{first, start, @standard}, {:spread, start, @standard}, {:reserve, start, @standard} | trials]
+    deeper = for style <- [:clusters, :spread, first], do: {style, start, @deep}
 
     results =
-      Calculations.compare(strategies, fn {style, nodes, limit} ->
-        complete(tree, request, profile, nodes, limit, style)
+      Calculations.compare(strategies ++ deeper, fn {style, {nodes, limit}, bounds} ->
+        complete(tree, request, profile, nodes, limit, style, bounds)
       end)
 
-    proposals = for {:ok, plans} <- results, plan <- plans, do: plan
+    {ordinary, extra} = Enum.split(results, length(strategies))
     failures = for {:error, reason} <- results, uniq: true, do: {:complete, reason}
-    {Enum.uniq_by(proposals, & &1.tree), skipped ++ failures}
+    standard = plans(ordinary)
+    seen = MapSet.new(standard, & &1.tree)
+    additional = Enum.reject(plans(extra), &MapSet.member?(seen, &1.tree))
+    {standard, additional, skipped ++ failures}
+  end
+
+  defp plans(results) do
+    proposals = for {:ok, plans} <- results, plan <- plans, do: plan
+    Enum.uniq_by(proposals, & &1.tree)
   end
 
   defp seed(tree, request, profile, route) do
@@ -84,26 +94,26 @@ defmodule Yap.Calculations.Completion do
   # One extra point can make a tempting branch affordable just before
   # an exchange would have opened a stronger cluster. Try spending it
   # on an adjacent passive after the exchanges instead.
-  defp complete(tree, request, profile, seed, limit, :reserve) do
+  defp complete(tree, request, profile, seed, limit, :reserve, bounds) do
     if limit > Allocation.budget(tree, seed).passive do
-      complete(tree, request, profile, seed, limit, :clusters, 1)
+      complete(tree, request, profile, seed, limit, :clusters, bounds, 1)
     else
       []
     end
   end
 
-  defp complete(tree, request, profile, seed, limit, style) do
-    complete(tree, request, profile, seed, limit, style, 0)
+  defp complete(tree, request, profile, seed, limit, style, bounds) do
+    complete(tree, request, profile, seed, limit, style, bounds, 0)
   end
 
-  defp complete(tree, request, profile, seed, limit, style, reserve) do
+  defp complete(tree, request, profile, seed, limit, style, bounds, reserve) do
     active = Priorities.active(profile, seed)
     active = if style == :first_goal, do: avoid_penalties(active), else: active
     remaining = limit - Allocation.budget(tree, seed).passive - reserve
-    {nodes, room} = grow(tree, request, active, seed, remaining, style)
-    revised = exchange(tree, request, active, seed, nodes, room)
-    final = swap(tree, request, active, seed, revised, @swaps)
-    {finished, _} = grow(tree, request, active, final, reserve, :short)
+    {nodes, room} = grow(tree, request, active, seed, remaining, style, bounds)
+    revised = exchange(tree, request, active, seed, nodes, room, bounds)
+    final = swap(tree, request, active, seed, revised, bounds.swaps)
+    {finished, _} = grow(tree, request, active, final, reserve, :short, bounds)
 
     # Keep the original result for the equipment comparison. Exchanging a
     # low-scoring branch might remove an attribute needed by a weapon.
@@ -127,9 +137,9 @@ defmodule Yap.Calculations.Completion do
     %{profile | available: available}
   end
 
-  defp grow(_, _, _, nodes, 0, _), do: {nodes, 0}
+  defp grow(_, _, _, nodes, 0, _, _), do: {nodes, 0}
 
-  defp grow(tree, request, profile, nodes, room, style) do
+  defp grow(tree, request, profile, nodes, room, style, bounds) do
     # A refund credit can outweigh every affordable goal. Secure a
     # matching bonus in one trial, then restore the user's refund weight.
     preference =
@@ -139,7 +149,7 @@ defmodule Yap.Calculations.Completion do
         _ -> profile
       end
 
-    depth = if style == :clusters, do: 16, else: 8
+    depth = if style == :clusters, do: 2 * bounds.depth, else: bounds.depth
 
     case Branches.options(tree, request, preference, nodes, room, depth) do
       [] ->
@@ -150,18 +160,18 @@ defmodule Yap.Calculations.Completion do
           case style do
             :first_goal -> {Enum.min_by(options, & &1.cost).path, :short}
             :short -> {first.path, :short}
-            _ -> {cluster(preference, options, room), style}
+            _ -> {cluster(preference, options, room, bounds.shortlist), style}
           end
 
         bought = Routes.purchases(tree, request, nodes, path)
-        grow(tree, request, profile, bought, room - length(path), next)
+        grow(tree, request, profile, bought, room - length(path), next, bounds)
     end
   end
 
   # Two endpoints reached through the same corridor can outperform both
   # individual branches. Count each purchase once in price and value.
-  defp cluster(profile, options, room) do
-    shortlist = Enum.uniq(Enum.take(options, 8) ++ Enum.take(Enum.sort_by(options, &(-&1.score)), 4))
+  defp cluster(profile, options, room, width) do
+    shortlist = Enum.uniq(Enum.take(options, 2 * width) ++ Enum.take(Enum.sort_by(options, &(-&1.score)), width))
 
     pairs =
       for left <- shortlist,
@@ -183,9 +193,9 @@ defmodule Yap.Calculations.Completion do
   # been taken. Cutting a connector also detaches every dependent socket.
   # The entire seed is protected, including pins, set anchors and the
   # original purchases of an Extend trial.
-  defp exchange(_, _, _, _, nodes, room) when room > @exchange_size, do: nodes
+  defp exchange(_, _, _, _, nodes, room, _) when room > @exchange_size, do: nodes
 
-  defp exchange(tree, request, profile, seed, nodes, room) do
+  defp exchange(tree, request, profile, seed, nodes, room, bounds) do
     starts = request.roots ++ List.wrap(request.branch)
 
     cut = fn keys ->
@@ -201,13 +211,13 @@ defmodule Yap.Calculations.Completion do
     ranked = Enum.sort(cuts)
     # Give different point budgets a chance before repeating a cut size.
     sizes = Enum.uniq_by(ranked, &elem(&1, 1))
-    singles = Enum.take(Enum.uniq(sizes ++ ranked), @exchanges)
+    singles = Enum.take(Enum.uniq(sizes ++ ranked), bounds.exchanges)
     trials = singles ++ List.wrap(paired_cut(ranked, cut))
 
     Enum.reduce(trials, nodes, fn {_, _, keys, lost}, best ->
       other = %{profile | available: Enum.reduce(keys, profile.available, &MapSet.delete(&2, &1))}
-      {updated, spare} = grow(tree, request, other, Map.drop(nodes, lost), room + length(lost), :short)
-      {candidate, _} = grow(tree, request, profile, updated, spare, :short)
+      {updated, spare} = grow(tree, request, other, Map.drop(nodes, lost), room + length(lost), :short, bounds)
+      {candidate, _} = grow(tree, request, profile, updated, spare, :short, bounds)
       Enum.min_by([best, candidate], &Priorities.rank(profile, &1))
     end)
   end

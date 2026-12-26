@@ -99,7 +99,45 @@ defmodule Yap.Calculations.Profiles do
   # profiles. In particular, a line granting extra poison capacity on a
   # weapon with Avatar of Fire is not a reason to recommend that weapon.
   @restrictions %{
+    "Mask of the Sanguimancer" =>
+      {"FourUniqueHelmetDexInt2_", "Armours/Helmets/FourHelmetDexInt2", "Blood Magic", :no_mana},
+    "Blood Price" => {"FourUniqueHelmetStr8", "Armours/Helmets/FourHelmetStr8", "Blood Magic", :no_mana},
+    "Visage of Ayah" => {"FourUniqueHelmetInt3", "Armours/Helmets/FourHelmetInt3", "Eldritch Battery", :shield_to_mana},
+    "Mask of the Stitched Demon" =>
+      {"FourUniqueHelmetInt5", "Armours/Helmets/FourHelmetInt5", "Cannot have Energy Shield", :no_shield},
+    "Veil of the Night" =>
+      {"FourUniqueHelmetStrInt4", "Armours/Helmets/FourHelmetStrInt4", "You have no Elemental Resistances",
+       :no_elemental_resistances},
+    "Glimpse of Chaos" =>
+      {"FourUniqueUltimatum1", "Armours/Helmets/FourHelmetDexInt5", "Chaos Resistance is zero", :no_chaos_resistance},
+    "Atziri's Acuity" => {"FourUniqueGlovesStr5", "Armours/Gloves/FourGlovesStr5", "Vaal Pact", :leech_only},
+    "Maligaro's Virtuosity" =>
+      {"FourUniqueGlovesDex6", "Armours/Gloves/FourGlovesDex6", "Your Critical Damage Bonus is 250%",
+       :fixed_critical_bonus},
+    "Queen of the Forest" =>
+      {"FourUniqueBodyDex10", "Armours/BodyArmours/FourBodyDex10",
+       "Other Modifiers to Movement Speed except for Sprinting do not apply", :no_movement_modifiers},
     "Kaom's Heart" => {"FourUniqueBodyStr14", "Armours/BodyArmours/FourBodyStr14", "You have no Spirit", :no_spirit},
+    "Titanrot Cataphract" =>
+      {"FourUniqueBodyStr5", "Armours/BodyArmours/FourBodyStr5", "You have no Life Regeneration", :no_life_regen},
+    "The Leviathan" =>
+      {"FourUniqueBodyStr10", "Armours/BodyArmours/FourBodyStr10", "You have no Lightning Resistance",
+       :no_lightning_resistance},
+    "Saffell's Frame" => {"FourUniqueShieldStrInt3", "Armours/Shields/FourShieldStrInt3", "Cannot Block", :no_block},
+    "Screamcatcher" =>
+      {"FourUniqueStaff21__", "Weapons/TwoHandWeapons/Staves/FourStaff10", "Deal no Elemental Damage",
+       :no_elemental_damage},
+    "Ungil's Harmony" =>
+      {"FourUniqueAmulet4", "Amulets/FourAmulet2", "You have no Critical Damage Bonus", :no_critical_bonus},
+    "Blackflame" =>
+      {"FourUniqueRing17", "Rings/FourRing6", "Ignite you inflict deals Chaos Damage instead of Fire Damage",
+       :chaos_ignite},
+    "Blistering Bond" =>
+      {"FourUniqueRing8", "Rings/FourRing3",
+       [
+         "Fire Damage also Contributes to Bleeding Magnitude",
+         "Bleeding you inflict deals Fire Damage instead of Physical Damage"
+       ], :fire_bleed},
     "Xoph's Blood" => {"FourUniqueBreach4a", "Amulets/FourAmulet3", "Avatar of Fire", :only_fire},
     "The Flame of Hope" => {"FourUniqueBow15", "Weapons/TwoHandWeapons/Bows/FourBow10", "Avatar of Fire", :only_fire}
   }
@@ -115,9 +153,10 @@ defmodule Yap.Calculations.Profiles do
         %{"patch" => patch}
       )
       when patch in ["1.0.0", "1.0.1"] and is_list(effects) do
-    with {^visual, ^base, line, flag} <- @restrictions[id],
-         true <- line in effects do
-      {flag, List.delete(effects, line)}
+    with {^visual, ^base, required, flag} <- @restrictions[id],
+         lines = List.wrap(required),
+         true <- Enum.all?(lines, &(&1 in effects)) do
+      {flag, effects -- lines}
     else
       _ -> nil
     end

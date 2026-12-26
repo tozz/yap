@@ -29,13 +29,26 @@ defmodule Yap.Calculations.Passives do
   # change when a class or alternate ascendancy replaces that socket.
   def resolve(tree, gear, character, ascendancy, allocated) do
     overrides = overrides(character, ascendancy)
+    wisdom = tree.choices["wisdom"]
+
+    effects =
+      if ascendancy == "Ranger3" and wisdom != nil and is_map_key(allocated, wisdom["key"]) do
+        wisdom["effects"]
+      end
 
     entries =
       for {key, value} <- allocated, into: %{} do
         original = tree.nodes[key]
         node = overrides[key] || original
         option = Enum.find(tree.choices["options"][key] || [], &(&1["key"] == value))
-        chosen = choice(original, option, value, tree, gear, overrides)
+
+        chosen =
+          if original["isGenericAttribute"] do
+            travel(value, effects)
+          else
+            choice(option, value, tree, gear, overrides)
+          end
+
         {key, Map.put(effect(key, node, gear), :choice, chosen)}
       end
 
@@ -55,26 +68,25 @@ defmodule Yap.Calculations.Passives do
         do: id
   end
 
-  defp choice(%{"isGenericAttribute" => true}, _, value, tree, _, _) do
-    case value do
-      key when key in ~w(str dex int) ->
-        %{id: key, source: %{attribute: key, amount: @travel_amount}}
-
-      key ->
-        %{id: key, source: nil, text: [tree.choices["wisdom"]["effects"][key]]}
-    end
+  defp travel(key, _) when key in ~w(str dex int) do
+    %{id: key, source: %{attribute: key, amount: @travel_amount}}
   end
 
-  defp choice(_, %{"child" => true}, key, tree, gear, overrides) do
+  defp travel(key, effects) do
+    effect = effects[key]
+    %{id: key, source: if(effect, do: %{wisdom: effect}), text: [effect]}
+  end
+
+  defp choice(%{"child" => true}, key, tree, gear, overrides) do
     effect(key, overrides[key] || tree.nodes[key], gear)
   end
 
   # Variant effects have a selectable ID but no independent RePoE node.
-  defp choice(_, %{"stats" => text} = option, key, _, _, _) do
+  defp choice(%{"stats" => text} = option, key, _, _, _) do
     %{id: key, text: text, grants: option["grants"], source: nil}
   end
 
-  defp choice(_, nil, _, _, _, _), do: nil
+  defp choice(nil, _, _, _, _), do: nil
 
   defp effect(key, %{"skill" => hash, "id" => id, "stats" => text} = node, gear) do
     source =

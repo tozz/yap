@@ -110,12 +110,13 @@ defmodule Yap.CalculationsTest do
     assert active["weapon_restrictions"] == ["One Hand Mace", "Two Hand Mace"]
   end
 
-  test "records text-only selections separately", %{tree: tree, gear: gear} do
+  test "checks Wisdom choices separately from unresolved variant effects", %{tree: tree, gear: gear} do
     plan = ranger(tree)
     wisdom = Map.merge(plan["allocated"], %{"36676" => true, "46454" => true, "22419" => "damage"})
     assert {:ok, input} = Calculations.prepare(%{plan | "allocated" => wisdom}, gear)
     assert input.passives["22419"].choice.text == ["5% increased Damage"]
-    assert input.unresolved == [{:passive, "22419"}]
+    assert input.unresolved == []
+    assert Calculations.evaluate(input).totals.generic_damage == 5
 
     variant =
       Plan.new(tree, "Ranger", false)

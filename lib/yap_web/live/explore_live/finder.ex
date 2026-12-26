@@ -3,7 +3,7 @@ defmodule YapWeb.ExploreLive.Finder do
 
   alias Yap.{Explore, Trees}
   alias Yap.Builds.{Allocation, Plan}
-  alias Yap.Calculations.Objective
+  alias Yap.Calculations.{Objective, Report, Rules}
   alias Yap.Explore.{Goals, Routing}
   alias YapWeb.ExploreLive.{Experiment, Passives, Results}
 
@@ -179,14 +179,16 @@ defmodule YapWeb.ExploreLive.Finder do
   end
 
   def handle_event("settings", %{"route" => params}, socket) when is_map(params) do
+    goal = socket.assigns.goal
+
+    # A previous change may still be in flight when the next form is
+    # submitted. Only edit rows that still belong to the current choice.
     weights =
-      for {key, _, _} <- Objective.available_priorities(socket.assigns.goal.ascendancy),
-          weight = number(params[to_string(key)]),
+      for {key, previous} <- goal.weights,
+          weight = number(Map.get(params, to_string(key), to_string(previous))),
           weight != 0,
           into: %{},
           do: {key, weight}
-
-    goal = socket.assigns.goal
 
     asc = Map.get(params, "ascendancy_points", to_string(goal.ascendancy_points))
 
@@ -197,6 +199,25 @@ defmodule YapWeb.ExploreLive.Finder do
         ascendancy_points: number(asc),
         weights: weights
     })
+  end
+
+  def handle_event(event, %{"key" => id}, %{assigns: %{selected: nil}} = socket)
+      when event in ["add-goal", "remove-goal"] and is_binary(id) do
+    goal = socket.assigns.goal
+
+    case Enum.find(Objective.available_priorities(goal.ascendancy), fn {key, _, _} -> to_string(key) == id end) do
+      {key, _, _} ->
+        weights =
+          case event do
+            "add-goal" -> Map.put_new(goal.weights, key, 5)
+            "remove-goal" -> Map.delete(goal.weights, key)
+          end
+
+        update_settings(socket, %{goal | weights: weights})
+
+      nil ->
+        {:noreply, socket}
+    end
   end
 
   def handle_event("reset-weights", _, socket) do
@@ -359,8 +380,8 @@ defmodule YapWeb.ExploreLive.Finder do
     values = %{"level" => goal.level, "campaign" => goal.campaign, "ascendancy_points" => goal.ascendancy_points}
 
     params =
-      for {key, _, _} <- Objective.priorities(), into: values do
-        {to_string(key), Map.get(goal.weights, key, 0)}
+      for {key, weight} <- goal.weights, into: values do
+        {to_string(key), weight}
       end
 
     to_form(params, as: :route)
@@ -550,12 +571,52 @@ defmodule YapWeb.ExploreLive.Finder do
     |> Enum.join(", ")
   end
 
-  defp weight_summary(goal) do
-    cond do
-      Objective.ready(goal) == {:error, :no_goals} -> "Choose at least one bonus"
-      goal.weights == %{} -> "Off · Compare paths by cost"
-      true -> weights(goal)
-    end
+  # Warnings apply to the snapshot at the proposed level. The suggestions
+  # in the picker still describe the character as currently equipped.
+  defp goal_warnings(_, _, %{weights: weights}) when map_size(weights) == 0, do: []
+
+  defp goal_warnings(check, current, goal) do
+    warnings =
+      if check.equipment.level == goal.level or map_size(check.equipment.items) == 0 do
+        current
+      else
+        Report.warnings_at_level(check, goal.level)
+      end
+
+    Rules.warnings(Map.take(warnings, Map.keys(goal.weights)))
+  end
+
+  defp set_warnings(%{goal_warnings: warnings}, weights) do
+    Rules.warnings(Map.take(warnings, Map.keys(weights)))
+  end
+
+  defp set_warnings(_, _), do: []
+
+  defp confirmation_warnings(route, weights) do
+    for {set, diff} <- Enum.sort(route.saved_changes || route.changes),
+        warning <- set_warnings(diff, weights),
+        do: {set, warning}
+  end
+
+  defp picker_groups(goal, metrics) do
+    groups =
+      for {name, entries} <- Objective.priority_groups(goal.ascendancy) do
+        options = for {key, label, _} <- entries, not is_map_key(goal.weights, key), do: {key, label}
+        {name, options}
+      end
+
+    # Existing verified contributions on the selected set are useful
+    # starting points. Suggesting one must never set its weight.
+    present =
+      for {_, entries} <- groups,
+          {key, _} = entry <- entries,
+          %{status: :verified, value: n} <- [metrics[key]],
+          is_integer(n) and n > 0,
+          do: entry
+
+    first = Enum.take(present, 5)
+    others = for {name, entries} <- groups, do: {name, entries -- first}
+    Enum.reject([{"On this build", first} | others], fn {_, entries} -> entries == [] end)
   end
 
   defp balance(route, goal) do
@@ -776,7 +837,11 @@ defmodule YapWeb.ExploreLive.Finder do
   defp message(:no_goals, _), do: "Give at least one bonus a weight above zero to build a tree."
 
   defp message(:no_bonuses, _),
-    do: "Explore found no matching bonus for this class and allowance. Try another goal or more points."
+    do:
+      "Explore found no matching bonus within your point budget and equipment constraints. Try another goal or more points."
+
+  defp message({:blocked_goals, reasons}, _),
+    do: "No matching bonus could be used. " <> Enum.join(reasons, " ")
 
   defp message(:ascendancy, _), do: "Your current Ascendancy has allocated passives. Change it in the planner first."
   defp message(:conflict, _), do: "A required passive or weapon set depends on an excluded node. Check your choices."
@@ -794,6 +859,10 @@ defmodule YapWeb.ExploreLive.Finder do
     do: "Use up to #{Objective.limits().pins} required and #{Objective.limits().excluded} excluded passives."
 
   defp message(:busy, _), do: "Another route search is running. Please try again in a moment."
+
+  defp message(:timeout, %{goal: %{pins: pins}}) when map_size(pins) == 0,
+    do: "The search reached its time limit. Try again."
+
   defp message(:timeout, _), do: "The search reached its time limit. Try fewer pins."
   defp message(:incompatible, _), do: "This tree is incompatible with the current skills or Gear. Check weapon set III."
   defp message(:milestone_limit, _), do: "Remove a milestone in the planner before adding another."
@@ -812,6 +881,18 @@ defmodule YapWeb.ExploreLive.Finder do
   defp message(:unchanged, _), do: "This is already the current tree."
   defp message(:calculation_failed, _), do: "The search was interrupted. Try again."
   defp message(_, _), do: "No valid route found within this search. Try fewer pins or relax an exclusion."
+
+  # Several workers can contribute to one result. A failed trial doesn't
+  # mean that the entire option was skipped.
+  defp skipped_messages(failures, assigns) do
+    for {mode, reason} <- failures, uniq: true do
+      case reason do
+        :timeout -> {"Some searches timed out.", "Showing the results that finished."}
+        :calculation_failed -> {"Some searches were interrupted.", "Showing the results that finished."}
+        _ -> {"#{label(mode)} skipped.", message(reason, assigns)}
+      end
+    end
+  end
 
   defp label(:keep), do: "Extend"
   defp label(:reuse), do: "Prefer reuse"
@@ -892,7 +973,7 @@ defmodule YapWeb.ExploreLive.Finder do
         <p class="warning">Set {Results.numeral(@set)} will no longer be available.</p>
       <% diff -> %>
         <p :if={diff.introduced}>Set {Results.numeral(@set)} becomes available.</p>
-        <Results.changes change={diff} />
+        <Results.changes change={diff} weights={@weights} />
         <p :for={text <- diff.interactions} class="hint">{text}</p>
     <% end %>
     """

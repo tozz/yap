@@ -7,7 +7,7 @@ defmodule Yap.Calculations.Priorities do
 
   alias Yap.Calculations.{Ascendancy, Objective, Passives, Routes, Rules, Travel}
 
-  def prepare(tree, gear, request) do
+  def prepare(tree, gear, request, weapon_set \\ nil) do
     %{class: class, goal: goal} = request
     candidate = Routes.purchases(tree, request, %{}, request.ordinary ++ request.asc)
     {entries, _} = Passives.resolve(tree, gear, tree.classes[class], goal.ascendancy, candidate)
@@ -49,6 +49,7 @@ defmodule Yap.Calculations.Priorities do
       modifiers: modifiers,
       ascendancies: Ascendancy.verified(tree, request, entries, input),
       factors: factors,
+      weapon_set: weapon_set,
       restrictions: restrictions,
       blocked: %{}
     }
@@ -77,21 +78,51 @@ defmodule Yap.Calculations.Priorities do
     if blocked == %{} do
       profile
     else
-      keys = Map.keys(blocked)
-
-      effects =
-        for {key, bonuses} <- profile.effects, reduce: %{} do
-          acc -> put(acc, key, Map.drop(bonuses, keys))
-        end
-
-      %{
-        profile
-        | effects: effects,
-          scores: scores(effects, profile.factors, profile.original),
-          blocked: blocked,
-          restrictions: %{}
-      }
+      restrict(%{profile | restrictions: %{}}, blocked)
     end
+  end
+
+  # A shared passive can help on either weapon set. Discover compares
+  # a specific set. Only confirmed restrictions common to every relevant
+  # loadout apply here. Recheck each final route independently because an
+  # attribute change can activate (or disable) an item.
+  def for_routes(profile, routes) do
+    blocked =
+      for route <- routes,
+          {set, %{blockers: blockers}} <- route.changes,
+          profile.weapon_set in [nil, set],
+          reduce: nil do
+        nil -> blockers
+        common -> Map.intersect(common, blockers, fn _, left, right -> Enum.uniq(left ++ right) end)
+      end
+
+    # Each checked loadout already evaluated its passives together with
+    # item conversions. Reapplying a shared keystone in isolation would
+    # undo those conversions. Keep path-dependent restrictions for search.
+    remaining =
+      Map.reject(profile.restrictions, fn {key, _} ->
+        Enum.all?(routes, &is_map_key(&1.tree["allocated"], key))
+      end)
+
+    restrict(%{profile | restrictions: remaining}, blocked || %{})
+  end
+
+  defp restrict(profile, blocked) when map_size(blocked) == 0, do: profile
+
+  defp restrict(profile, blocked) do
+    keys = Map.keys(blocked)
+
+    effects =
+      for {key, bonuses} <- profile.effects, reduce: %{} do
+        acc -> put(acc, key, Map.drop(bonuses, keys))
+      end
+
+    %{
+      profile
+      | effects: effects,
+        scores: scores(effects, profile.factors, profile.original),
+        blocked: Map.merge(profile.blocked, blocked, fn _, left, right -> Enum.uniq(left ++ right) end)
+    }
   end
 
   defp scores(effects, factors, original) do
@@ -126,6 +157,7 @@ defmodule Yap.Calculations.Priorities do
     %{profile | scores: scores(profile.effects, factors, profile.original)}
   end
 
+  def totals(profile, %{tree: tree} = route), do: totals(for_routes(profile, [route]), tree["allocated"])
   def totals(profile, nodes), do: total(active(profile, nodes), Map.keys(nodes))
 
   def total(profile, keys) do
@@ -139,7 +171,13 @@ defmodule Yap.Calculations.Priorities do
 
   def benefit(profile, keys), do: Enum.sum_by(keys, &Map.get(profile.scores, &1, 0))
 
+  # Avoiding a refund can earn credit during the search, but by itself
+  # it is not a stat boost to advertise on a nearby notable.
+  def improves_stats?(profile, keys), do: score(total(profile, keys), profile.factors) > 0
+
   def refunds(profile, nodes), do: Enum.count(profile.original, &(not is_map_key(nodes, &1)))
+
+  def rank(profile, %{tree: tree} = route), do: rank(for_routes(profile, [route]), tree["allocated"])
 
   def rank(profile, nodes) do
     refunds = refunds(profile, nodes)

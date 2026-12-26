@@ -19,22 +19,98 @@ defmodule Yap.Calculations.Objective do
   # Each goal has one measurable unit. The last column is a comparison
   # scale for ranking different bonuses. These are preferences, never
   # conversion rates between damage and survival.
-  @priorities [
-    {:poison, "Poison magnitude", 10},
-    {:opening, "Extra poison magnitude vs. unpoisoned", 30},
-    {:duration, "Poison duration", 10},
-    {:faster, "Faster poison", 5},
-    {:life_percent, "Maximum life", 3},
-    {:shield_percent, "Energy shield", 12},
-    {:evasion_percent, "Evasion", 12},
-    {:armour_percent, "Armour", 12},
-    {:attack_damage, "Attack damage", 10},
-    {:hit_unique, "Hit damage vs. uniques", 20},
-    {:physical_damage, "Physical damage", 10},
-    {:skill_speed, "Skill speed", 3},
-    {:critical_unique, "Crit bonus vs. uniques", 20},
-    {:refunds, "Fewer refunds", 1}
+  @groups [
+    {"Damage types",
+     [
+       {:generic_damage, "Generic damage", 10},
+       {:physical_damage, "Physical damage", 10},
+       {:elemental_damage, "Elemental damage", 10},
+       {:fire_damage, "Fire damage", 10},
+       {:cold_damage, "Cold damage", 10},
+       {:lightning_damage, "Lightning damage", 10},
+       {:chaos_damage, "Chaos damage", 10}
+     ]},
+    {"Attacks and spells",
+     [
+       {:attack_damage, "Attack damage", 10},
+       {:spell_damage, "Spell damage", 10},
+       {:melee_damage, "Melee damage", 10},
+       {:projectile_damage, "Projectile damage", 10},
+       {:elemental_attack, "Elemental damage with attacks", 12},
+       {:accuracy_percent, "Accuracy rating", 10},
+       {:critical_damage, "Critical damage bonus", 15},
+       {:critical_unique, "Crit bonus vs. uniques", 20},
+       {:hit_rare_unique, "Hit damage vs. rares and uniques", 20},
+       {:hit_unique, "Hit damage vs. uniques", 20}
+     ]},
+    {"Resistance penetration",
+     [
+       {:elemental_penetration, "Elemental penetration", 5},
+       {:fire_penetration, "Fire penetration", 6},
+       {:cold_penetration, "Cold penetration", 6},
+       {:lightning_penetration, "Lightning penetration", 6}
+     ]},
+    {"Speed and skills",
+     [
+       {:attack_speed, "Attack speed", 3},
+       {:cast_speed, "Cast speed", 3},
+       {:skill_speed, "Skill speed", 3},
+       {:movement_speed, "Movement speed", 3},
+       {:projectile_speed, "Projectile speed", 10},
+       {:cooldown, "Cooldown recovery rate", 6},
+       {:area_of_effect, "Area of effect", 6},
+       {:skill_duration, "Skill effect duration", 10}
+     ]},
+    {"Life and defences",
+     [
+       {:life_percent, "Maximum life", 3},
+       {:life_regen, "Life regeneration rate", 10},
+       {:shield_percent, "Energy shield", 12},
+       {:evasion_percent, "Evasion", 12},
+       {:armour_percent, "Armour", 12},
+       {:block_chance, "Block chance", 5},
+       {:stun_threshold, "Stun threshold", 12},
+       {:ailment_threshold, "Elemental ailment threshold", 12}
+     ]},
+    {"Resistances",
+     [
+       {:fire, "Fire resistance", 5},
+       {:cold, "Cold resistance", 5},
+       {:lightning, "Lightning resistance", 5},
+       {:chaos, "Chaos resistance", 5}
+     ]},
+    {"Mana and Spirit",
+     [
+       {:mana_percent, "Maximum mana", 3},
+       {:mana_regen, "Mana regeneration rate", 10},
+       {:reservation, "Spirit reservation efficiency", 3},
+       {:companion_efficiency, "Companion reservation efficiency", 6},
+       {:herald_efficiency, "Herald reservation efficiency", 6}
+     ]},
+    {"Ailments",
+     [
+       {:poison, "Poison magnitude", 10},
+       {:opening, "Extra poison magnitude vs. unpoisoned", 30},
+       {:duration, "Poison duration", 10},
+       {:faster, "Faster poison", 5},
+       {:bleed, "Bleeding magnitude", 10},
+       {:bleed_duration, "Bleeding duration", 10},
+       {:ignite, "Ignite magnitude", 10},
+       {:ignite_duration, "Ignite duration", 10},
+       {:shock, "Shock magnitude", 10},
+       {:chill, "Chill magnitude", 10}
+     ]},
+    {"Minions, companions and totems",
+     [
+       {:minion_damage, "Minion damage", 10},
+       {:minion_life, "Minion maximum life", 10},
+       {:companion_damage, "Companion damage", 12},
+       {:companion_life, "Companion maximum life", 12},
+       {:totem_damage, "Totem damage", 15}
+     ]},
+    {"Current build", [{:refunds, "Fewer refunds", 1}]}
   ]
+  @priorities Enum.flat_map(@groups, &elem(&1, 1))
   @keys Enum.map(@priorities, &elem(&1, 0))
 
   def priorities, do: @priorities
@@ -42,8 +118,10 @@ defmodule Yap.Calculations.Objective do
   def priority_label(key), do: elem(List.keyfind(@priorities, key, 0), 1)
 
   # Only Assassin has the reviewed modifier for hits against uniques.
-  def available_priorities("Shadow1"), do: @priorities
-  def available_priorities(_), do: List.keydelete(@priorities, :hit_unique, 0)
+  def priority_groups("Shadow1"), do: @groups
+  def priority_groups(_), do: for({name, group} <- @groups, do: {name, List.keydelete(group, :hit_unique, 0)})
+
+  def available_priorities(ascendancy), do: Enum.flat_map(priority_groups(ascendancy), &elem(&1, 1))
 
   def valid_weights?(weights) when is_map(weights) and map_size(weights) <= length(@keys) do
     Enum.all?(weights, fn {key, value} -> key in @keys and value in 1..10 end)

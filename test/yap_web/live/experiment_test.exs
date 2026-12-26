@@ -308,6 +308,55 @@ defmodule YapWeb.ExperimentTest do
     assert has_element?(view, "#replan-differences", "Spear Throw")
   end
 
+  test "a deeper tree can enable poison only by leaving the Avatar of Fire bow unusable", ctx do
+    {:ok, tree} = Yap.Trees.fetch(ctx.ws.plan["revision"])
+    ws = workspace(ctx.scope, Yap.Builds.Plan.new(tree, "Witch", false))
+    {:ok, ws} = Explore.change(ctx.scope, ws, {:level, 50})
+    {:ok, ws} = Explore.change(ctx.scope, ws, {:save, nil, item("unique:470"), "main1", :current, "1"})
+
+    goal = %Objective{
+      kind: :tree,
+      level: 50,
+      campaign: 0,
+      travel: "dex",
+      weights: %{mana_percent: 8, shield_percent: 5}
+    }
+
+    {:ok, ws} = Explore.save_goal(ctx.scope, ws, :current, goal)
+    view = open(ctx.conn, ws, "stack")
+    compare(view, "snakebite")
+
+    assert has_element?(view, "#scenario-with_item", "Allowed")
+    assert has_element?(view, "#scenario-with_item", "Snakebite")
+    assert has_element?(view, "#equipment-comparison .reading .warning", "Main hand · 89 DEX required (82 available)")
+    assert has_element?(view, "#route-controls", "Set I still cannot equip Main hand.")
+    assert {:ok, ^ws} = Explore.open(ctx.scope, ws.plan["id"])
+  end
+
+  test "trial copy shows goals blocked by the real equipment even at the same level", ctx do
+    ws = workspace(ctx.scope, shadow([]))
+    {:ok, ws} = Explore.change(ctx.scope, ws, {:level, 50})
+    {:ok, ws} = Explore.change(ctx.scope, ws, {:save, nil, item("unique:97"), "gloves", :current, "1"})
+
+    goal = %Objective{
+      ascendancy: "Shadow1",
+      level: 50,
+      campaign: 0,
+      kind: :tree,
+      weights: %{shock: 10, attack_damage: 1}
+    }
+
+    {:ok, ws} = Explore.save_goal(ctx.scope, ws, :current, goal)
+    view = open(ctx.conn, ws, "stack")
+    compare(view, "snakebite")
+    click(view, "scenario-with_item")
+    assert has_element?(view, "#route-controls .build-changes", "Shock magnitude")
+    click(view, "route-copy")
+    assert has_element?(view, "#confirm-route .build-changes dl div:first-child dt", "Shock magnitude")
+    assert has_element?(view, "#confirm-route .build-changes dl div:first-child dd", "blocked")
+    assert has_element?(view, "#confirm-route .warning", "Plaguefinger")
+  end
+
   test "the pinned Assassin cannot save a blocked result or leak that result across snapshots", ctx do
     plan = Map.put(shadow(), "milestones", [%{"title" => "Act 2", "allocated" => %{}, "ascendancy" => nil}])
     ws = workspace(ctx.scope, plan)

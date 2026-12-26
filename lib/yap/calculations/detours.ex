@@ -97,9 +97,9 @@ defmodule Yap.Calculations.Detours do
     end
   end
 
-  def insights(tree, request, profile, route) do
+  def insights(tree, request, profile, route, verify) do
     nodes = route.tree["allocated"]
-    profile = Priorities.active(profile, nodes)
+    profile = profile |> Priorities.for_routes([route]) |> Priorities.active(nodes)
     room = capacity(route) - route.budget.passive
     keys = Map.keys(nodes)
 
@@ -107,13 +107,20 @@ defmodule Yap.Calculations.Detours do
       Branches.options(tree, request, profile, nodes, min(room, @distance))
       |> Stream.filter(&tree.nodes[&1.key]["isNotable"])
       |> Stream.filter(&Map.has_key?(profile.effects, &1.key))
-      |> Stream.filter(fn branch ->
+      |> Stream.flat_map(fn branch ->
         extended = Routes.purchases(tree, request, nodes, branch.path)
-        match?({:ok, _}, Routes.finish(tree, request, :extended, extended))
+        for {:ok, plan} <- [Routes.finish(tree, request, :extended, extended)], do: {branch, plan}
       end)
       |> Enum.take(3)
-      |> Enum.map(fn branch ->
-        %{key: branch.key, cost: branch.cost, benefits: benefits(profile, branch.path)}
+      |> Enum.flat_map(fn {branch, plan} ->
+        # A travel purchase on the way to a notable can enable an item
+        # that cancels its bonus. Check at most three legal extensions.
+        for {:ok, checked} <- [verify.(plan)],
+            fitted = Priorities.for_routes(profile, [checked]),
+            Priorities.improves_stats?(fitted, [branch.key]),
+            Priorities.improves_stats?(fitted, branch.path) do
+          %{key: branch.key, cost: branch.cost, benefits: benefits(fitted, branch.path)}
+        end
       end)
 
     sources =

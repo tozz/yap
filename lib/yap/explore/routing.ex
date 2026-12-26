@@ -5,7 +5,7 @@ defmodule Yap.Explore.Routing do
   """
   alias Yap.{Calculations, Explore, Gear, Trees}
   alias Yap.Builds.Plan
-  alias Yap.Calculations.{Branches, Completion, Detours, Difference, Passives, Priorities, Routes, Travel}
+  alias Yap.Calculations.{Branches, Completion, Detours, Difference, Passives, Priorities, Routes, Rules, Travel}
 
   @tree ~w(allocated ascendancy sets)
   @snapshot @tree ++ ~w(skills gear)
@@ -46,11 +46,11 @@ defmodule Yap.Explore.Routing do
   end
 
   @doc false
-  def search(ws, at, goal, purpose) do
+  def search(ws, at, goal, purpose, set \\ nil) do
     with %{} = state <- Explore.snapshot(ws, at),
          {:ok, tree} <- Trees.fetch(ws.plan["revision"]),
          {:ok, request} <- Routes.prepare(tree, ws.plan["class"], state, goal, purpose),
-         {:ok, profile} <- profile(ws, tree, request, purpose) do
+         {:ok, profile} <- profile(ws, tree, request, purpose, set) do
       # A path with better transit nodes can reach a weapon set in fewer
       # purchases. Include it before deciding feasibility or the detour cap.
       modes = modes(request, purpose, profile)
@@ -104,12 +104,12 @@ defmodule Yap.Explore.Routing do
   defp modes(request, _, nil), do: Routes.modes(request)
   defp modes(request, _, _), do: Routes.modes(request) ++ [:efficient]
 
-  defp profile(_, _, _, :fit), do: {:ok, nil}
-  defp profile(_, _, %{goal: %{weights: weights}}, _) when map_size(weights) == 0, do: {:ok, nil}
+  defp profile(_, _, _, :fit, _), do: {:ok, nil}
+  defp profile(_, _, %{goal: %{weights: weights}}, _, _) when map_size(weights) == 0, do: {:ok, nil}
 
-  defp profile(ws, tree, request, _) do
+  defp profile(ws, tree, request, _, set) do
     with {:ok, gear} <- Gear.fetch(ws.revision) do
-      {:ok, Branches.prepare(tree, request, Priorities.prepare(tree, gear, request))}
+      {:ok, Branches.prepare(tree, request, Priorities.prepare(tree, gear, request, set))}
     end
   end
 
@@ -143,50 +143,137 @@ defmodule Yap.Explore.Routing do
     # Re-evaluate only promising equipment branches, in the search
     # process. The path workers never need the player's private items.
     recheck = &recheck(ws, request, &1, &2)
-
-    {candidates, failures} =
-      case request.goal.kind do
-        :route -> Detours.search(tree, request, profile, routes, recheck)
-        :tree -> Completion.search(tree, request, profile, routes, recheck)
-      end
-
-    checked =
-      for route <- candidates,
-          request.goal.kind == :tree or not Enum.any?(routes, &(&1.tree == route.tree)),
-          {:ok, result} <- [check(ws, at, tree, route, request)],
-          do: result
+    expand = &expand(ws, at, tree, request, &1, routes, recheck)
+    initial = Priorities.for_routes(profile, routes)
+    {ordinary, deeper, failures} = fitted_search(profile, initial, expand)
 
     choices =
       case request.goal.kind do
-        :route ->
-          recommend(profile, routes, checked)
-
-        :tree ->
-          fitted =
-            for route <- Completion.refit(tree, request, profile, checked, recheck),
-                not Enum.any?(checked, &(&1.tree == route.tree)),
-                {:ok, result} <- [check(ws, at, tree, route, request)],
-                do: result
-
-          complete_trees(profile, request, checked ++ fitted)
+        :route -> recommend(profile, routes, ordinary)
+        :tree -> proposals(profile, request, ordinary, deeper)
       end
 
-    ranked =
-      for route <- choices do
-        %{route | insights: Detours.insights(tree, request, profile, route)}
+    if choices == [] and failures == [] do
+      fitted = fitted_priorities(profile, initial, ordinary ++ deeper)
+
+      case Rules.warnings(Map.take(fitted.blocked, profile.keys)) do
+        [] -> {[], []}
+        warnings -> {[], [{:complete, {:blocked_goals, warnings}}]}
+      end
+    else
+      verify = &check(ws, at, tree, &1, request)
+
+      ranked =
+        for route <- choices do
+          %{route | insights: Detours.insights(tree, request, profile, route, verify)}
+        end
+
+      {ranked, failures}
+    end
+  end
+
+  # Travel can meet a requirement that none of the starting paths met.
+  # Retry once if the best fit changes the usable goals. Keep the original
+  # shortlist intact when only a deeper trial made that retry necessary.
+  defp fitted_search(profile, initial, expand) do
+    {ordinary, deeper, failures} = expand.(initial)
+    original = fitted_priorities(profile, initial, ordinary)
+    retry_original = changed_goals?(initial, original)
+
+    fitted =
+      if retry_original or deeper == [] do
+        original
+      else
+        fitted_priorities(profile, initial, ordinary ++ deeper)
       end
 
-    {ranked, failures}
+    if changed_goals?(initial, fitted) do
+      {extra, more, skipped} = expand.(fitted)
+      failures = Enum.uniq(failures ++ skipped)
+
+      if retry_original do
+        {Enum.uniq_by(ordinary ++ extra, & &1.tree), deeper ++ more, failures}
+      else
+        {ordinary, deeper ++ extra ++ more, failures}
+      end
+    else
+      {ordinary, deeper, failures}
+    end
+  end
+
+  defp fitted_priorities(_, initial, []), do: initial
+
+  defp fitted_priorities(profile, _, checked) do
+    [best | _] = rank(checked, profile)
+    Priorities.for_routes(profile, [best])
+  end
+
+  defp changed_goals?(initial, fitted) do
+    Enum.any?(initial.keys, &(is_map_key(initial.blocked, &1) != is_map_key(fitted.blocked, &1)))
+  end
+
+  defp expand(ws, at, tree, request, search, routes, recheck) do
+    verify = &check(ws, at, tree, &1, request)
+
+    case request.goal.kind do
+      :route ->
+        {detours, skipped} = Detours.search(tree, request, search, routes, recheck)
+
+        checked =
+          for route <- detours,
+              not Enum.any?(routes, &(&1.tree == route.tree)),
+              {:ok, result} <- [verify.(route)],
+              do: result
+
+        {checked, [], skipped}
+
+      :tree ->
+        {ordinary, deeper, failures} = Completion.search(tree, request, search, routes, recheck)
+        fit = &fit_candidates(tree, request, search, &1, recheck, verify)
+        {fit.(ordinary), fit.(deeper), failures}
+    end
+  end
+
+  defp fit_candidates(tree, request, search, candidates, recheck, verify) do
+    checked = for route <- candidates, {:ok, result} <- [verify.(route)], do: result
+
+    extra =
+      for route <- Completion.refit(tree, request, search, checked, recheck),
+          not Enum.any?(checked, &(&1.tree == route.tree)),
+          {:ok, result} <- [verify.(route)],
+          do: result
+
+    checked ++ extra
+  end
+
+  defp proposals(profile, request, ordinary, deeper) do
+    combined = Enum.uniq_by(ordinary ++ deeper, & &1.tree)
+    best = complete_trees(profile, request, combined)
+
+    # Discover checks the requested mechanic after ranking passive goals.
+    # Keep each search's shortlist for that check. A stronger mix of
+    # stats can still fail to enable the item or the mechanic.
+    if request.comparison and deeper != [] do
+      others = Enum.flat_map([ordinary, deeper], &complete_trees(profile, request, &1))
+      Enum.uniq_by(best ++ others, & &1.tree)
+    else
+      best
+    end
   end
 
   # In Discover the mechanic is a goal on both sides. A passive source
   # may need a temporary pin while an item can work on the empty tree.
   defp complete_trees(profile, request, routes) do
+    # A passive bonus can appear only because the tree lost the attributes
+    # for a worn item. Keep the best equipment fits before checking gains.
+    fewest = routes |> Enum.map(&issues/1) |> Enum.min(fn -> nil end)
+
     ranked =
       routes
+      |> Enum.filter(&(issues(&1) == fewest))
       |> Enum.filter(fn route ->
         request.comparison or map_size(request.goal.pins) > 0 or
-          Enum.any?(Priorities.totals(profile, route.tree["allocated"]), fn {_, value} -> value > 0 end)
+          Enum.any?(Priorities.totals(profile, route), fn {_, value} -> value > 0 end)
       end)
       |> rank(profile)
 
@@ -194,9 +281,7 @@ defmodule Yap.Explore.Routing do
       [] ->
         []
 
-      [best | rest] ->
-        contenders = Enum.filter(rest, &(issues(&1) <= issues(best)))
-
+      [best | contenders] ->
         cheaper =
           contenders
           |> Enum.filter(&(&1.delta.totals.refunded < best.delta.totals.refunded))
@@ -217,12 +302,12 @@ defmodule Yap.Explore.Routing do
 
   defp rank(routes, profile) do
     Enum.sort_by(routes, fn route ->
-      {issues(route), Priorities.rank(profile, route.tree["allocated"])}
+      {issues(route), Priorities.rank(profile, route)}
     end)
   end
 
   defp coverage(profile, route) do
-    profile |> Priorities.totals(route.tree["allocated"]) |> Enum.count(fn {_, value} -> value > 0 end)
+    profile |> Priorities.totals(route) |> Enum.count(fn {_, value} -> value > 0 end)
   end
 
   # Rank after checking the actual equipment and skills on every set.
@@ -277,8 +362,8 @@ defmodule Yap.Explore.Routing do
   end
 
   defp better_goal?(profile, best, other) do
-    left = Priorities.totals(profile, best.tree["allocated"])
-    right = Priorities.totals(profile, other.tree["allocated"])
+    left = Priorities.totals(profile, best)
+    right = Priorities.totals(profile, other)
     Enum.any?(profile.keys, &(Map.get(right, &1, 0) > Map.get(left, &1, 0)))
   end
 
@@ -386,6 +471,8 @@ defmodule Yap.Explore.Routing do
           summary =
             Map.merge(diff, %{
               introduced: is_nil(old),
+              blockers: new.blockers,
+              goal_warnings: new.goal_warnings,
               interactions: unchanged,
               missing_weapons: warnings,
               shortfalls: new.shortfalls,

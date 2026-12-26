@@ -124,6 +124,27 @@ defmodule YapWeb.ExploreLiveTest do
     assert has_element?(stale, "#explore-stale")
   end
 
+  test "equipping an item puts selected goals above attribute changes", %{conn: conn, scope: scope, ws: ws, path: path} do
+    goal = %Yap.Calculations.Objective{ascendancy: "Shadow1", kind: :tree, weights: %{fire: 8}}
+    {:ok, _} = Explore.save_goal(scope, ws, :current, goal)
+    {:ok, view, _} = live(log_in_user(conn, scope.user), path)
+    view |> element("#equip-main1") |> render_click()
+    view |> form("#find-equipment", query: "Glass Shank") |> render_change()
+    view |> element("#equipment-results .pick[phx-value-id='#{dagger()}']") |> render_click()
+
+    view
+    |> element("#owned-item")
+    |> render_change(%{
+      "equipment" => %{
+        "label" => "",
+        "rolls" => %{"dex" => "19", "fire" => "22"}
+      }
+    })
+
+    assert has_element?(view, "#equipment-preview dl div:first-child dt", "Fire resistance")
+    assert has_element?(view, "#equipment-preview dl", "DEX")
+  end
+
   test "preview, spare items and gem values stay private", %{conn: conn, scope: scope, ws: ws, path: path} do
     {:ok, view, _} = live(log_in_user(conn, scope.user), path)
     view |> element("#equip-main1") |> render_click()

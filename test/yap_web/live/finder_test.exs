@@ -25,9 +25,17 @@ defmodule YapWeb.FinderTest do
     %{scope: scope, ws: ws, view: view}
   end
 
+  defp settings_form(view, changes) do
+    for {key, _} <- changes, has_element?(view, "#add-goal-#{key}") do
+      view |> element("#add-goal-#{key}") |> render_click()
+    end
+
+    form(view, "#route-settings", route: changes)
+  end
+
   defp poison_weights(view) do
     view
-    |> form("#route-settings", route: %{poison: "8", life_percent: "4", evasion_percent: "2", refunds: "0"})
+    |> settings_form(%{poison: "8", life_percent: "4", evasion_percent: "2", refunds: "0"})
     |> render_change()
   end
 
@@ -82,6 +90,169 @@ defmodule YapWeb.FinderTest do
   end
 
   @tag :no_targets
+  test "searchable goals are optional until added and round-trip through named sets", ctx do
+    %{view: view, scope: scope, ws: ws, conn: conn} = ctx
+    assert has_element?(view, "#goal-query[role=combobox][aria-controls=goal-options]")
+    assert has_element?(view, "#goal-picker .choices[hidden]")
+    assert has_element?(view, "[aria-label='On this build'] #add-goal-poison")
+    assert has_element?(view, "[aria-label='Damage types'] #add-goal-elemental_damage")
+    refute has_element?(view, ".priorities")
+    assert has_element?(view, "#generate-routes[disabled]")
+    view |> element("#add-goal-elemental_damage") |> render_click()
+    assert has_element?(view, "#route_elemental_damage option[value='5'][selected]")
+    refute has_element?(view, "#add-goal-elemental_damage")
+    refute has_element?(view, "#generate-routes[disabled]")
+    view |> settings_form(%{elemental_damage: "10", cast_speed: "4"}) |> render_change()
+    render_click(with_target(view, ".route-finder"), "add-goal", %{"key" => "elemental_damage"})
+    assert has_element?(view, "#route_elemental_damage option[value='10'][selected]")
+    save_set(view, "Elemental spell")
+    view |> element("#reset-weights") |> render_click()
+    refute has_element?(view, ".priorities")
+    view |> element("#manage-goals") |> render_click()
+    review_set(view, "Load", "Elemental spell")
+    assert has_element?(view, "#goal-sets", "Elemental damage 10")
+    apply_set(view)
+    {:ok, again, _} = live(log_in_user(conn, scope.user), ~p"/builds/#{ws.plan["id"]}/explore?view=routes")
+    assert has_element?(again, "#route_elemental_damage option[value='10'][selected]")
+    assert has_element?(again, "#route_cast_speed option[value='4'][selected]")
+    again |> element("#remove-goal-cast_speed") |> render_click()
+    assert has_element?(again, "#add-goal-cast_speed")
+    refute has_element?(again, "#route_cast_speed")
+    again |> element("#add-goal-poison") |> render_click()
+    generate(again)
+    assert has_element?(again, "#route-sources", "elemental damage")
+    assert has_element?(again, "#active-weights", "Elemental damage 10")
+    assert has_element?(again, "#route-controls .build-changes dl div:first-child dt", "Elemental damage")
+    refute has_element?(again, "#goal-picker")
+    refute Map.has_key?(projection(again), "weights")
+  end
+
+  @tag :no_targets
+  test "stale settings cannot restore removed rows or add unknown or unavailable goals", %{view: view} do
+    view |> form("#explore-snapshot", at: "0") |> render_change()
+    view |> settings_form(%{cold_damage: "8", life_percent: "5", level: "65"}) |> render_change()
+    view |> element("#remove-goal-cold_damage") |> render_click()
+    component = with_target(view, ".route-finder")
+
+    for key <- ["hit_unique", "made_up", ""] do
+      render_click(component, "add-goal", %{"key" => key})
+    end
+
+    render_change(component, "settings", %{
+      "route" => %{
+        "cold_damage" => "9",
+        "hit_unique" => "5",
+        "made_up" => "8",
+        "level" => "65",
+        "campaign" => "24"
+      }
+    })
+
+    refute has_element?(view, "#weight-cold_damage")
+    refute has_element?(view, "#weight-hit_unique")
+    refute has_element?(view, "#weight-made_up")
+    assert has_element?(view, "#route_life_percent option[value='5'][selected]")
+    view |> settings_form(%{life_percent: "0"}) |> render_change()
+    assert has_element?(view, "#generate-routes[disabled]")
+    refute has_element?(view, ".priorities")
+    assert has_element?(view, "#add-goal-life_percent")
+  end
+
+  @tag :no_targets
+  test "editing the level updates restriction warnings and a blocked result explains why", %{scope: scope, conn: conn} do
+    ws = workspace(scope, shadow([]))
+    {:ok, ws} = Explore.change(scope, ws, {:level, 3})
+    {:ok, ws} = Explore.change(scope, ws, {:save, nil, item("unique:97"), "gloves", :current, "1"})
+    {:ok, view, _} = live(log_in_user(conn, scope.user), ~p"/builds/#{ws.plan["id"]}/explore?view=routes")
+    view |> settings_form(%{shock: "10"}) |> render_change()
+    refute has_element?(view, "#tree-weights .warning", "Plaguefinger")
+    view |> settings_form(%{level: "45"}) |> render_change()
+    assert has_element?(view, "#tree-weights .warning", "Plaguefinger")
+    generate(view)
+    assert has_element?(view, "#route-error", "Plaguefinger")
+    view |> settings_form(%{level: "3"}) |> render_change()
+    refute has_element?(view, "#tree-weights .warning", "Plaguefinger")
+    generate(view)
+    assert has_element?(view, "#preview-complete", "shock magnitude")
+  end
+
+  @tag :no_targets
+  test "target level and weight edits recheck gear without rereading skill scaling", %{scope: scope, conn: conn} do
+    ws = workspace(scope, shadow([]))
+    {:ok, ws} = Explore.change(scope, ws, {:level, 3})
+    {:ok, ws} = Explore.change(scope, ws, {:save, nil, item("unique:97"), "gloves", :current, "1"})
+    {:ok, view, _} = live(log_in_user(conn, scope.user), ~p"/builds/#{ws.plan["id"]}/explore?view=routes")
+    query = [:yap, :repo, :query]
+    ref = :telemetry_test.attach_event_handlers(self(), [query])
+    on_exit(fn -> :telemetry.detach(ref) end)
+
+    view |> settings_form(%{shock: "10", level: "45"}) |> render_change()
+    assert has_element?(view, "#tree-weights .warning", "Plaguefinger")
+    view |> settings_form(%{shock: "3", cold_damage: "9"}) |> render_change()
+    view |> settings_form(%{level: "2"}) |> render_change()
+    refute has_element?(view, "#tree-weights .warning", "Plaguefinger")
+    refute_received {^query, ^ref, _, %{source: "gem_scaling"}}
+  end
+
+  @tag :no_targets
+  test "saving a low-level preview warns about goals restricted at the saved level", %{scope: scope, conn: conn} do
+    ws = workspace(scope, shadow([]))
+    {:ok, ws} = Explore.change(scope, ws, {:level, 45})
+    {:ok, ws} = Explore.change(scope, ws, {:save, nil, item("unique:97"), "gloves", :current, "1"})
+    {:ok, view, _} = live(log_in_user(conn, scope.user), ~p"/builds/#{ws.plan["id"]}/explore?view=routes")
+    view |> settings_form(%{shock: "10", level: "3"}) |> render_change()
+    generate(view)
+    assert has_element?(view, "#preview-complete", "shock magnitude")
+    refute has_element?(view, "#route-controls > .warning", "Plaguefinger")
+
+    for action <- ["#route-copy", "#route-replace", "#route-milestone"] do
+      view |> element(action) |> render_click()
+      assert has_element?(view, "#confirm-route .warning", "Set I after saving · Plaguefinger")
+      view |> element("#cancel-route") |> render_click()
+    end
+  end
+
+  @tag :no_targets
+  test "a goal that depends on an unverified conversion is qualified before saving", %{scope: scope, conn: conn} do
+    ws = workspace(scope, shadow([]))
+    {:ok, ws} = Explore.change(scope, ws, {:save, nil, item("unique:162"), "ring1", :current, "1"})
+
+    goal = %Yap.Calculations.Objective{
+      kind: :tree,
+      ascendancy: "Shadow1",
+      level: 85,
+      campaign: 14,
+      pins: %{"18684" => true},
+      weights: %{bleed: 10, bleed_duration: 5}
+    }
+
+    {:ok, ws} = Explore.save_goal(scope, ws, :current, goal)
+    {:ok, view, _} = live(log_in_user(conn, scope.user), ~p"/builds/#{ws.plan["id"]}/explore?view=routes")
+    generate(view)
+    assert has_element?(view, "#preview-complete", "bleeding magnitude")
+    assert has_element?(view, "#route-controls > .warning", "Set I · Bleeding damage depends on unverified equipment.")
+    view |> element("#route-copy") |> render_click()
+    assert has_element?(view, "#confirm-route .warning", "Set I after saving · Bleeding damage depends")
+    assert has_element?(view, "#confirm-route .warning", "Set II after saving · Bleeding damage depends")
+  end
+
+  @tag :no_targets
+  test "the selected set shows its own restriction before saving a shared tree", %{scope: scope, conn: conn} do
+    ws = workspace(scope, shadow([]))
+    {:ok, ws} = Explore.change(scope, ws, {:save, nil, item("unique:336"), "main1", :current, "1"})
+    {:ok, view, _} = live(log_in_user(conn, scope.user), ~p"/builds/#{ws.plan["id"]}/explore?view=routes")
+    view |> settings_form(%{elemental_damage: "10", level: "45"}) |> render_change()
+    generate(view)
+    assert has_element?(view, "#preview-complete", "elemental damage")
+    assert has_element?(view, "#route-controls > .warning", "Set I · Splinter")
+    view |> element("#explore-set-2") |> render_click()
+    refute has_element?(view, "#route-controls > .warning", "Set I · Splinter")
+    view |> element("#route-copy") |> render_click()
+    assert has_element?(view, "#confirm-route .warning", "Set I after saving · Splinter")
+    refute has_element?(view, "#confirm-route .warning", "Set II after saving · Splinter")
+  end
+
+  @tag :no_targets
   test "complete tree comes first on a new build, and a chosen mode survives reopening", ctx do
     %{view: view, scope: scope, ws: ws, conn: conn} = ctx
     assert has_element?(view, ".strategy > #plan-tree:first-child[aria-pressed=true]")
@@ -104,7 +275,7 @@ defmodule YapWeb.FinderTest do
     choose_targets(view, :lethal)
     view |> element("#plan-tree") |> render_click()
     view |> element("#clear-route") |> render_click()
-    view |> form("#route-settings", route: %{poison: "7", life_percent: "3", level: "65"}) |> render_change()
+    view |> settings_form(%{poison: "7", life_percent: "3", level: "65"}) |> render_change()
     view |> element("#travel-int") |> render_click()
     generate(view)
     assert projection(view)["plan"]["allocated"]["22050"]
@@ -124,8 +295,10 @@ defmodule YapWeb.FinderTest do
     assert has_element?(reloaded, "#route_level option[value='65'][selected]")
     assert has_element?(reloaded, "#travel-int[aria-pressed=true]")
     reloaded |> element("#reset-weights") |> render_click()
-    assert has_element?(reloaded, "#route_poison option[value='0'][selected]")
-    assert has_element?(reloaded, "#route_life_percent option[value='0'][selected]")
+    refute has_element?(reloaded, "#route_poison")
+    assert has_element?(reloaded, "#add-goal-poison")
+    refute has_element?(reloaded, "#route_life_percent")
+    assert has_element?(reloaded, "#add-goal-life_percent")
     assert has_element?(reloaded, "#route_level option[value='65'][selected]")
     assert has_element?(reloaded, "#generate-routes[disabled]")
     assert Builds.load(scope, ws.plan["id"])["sequence"] == 2
@@ -143,7 +316,7 @@ defmodule YapWeb.FinderTest do
     view |> element("#travel-int") |> render_click()
 
     view
-    |> form("#route-settings", route: %{poison: "6", level: "65", campaign: "6", ascendancy_points: "4"})
+    |> settings_form(%{poison: "6", level: "65", campaign: "6", ascendancy_points: "4"})
     |> render_change()
 
     save_set(view, "Mapping")
@@ -180,7 +353,7 @@ defmodule YapWeb.FinderTest do
     generate(view)
     refute projection(view)["plan"]["allocated"]["22050"]
     view |> element("#edit-route") |> render_click()
-    view |> form("#route-settings", route: %{poison: "10"}) |> render_change()
+    view |> settings_form(%{poison: "10"}) |> render_change()
     view |> element("#manage-goals") |> render_click()
     review_set(view, "Replace", "Mapping")
     assert has_element?(view, "#goal-sets", "Poison magnitude 6")
@@ -207,10 +380,11 @@ defmodule YapWeb.FinderTest do
       generate(view)
       view |> element("#route-replace") |> render_click()
       view |> form("#confirm-route-form", clear_weights: true) |> render_submit()
-      assert has_element?(view, "#route_poison option[value='0'][selected]")
+      refute has_element?(view, "#route_poison")
+      assert has_element?(view, "#add-goal-poison")
       assert has_element?(view, "#required-22050")
-      view |> form("#route-settings", route: %{level: "85"}) |> render_change()
-      if edit_weight, do: view |> form("#route-settings", route: %{poison: "3"}) |> render_change()
+      view |> settings_form(%{level: "85"}) |> render_change()
+      if edit_weight, do: view |> settings_form(%{poison: "3"}) |> render_change()
       view |> element("#undo-route") |> render_click()
       value = if edit_weight, do: "3", else: "8"
       assert has_element?(view, "#route_poison option[value='#{value}'][selected]")
@@ -222,20 +396,22 @@ defmodule YapWeb.FinderTest do
     %{view: view, scope: scope, ws: ws} = ctx
     save_set(view, "By cost")
     view |> element("#plan-tree") |> render_click()
-    view |> form("#route-settings", route: %{level: "50", poison: "8"}) |> render_change()
+    view |> settings_form(%{level: "50", poison: "8"}) |> render_change()
     generate(view)
     view |> element("#route-replace") |> render_click()
     view |> form("#confirm-route-form", clear_weights: true) |> render_submit()
-    assert has_element?(view, "#route_poison option[value='0'][selected]")
+    refute has_element?(view, "#route_poison")
+    assert has_element?(view, "#add-goal-poison")
 
     view |> element("#manage-goals") |> render_click()
     review_set(view, "Load", "By cost")
     apply_set(view)
-    assert has_element?(view, "#goal-weights", "Off")
+    assert has_element?(view, "#goal-weights", "Optional")
     view |> element("#undo-route") |> render_click()
     assert has_element?(view, "#plan-route[aria-pressed=true]")
     assert has_element?(view, "#route_level option[value='100'][selected]")
-    assert has_element?(view, "#route_poison option[value='0'][selected]")
+    refute has_element?(view, "#route_poison")
+    assert has_element?(view, "#add-goal-poison")
     assert {:ok, reopened} = Explore.open(scope, ws.plan["id"])
     assert reopened.plan["allocated"] == ws.plan["allocated"]
     assert reopened.goals.data["weights"] == %{}
@@ -258,7 +434,7 @@ defmodule YapWeb.FinderTest do
       {:ok, view, _} = live(account, path)
       assert has_element?(view, "#target-conflict")
       view |> form("#route-origin", fresh: true) |> render_change()
-      view |> form("#route-settings", route: %{ascendancy_points: "0"}) |> render_change()
+      view |> settings_form(%{ascendancy_points: "0"}) |> render_change()
       generate(view)
       assert projection(view)["required"] == []
       assert projection(view)["plan"]["ascendancy"] == "Shadow2"
@@ -310,7 +486,7 @@ defmodule YapWeb.FinderTest do
     ws = workspace(scope, Map.put(shadow(), "milestones", [step]))
     {:ok, view, _} = live(log_in_user(conn, scope.user), ~p"/builds/#{ws.plan["id"]}/explore?view=routes")
     choose_targets(view, :lethal)
-    view |> form("#route-settings", route: %{poison: "5", hit_unique: "8"}) |> render_change()
+    view |> settings_form(%{poison: "5", hit_unique: "8"}) |> render_change()
     save_set(view, "Assassin")
     view |> form("#explore-snapshot", at: "0") |> render_change()
     assert has_element?(view, "#target-conflict")
@@ -320,8 +496,9 @@ defmodule YapWeb.FinderTest do
     refute has_element?(view, "#apply-goal-set")
     render_click(with_target(view, ".route-finder"), "close-sets", %{})
     refute has_element?(view, "#route_hit_unique")
+    refute has_element?(view, "#add-goal-hit_unique")
     refute has_element?(view, "#required-22050")
-    view |> form("#route-settings", route: %{level: "44", poison: "4"}) |> render_change()
+    view |> settings_form(%{level: "44", poison: "4"}) |> render_change()
     view |> element("#travel-int") |> render_click()
     view |> form("#explore-snapshot", at: "current") |> render_change()
     assert has_element?(view, "#required-22050")
@@ -332,7 +509,8 @@ defmodule YapWeb.FinderTest do
     view |> element("#reset-weights") |> render_click()
     view |> form("#explore-snapshot", at: "current") |> render_change()
     assert has_element?(view, "#required-22050")
-    assert has_element?(view, "#route_hit_unique option[value='0'][selected]")
+    refute has_element?(view, "#route_hit_unique")
+    assert has_element?(view, "#add-goal-hit_unique")
   end
 
   test "weight controls, nearby inspection and a new pin preserve the scenario across tabs", %{view: view} do
@@ -341,7 +519,7 @@ defmodule YapWeb.FinderTest do
     assert has_element?(view, "#route_poison option[value='8'][selected]")
 
     view
-    |> form("#route-settings", route: %{level: "40", campaign: "4", poison: "10", evasion_percent: "0"})
+    |> settings_form(%{level: "40", campaign: "4", poison: "10", evasion_percent: "0"})
     |> render_change()
 
     assert has_element?(view, "#route-allowance", "43 base points")
@@ -370,12 +548,13 @@ defmodule YapWeb.FinderTest do
     assert projection(view)["plan"]["allocated"]["35031"]
     view |> element("#edit-route") |> render_click()
     view |> element("#reset-weights") |> render_click()
-    assert has_element?(view, "#route_poison option[value='0'][selected]")
+    refute has_element?(view, "#route_poison")
+    assert has_element?(view, "#add-goal-poison")
     assert has_element?(view, "#route-allowance", "43 base points")
   end
 
   test "Connect pins suggests an Assassin bonus without spending a point until it is required", %{view: view} do
-    view |> form("#route-settings", route: %{hit_unique: "8"}) |> render_change()
+    view |> settings_form(%{hit_unique: "8"}) |> render_change()
     generate(view)
     refute projection(view)["plan"]["allocated"]["43404"]
     assert has_element?(view, "#ascendancy-43404", "Damage against Unique Targets")
@@ -391,12 +570,12 @@ defmodule YapWeb.FinderTest do
     view |> element("#clear-route") |> render_click()
     view |> element("#plan-tree") |> render_click()
     assert has_element?(view, "#plan-tree[aria-pressed=true]")
-    assert has_element?(view, "#tree-weights[open]", "Choose at least one bonus")
+    assert has_element?(view, "#tree-weights", "Choose at least one bonus")
     assert has_element?(view, "#generate-routes[disabled]", "Build tree")
-    view |> form("#route-settings", route: %{refunds: "4"}) |> render_change()
+    view |> settings_form(%{refunds: "4"}) |> render_change()
     assert has_element?(view, "#generate-routes[disabled]")
     poison_weights(view)
-    view |> form("#route-settings", route: %{level: "50", campaign: "6", ascendancy_points: "3"}) |> render_change()
+    view |> settings_form(%{level: "50", campaign: "6", ascendancy_points: "3"}) |> render_change()
     view |> element("#show-equipment") |> render_click()
     view |> element("#show-routes") |> render_click()
     assert has_element?(view, "#plan-tree[aria-pressed=true]")
@@ -434,7 +613,7 @@ defmodule YapWeb.FinderTest do
     account = log_in_user(conn, scope.user)
     {:ok, view, _} = live(account, path)
     view |> element("#plan-tree") |> render_click()
-    view |> form("#route-settings", route: %{poison: "8", critical_unique: "5", level: "55"}) |> render_change()
+    view |> settings_form(%{poison: "8", critical_unique: "5", level: "55"}) |> render_change()
     save_set(view, "Early")
     assert {:ok, 2} = Builds.save(scope, %{ws.plan | "ascendancy" => "Shadow1"})
     {:ok, view, _} = live(account, path)
@@ -467,12 +646,12 @@ defmodule YapWeb.FinderTest do
     {:ok, view, _} = live(log_in_user(conn, scope.user), ~p"/builds/#{ws.plan["id"]}/explore?view=routes")
     view |> form("#route-branch", branch: "Shadow1") |> render_change()
     view |> element("#plan-tree") |> render_click()
-    view |> form("#route-settings", route: %{hit_unique: "8", level: "55"}) |> render_change()
+    view |> settings_form(%{hit_unique: "8", level: "55"}) |> render_change()
     generate(view)
     assert projection(view)["plan"]["allocated"]["43404"]
     view |> element("#route-replace") |> render_click()
     view |> form("#confirm-route-form") |> render_submit()
-    view |> form("#route-settings", route: %{level: "52"}) |> render_change()
+    view |> settings_form(%{level: "52"}) |> render_change()
     view |> element("#undo-route") |> render_click()
     refute Builds.load(scope, ws.plan["id"])["ascendancy"]
     assert projection(view)["plan"]["ascendancy"] == "Shadow1"
@@ -484,7 +663,7 @@ defmodule YapWeb.FinderTest do
   @tag :no_targets
   test "an empty Shadow can spend the first point without inheriting pins", %{view: view} do
     view |> form("#explore-snapshot", at: "0") |> render_change()
-    view |> form("#route-settings", route: %{attack_damage: "10", level: "2", campaign: "0"}) |> render_change()
+    view |> settings_form(%{attack_damage: "10", level: "2", campaign: "0"}) |> render_change()
     view |> element("#travel-int") |> render_click()
     view |> element("#show-equipment") |> render_click()
     view |> element("#show-routes") |> render_click()
@@ -492,6 +671,7 @@ defmodule YapWeb.FinderTest do
     refute has_element?(view, "#required-22050")
     refute has_element?(view, "#route_ascendancy_points")
     refute has_element?(view, "#route_hit_unique")
+    refute has_element?(view, "#add-goal-hit_unique")
     assert has_element?(view, "#route-allowance", "1 base point · Gear checked at level 2")
     assert has_element?(view, "#travel-int[aria-pressed=true]")
     generate(view)
@@ -505,7 +685,7 @@ defmodule YapWeb.FinderTest do
     view |> form("#explore-snapshot", at: "0") |> render_change()
     view |> element("#plan-tree") |> render_click()
     view |> form("#route-branch", branch: "Shadow1") |> render_change()
-    view |> form("#route-settings", route: %{poison: "7", faster: "8", ascendancy_points: "2"}) |> render_change()
+    view |> settings_form(%{poison: "7", faster: "8", ascendancy_points: "2"}) |> render_change()
     generate(view)
     assert has_element?(view, "#ascendancy-purchases", "Poison Damage")
     refute has_element?(view, "#ascendancy-purchases", "Lethal Venom")
@@ -530,7 +710,7 @@ defmodule YapWeb.FinderTest do
     view |> element("#plan-tree") |> render_click()
 
     view
-    |> form("#route-settings", route: %{attack_damage: "8", level: "20", ascendancy_points: "3"})
+    |> settings_form(%{attack_damage: "8", level: "20", ascendancy_points: "3"})
     |> render_change()
 
     generate(view)
@@ -555,7 +735,7 @@ defmodule YapWeb.FinderTest do
     assert has_element?(view, "#excluded-22050")
     view |> element("#plan-tree") |> render_click()
     assert has_element?(view, "#excluded-22050")
-    assert has_element?(view, "#route_hit_unique")
+    assert has_element?(view, "#add-goal-hit_unique")
   end
 
   @tag :no_targets
@@ -566,7 +746,7 @@ defmodule YapWeb.FinderTest do
     view |> element("#plan-tree") |> render_click()
     refute has_element?(view, "#required-22050")
     choose_targets(view, :lethal)
-    view |> form("#route-settings", route: %{poison: "10", critical_unique: "6", level: "85"}) |> render_change()
+    view |> settings_form(%{poison: "10", critical_unique: "6", level: "85"}) |> render_change()
     generate(view)
     selected = projection(view)["plan"]["allocated"]
     assert selected["49159"]
@@ -605,7 +785,7 @@ defmodule YapWeb.FinderTest do
     view |> form("#route-origin", fresh: true) |> render_change()
 
     view
-    |> form("#route-settings", route: %{attack_damage: "10", level: "4", campaign: "0", ascendancy_points: "0"})
+    |> settings_form(%{attack_damage: "10", level: "4", campaign: "0", ascendancy_points: "0"})
     |> render_change()
 
     generate(view)
@@ -664,7 +844,7 @@ defmodule YapWeb.FinderTest do
     {:ok, view, _} = live(account, path)
     view |> element("#plan-tree") |> render_click()
     view |> form("#route-origin", fresh: true) |> render_change()
-    view |> form("#route-settings", route: %{level: "20", campaign: "0", attack_damage: "8"}) |> render_change()
+    view |> settings_form(%{level: "20", campaign: "0", attack_damage: "8"}) |> render_change()
     render_click(with_target(view, ".route-finder"), "inspect", %{"key" => "59915"})
     view |> element("#require-node") |> render_click()
     save_set(view, "Rebuild")
@@ -691,7 +871,7 @@ defmodule YapWeb.FinderTest do
     ws = workspace(scope, Map.put(shadow(), "sets", sets))
     {:ok, view, _} = live(log_in_user(conn, scope.user), ~p"/builds/#{ws.plan["id"]}/explore?view=routes")
     view |> form("#route-origin", fresh: true) |> render_change()
-    view |> form("#route-settings", route: %{level: "2", campaign: "0", attack_damage: "8"}) |> render_change()
+    view |> settings_form(%{level: "2", campaign: "0", attack_damage: "8"}) |> render_change()
     render_click(with_target(view, ".route-finder"), "inspect", %{"key" => "10364"})
     view |> element("#require-node") |> render_click()
     generate(view)
@@ -724,7 +904,7 @@ defmodule YapWeb.FinderTest do
     {:ok, view, _} = live(log_in_user(conn, scope.user), ~p"/builds/#{ws.plan["id"]}/explore?view=routes&set=3")
     view |> element("#plan-tree") |> render_click()
     view |> form("#route-origin", fresh: true) |> render_change()
-    view |> form("#route-settings", route: %{level: "20", campaign: "0", attack_damage: "8"}) |> render_change()
+    view |> settings_form(%{level: "20", campaign: "0", attack_damage: "8"}) |> render_change()
     generate(view)
     preview = projection(view)
     assert preview["set"] == "1"
@@ -764,10 +944,10 @@ defmodule YapWeb.FinderTest do
     view |> element("#plan-tree") |> render_click()
     assert has_element?(view, "#required-22050")
     poison_weights(view)
-    view |> form("#route-settings", route: %{level: "85", ascendancy_points: "1"}) |> render_change()
+    view |> settings_form(%{level: "85", ascendancy_points: "1"}) |> render_change()
     generate(view)
     assert has_element?(view, "#route-error", "needs 2 Ascendancy points")
-    view |> form("#route-settings", route: %{ascendancy_points: "4"}) |> render_change()
+    view |> settings_form(%{ascendancy_points: "4"}) |> render_change()
     generate(view)
     assert has_element?(view, "#route-controls .summary", "108 / 108 shared")
     view |> element("#preview-economical") |> render_click()
@@ -785,14 +965,14 @@ defmodule YapWeb.FinderTest do
   end
 
   test "malformed settings cannot bypass the target level or inject a score", %{view: view} do
-    view |> form("#route-settings", route: %{level: "3", campaign: "0"}) |> render_change()
+    view |> settings_form(%{level: "3", campaign: "0"}) |> render_change()
     generate(view)
     assert has_element?(view, "#route-error", "Only 2 are available")
     assert has_element?(view, "#route_level option[value='3'][selected]")
     render_change(with_target(view, ".route-finder"), "settings", %{"route" => %{"level" => "999"}})
     assert has_element?(view, "#route-error", "Check the target level")
     refute has_element?(view, "#route-copy")
-    view |> form("#route-settings", route: %{level: "85", campaign: "24", poison: "9"}) |> render_change()
+    view |> settings_form(%{level: "85", campaign: "24", poison: "9"}) |> render_change()
     choose_targets(view, :stacking)
     assert has_element?(view, "#route_level option[value='85'][selected]")
     assert has_element?(view, "#route_poison option[value='9'][selected]")
@@ -805,7 +985,7 @@ defmodule YapWeb.FinderTest do
     ws = workspace(scope, Map.drop(shadow([]), ~w(skills gem_revision)))
     assert {:ok, ws} = Explore.change(scope, ws, {:level, 40})
     {:ok, view, _} = live(log_in_user(conn, scope.user), ~p"/builds/#{ws.plan["id"]}/explore?view=routes")
-    view |> form("#route-settings", route: %{level: "58", poison: "8"}) |> render_change()
+    view |> settings_form(%{level: "58", poison: "8"}) |> render_change()
     generate(view)
 
     for action <- ["#route-copy", "#route-replace", "#route-milestone"] do
@@ -826,7 +1006,7 @@ defmodule YapWeb.FinderTest do
     refute report.blocked["gloves"]
     {:ok, view, _} = live(log_in_user(conn, scope.user), ~p"/builds/#{ws.plan["id"]}/explore?view=routes")
     view |> element("#travel-str") |> render_click()
-    view |> form("#route-settings", route: %{level: "30", campaign: "4"}) |> render_change()
+    view |> settings_form(%{level: "30", campaign: "4"}) |> render_change()
     generate(view)
     view |> element("#preview-fresh") |> render_click()
 
@@ -900,7 +1080,7 @@ defmodule YapWeb.FinderTest do
     view |> element("#passive-results button[phx-value-key='63759']") |> render_click()
     assert has_element?(view, "#socket-name", "Stacking Toxins")
     assert has_element?(view, "#route-socket", "20% reduced Magnitude")
-    view |> form("#route-settings", route: %{poison: "7"}) |> render_change()
+    view |> settings_form(%{poison: "7"}) |> render_change()
     assert has_element?(view, "#socket-name", "Stacking Toxins")
     assert has_element?(view, "#passive-results button[phx-value-key='63759']")
     view |> element("#reset-weights") |> render_click()
@@ -1127,6 +1307,34 @@ defmodule YapWeb.FinderTest do
     assert has_element?(view, "#confirm-route", "0 added · 0 refunded · 1 changed")
     assert has_element?(view, "#confirm-route", "Price of Power → Steward of Kulemak")
     refute has_element?(view, "#confirm-route", "Energy Shield if Consumed Power Charge")
+  end
+
+  @tag :no_targets
+  test "a partial timeout still shows the best finished tree", %{view: view, ws: ws} do
+    view |> settings_form(%{poison: "9", level: "30"}) |> render_change()
+    generate(view)
+    assert has_element?(view, "#preview-complete", "Best match")
+
+    # Simulate the worker results without waiting for the real timeout.
+    Phoenix.LiveView.send_update(view.pid, YapWeb.ExploreLive.Finder,
+      id: "route-finder-current-#{ws.plan["sequence"]}-#{ws.version}",
+      workspace: ws,
+      skipped: [complete: :timeout, weighted: :timeout]
+    )
+
+    headings =
+      view
+      |> element("#route-controls")
+      |> render()
+      |> LazyHTML.from_fragment()
+      |> LazyHTML.query(".hint strong")
+      |> Enum.map(&LazyHTML.text/1)
+
+    assert Enum.count(headings, &(&1 == "Some searches timed out.")) == 1
+    refute has_element?(view, "#route-controls", "Best match skipped.")
+    refute has_element?(view, "#route-controls", "Try fewer pins.")
+    assert has_element?(view, "#preview-complete[aria-pressed='true']")
+    assert has_element?(view, "#route-copy:enabled")
   end
 
   test "reports a skipped over-budget extension alongside the usable alternatives", %{scope: scope, conn: conn} do

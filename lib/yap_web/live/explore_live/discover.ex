@@ -185,12 +185,15 @@ defmodule YapWeb.ExploreLive.Discover do
 
   defp notices(option) do
     trial = option.route.trial
+    replan = trial.scenario in [:with_item, :without_item]
 
+    # A replan may allow the mechanic precisely because another item is
+    # still unusable. Show all blocked slots on the set being compared.
     equipment =
       for {set, %{blocked: blocked, already_blocked: existing}} <- Enum.sort(option.route.changes),
           {slot, reasons} <- Enum.sort(blocked),
           slot not in existing or
-            (set == trial.set and (match?(%{slot: ^slot}, trial.equip) or option.source == :incompatible)),
+            (set == trial.set and (replan or match?(%{slot: ^slot}, trial.equip) or option.source == :incompatible)),
           do: "Set #{numeral(set)} · #{slot_name(slot)} · #{Enum.join(reasons, " ")}"
 
     skills =

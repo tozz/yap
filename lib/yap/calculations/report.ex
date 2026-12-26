@@ -16,15 +16,10 @@ defmodule Yap.Calculations.Report do
     totals = spirit(totals)
     verified = Map.drop(active, provisional)
 
-    restrictions =
-      for flag <- [:only_fire, :no_spirit],
-          Map.has_key?(totals, flag),
-          not Map.has_key?(passives, flag),
-          not Enum.any?(verified, fn {_, item} -> flag in item.flags end),
-          do: flag
+    uncertain_flags =
+      for {flag, _} <- totals, Rules.restriction?(flag), not is_map_key(reliable, flag), do: flag
 
-    confirmed = Map.drop(totals, restrictions)
-    limits = Map.merge(passives, Map.take(confirmed, [:no_spirit]))
+    item_limits = Map.merge(passives, Map.take(reliable, [:no_spirit]))
     skills = Enum.map(input.skills, &skill(&1, input, active, totals, verified))
     main = verified["main" <> input.weapon_set]
     off = verified["off" <> input.weapon_set]
@@ -36,21 +31,20 @@ defmodule Yap.Calculations.Report do
       for {slot, item} <- Enum.sort(active), reduce: evidence do
         acc ->
           source = %{type: :item, key: slot, id: item.id, name: item.name}
-          Rules.evidence(acc, source, Rules.item(item, limits))
+          Rules.evidence(acc, source, Rules.item(item, item_limits))
       end
 
-    gaps = item_gaps(active, provisional, limits)
-    blockers = Rules.blockers(confirmed)
-    possible = Rules.blockers(totals)
+    gaps = item_gaps(active, provisional, item_limits)
+    limits = restrictions(reliable, totals)
 
     poison =
       cond do
-        is_map_key(blockers, :poison) -> :blocked
-        is_map_key(possible, :poison) -> :provisional
+        is_map_key(limits.blocked, :poison) -> :blocked
+        is_map_key(limits.possible, :poison) -> :provisional
         true -> :available
       end
 
-    metrics = metrics(totals, effects, gaps, blockers, possible)
+    metrics = metrics(totals, effects, gaps, limits)
 
     %{
       rules: Rules.version(),
@@ -61,12 +55,14 @@ defmodule Yap.Calculations.Report do
       metrics: metrics,
       blocked: blocked,
       hand_conflict: Requirements.hand_conflict(input.equipment.items, input.weapon_set, passives),
-      blockers: blockers,
+      blockers: limits.blocked,
+      goal_warnings: goal_warnings(limits),
+      requirements: Requirements.snapshot(input, passives),
       shortfalls: Requirements.shortfalls(input, totals, blocked),
       skills: skills,
       interactions:
         interactions(reliable, skills, dual, passives, poison == :available) ++
-          grants(verified) ++ possible_restrictions(restrictions),
+          grants(verified) ++ possible_restrictions(uncertain_flags),
       coverage: %{
         passives: partial |> Enum.uniq() |> Enum.sort(),
         items: gaps,
@@ -86,6 +82,71 @@ defmodule Yap.Calculations.Report do
         repeat_blocked: lethal
       }
     }
+  end
+
+  def warnings_at_level(%Requirements{} = check, level) when level in 1..100 do
+    input = put_in(check.equipment.level, level)
+    result = Requirements.assess(input, input.passives)
+    goal_warnings(restrictions(result.verified_totals, result.totals))
+  end
+
+  # A provisional conversion can make a goal worth exploring, but it
+  # cannot establish that the character will actually get the benefit.
+  defp goal_warnings(limits) do
+    warnings =
+      for key <- Map.keys(limits.possible), not is_map_key(limits.blocked, key), into: limits.blocked do
+        {key, [provisional_warning(key)]}
+      end
+
+    case limits.ignite do
+      nil -> warnings
+      :conditional -> ignite_warning(warnings, "Only Ignites inflicted with fire spells can deal damage.")
+      :provisional -> ignite_warning(warnings, provisional_warning(:ignite))
+    end
+  end
+
+  defp ignite_warning(warnings, message) do
+    warnings |> Map.put_new(:ignite, [message]) |> Map.put_new(:ignite_duration, [message])
+  end
+
+  defp provisional_warning(key) when key in [:ignite, :ignite_duration],
+    do: "Ignite damage depends on unverified equipment."
+
+  defp provisional_warning(key) when key in [:bleed, :bleed_duration],
+    do: "Bleeding damage depends on unverified equipment."
+
+  defp provisional_warning(_), do: "Unverified equipment may prevent some of these bonuses."
+
+  # A conversion can remove a restriction while another provisional
+  # item restores it. Check both extremes with and without the uncertain
+  # conversions. They affect different ailments, so four checks suffice.
+  defp restrictions(reliable, totals) do
+    conversions = totals |> Map.take([:chaos_ignite, :fire_bleed]) |> Map.drop(Map.keys(reliable))
+
+    scenarios =
+      if conversions == %{} do
+        [reliable, totals]
+      else
+        [reliable, totals, Map.merge(reliable, conversions), Map.drop(totals, Map.keys(conversions))]
+      end
+
+    blockers = Enum.map(scenarios, &Rules.blockers/1)
+    common = Enum.reduce(blockers, fn other, confirmed -> Map.take(confirmed, Map.keys(other)) end)
+    possible = Enum.reduce(blockers, &Map.merge/2)
+
+    ignite =
+      case Enum.uniq(Enum.map(scenarios, &spell_ignite_only?/1)) do
+        [true] -> :conditional
+        [false] -> nil
+        _ -> :provisional
+      end
+
+    %{blocked: common, possible: possible, ignite: ignite}
+  end
+
+  defp spell_ignite_only?(stats) do
+    is_map_key(stats, :no_elemental_damage) and is_map_key(stats, :fire_spell_chaos) and
+      not is_map_key(stats, :chaos_ignite)
   end
 
   defp spirit(%{no_spirit: n} = totals) when n > 0 do
@@ -115,7 +176,7 @@ defmodule Yap.Calculations.Report do
 
   # A value is the sum of known contributions, not a projected character
   # total. Track missing rolls per stat, including those with no known value.
-  defp metrics(totals, effects, gaps, blocked, possible) do
+  defp metrics(totals, effects, gaps, limits) do
     missing = for {slot, gap} <- gaps, key <- gap.unknown, do: {key, slot}
     sources = Enum.group_by(effects, & &1.stat)
 
@@ -125,13 +186,29 @@ defmodule Yap.Calculations.Report do
 
       status =
         cond do
-          not is_map_key(totals, key) -> :unknown
-          is_map_key(blocked, key) -> :blocked
-          key in [:extra_poison, :double_poison] and totals[:lethal] == 1 -> :blocked
-          is_map_key(possible, key) or Enum.any?(entries, &uncertain?(&1, gaps)) -> :provisional
-          unknown != [] -> :partial
-          Enum.any?(entries, &(&1.condition != :always)) -> :conditional
-          true -> :verified
+          not is_map_key(totals, key) ->
+            :unknown
+
+          is_map_key(limits.blocked, key) ->
+            :blocked
+
+          key in [:extra_poison, :double_poison] and totals[:lethal] == 1 ->
+            :blocked
+
+          is_map_key(limits.possible, key) or Enum.any?(entries, &uncertain?(&1, gaps)) ->
+            :provisional
+
+          unknown != [] ->
+            :partial
+
+          key in [:ignite, :ignite_duration] and not is_nil(limits.ignite) ->
+            limits.ignite
+
+          Enum.any?(entries, &(&1.condition != :always)) ->
+            :conditional
+
+          true ->
+            :verified
         end
 
       {key, %{value: totals[key], status: status, sources: entries, unknown: unknown}}
@@ -140,7 +217,7 @@ defmodule Yap.Calculations.Report do
 
   defp uncertain?(%{source: %{type: :item, key: slot}, stat: stat}, gaps) do
     gap = gaps[slot]
-    gap.unknown_requirements or (gap.unique and not gap.reviewed and stat not in [:only_fire, :no_spirit])
+    gap.unknown_requirements or (gap.unique and not gap.reviewed and not Rules.restriction?(stat))
   end
 
   defp uncertain?(_, _), do: false
@@ -154,9 +231,30 @@ defmodule Yap.Calculations.Report do
   end
 
   defp possible_restrictions(flags) do
-    Enum.map(flags, fn
-      :only_fire -> "An unverified item may grant Avatar of Fire and prevent poison damage."
-      :no_spirit -> "An unverified item may set Spirit to zero."
+    flags
+    |> Enum.sort()
+    |> Enum.map(fn
+      :only_fire ->
+        "An unverified item may grant Avatar of Fire and prevent poison damage."
+
+      :no_elemental_damage ->
+        "An unverified item may prevent elemental damage."
+
+      :no_elemental_ailments ->
+        "An unverified item may prevent elemental ailments."
+
+      :no_spirit ->
+        "An unverified item may set Spirit to zero."
+
+      :chaos_ignite ->
+        "An unverified item may make Ignite deal chaos damage."
+
+      :fire_bleed ->
+        "Blistering Bond may make Bleeding deal fire damage. Its requirements are unverified."
+
+      flag ->
+        [reason] = Rules.warnings(Rules.blockers(%{flag => 1}))
+        "Possible restriction from unverified equipment · " <> reason
     end)
   end
 
@@ -181,7 +279,7 @@ defmodule Yap.Calculations.Report do
       {slot,
        %{
          unknown_requirements: slot in provisional,
-         transformed: slot == "gloves" and passives[:hand_wraps] == 1,
+         transformed: Rules.transformed?(slot, passives),
          missing: labels,
          unknown: unknown,
          outside: item.outside,
@@ -328,6 +426,10 @@ defmodule Yap.Calculations.Report do
       {is_integer(penalty),
        "Each dagger hits separately on Viper Strike’s initial stab, with #{penalty}% less damage."},
       {totals[:hand_wraps] == 1, "Way of the Stonefist changes glove modifiers. Original glove bonuses are excluded."},
+      {totals[:minion_amulet] == 1, "Necromantic Talisman transfers amulet bonuses to minions."},
+      {is_map_key(totals, :chaos_ignite), "Blackflame makes Ignite deal chaos damage."},
+      {is_map_key(totals, :fire_bleed), "Blistering Bond makes Bleeding deal fire damage."},
+      {totals[:fire_spell_chaos] == 1, "Blackflame Covenant converts Ignite damage for fire spells only."},
       {passives[:no_spirit] == 1, "Embrace the Night sets Spirit to zero. Nightguard is not calculated."},
       {is_map_key(totals, :no_spirit) and passives[:no_spirit] != 1, "Kaom’s Heart sets Spirit to zero."},
       {not is_map_key(totals, :no_spirit) and totals[:no_item_spirit] == 1,
@@ -348,9 +450,7 @@ defmodule Yap.Calculations.Report do
       {poison? and totals[:all_hit_damage] == 1,
        "Plaguefinger lets all hit damage contribute to poison magnitude. You cannot inflict elemental ailments."},
       {not poison? and totals[:all_hit_damage] == 1, "Plaguefinger prevents elemental ailments."},
-      {poison? and is_map_key(totals, :necrotic_weapon),
-       "Poisons from Splinter of Lorrata are Necrotic. The spear prevents elemental damage."},
-      {not poison? and is_map_key(totals, :necrotic_weapon), "Splinter of Lorrata prevents elemental damage."},
+      {poison? and is_map_key(totals, :necrotic_weapon), "Poisons from Splinter of Lorrata are Necrotic."},
       {totals[:distinct_companions] == 1,
        "Sylvan’s Effigy allows one companion of each type. Spirit and skill costs still apply."},
       {passives[:two_companions] == 1, "Trusted Kinship allows two different companion types."},
@@ -358,6 +458,6 @@ defmodule Yap.Calculations.Report do
        "Yriel’s Fostering allows two different companion types."}
     ]
     |> Enum.flat_map(fn {enabled, message} -> if enabled, do: [message], else: [] end)
-    |> Enum.concat(Rules.warnings(Rules.blockers(totals)))
+    |> Enum.concat(Rules.warnings(Rules.blockers(Map.drop(totals, [:no_elemental_ailments, :no_spirit]))))
   end
 end

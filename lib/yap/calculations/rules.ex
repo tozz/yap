@@ -6,8 +6,9 @@ defmodule Yap.Calculations.Rules do
   """
 
   alias Yap.Calculations.Mechanics.Passive
+  alias Yap.Calculations.PassiveText
 
-  @version 4
+  @version 5
   @stats %{
     "base_strength" => [:str],
     "base_dexterity" => [:dex],
@@ -30,9 +31,16 @@ defmodule Yap.Calculations.Rules do
     "quiver_mod_effect_+%" => [:quiver_effect],
     "equipped_jewellery_effect_of_bonuses_+%" => [:jewellery_effect],
     "ascendancy_hand_wraps" => [:hand_wraps],
+    "minions_get_amulet_stats_instead_of_you" => [:minion_amulet],
+    "keystone_fire_spells_become_chaos_spells" => [:fire_spell_chaos],
     "base_maximum_life" => [:life],
     "maximum_life_+%" => [:life_percent],
+    "life_regeneration_rate_+%" => [:life_regen],
     "maximum_mana_+%" => [:mana_percent],
+    "mana_regeneration_rate_+%" => [:mana_regen],
+    "block_chance_+%" => [:block_chance],
+    "stun_threshold_+%" => [:stun_threshold],
+    "ailment_threshold_+%" => [:ailment_threshold],
     "physical_damage_reduction_rating_+%" => [:armour_percent],
     "base_evasion_rating" => [:evasion],
     "base_maximum_energy_shield" => [:shield],
@@ -43,22 +51,62 @@ defmodule Yap.Calculations.Rules do
     "maximum_life_mana_and_energy_shield_+%" => [:life_percent, :mana_percent, :shield_percent],
     "base_spirit" => [:spirit],
     "spirit_+%" => [:spirit_percent],
+    "base_spirit_reservation_efficiency_+%" => [:reservation],
+    "reservation_efficiency_+%_of_herald_skills" => [:herald_efficiency],
     "base_fire_damage_resistance_%" => [:fire],
     "base_cold_damage_resistance_%" => [:cold],
     "base_lightning_damage_resistance_%" => [:lightning],
     "base_resist_all_elements_%" => [:fire, :cold, :lightning],
     "base_chaos_damage_resistance_%" => [:chaos],
+    "damage_+%" => [:generic_damage],
     "attack_damage_+%" => [:attack_damage],
     "attack_speed_+%" => [:attack_speed],
     "physical_damage_+%" => [:physical_damage],
+    "elemental_damage_+%" => [:elemental_damage],
+    "elemental_damage_with_attack_skills_+%" => [:elemental_attack],
+    "fire_damage_+%" => [:fire_damage],
+    "cold_damage_+%" => [:cold_damage],
+    "lightning_damage_+%" => [:lightning_damage],
+    "chaos_damage_+%" => [:chaos_damage],
+    "base_penetrate_elemental_resistances_%" => [:elemental_penetration],
+    "reduce_enemy_elemental_resistance_%" => [:elemental_penetration],
+    "base_reduce_enemy_fire_resistance_%" => [:fire_penetration],
+    "base_reduce_enemy_cold_resistance_%" => [:cold_penetration],
+    "base_reduce_enemy_lightning_resistance_%" => [:lightning_penetration],
+    "spell_damage_+%" => [:spell_damage],
+    "projectile_damage_+%" => [:projectile_damage],
+    "melee_damage_+%" => [:melee_damage],
+    "minion_damage_+%" => [:minion_damage],
+    "minion_maximum_life_+%" => [:minion_life],
+    "companion_damage_+%" => [:companion_damage],
+    "companion_maximum_life_+%" => [:companion_life],
+    "totem_damage_+%" => [:totem_damage],
+    "base_cast_speed_+%" => [:cast_speed],
+    "base_movement_velocity_+%" => [:movement_speed],
+    "base_projectile_speed_+%" => [:projectile_speed],
+    "base_skill_area_of_effect_+%" => [:area_of_effect],
+    "base_cooldown_speed_+%" => [:cooldown],
+    "skill_effect_duration_+%" => [:skill_duration],
+    "accuracy_rating_+%" => [:accuracy_percent],
     "skill_speed_+%" => [:skill_speed],
+    "base_critical_strike_multiplier_+" => [:critical_damage],
     "critical_strike_multiplier_+_vs_unique_enemies" => [:critical_unique],
     "hit_damage_+%_vs_unique_enemies" => [:hit_unique],
-    # Poison is a damaging ailment. Only unconditional modifiers to all
-    # ailments or all damaging ailments apply to these poison totals.
-    "ailment_effect_+%" => [:poison],
-    "base_damaging_ailment_effect_+%" => [:poison],
-    "damaging_ailment_duration_+%" => [:duration],
+    "damage_+%_to_rare_and_unique_enemies" => [:hit_rare_unique],
+    # Apply shared ailment bonuses exactly once to each affected total.
+    # Conditional and weapon-specific lines have their own IDs.
+    "ailment_effect_+%" => [:poison, :bleed, :ignite, :shock, :chill],
+    "base_damaging_ailment_effect_+%" => [:poison, :bleed, :ignite],
+    "non_damaging_ailment_effect_+%" => [:shock, :chill],
+    "damaging_ailment_duration_+%" => [:duration, :bleed_duration, :ignite_duration],
+    "base_bleeding_effect_+%" => [:bleed],
+    "base_bleed_duration_+%" => [:bleed_duration],
+    "base_ignite_effect_+%" => [:ignite],
+    "ignite_duration_+%" => [:ignite_duration],
+    "ignite_shock_chill_duration_+%" => [:ignite_duration],
+    "base_elemental_status_ailment_duration_+%" => [:ignite_duration],
+    "shock_effect_+%" => [:shock],
+    "chill_effect_+%" => [:chill],
     "damaging_ailments_deal_damage_+%_faster" => [:faster],
     "base_poison_effect_+%" => [:poison],
     "base_poison_duration_+%" => [:duration],
@@ -84,6 +132,7 @@ defmodule Yap.Calculations.Rules do
     "cannot_gain_spirit_from_equipment" => [:no_item_spirit],
     "keystone_darkness" => [:no_spirit],
     "keystone_chaos_inoculation" => [:fixed_life],
+    "keystone_vaal_pact" => [:leech_only],
     "resolute_technique" => [:no_critical_hits],
     "keystone_withering_disintegration" => [:no_damage_over_time],
     "keystone_blood_magic" => [:no_mana],
@@ -96,12 +145,47 @@ defmodule Yap.Calculations.Rules do
   # A converted stat cannot be counted towards its original goal. We
   # retain its source in the report without pricing the conversion.
   @poison_damage ~w(poison opening duration slowed_duration faster extra_poison double_poison poison_chance opening_chance final_poison_duration reapply)a
+  @bleeding [:bleed, :bleed_duration]
+  @ignite [:ignite, :ignite_duration]
+  @personal_damage ~w(generic_damage attack_damage spell_damage melee_damage projectile_damage hit_unique
+                      hit_rare_unique critical_damage critical_unique)a
   @restrictions [
-    {:fixed_life, [:life, :life_percent], "Chaos Inoculation fixes maximum Life at 1."},
-    {:no_critical_hits, [:critical_unique], "Resolute Technique prevents critical hits."},
-    {:no_damage_over_time, @poison_damage, "Withering Disintegration prevents damage over time, including poison."},
-    {:only_fire, [:physical_damage | @poison_damage], "Avatar of Fire prevents physical damage and poison."},
-    {:no_mana, [:mana, :mana_percent], "Blood Magic removes Mana."},
+    {:fixed_life, [:life, :life_percent, :life_regen, :chaos],
+     "Chaos Inoculation fixes maximum Life at 1 and grants immunity to chaos damage."},
+    {:leech_only, [:life_regen], "Vaal Pact prevents life recovery from regeneration."},
+    {:no_life_regen, [:life_regen], "Titanrot Cataphract removes life regeneration."},
+    {:no_shield, [:shield, :shield_percent], "Mask of the Stitched Demon prevents having Energy Shield."},
+    {:no_block, [:block_chance], "Saffell’s Frame prevents blocking."},
+    {:no_elemental_resistances, [:fire, :cold, :lightning], "Veil of the Night removes elemental resistances."},
+    {:no_chaos_resistance, [:chaos], "Glimpse of Chaos sets chaos resistance to zero."},
+    {:no_lightning_resistance, [:lightning], "The Leviathan removes lightning resistance."},
+    {:no_critical_bonus, [:critical_damage, :critical_unique], "Ungil’s Harmony removes the critical damage bonus."},
+    {:fixed_critical_bonus, [:critical_damage, :critical_unique],
+     "Maligaro’s Virtuosity fixes Critical Damage Bonus at 250%."},
+    {:no_movement_modifiers, [:movement_speed],
+     "Queen of the Forest ignores other movement speed modifiers except sprinting."},
+    {:no_critical_hits, [:critical_damage, :critical_unique], "Resolute Technique prevents critical hits."},
+    {:no_damage_over_time, @poison_damage ++ @bleeding ++ @ignite,
+     "Withering Disintegration prevents damage over time, including poison."},
+    {:only_fire,
+     [:physical_damage, :cold_damage, :lightning_damage, :chaos_damage, :cold_penetration, :lightning_penetration] ++
+       @poison_damage, "Avatar of Fire prevents physical damage and all other non-fire damage, including poison."},
+    {:no_elemental_damage,
+     [
+       :elemental_damage,
+       :elemental_attack,
+       :fire_damage,
+       :lightning_damage,
+       :cold_damage,
+       :elemental_penetration,
+       :fire_penetration,
+       :lightning_penetration,
+       :cold_penetration
+     ], "Your weapon prevents elemental damage."},
+    {:no_elemental_ailments, [:shock, :chill | @ignite], "Plaguefinger prevents elemental ailments."},
+    {:no_spirit, [:reservation, :herald_efficiency, :companion_efficiency],
+     "Spirit reservation efficiency cannot help without Spirit."},
+    {:no_mana, [:mana, :mana_percent, :mana_regen], "Blood Magic removes Mana."},
     {:evasion_to_armour, [:evasion, :evasion_percent],
      "Iron Reflexes converts Evasion to Armour. The conversion is not calculated."},
     {:shield_to_mana, [:shield, :shield_percent],
@@ -109,98 +193,51 @@ defmodule Yap.Calculations.Rules do
   ]
   @flags Enum.map(@restrictions, &elem(&1, 0))
 
+  def restriction?(key), do: key in @flags or key in [:chaos_ignite, :fire_bleed]
+
   def blockers(totals) do
-    for {flag, keys, message} <- @restrictions, Map.get(totals, flag, 0) > 0, key <- keys, reduce: %{} do
-      acc -> Map.update(acc, key, [message], &[message | &1])
+    for {flag, keys, reason} <- @restrictions, Map.get(totals, flag, 0) > 0, reduce: %{} do
+      acc ->
+        {keys, message} = restriction(flag, totals, keys, reason)
+        Enum.reduce(keys, acc, &Map.update(&2, &1, [message], fn messages -> [message | messages] end))
     end
   end
+
+  # Ordinary Ignite deals fire damage. A conversion can preserve its use
+  # even on a weapon that prevents elemental damage. Plaguefinger's
+  # prohibition on inflicting the ailment itself remains independent.
+  defp restriction(:no_elemental_damage, totals, keys, _) do
+    name = if is_map_key(totals, :necrotic_weapon), do: "Splinter of Lorrata", else: "Screamcatcher"
+
+    keys = if is_map_key(totals, :fire_bleed), do: keys ++ @bleeding, else: keys
+
+    cond do
+      is_map_key(totals, :only_fire) ->
+        {keys ++ @personal_damage ++ @ignite, "Together, #{name} and Avatar of Fire prevent all your damage."}
+
+      is_map_key(totals, :chaos_ignite) or is_map_key(totals, :fire_spell_chaos) ->
+        {keys, "#{name} prevents elemental damage."}
+
+      true ->
+        {keys ++ @ignite, "#{name} prevents elemental damage, including ordinary Ignite damage."}
+    end
+  end
+
+  defp restriction(:only_fire, totals, keys, reason) do
+    keys = if is_map_key(totals, :fire_bleed), do: keys, else: keys ++ @bleeding
+
+    if is_map_key(totals, :chaos_ignite) do
+      {keys ++ @ignite, reason <> " Blackflame makes Ignite deal chaos damage."}
+    else
+      {keys, reason}
+    end
+  end
+
+  defp restriction(_, _, keys, reason), do: {keys, reason}
 
   def warnings(blockers) do
     blockers |> Map.values() |> List.flatten() |> Enum.uniq() |> Enum.sort()
   end
-
-  # Both bundled exports lack numeric sources for these class overrides.
-  # An identity alone cannot verify the amount. Check the exact tooltip
-  # line as well and leave every other line out of the calculation.
-  @class_bonuses %{
-    {"Druid", "druid_class_start1", 53526} => %{attack_damage: 8},
-    {"Druid", "druid_class_start2", 50612} => %{attack_damage: 10},
-    {"Druid", "druid_class_start3_", 36764} => %{attack_damage: 8},
-    {"Druid", "druid_class_start8", 48248} => %{armour_percent: 12, shield_percent: 12},
-    {"Druid", "druid_class_start9", 63913} => %{armour_percent: 12, shield_percent: 12},
-    {"Druid", "druid_class_start10", 57601} => %{armour_percent: 12, shield_percent: 12},
-    {"Druid", "druid_class_start11", 54594} => %{armour_percent: 16, shield_percent: 16},
-    {"Druid", "druid_class_start20", 7130} => %{armour_percent: 15},
-    {"Duelist", "duelist_class_start1", 64678} => %{attack_damage: 10},
-    {"Duelist", "duelist_class_start2", 59974} => %{attack_damage: 8},
-    {"Duelist", "duelist_class_start3", 17021} => %{attack_damage: 8},
-    {"Duelist", "duelist_class_start4", 39350} => %{attack_damage: 10},
-    {"Duelist", "duelist_class_start5", 63630} => %{attack_damage: 15},
-    {"Duelist", "duelist_class_start6", 33232} => %{armour_percent: 15},
-    {"Duelist", "duelist_class_start17", 59576} => %{attack_speed: 3},
-    {"Duelist", "duelist_class_start18", 15734} => %{attack_speed: 3},
-    {"Duelist", "duelist_class_start19", 6751} => %{attack_speed: 3},
-    {"Duelist", "duelist_class_start20", 19666} => %{evasion: 8},
-    {"Duelist", "duelist_class_start21_", 57676} => %{evasion: 8},
-    {"Duelist", "duelist_class_start22", 44281} => %{armour_evasion: 12},
-    {"Duelist", "duelist_class_start23_", 57470} => %{armour_evasion: 12},
-    {"Huntress", "huntress_class_start1", 39263} => %{attack_damage: 10},
-    {"Huntress", "huntress_class_start2", 14623} => %{attack_damage: 10},
-    {"Huntress", "huntress_class_start3", 22193} => %{attack_damage: 8},
-    {"Huntress", "huntress_class_start4", 55896} => %{attack_damage: 8},
-    {"Huntress", "huntress_class_start7", 32062} => %{attack_speed: 8},
-    {"Mercenary", "mercenary_class_start1", 26652} => %{evasion: 8},
-    {"Mercenary", "mercenary_class_start2", 36777} => %{evasion: 8},
-    {"Mercenary", "mercenary_class_start3", 59960} => %{armour_evasion: 12},
-    {"Mercenary", "mercenary_class_start4", 42488} => %{armour_evasion: 12},
-    {"Mercenary", "mercenary_class_start5", 29629} => %{armour_evasion: 12},
-    {"Mercenary", "mercenary_class_start6_", 57336} => %{armour_evasion: 12},
-    {"Mercenary", "mercenary_class_start7", 35307} => %{armour_evasion: 20},
-    {"Mercenary", "mercenary_class_start11_", 28896} => %{attack_speed: 3},
-    {"Mercenary", "mercenary_class_start12", 13874} => %{attack_speed: 3},
-    {"Mercenary", "mercenary_class_start13", 60883} => %{attack_speed: 3},
-    {"Mercenary", "mercenary_class_start22", 33358} => %{armour_evasion: 20},
-    {"Monk", "monk_class_start1", 29760} => %{evasion: 8, shield: 5},
-    {"Monk", "monk_class_start2", 33241} => %{evasion_percent: 12, shield_percent: 12},
-    {"Monk", "monk_class_start3", 3549} => %{evasion: 8, shield: 5},
-    {"Monk", "monk_class_start4", 2524} => %{evasion_percent: 12, shield_percent: 12},
-    {"Monk", "monk_class_start5", 42653} => %{evasion_percent: 12, shield_percent: 12},
-    {"Monk", "monk_class_start6_", 25083} => %{evasion_percent: 12, shield_percent: 12},
-    {"Monk", "monk_class_start7", 65384} => %{evasion_percent: 24, shield_percent: 24},
-    {"Monk", "monk_class_start19", 8656} => %{attack_damage: 10},
-    {"Monk", "monk_class_start20", 39694} => %{attack_damage: 10},
-    {"Monk", "monk_class_start21_", 39242} => %{skill_speed: 5},
-    {"Monk", "monk_class_start22", 49718} => %{skill_speed: 3},
-    {"Monk", "monk_class_start23", 19595} => %{skill_speed: 3},
-    {"Monk", "monk_class_start32", 20509} => %{attack_damage: 8},
-    {"Monk", "monk_class_start33", 53055} => %{attack_damage: 8},
-    {"Monk", "monk_class_start34_", 39650} => %{skill_speed: 8},
-    {"Shadow", "shadow_class_start1", 19902} => %{attack_damage: 10},
-    {"Shadow", "shadow_class_start2_", 32558} => %{attack_damage: 10},
-    {"Shadow", "shadow_class_start3", 35114} => %{attack_damage: 8},
-    {"Shadow", "shadow_class_start4", 50624} => %{attack_damage: 8},
-    {"Shadow", "shadow_class_start7", 30276} => %{skill_speed: 8},
-    {"Shadow", "shadow_class_start8", 23890} => %{evasion: 8, shield: 5},
-    {"Shadow", "shadow_class_start9", 44625} => %{evasion: 8, shield: 5},
-    {"Shadow", "shadow_class_start10", 10858} => %{evasion_percent: 12, shield_percent: 12},
-    {"Shadow", "shadow_class_start11", 16678} => %{evasion_percent: 12, shield_percent: 12},
-    {"Shadow", "shadow_class_start15__", 39740} => %{attack_damage: 10},
-    {"Shadow", "shadow_class_start17", 1907} => %{attack_damage: 10},
-    {"Shadow", "shadow_class_start21", 38083} => %{skill_speed: 3},
-    {"Shadow", "shadow_class_start22", 53816} => %{skill_speed: 3},
-    {"Shadow", "shadow_class_start23", 363} => %{skill_speed: 5},
-    {"Shadow", "shadow_class_start27", 27741} => %{evasion_percent: 12, shield_percent: 12},
-    {"Shadow", "shadow_class_start28", 36513} => %{evasion_percent: 12, shield_percent: 12},
-    {"Shadow", "shadow_class_start29", 45285} => %{evasion_percent: 24, shield_percent: 24},
-    {"Shadow", "shadow_class_start30", 50744} => %{evasion_percent: 15},
-    {"Shadow", "shadow_class_start32_", 2853} => %{evasion_percent: 15},
-    {"Warrior", "warrior_class_start1", 62676} => %{armour_percent: 15},
-    {"Warrior", "warrior_class_start4", 39769} => %{armour_percent: 15},
-    {"Warrior", "warrior_class_start32", 38272} => %{armour_percent: 15},
-    {"Witch", "physical_witch1", 18040} => %{physical_damage: 12},
-    {"Witch", "physical_witch4_", 64801} => %{physical_damage: 20},
-    {"Witch", "witch_start1", 15545} => %{physical_damage: 10}
-  }
 
   def version, do: @version
 
@@ -208,9 +245,11 @@ defmodule Yap.Calculations.Rules do
   # Pins and existing purchases may still have partially modelled effects.
   def verified_bonuses(%{choice: nil, attributes: attrs, source: %{"stats" => raw}} = entry, input)
       when map_size(raw) > 0 and map_size(attrs) == 0 do
-    with {values, false} <- read(entry, input),
+    with true <- entry.id == entry.source["id"],
+         true <- input.gear["passives"][to_string(entry.hash)] == entry.source,
+         {values, false} <- read(entry, input),
          true <- Enum.all?(values, fn {_, value} -> value > 0 end),
-         true <- matches_ascendancy?(entry) do
+         true <- PassiveText.ascendancy?(entry, @stats) do
       values
     else
       _ -> %{}
@@ -218,42 +257,6 @@ defmodule Yap.Calculations.Rules do
   end
 
   def verified_bonuses(_, _), do: %{}
-
-  # Fail closed on extra grants, buffs or a mismatch with the tree text.
-  defp matches_ascendancy?(%{source: source, text: text}) do
-    metadata = Map.drop(source, ~w(id stats from_hash))
-    lines = Enum.map(source["stats"], fn {id, n} -> ascendancy_line(id, n) end)
-    metadata === %{"skill_points" => 0, "weapon_set_points" => 0} and Enum.sort(lines) == Enum.sort(text)
-  end
-
-  defp ascendancy_line("base_skill_area_of_effect_+%", n), do: "#{n}% increased Area of Effect"
-
-  defp ascendancy_line("evasion_and_physical_damage_reduction_rating_+%", n), do: class_line(:armour_evasion, n)
-
-  defp ascendancy_line("global_armour_evasion_energy_shield_+%", n),
-    do: "#{n}% increased [Armour], [Evasion] and [EnergyShield|Energy Shield]"
-
-  defp ascendancy_line("base_poison_effect_+%", n),
-    do: "#{n}% increased [BuffMagnitude|Magnitude] of [Poison] you inflict"
-
-  defp ascendancy_line("maximum_life_+%", n), do: "#{n}% increased maximum Life"
-
-  defp ascendancy_line("hit_damage_+%_vs_unique_enemies", n),
-    do: "#{n}% increased damage with [Hit|Hits] against [Rarity|Unique] enemies"
-
-  defp ascendancy_line("critical_strike_multiplier_+_vs_unique_enemies", n),
-    do: "#{n}% increased [CriticalDamageBonus|Critical Damage Bonus] against [MonsterRarity|Unique] Enemies"
-
-  defp ascendancy_line(id, n) do
-    case @stats[id] do
-      [key]
-      when key in [:armour_percent, :evasion_percent, :shield_percent, :attack_damage, :physical_damage, :skill_speed] ->
-        class_line(key, n)
-
-      _ ->
-        nil
-    end
-  end
 
   def contributions(entry, input) do
     {values, _} = read(entry, input)
@@ -298,6 +301,7 @@ defmodule Yap.Calculations.Rules do
   defp scope(:opening), do: {:poison_magnitude, :increase, :unpoisoned}
   defp scope(:critical_unique), do: {:critical_damage_bonus, :increase, :unique_enemy}
   defp scope(:hit_unique), do: {:hit_damage, :increase, :unique_enemy}
+  defp scope(:hit_rare_unique), do: {:hit_damage, :increase, :rare_or_unique_enemy}
   defp scope(:opening_chance), do: {:poison_chance, :add, :unpoisoned}
   defp scope(:slowed_duration), do: {:poison_duration, :increase, :slowed}
   defp scope(:maim), do: {:maim_chance, :add, :attack_hit_on_poisoned}
@@ -310,6 +314,14 @@ defmodule Yap.Calculations.Rules do
   defp scope(:unique_beast), do: {:unique_beast, :permission, :tame_beast}
   defp scope(:companion_efficiency), do: {:reservation_efficiency, :increase, :companion_skills}
   defp scope(:poison), do: {:poison_magnitude, :increase, :always}
+  defp scope(:bleed), do: {:bleeding_magnitude, :increase, :always}
+  defp scope(:ignite), do: {:ignite_magnitude, :increase, :always}
+  defp scope(:shock), do: {:shock_magnitude, :increase, :always}
+  defp scope(:chill), do: {:chill_magnitude, :increase, :always}
+  defp scope(:critical_damage), do: {:critical_damage_bonus, :increase, :always}
+  defp scope(:elemental_attack), do: {:elemental_damage, :increase, :attacks}
+  defp scope(:herald_efficiency), do: {:reservation_efficiency, :increase, :herald_skills}
+  defp scope(:reservation), do: {:reservation_efficiency, :increase, :always}
   defp scope(:area_of_effect), do: {:area_of_effect, :increase, :always}
   defp scope(:duration), do: {:poison_duration, :increase, :always}
   defp scope(:faster), do: {:poison_rate, :faster, :always}
@@ -318,14 +330,18 @@ defmodule Yap.Calculations.Rules do
   defp scope(:all_hit_damage), do: {:poison_damage_sources, :allow_all, :hit}
   defp scope(:evasion_to_armour), do: {:evasion, :convert, :always}
   defp scope(:shield_to_mana), do: {:shield, :convert, :always}
+  defp scope(:minion_amulet), do: {:amulet_bonuses, :transfer, :minions}
+  defp scope(:fire_spell_chaos), do: {:ignite_damage, :convert, :fire_spells}
+  defp scope(:chaos_ignite), do: {:ignite_damage, :convert, :always}
+  defp scope(:fire_bleed), do: {:bleeding_damage, :convert, :always}
+  defp scope(:fixed_critical_bonus), do: {:critical_damage_bonus_modifiers, :prevent, :always}
   defp scope(:fixed_life), do: {:life, :set, :always}
   defp scope(stat) when stat in @flags, do: {stat, :prevent, :always}
 
   defp scope(stat) when stat in [:two_companions, :distinct_companions],
     do: {:companions, :permission, :different_types}
 
-  defp scope(stat) when stat in [:no_elemental_damage, :no_elemental_ailments, :no_item_spirit, :no_spirit],
-    do: {stat, :prevent, :always}
+  defp scope(:no_item_spirit), do: {:no_item_spirit, :prevent, :always}
 
   defp scope(stat)
        when stat in [
@@ -334,7 +350,35 @@ defmodule Yap.Calculations.Rules do
               :dex_percent,
               :attack_speed,
               :attack_damage,
+              :generic_damage,
               :physical_damage,
+              :elemental_damage,
+              :fire_damage,
+              :cold_damage,
+              :lightning_damage,
+              :chaos_damage,
+              :spell_damage,
+              :projectile_damage,
+              :melee_damage,
+              :minion_damage,
+              :minion_life,
+              :companion_damage,
+              :companion_life,
+              :totem_damage,
+              :accuracy_percent,
+              :cast_speed,
+              :movement_speed,
+              :projectile_speed,
+              :cooldown,
+              :skill_duration,
+              :cost_efficiency,
+              :bleed_duration,
+              :ignite_duration,
+              :life_regen,
+              :mana_regen,
+              :block_chance,
+              :stun_threshold,
+              :ailment_threshold,
               :skill_speed,
               :life_percent,
               :mana_percent,
@@ -371,20 +415,20 @@ defmodule Yap.Calculations.Rules do
     {Map.fetch!(%{"str" => %{str: amount}, "dex" => %{dex: amount}, "int" => %{int: amount}}, key), false}
   end
 
-  # Chronomancer grants both effects on this one small passive. Review
-  # the pair together, without treating Area of Effect as a search goal.
-  defp read(
-         %{id: "AscendancySorceress2Small8", hash: 43128, source: %{"stats" => raw} = source} = entry,
-         %{class: "Sorceress", gear: %{"patch" => patch}} = input
-       )
+  defp read(%{id: key, source: %{wisdom: effect}}, %{class: "Ranger", gear: %{"patch" => patch}})
        when patch in ["1.0.0", "1.0.1"] do
-    pair = %{"skill_speed_+%" => 4, "base_skill_area_of_effect_+%" => 6}
+    case {key, effect} do
+      {"damage", "5% increased Damage"} ->
+        {%{generic_damage: 5}, false}
 
-    if source["id"] == entry.id and raw === pair and matches_ascendancy?(entry) do
-      {%{skill_speed: 4, area_of_effect: 6}, false}
-    else
-      {known, _} = read(%{source: source}, input)
-      {known, true}
+      {"defences", "5% increased [Armour], [Evasion] and [EnergyShield|Energy Shield]"} ->
+        {%{armour_percent: 5, evasion_percent: 5, shield_percent: 5}, false}
+
+      {"efficiency", "5% increased Cost [Efficiency]"} ->
+        {%{cost_efficiency: 5}, false}
+
+      _ ->
+        {%{}, true}
     end
   end
 
@@ -392,7 +436,10 @@ defmodule Yap.Calculations.Rules do
        when patch in ["1.0.0", "1.0.1"] do
     # Embrace the Night also grants Nightguard. Only the Spirit restriction
     # is covered by this calculation.
-    incomplete = source["granted_skill"] != nil or is_map_key(raw, "keystone_darkness")
+    incomplete =
+      source["granted_skill"] != nil or is_map_key(raw, "keystone_darkness") or
+        is_map_key(raw, "keystone_fire_spells_become_chaos_spells") or
+        is_map_key(raw, "minions_get_amulet_stats_instead_of_you")
 
     {values, partial?} =
       for {id, value} <- raw, reduce: {%{}, incomplete} do
@@ -407,42 +454,34 @@ defmodule Yap.Calculations.Rules do
       end
 
     # A reviewed restriction does not imply full keystone coverage.
+    values = PassiveText.supplement(entry, values)
     reviewed = Passive.checked(entry, values)
     {reviewed, reviewed != values or partial? or Enum.any?(@flags, &is_map_key(values, &1))}
   end
 
-  defp read(%{source: nil, id: id, hash: hash, text: text, attributes: attributes}, %{
+  defp read(%{source: nil, text: text, attributes: attributes} = entry, %{
          class: class,
          gear: %{"patch" => patch}
        })
        when patch in ["1.0.0", "1.0.1"] do
-    reviewed = Map.get(@class_bonuses, {class, id, hash}, %{})
-    bonuses = Map.filter(reviewed, fn {stat, n} -> class_line(stat, n) in text end)
-    # Only the single attack damage replacement has been reviewed as
-    # a whole passive. Other matches establish the listed lines only.
+    bonuses = PassiveText.class_bonuses(class, entry)
+    # Keep the existing coverage guarantee for the fully reviewed single
+    # attack line. Other replacements establish individual bonuses only.
     partial? = not (Map.has_key?(bonuses, :attack_damage) and length(text) == 1)
-    {Map.merge(attributes, expand_defences(bonuses)), partial?}
+    {Map.merge(attributes, expand_bonuses(bonuses)), partial?}
   end
 
   defp read(_, _), do: {%{}, true}
 
-  defp expand_defences(%{armour_evasion: n} = bonuses) do
+  defp expand_bonuses(%{armour_evasion: n} = bonuses) do
     bonuses |> Map.delete(:armour_evasion) |> add(%{armour_percent: n, evasion_percent: n})
   end
 
-  defp expand_defences(bonuses), do: bonuses
+  defp expand_bonuses(%{damaging_duration: n} = bonuses) do
+    bonuses |> Map.delete(:damaging_duration) |> add(%{duration: n, bleed_duration: n, ignite_duration: n})
+  end
 
-  defp class_line(:armour_percent, n), do: "#{n}% increased [Armour]"
-  defp class_line(:armour_evasion, n), do: "#{n}% increased [Armour] and [Evasion] Rating"
-
-  defp class_line(:attack_damage, n), do: "#{n}% increased [Attack] Damage"
-  defp class_line(:attack_speed, n), do: "#{n}% increased [Attack] Speed"
-  defp class_line(:physical_damage, n), do: "#{n}% increased [Physical] Damage"
-  defp class_line(:skill_speed, n), do: "#{n}% increased [SkillSpeed|Skill Speed]"
-  defp class_line(:evasion, n), do: "+#{n} to [Evasion] Rating"
-  defp class_line(:shield, n), do: "+#{n} to maximum [EnergyShield|Energy Shield]"
-  defp class_line(:evasion_percent, n), do: "#{n}% increased [Evasion|Evasion Rating]"
-  defp class_line(:shield_percent, n), do: "#{n}% increased maximum [EnergyShield|Energy Shield]"
+  defp expand_bonuses(bonuses), do: bonuses
 
   def add(left, right) do
     Map.merge(left, right, fn _key, a, b -> a + b end)
@@ -450,10 +489,13 @@ defmodule Yap.Calculations.Rules do
 
   # Apply the same exclusions to entered rolls, missing rolls and built-in
   # effects. An ignored blank must not make another source uncertain.
-  def applies?(%{slot: "gloves"}, _, %{hand_wraps: 1}), do: false
+  def transformed?("gloves", %{hand_wraps: 1}), do: true
+  def transformed?("amulet", %{minion_amulet: 1}), do: true
+  def transformed?(_, _), do: false
+
   def applies?(_, :spirit, %{no_item_spirit: 1}), do: false
   def applies?(_, :spirit, %{no_spirit: n}) when n > 0, do: false
-  def applies?(_, _, _), do: true
+  def applies?(item, _, totals), do: not transformed?(item.slot, totals)
 
   def item(item, passives) do
     factor =

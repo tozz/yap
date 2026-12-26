@@ -165,8 +165,8 @@
             </small>
           </button>
         </div>
-        <p :for={{mode, reason} <- @skipped} class="hint">
-          <strong>{label(mode)} skipped.</strong> {message(reason, assigns)}
+        <p :for={{heading, detail} <- skipped_messages(@skipped, assigns)} class="hint">
+          <strong>{heading}</strong> {detail}
         </p>
       <% end %>
       <div class="summary" aria-live="polite">
@@ -186,6 +186,12 @@
         <p :for={text <- balance(@selected, @goal)} class="hint">{text}</p>
       </div>
       <p :for={reason <- @selected.insights[:warnings] || []} class="warning">{reason}</p>
+      <p
+        :for={reason <- set_warnings(@selected.changes[@set], @goal.weights) -- (@selected.insights[:warnings] || [])}
+        class="warning"
+      >
+        Set {Results.numeral(@set)} · {reason}
+      </p>
       <.requirements id="route-requirements" changes={@selected.changes} />
       <div :if={!@experiment || @selected.trial.copy?} class="actions saves">
         <button type="button" class="btn primary" id="route-copy" phx-click="copy" phx-target={@myself}>Save a copy</button>
@@ -298,6 +304,7 @@
         :if={@selected.changes[set]}
         set={set}
         diff={@selected.changes[set]}
+        weights={@goal.weights}
       />
     <% else %>
       <div class="line">
@@ -434,47 +441,107 @@
         <p class="hint" id="route-allowance">
           {points(@goal.level - 1 + @goal.campaign, "base point")} · Gear checked at level {@goal.level}
         </p>
-        <details
+        <section
           id={if @goal.kind == :tree, do: "tree-weights", else: "goal-weights"}
           class="weights"
-          open={Objective.ready(@goal) == {:error, :no_goals}}
-          phx-mounted={JS.ignore_attributes("open")}
+          aria-labelledby="weights-title"
         >
-          <summary>
-            Goal weights <small>{weight_summary(@goal)}</small>
-          </summary>
+          <div class="line">
+            <h3 id="weights-title">Goal weights</h3>
+            <div class="form-actions">
+              <button
+                :if={@workspace.goals.data["weights"] not in [nil, %{}]}
+                type="button"
+                class="btn sm link"
+                id="reset-weights"
+                disabled={!is_nil(@job)}
+                phx-click="reset-weights"
+                phx-target={@myself}
+              >Reset weights</button>
+            </div>
+          </div>
           <p class="hint">
-            Higher weights favor a goal. Set one to 0 to ignore it.
-            <%= if @goal.kind == :tree do %>
-              Explore chooses connected clusters and stops when no matching bonus fits.
-            <% else %>
-              Try detours up to eight points beyond the shortest route found.
+            <%= cond do %>
+              <% Objective.ready(@goal) == {:error, :no_goals} -> %>
+                Choose at least one bonus. Give the most important goals a higher weight.
+              <% @goal.weights == %{} -> %>
+                Optional. Add a goal to consider detours of up to eight points.
+              <% true -> %>
+                Higher weights count more. Choose 0 to remove a goal.
             <% end %>
           </p>
-          <div class="form-actions">
-            <button
-              type="button"
-              class="btn sm"
-              id="reset-weights"
-              disabled={!is_nil(@job) or @workspace.goals.data["weights"] in [nil, %{}]}
-              phx-click="reset-weights"
-              phx-target={@myself}
-            >
-              Reset weights
-            </button>
+          <p :for={warning <- goal_warnings(@requirements, @goal_warnings, @goal)} class="warning">
+            Set {Results.numeral(@set)} at level {@goal.level} · {warning}
+          </p>
+          <div :if={@goal.weights != %{}} class="priorities">
+            <div :for={key <- Objective.priorities(@goal)} id={"weight-#{key}"} class="weight">
+              <.input
+                type="select"
+                field={@settings[key]}
+                label={Objective.priority_label(key)}
+                options={Enum.to_list(0..10)}
+                disabled={!is_nil(@job)}
+              />
+              <button
+                type="button"
+                class="btn sm ghost"
+                id={"remove-goal-#{key}"}
+                aria-label={"Remove #{Objective.priority_label(key)}"}
+                disabled={!is_nil(@job)}
+                phx-click="remove-goal"
+                phx-target={@myself}
+                phx-value-key={key}
+              >
+                <span class="icon fa-light-xmark" aria-hidden="true" />
+              </button>
+            </div>
           </div>
-          <div class="priorities">
-            <.input
-              :for={{key, label, _} <- Objective.available_priorities(@goal.ascendancy)}
-              type="select"
-              field={@settings[key]}
-              label={label}
-              options={Enum.to_list(0..10)}
-              disabled={!is_nil(@job)}
-            />
-          </div>
-        </details>
+        </section>
       </.form>
+      <% groups = picker_groups(@goal, @metrics) %>
+      <div :if={groups != []} id="goal-picker" class="goal-picker" phx-hook="GoalPicker">
+        <div class="search">
+          <span class="icon fa-light-magnifying-glass" aria-hidden="true" />
+          <.input
+            id="goal-query"
+            name="goal-query"
+            type="search"
+            value=""
+            role="combobox"
+            aria-label="Add a goal"
+            aria-expanded="false"
+            aria-autocomplete="list"
+            aria-controls="goal-options"
+            disabled={!is_nil(@job)}
+            maxlength="60"
+            autocomplete="off"
+            placeholder="Add a goal…"
+          />
+        </div>
+        <div class="choices" id="goal-choices" hidden>
+          <div id="goal-options" role="listbox" aria-label="Available goals">
+            <div :for={{group, entries} <- groups} role="group" aria-label={group}>
+              <strong aria-hidden="true">{group}</strong>
+              <button
+                :for={{key, label} <- entries}
+                id={"add-goal-#{key}"}
+                type="button"
+                role="option"
+                aria-selected="false"
+                tabindex="-1"
+                phx-click="add-goal"
+                phx-target={@myself}
+                phx-value-key={key}
+                disabled={!is_nil(@job)}
+              >
+                {label}
+                <span class="icon fa-light-plus" aria-hidden="true" />
+              </button>
+            </div>
+          </div>
+          <p role="status" hidden>No more matching goals. Try another stat.</p>
+        </div>
+      </div>
       <.form for={%{}} id="find-passives" phx-change="find" phx-submit="find" phx-target={@myself}>
         <.input
           type="search"
@@ -667,18 +734,20 @@
         changes={route.changes}
         except={route.saved_changes}
       />
-      <details
-        :if={@confirm.action == :replace and (@at != :current or not is_nil(route.trial))}
-        open={is_nil(route.trial)}
-      >
-        <summary>Changes to the current build</summary>
-        <.comparison :for={{set, diff} <- Enum.sort(route.changes)} set={set} diff={diff} />
+      <p :for={{set, reason} <- confirmation_warnings(route, @goal.weights)} class="warning">
+        Set {Results.numeral(set)} after saving · {reason}
+      </p>
+      <details :if={route.trial || (@confirm.action == :replace and @at != :current)} open={is_nil(route.trial)}>
+        <summary>
+          {if @confirm.action == :copy, do: "Changes in the copy", else: "Changes to the current build"}
+        </summary>
+        <.comparison :for={{set, diff} <- Enum.sort(route.changes)} set={set} diff={diff} weights={@goal.weights} />
       </details>
       <p :if={route.saved_changes && is_nil(route.trial)}>Your character stays at level {@workspace.level}.</p>
       <.requirements id="confirm-requirements" changes={route.saved_changes || route.changes} />
       <details :if={route.saved_changes}>
         <summary>Compare equipment</summary>
-        <.comparison :for={{set, diff} <- Enum.sort(route.saved_changes)} set={set} diff={diff} />
+        <.comparison :for={{set, diff} <- Enum.sort(route.saved_changes)} set={set} diff={diff} weights={@goal.weights} />
       </details>
       <.form for={%{}} id="confirm-route-form" phx-submit="save" phx-target={@myself} phx-value-nonce={@confirm.nonce}>
         <.input

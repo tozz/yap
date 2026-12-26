@@ -73,6 +73,9 @@
       module={Finder}
       id={"route-finder-#{@at}-#{@plan["sequence"]}-#{@workspace.version}"}
       workspace={@workspace}
+      metrics={@report.metrics}
+      goal_warnings={@report.goal_warnings}
+      requirements={@report.requirements}
       current_scope={@current_scope}
       at={@at}
       set={@set}
@@ -229,7 +232,8 @@
           <div :for={{slot, gaps} <- Enum.sort(@report.coverage.items)} class="gap">
             <strong>{slot_name(slot)} · {@equipped[slot].name}</strong>
             <p :if={gaps.unknown_requirements}>Requirements or dependencies are unverified. Bonuses are provisional.</p>
-            <p :if={gaps.transformed}>Glove modifiers are replaced and excluded.</p>
+            <p :if={gaps.transformed and slot == "gloves"}>Glove modifiers are replaced and excluded.</p>
+            <p :if={gaps.transformed and slot == "amulet"}>Amulet bonuses apply to minions instead.</p>
             <p :if={gaps.unique and not gaps.reviewed}>
               Unique rolls are provisional. Reviewed restrictions still apply.
             </p>

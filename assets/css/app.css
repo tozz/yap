@@ -338,6 +338,9 @@
       }
     }
     @container planner (width < 20rem) {
+      &:has(.build-explorer) .app-brand {
+        display: none;
+      }
       .app-header-inner {
         --control-height: 44px;
         --spacing: 4px;
