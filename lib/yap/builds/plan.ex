@@ -12,6 +12,8 @@ defmodule Yap.Builds.Plan do
   @milestone_keys ~w(title notes) ++ @allocation
   @max_milestones 100
 
+  def max_milestones, do: @max_milestones
+
   def new(tree, class_name, example?) do
     %{
       "id" => Ecto.UUID.generate(),
@@ -80,17 +82,17 @@ defmodule Yap.Builds.Plan do
       end)
   end
 
-  # Earlier restored builds compare with their source. Zero means the
-  # first milestone was removed, leaving no earlier comparison.
-  defp valid_baseline?(%{"gear_baseline" => n}, count), do: is_integer(n) and n >= 0 and n < count
+  # A restored stage can move to the last position and back. Zero means
+  # the first milestone was removed, leaving no earlier comparison.
+  defp valid_baseline?(%{"gear_baseline" => n}, count), do: count > 0 and is_integer(n) and n >= 0 and n <= count
 
   defp valid_baseline?(_, _), do: true
 
   # Count Unicode code points like the editor. PostgreSQL jsonb rejects NUL.
-  defp valid_name?(name) when is_binary(name) and byte_size(name) in 1..256 do
+  def valid_name?(name) when is_binary(name) and byte_size(name) in 1..256 do
     String.valid?(name) and not String.contains?(name, <<0>>) and
       Regex.match?(~r/[^\p{White_Space}\x{FEFF}\x{180E}]/u, name) and length(String.codepoints(name)) <= 60
   end
 
-  defp valid_name?(_), do: false
+  def valid_name?(_), do: false
 end

@@ -151,7 +151,8 @@ export function withSnapshot(build, entry) {
 }
 
 export function validBaseline({ gear_baseline: position, milestones }) {
-  return position === undefined || (Number.isInteger(position) && position >= 0 && position < (milestones?.length ?? 0));
+  const count = milestones?.length ?? 0;
+  return position === undefined || (count > 0 && Number.isInteger(position) && position >= 0 && position <= count);
 }
 
 export function validMilestones(tree, plan) {

@@ -2,16 +2,25 @@ defmodule YapWeb.ExploreLive.Finder do
   use YapWeb, :live_component
 
   alias Yap.{Explore, Trees}
+  alias Yap.Builds.{Allocation, Plan}
   alias Yap.Calculations.Objective
-  alias Yap.Explore.Routing
+  alias Yap.Explore.{Goals, Routing}
   alias YapWeb.ExploreLive.{Passives, Results}
 
   @impl true
   def update(assigns, socket) do
-    socket = assign(socket, assigns)
+    # A parent re-render can already be in the mailbox while the next
+    # goal edit is being acknowledged.
+    local = socket.assigns[:workspace]
+    ws = assigns.workspace
+    ws = if local && local.goals.version > ws.goals.version, do: local, else: ws
+    refresh = is_nil(local) or ws.goals.version != local.goals.version
+    socket = assign(socket, %{assigns | workspace: ws})
 
-    if Map.has_key?(socket.assigns, :goal) do
-      {:ok, project(socket)}
+    if not refresh do
+      s = socket.assigns
+      inspected = s.inspected && inspect_node(context(s), s, s.inspected.key)
+      {:ok, socket |> assign(inspected: inspected) |> project()}
     else
       plan = assigns.workspace.plan
       class = plan["class"]
@@ -19,28 +28,20 @@ defmodule YapWeb.ExploreLive.Finder do
       state = Explore.snapshot(assigns.workspace, assigns.at)
       branches = tree.classes[class]["ascendancies"]
 
-      examples =
-        for style <- [:lethal, :stacking],
-            goal = Objective.example(tree, class, state, style),
-            into: %{},
-            do: {style, goal}
+      {goal, conflict} = Goals.restore(tree, class, state, ws.goals)
 
-      default =
-        if state["ascendancy"] in [nil, "Shadow1"] and
-             (state["allocated"] == %{} or
-                Enum.any?(state["allocated"], fn {key, _} -> tree.nodes[key]["id"] == "AscendancyShadow1Notable3" end)) do
-          examples[:lethal]
-        end
-
-      goal = assigns.saved_goal || default || Objective.new(tree, class, state)
+      goal = Objective.with_defaults(goal, tree, ws.level)
 
       {:ok,
        socket
        |> assign(
          class: class,
+         limits: tree.limits,
          revision: plan["revision"],
          state: state,
-         examples: examples,
+         conflict: conflict,
+         library: nil,
+         notice: nil,
          branches: [{"No Ascendancy", ""} | Enum.map(branches, &{&1["name"], &1["id"]})],
          locked: Objective.locked?(tree, state),
          goal: goal,
@@ -57,13 +58,20 @@ defmodule YapWeb.ExploreLive.Finder do
   def handle_event("save", %{"nonce" => nonce} = params, %{assigns: %{confirm: %{nonce: nonce} = confirm}} = socket) do
     action =
       case confirm.action do
-        :copy -> {:copy, params["name"]}
-        :replace -> :replace
+        :copy ->
+          {:copy, params["name"]}
+
+        :replace ->
+          if params["clear_weights"] == "true", do: :clear_weights, else: :replace
+
+        :milestone ->
+          index = Map.get(params, "position", to_string(confirm.position.default))
+          {:milestone, params["name"], number(index)}
       end
 
     case Explore.apply_route(socket.assigns.current_scope, socket.assigns.workspace, confirm.route, action) do
       {:ok, {ws, undo}} ->
-        send(self(), {:route_replaced, ws, undo})
+        send(self(), {:route_saved, ws, undo})
         {:noreply, assign(socket, confirm: nil)}
 
       {:ok, id} ->
@@ -84,26 +92,119 @@ defmodule YapWeb.ExploreLive.Finder do
 
   def handle_event(_, _, %{assigns: %{job: job}} = socket) when not is_nil(job), do: {:noreply, socket}
 
-  def handle_event("example", %{"style" => style}, socket) when style in ~w(lethal stacking) do
-    case socket.assigns.examples[if(style == "lethal", do: :lethal, else: :stacking)] do
-      nil -> {:noreply, socket}
-      example -> update_goal(socket, %{example | travel: socket.assigns.goal.travel})
+  def handle_event("goal-sets", _, %{assigns: %{selected: nil}} = socket) do
+    {:noreply, assign(socket, library: :list, notice: nil, error: nil)}
+  end
+
+  def handle_event("close-sets", _, socket), do: {:noreply, assign(socket, library: nil, error: nil)}
+
+  def handle_event("save-set", %{"name" => name}, %{assigns: %{library: :list}} = socket) do
+    change_set(socket, {:save, name, socket.assigns.goal}, name)
+  end
+
+  def handle_event("review-set", %{"id" => id, "action" => action}, %{assigns: %{library: :list}} = socket)
+      when action in ~w(load replace delete) do
+    s = socket.assigns
+
+    case Goals.named(s.workspace.goals)[id] do
+      nil ->
+        {:noreply, error(socket, :missing_goal)}
+
+      item ->
+        {:ok, tree} = Trees.fetch(s.revision)
+        {goal, conflict} = Goals.restore(tree, s.class, s.state, %Goals{data: item["settings"]})
+
+        library = %{
+          id: id,
+          action: action,
+          name: item["name"],
+          conflict: conflict,
+          review: if(not conflict, do: goal_summary(s, goal)),
+          rebuild: goal.kind == :tree and Objective.set_conflict?(s.state, goal),
+          nonce: Ecto.UUID.generate()
+        }
+
+        {:noreply, assign(socket, library: library, error: nil)}
     end
+  end
+
+  def handle_event("confirm-set", %{"nonce" => nonce}, %{assigns: %{library: %{nonce: nonce} = set}} = socket) do
+    action =
+      case set.action do
+        "load" -> {:load, set.id}
+        "delete" -> {:delete, set.id}
+        "replace" -> {:replace, set.id, socket.assigns.goal}
+      end
+
+    change_set(socket, action, set.name)
+  end
+
+  def handle_event(_, _, %{assigns: %{library: library}} = socket) when not is_nil(library), do: {:noreply, socket}
+
+  def handle_event("kind", %{"kind" => kind}, socket) when kind in ["route", "tree"] do
+    kind = if kind == "tree", do: :tree, else: :route
+    goal = socket.assigns.goal
+
+    if kind == goal.kind do
+      {:noreply, socket}
+    else
+      update_goal(socket, %{goal | kind: kind, origin: :current}, :kind)
+    end
+  end
+
+  # Starting over is a choice about this particular snapshot. Do not
+  # silently drop another snapshot's weapon branches on the next visit.
+  def handle_event("origin", %{"fresh" => value}, %{assigns: %{goal: %{kind: :tree} = goal}} = socket)
+      when value in ~w(true false) do
+    origin = if value == "true", do: :class, else: :current
+    {:noreply, reset(socket, %{goal | origin: origin})}
+  end
+
+  def handle_event("settings", %{"route" => params}, socket) when is_map(params) do
+    weights =
+      for {key, _, _} <- Objective.available_priorities(socket.assigns.goal.ascendancy),
+          weight = number(params[to_string(key)]),
+          weight != 0,
+          into: %{},
+          do: {key, weight}
+
+    goal = socket.assigns.goal
+
+    asc = Map.get(params, "ascendancy_points", to_string(goal.ascendancy_points))
+
+    update_settings(socket, %{
+      goal
+      | level: number(params["level"]),
+        campaign: number(params["campaign"]),
+        ascendancy_points: number(asc),
+        weights: weights
+    })
+  end
+
+  def handle_event("reset-weights", _, socket) do
+    update_goal(socket, %{socket.assigns.goal | weights: %{}}, :reset)
   end
 
   def handle_event("clear", _, socket) do
     goal = socket.assigns.goal
-    update_goal(socket, %{goal | pins: %{}, excluded: MapSet.new()})
+    update_goal(socket, %{goal | pins: %{}})
   end
 
   def handle_event("branch", %{"branch" => id}, socket) when is_binary(id) and byte_size(id) <= 64 do
     goal = socket.assigns.goal
     id = if id == "", do: nil, else: id
-    update_goal(socket, %{goal | ascendancy: id})
+
+    weights =
+      case socket.assigns.workspace.goals.data["weights"]["hit_unique"] do
+        n when id == "Shadow1" and is_integer(n) -> Map.put(goal.weights, :hit_unique, n)
+        _ -> Map.delete(goal.weights, :hit_unique)
+      end
+
+    update_goal(socket, %{goal | ascendancy: id, weights: weights})
   end
 
   def handle_event("travel", %{"attribute" => attribute}, socket) when attribute in ~w(str dex int) do
-    update_goal(socket, %{socket.assigns.goal | travel: attribute})
+    update_goal(socket, %{socket.assigns.goal | travel: attribute}, :travel)
   end
 
   def handle_event("find", %{"query" => query}, socket) when is_binary(query) and byte_size(query) <= 240 do
@@ -115,14 +216,14 @@ defmodule YapWeb.ExploreLive.Finder do
   end
 
   def handle_event("inspect", %{"key" => key} = params, socket) when is_binary(key) and byte_size(key) <= 20 do
-    ctx = context(socket.assigns)
+    s = socket.assigns
+    ctx = context(s)
     node = ctx.tree.nodes[key]
     key = if node["isMultipleChoiceOption"], do: to_string(node["multipleChoiceParent"]), else: key
 
-    case Passives.inspect_node(ctx, key) do
+    case inspect_node(ctx, s, key) do
       nil ->
-        reason = if Objective.set_node?(ctx.state, key), do: :set_node, else: :socket
-        {:noreply, error(socket, reason)}
+        {:noreply, socket |> assign(inspected: nil) |> project() |> error(:socket)}
 
       entry ->
         focus = if params["focus"] == "true", do: key
@@ -132,13 +233,17 @@ defmodule YapWeb.ExploreLive.Finder do
 
   def handle_event("uninspect", _, socket), do: {:noreply, socket |> assign(inspected: nil) |> project()}
 
-  def handle_event("pin", %{"key" => key} = params, %{assigns: %{inspected: %{key: key} = entry}} = socket) do
+  def handle_event(
+        "pin",
+        %{"key" => key} = params,
+        %{assigns: %{inspected: %{key: key, targetable: true} = entry}} = socket
+      ) do
     goal = socket.assigns.goal
     choice = if entry.options == [], do: true, else: params["choice"]
     update_goal(socket, %{goal | pins: Map.put(goal.pins, key, choice), excluded: MapSet.delete(goal.excluded, key)})
   end
 
-  def handle_event("exclude", %{"key" => key}, %{assigns: %{inspected: %{key: key}}} = socket) do
+  def handle_event("exclude", %{"key" => key}, %{assigns: %{inspected: %{key: key, targetable: true}}} = socket) do
     goal = socket.assigns.goal
     update_goal(socket, %{goal | excluded: MapSet.put(goal.excluded, key), pins: Map.delete(goal.pins, key)})
   end
@@ -172,6 +277,10 @@ defmodule YapWeb.ExploreLive.Finder do
 
   def handle_event("copy", _, %{assigns: %{selected: %Routing{} = route}} = socket) do
     confirm(socket, route, :copy)
+  end
+
+  def handle_event("milestone", _, %{assigns: %{selected: %Routing{} = route}} = socket) do
+    confirm(socket, route, :milestone)
   end
 
   def handle_event("replace", _, %{assigns: %{selected: %Routing{} = route}} = socket) do
@@ -209,25 +318,127 @@ defmodule YapWeb.ExploreLive.Finder do
     Passives.context(tree, s.class, s.state, s.goal)
   end
 
+  defp displayed_set(route, set) do
+    if route && route.changes[set] == :removed, do: "1", else: set
+  end
+
+  defp inspect_node(ctx, %{selected: route, set: set}, key) do
+    Passives.inspect_node(ctx, key, route && route.tree, displayed_set(route, set))
+  end
+
+  defp number(value) when is_binary(value) and byte_size(value) <= 3 do
+    case Integer.parse(value) do
+      {n, ""} -> n
+      _ -> :invalid
+    end
+  end
+
+  defp number(_), do: :invalid
+
+  defp settings(goal) do
+    values = %{"level" => goal.level, "campaign" => goal.campaign, "ascendancy_points" => goal.ascendancy_points}
+
+    params =
+      for {key, _, _} <- Objective.priorities(), into: values do
+        {to_string(key), Map.get(goal.weights, key, 0)}
+      end
+
+    to_form(params, as: :route)
+  end
+
   defp search(socket, query, limit) do
     {items, more} = Passives.find(context(socket.assigns), query, limit)
     assign(socket, query: query, found: items, more: more, limit: limit)
   end
 
-  defp update_goal(%{assigns: %{goal: goal}} = socket, goal), do: {:noreply, socket}
+  # Changing the weight or allowance never affects which sockets can
+  # be inspected. Preserve the query and selection during those edits.
+  defp update_settings(socket, goal), do: update_goal(socket, goal, :settings)
 
-  defp update_goal(socket, goal) do
+  defp change_set(socket, action, name) do
     s = socket.assigns
-    {:ok, tree} = Trees.fetch(s.revision)
 
-    case Objective.validate(tree, s.class, s.state, goal) do
-      :ok ->
-        send(self(), {:route_goal, s.at, goal})
-        {:noreply, reset(socket, goal)}
+    case Explore.change_goals(s.current_scope, s.workspace, s.at, action) do
+      {:ok, ws} ->
+        send(self(), {:goals_saved, ws.goals, elem(action, 0)})
+        socket = assign(socket, workspace: ws, library: nil, error: nil)
+
+        {socket, verb} =
+          case action do
+            {:load, _} ->
+              {:ok, tree} = Trees.fetch(s.revision)
+              {goal, false} = Goals.restore(tree, s.class, s.state, ws.goals)
+              goal = if s.library.rebuild, do: %{goal | origin: :class}, else: goal
+              {socket |> assign(conflict: false) |> reset(goal), "Loaded"}
+
+            {:save, _, _} ->
+              {socket, "Saved"}
+
+            {:replace, _, _} ->
+              {socket, "Updated"}
+
+            {:delete, _} ->
+              {socket, "Deleted"}
+          end
+
+        {:noreply, assign(socket, notice: "#{verb} “#{String.trim(name)}”.")}
 
       {:error, reason} ->
         {:noreply, error(socket, reason)}
     end
+  rescue
+    _ in [DBConnection.ConnectionError, Postgrex.Error] -> {:noreply, error(socket, :database)}
+  end
+
+  defp goal_summary(s, goal) do
+    ctx = context(%{s | goal: goal})
+    required = for {key, choice} <- Enum.sort(goal.pins), do: Passives.describe(ctx, key, choice)
+    excluded = for key <- Enum.sort(goal.excluded), do: Passives.describe(ctx, key)
+    mode = if goal.kind == :tree, do: "Complete tree", else: "Connect pins"
+    branch = branch_name(s.branches, goal.ascendancy)
+    travel = String.upcase(goal.travel)
+
+    [
+      "#{mode} · #{branch} · #{travel} travel",
+      "Level #{goal.level} · #{points(goal.campaign, "campaign point")}",
+      if(goal.kind == :tree && goal.ascendancy, do: points(goal.ascendancy_points, "Ascendancy point")),
+      if(required != [], do: "Required · " <> names(%{entries: required})),
+      if(excluded != [], do: "Excluded · " <> names(%{entries: excluded})),
+      if(goal.weights != %{}, do: weights(goal))
+    ]
+    |> Enum.reject(&is_nil/1)
+  end
+
+  defp update_goal(socket, goal, edit \\ :pins)
+  defp update_goal(%{assigns: %{goal: goal}} = socket, goal, edit) when edit != :reset, do: {:noreply, socket}
+
+  defp update_goal(socket, goal, edit) do
+    s = socket.assigns
+    keep = s.conflict and edit in [:settings, :travel, :reset, :kind]
+
+    mode =
+      cond do
+        edit == :reset -> :reset
+        keep -> :keep_targets
+        true -> :targets
+      end
+
+    case Explore.save_goal(s.current_scope, s.workspace, s.at, goal, mode) do
+      {:ok, ws} ->
+        send(self(), {:goals_saved, ws.goals, edit})
+        socket = assign(socket, workspace: ws, conflict: keep, notice: nil)
+
+        if edit in [:settings, :reset] and is_nil(s.selected) do
+          {:noreply, assign(socket, goal: goal, settings: settings(goal), error: nil)}
+        else
+          {:noreply, reset(socket, goal)}
+        end
+
+      {:error, reason} ->
+        {:noreply, error(socket, reason)}
+    end
+  rescue
+    _ in [DBConnection.ConnectionError, Postgrex.Error] -> {:noreply, error(socket, :database)}
   end
 
   defp reset(socket, goal) do
@@ -235,24 +446,25 @@ defmodule YapWeb.ExploreLive.Finder do
     pinned = for {key, choice} <- Enum.sort(goal.pins), do: Passives.describe(ctx, key, choice)
     excluded = for key <- Enum.sort(goal.excluded), do: Passives.describe(ctx, key)
 
-    constrained =
-      Enum.any?(pinned ++ excluded, fn entry ->
-        node = ctx.tree.nodes[entry.key]
-        node["ascendancyId"] || node["unlockConstraint"]["ascendancy"]
-      end)
-
     socket
     |> assign(
       goal: goal,
+      settings: settings(goal),
       pinned: pinned,
       excluded: excluded,
-      constrained: constrained,
+      constrained: Objective.constrained?(ctx.tree, goal),
+      set_conflict: goal.origin == :current and Objective.set_conflict?(ctx.state, goal),
       inspected: nil,
       routes: [],
       selected: nil,
       skipped: [],
       error: nil,
       changes: [],
+      nearby: [],
+      suggestions: [],
+      decisions: [],
+      ascended: [],
+      sources: [],
       query: "",
       found: [],
       more: false,
@@ -263,11 +475,100 @@ defmodule YapWeb.ExploreLive.Finder do
 
   defp select(socket, route) do
     changes = changes(socket.assigns, route, socket.assigns.state)
+    ctx = context(socket.assigns)
+    nearby = insight_nodes(ctx, route, :nearby)
+    suggestions = insight_nodes(ctx, route, :ascendancy)
+    decisions = insight_nodes(ctx, route, :decisions)
+    sources = insight_nodes(ctx, route, :sources)
+
+    ascended =
+      for {key, value} <- route.tree["allocated"], ctx.tree.nodes[key]["ascendancyId"] do
+        Passives.describe(ctx, key, value)
+      end
 
     socket
-    |> assign(selected: route, changes: changes, inspected: nil, error: nil)
+    |> assign(
+      selected: route,
+      changes: changes,
+      nearby: nearby,
+      suggestions: suggestions,
+      decisions: decisions,
+      ascended: Enum.sort_by(ascended, &{&1.name, &1.key}),
+      sources: sources,
+      inspected: nil,
+      error: nil
+    )
     |> project()
   end
+
+  defp insight_nodes(ctx, route, field) do
+    for entry <- route.insights[field] || [] do
+      node = Passives.describe(ctx, entry.key, route.tree["allocated"][entry.key])
+      Map.put(entry, :name, node.name)
+    end
+    |> Enum.sort_by(&{&1[:cost], &1.name, &1.key})
+  end
+
+  defp benefits(entries) do
+    Enum.map_join(entries, " · ", fn {key, value} ->
+      sign = if value > 0, do: "+", else: ""
+      "#{sign}#{value}% #{String.downcase(Objective.priority_label(key))}"
+    end)
+  end
+
+  defp weights(goal) do
+    goal
+    |> Objective.priorities()
+    |> Enum.sort_by(&goal.weights[&1], :desc)
+    |> Enum.map_join(" · ", &"#{Objective.priority_label(&1)} #{goal.weights[&1]}")
+  end
+
+  defp travel_changes(counts) do
+    for key <- [:str, :dex, :int], n = counts[key] do
+      points(n, "#{String.upcase(to_string(key))} travel node")
+    end
+    |> Enum.join(", ")
+  end
+
+  defp weight_summary(goal) do
+    cond do
+      Objective.ready(goal) == {:error, :no_goals} -> "Choose at least one bonus"
+      goal.weights == %{} -> "Off · Compare paths by cost"
+      true -> weights(goal)
+    end
+  end
+
+  defp balance(route, goal) do
+    reserved = Enum.max(Map.values(route.sets), fn -> 0 end)
+    left = route.budget.limit - reserved - route.budget.passive
+    ascendancy = route.budget.ascendancy_limit - route.budget.ascendancy
+
+    missing =
+      for key <- Objective.priorities(goal),
+          key != :refunds,
+          (route.insights.benefits[key] || 0) <= 0,
+          do: String.downcase(Objective.priority_label(key))
+
+    for {show, text} <- [
+          {reserved > 0, "#{points(reserved)} reserved for weapon sets."},
+          {left > 0, "#{points(left)} left. Explore found no other matching path within this allowance."},
+          {is_nil(goal.ascendancy), "Choose an Ascendancy in Edit goals to include its passives."},
+          {ascendancy > 0, "#{points(ascendancy)} left in Ascendancy. #{unspent(route)}"},
+          {missing != [], "No known gain for #{Enum.join(missing, ", ")}."}
+        ],
+        show,
+        do: text
+  end
+
+  defp unspent(%{insights: %{decisions: [_ | _]}}), do: "Review the notables below to unlock more bonuses."
+  defp unspent(_), do: "No further verified step matched your goals."
+
+  defp points(n, label \\ "point")
+  defp points(1, label), do: "1 #{label}"
+  defp points(n, label), do: "#{n} #{label}s"
+
+  defp availability(1), do: "Only 1 is available."
+  defp availability(n), do: "Only #{n} are available."
 
   # Compare against the selected snapshot in the preview and the actual
   # current tree on replacement. Each side can have different overrides.
@@ -324,6 +625,8 @@ defmodule YapWeb.ExploreLive.Finder do
     route = s.selected
     plan = if route, do: route.tree, else: Routing.current_tree(s.state)
 
+    set = displayed_set(route, s.set)
+
     {added, removed, previous} =
       if route do
         {:ok, tree} = Trees.fetch(s.revision)
@@ -331,19 +634,20 @@ defmodule YapWeb.ExploreLive.Finder do
         changed = route.delta.changed
         added = route.delta.added ++ changed
         removed = route.delta.refunded
-        set_changes = route.delta.sets[s.set][:changed] || []
+        delta = route.delta.sets[set] || %{added: [], refunded: [], changed: []}
 
-        {added ++ set_changes ++ child_sockets(tree, plan, added),
-         removed ++ child_sockets(tree, s.state, removed ++ changed), Passives.connections(original, s.set)}
+        {added ++ delta.changed ++ delta.added ++ child_sockets(tree, plan, added),
+         removed ++ delta.refunded ++ child_sockets(tree, s.state, removed ++ changed),
+         Passives.connections(original, set)}
       else
         {[], [], []}
       end
 
     preview = %{
       plan: %{plan | "ascendancy" => s.goal.ascendancy},
-      set: s.set,
+      set: set,
       added: added,
-      removed: removed,
+      removed: removed -- added,
       previous: previous,
       required: Map.keys(s.goal.pins),
       excluded: MapSet.to_list(s.goal.excluded),
@@ -359,17 +663,17 @@ defmodule YapWeb.ExploreLive.Finder do
     for key <- keys, id = plan["allocated"][key], tree.nodes[id]["isMultipleChoiceOption"], do: id
   end
 
-  defp status(node, route, goal) do
+  defp status(node, route, goal, set) do
     key = node.key
 
-    allocation =
-      cond do
-        route && key in route.delta.refunded -> "Refunded in preview"
-        route && key in route.delta.changed -> "Changed in preview"
-        route && key in route.delta.added -> "Added in preview"
-        node.selected -> "Allocated"
-        true -> nil
+    # A new shared purchase can replace a refunded weapon-set socket.
+    # Match the map, which shows the new allocation in that case.
+    change =
+      if route do
+        delta_status(route.delta, key) || delta_status(route.delta.sets[displayed_set(route, set)], key)
       end
+
+    allocation = change || if(node.selected, do: "Allocated")
 
     pin =
       cond do
@@ -379,6 +683,34 @@ defmodule YapWeb.ExploreLive.Finder do
       end
 
     Enum.join(Enum.reject([node.type, allocation, pin], &is_nil/1), " · ")
+  end
+
+  defp delta_status(nil, _), do: nil
+
+  defp delta_status(delta, key) do
+    cond do
+      key in delta.refunded -> "Refunded in preview"
+      key in delta.changed -> "Changed in preview"
+      key in delta.added -> "Added in preview"
+      true -> nil
+    end
+  end
+
+  defp source_name(:current, _), do: "the current build"
+  defp source_name(index, state), do: "“#{index + 1} · #{state["title"]}”"
+
+  defp milestone_position(s, route) do
+    {:ok, tree} = Trees.fetch(s.revision)
+    entries = s.workspace.plan["milestones"] || []
+    count = length(entries)
+    index = Enum.find_index(entries, &(Allocation.budget(tree, &1["allocated"]).passive > route.budget.passive))
+
+    before =
+      for {entry, i} <- Enum.with_index(entries) do
+        {"Before #{i + 1} · #{entry["title"]}", i}
+      end
+
+    %{default: index || count, options: before ++ [{"After last milestone", count}]}
   end
 
   defp confirm(socket, route, action) do
@@ -391,7 +723,8 @@ defmodule YapWeb.ExploreLive.Finder do
         Enum.filter(s.changes, & &1.set)
       end
 
-    confirm = %{action: action, route: route, changes: changes, nonce: Ecto.UUID.generate()}
+    position = if action == :milestone, do: milestone_position(s, route)
+    confirm = %{action: action, route: route, changes: changes, nonce: Ecto.UUID.generate(), position: position}
     {:noreply, assign(socket, confirm: confirm, error: nil)}
   end
 
@@ -408,20 +741,30 @@ defmodule YapWeb.ExploreLive.Finder do
   end
 
   defp message({:ascendancy_limit, cost}, _),
-    do: "This route uses #{cost.ascendancy} of #{cost.ascendancy_limit} Ascendancy points. Remove an Ascendancy pin."
+    do: "The required path needs #{points(cost.ascendancy, "Ascendancy point")}. #{availability(cost.ascendancy_limit)}"
 
   defp message({:passive_limit, cost}, _),
-    do: "This route needs #{cost.passive} points. Only #{cost.limit} are available."
+    do: "This route needs #{points(cost.passive)}. #{availability(cost.limit)}"
 
   defp message(:set_limit, _), do: "This route leaves too few points for your weapon sets."
+
+  defp message(:priority, _), do: "Choose a weight from 0 to 10 for each goal."
+  defp message(:allowance, _), do: "Check the target level, campaign and Ascendancy points for this tree."
   defp message(:empty, _), do: "Require at least one passive."
+  defp message(:no_goals, _), do: "Give at least one bonus a weight above zero to build a tree."
+
+  defp message(:no_bonuses, _),
+    do: "Explore found no matching bonus for this class and allowance. Try another goal or more points."
+
   defp message(:ascendancy, _), do: "Your current Ascendancy has allocated passives. Change it in the planner first."
   defp message(:conflict, _), do: "A required passive or weapon set depends on an excluded node. Check your choices."
 
   defp message(:socket, _),
     do: "Choose a shared passive on this tree. Remove incompatible pins before switching Ascendancy."
 
-  defp message(:set_node, _), do: "That passive belongs to a weapon set. Routes preserve those allocations."
+  defp message(:set_node, _),
+    do: "A target belongs to a weapon set. Remove it or rebuild from the class start."
+
   defp message(:choice, _), do: "Choose an effect for this socket and check its prerequisites."
   defp message(:weapon_set, _), do: "Could not reconnect a weapon set. Keep a passive next to that branch."
 
@@ -431,8 +774,19 @@ defmodule YapWeb.ExploreLive.Finder do
   defp message(:busy, _), do: "Another route search is running. Please try again in a moment."
   defp message(:timeout, _), do: "The search reached its time limit. Try fewer pins."
   defp message(:incompatible, _), do: "This tree is incompatible with the current skills or Gear. Check weapon set III."
+  defp message(:milestone_limit, _), do: "Remove a milestone in the planner before adding another."
+  defp message(:position, _), do: "Choose a position in the guide."
+  defp message(:invalid, %{confirm: %{action: :milestone}}), do: "Choose a title between 1 and 60 characters."
   defp message(:invalid, _), do: "Choose a build name between 1 and 60 characters."
   defp message(:database, _), do: "Could not reach your account. Please try again."
+  defp message(:goal_name, _), do: "Enter a goal set name between 1 and 60 characters."
+  defp message(:duplicate_goal, _), do: "That name is taken. Choose another or replace the saved set."
+
+  defp message(:goal_limit, _),
+    do: "You can save up to #{Goals.limit()} goal sets per build. Delete a set to add another."
+
+  defp message(:missing_goal, _), do: "This goal set is no longer available."
+  defp message(:incompatible_goal, _), do: "This goal set needs a different Ascendancy. Choose a compatible snapshot."
   defp message(:unchanged, _), do: "This is already the current tree."
   defp message(:calculation_failed, _), do: "The search was interrupted. Try again."
   defp message(_, _), do: "No valid route found within this search. Try fewer pins or relax an exclusion."
@@ -440,6 +794,12 @@ defmodule YapWeb.ExploreLive.Finder do
   defp label(:keep), do: "Extend"
   defp label(:reuse), do: "Prefer reuse"
   defp label(:fresh), do: "From class start"
+  defp label(:efficient), do: "Useful path"
+  defp label(:weighted), do: "Weighted goals"
+  defp label(:economical), do: "Fewer refunds"
+  defp label(:trade), do: "Same points"
+  defp label(:complete), do: "Best match"
+  defp label(:different), do: "Alternative"
 
   defp point_label(route) do
     total = route.budget.passive + Enum.max(Map.values(route.sets), fn -> 0 end)
@@ -456,13 +816,12 @@ defmodule YapWeb.ExploreLive.Finder do
 
   # Put new failures before pre-existing ones. The full report below
   # still explains which requirements and effects changed on each set.
-  defp requirements(assigns) do
-    notices =
-      assigns.changes
-      |> Enum.sort()
-      |> Enum.flat_map(&notices/1)
-      |> Enum.sort_by(&elem(&1, 0), :desc)
+  attr :id, :string, required: true
+  attr :changes, :map, required: true
+  attr :except, :map, default: %{}
 
+  defp requirements(assigns) do
+    notices = warnings(assigns.changes) -- warnings(assigns.except)
     assigns = assign(assigns, :notices, notices)
 
     ~H"""
@@ -475,6 +834,13 @@ defmodule YapWeb.ExploreLive.Finder do
       </details>
     </div>
     """
+  end
+
+  defp warnings(changes) do
+    changes
+    |> Enum.sort()
+    |> Enum.flat_map(&notices/1)
+    |> Enum.sort_by(&elem(&1, 0), :desc)
   end
 
   defp notices({set, :removed}), do: [{true, "Set #{Results.numeral(set)} will no longer be available."}]

@@ -1,0 +1,103 @@
+<.dialog id="goal-sets" open on_close={JS.push("close-sets", target: @target)} size="md" light_dismiss>
+  <:title>
+    <%= case @library do %>
+      <% :list -> %>
+        Goal sets
+      <% %{action: "load"} -> %>
+        Load goal set?
+      <% %{action: "delete"} -> %>
+        Delete goal set?
+      <% %{action: "replace"} -> %>
+        Replace goal set?
+    <% end %>
+  </:title>
+  <div class="goal-library">
+    <p :if={@error} role="alert" class="warning">{@error}</p>
+    <%= if @library == :list do %>
+      <p>Explore remembers your latest goals. Save a named set to keep a version you can return to on this build.</p>
+      <details>
+        <summary>Current goals</summary>
+        <p :for={line <- @summary}>{line}</p>
+      </details>
+      <%= if map_size(Goals.named(@goals)) < Goals.limit() do %>
+        <.form for={%{}} id="save-goal-set" phx-target={@target} phx-submit="save-set" phx-auto-recover="ignore">
+          <.input
+            name="name"
+            id="goal-set-name"
+            label="Goal set name"
+            value=""
+            maxlength="60"
+            required
+            autocomplete="off"
+          />
+          <div class="form-actions"><button type="submit" class="btn primary">Save current goals</button></div>
+        </.form>
+      <% else %>
+        <p class="hint">All {Goals.limit()} sets are in use. Delete one to save another.</p>
+      <% end %>
+      <div :for={{id, item} <- Goals.list(@goals)} class="entry" id={"goals-#{id}"}>
+        <% settings = item["settings"] %>
+        <div>
+          <strong>{item["name"]}</strong>
+          <p class="hint">
+            {if settings["kind"] == "tree", do: "Complete tree", else: "Connect pins"} · Level {settings["level"]} · {points(
+              map_size(settings["pins"]),
+              "pin"
+            )} · {points(map_size(settings["weights"]), "weight")}
+          </p>
+        </div>
+        <div class="actions">
+          <button
+            :for={{action, label} <- [load: "Load", replace: "Replace", delete: "Delete"]}
+            class="btn sm"
+            type="button"
+            aria-label={"#{label} #{item["name"]}"}
+            phx-click="review-set"
+            phx-target={@target}
+            phx-value-action={action}
+            phx-value-id={id}
+          >{label}</button>
+        </div>
+      </div>
+    <% else %>
+      <h3 id="reviewed-set" phx-mounted={JS.focus()} tabindex="-1">{@library.name}</h3>
+      <p :for={line <- @library.review || []}>{line}</p>
+      <%= case @library.action do %>
+        <% "load" -> %>
+          <p :if={@library.conflict} class="warning">{message(:incompatible_goal, assigns)}</p>
+          <p :if={@library.rebuild} class="warning">
+            A target belongs to a weapon set. Loading these goals will free existing weapon set and Ascendancy points for this preview.
+          </p>
+          <p :if={!@library.conflict} class="hint">
+            This replaces your working goals. Your tree and saved sets stay unchanged.
+          </p>
+        <% "replace" -> %>
+          <h4>Replace with current goals</h4>
+          <p :for={line <- @summary}>{line}</p>
+        <% "delete" -> %>
+          <p>Remove this saved set from the build? Your working goals stay unchanged.</p>
+      <% end %>
+      <div class="form-actions">
+        <button
+          :if={@library.action != "load" or !@library.conflict}
+          id="apply-goal-set"
+          type="button"
+          class={if @library.action == "delete", do: "btn danger", else: "btn primary"}
+          phx-click="confirm-set"
+          phx-value-nonce={@library.nonce}
+          phx-target={@target}
+        >
+          <%= case @library.action do %>
+            <% "load" -> %>
+              {if @library.rebuild, do: "Load and rebuild from class start", else: "Load goals"}
+            <% "replace" -> %>
+              Replace saved set
+            <% "delete" -> %>
+              Delete set
+          <% end %>
+        </button>
+        <button type="button" class="btn" phx-click="goal-sets" phx-target={@target}>Back to sets</button>
+      </div>
+    <% end %>
+  </div>
+</.dialog>

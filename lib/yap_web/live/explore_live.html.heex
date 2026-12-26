@@ -37,7 +37,7 @@
         />
       </.form>
       <div class="choices">
-        <span>Weapon set</span>
+        <span>{if @view == :routes, do: "Source weapon set", else: "Weapon set"}</span>
         <div class="btn-group" role="group" aria-label="Weapon set">
           <button
             :for={set <- @sets}
@@ -53,11 +53,17 @@
       </div>
     </header>
     <div :if={@stale} role="alert" class="warning" id="explore-stale">
-      This build or its equipment changed in another tab.
+      The build, equipment or Explore goals changed in another tab.
       <.link href={~p"/builds/#{@plan["id"]}/explore"}>Reload the latest version</.link>
     </div>
     <div :if={@undo && !@stale} id="route-saved" role="status" class="saved">
-      <p>Current tree replaced. Your milestones are unchanged.</p>
+      <p id={"route-change-#{@plan["sequence"]}"} tabindex="-1" phx-mounted={JS.focus()}>
+        <%= if Map.has_key?(@undo, :inserted) do %>
+          Saved milestone {@undo.inserted + 1} · {Enum.at(@plan["milestones"], @undo.inserted)["title"]}. Your current tree is unchanged.
+        <% else %>
+          Current tree replaced. Your milestones are unchanged.
+        <% end %>
+      </p>
       <button type="button" id="undo-route" class="btn soft" phx-click="undo-route">
         <span class="icon fa-light-rotate-left" aria-hidden="true" /> Undo
       </button>
@@ -70,7 +76,6 @@
       current_scope={@current_scope}
       at={@at}
       set={@set}
-      saved_goal={@goal}
     />
     <div :if={@view == :equipment} class="loadout" id="equipment-view">
       <section aria-labelledby="equipment-title">
@@ -177,7 +182,11 @@
           <ul>
             <li :for={text <- @report.interactions}>{text}</li>
           </ul>
-          <div :if={@report.totals[:opening]} class="skill" id="poison-scenarios">
+          <div
+            :if={@report.totals[:opening] && @report.metrics.opening.status != :blocked}
+            class="skill"
+            id="poison-scenarios"
+          >
             <strong>Known poison magnitude increases</strong>
             <p>Unpoisoned target · {@report.poison.opening_bonus}%</p>
             <%= if @report.poison.repeat_blocked do %>

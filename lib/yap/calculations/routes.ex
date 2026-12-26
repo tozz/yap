@@ -1,19 +1,20 @@
 defmodule Yap.Calculations.Routes do
   @moduledoc """
   Generate a shared allocation for the same class and immutable tree.
-  Preserve weapon branches and existing Ascendancy purchases unless the
-  player explicitly excludes an Ascendancy passive. A suggestion must also
-  pass the ordinary independent allocation validator.
+  Keep the source weapon branches and non-excluded Ascendancy purchases
+  by default. Starting over frees both pools. All modes pass through the
+  same independent allocation validator.
   """
 
   alias Yap.Builds.Allocation
-  alias Yap.Calculations.{Objective, Paths}
+  alias Yap.Calculations.{Objective, Paths, Travel}
   alias Yap.Trees.Graph
 
-  def prepare(tree, class, state, goal) do
-    with :ok <- Objective.validate(tree, class, state, goal),
-         true <- map_size(goal.pins) > 0,
-         state = travel_choices(tree, class, state, goal),
+  def prepare(tree, class, original, goal) do
+    with :ok <- Objective.validate(tree, class, original, goal),
+         :ok <- Objective.ready(goal),
+         state = starting_state(tree, class, original, goal),
+         :ok <- compatible_sets(state, goal),
          {:ok, required} <- dependencies(tree, state, goal) do
       character = tree.classes[class]
       branch = Objective.branch(character, goal.ascendancy)
@@ -22,31 +23,48 @@ defmodule Yap.Calculations.Routes do
       set_keys = MapSet.new(for {_, nodes} <- sets, key <- Map.keys(nodes), do: key)
 
       eligible =
-        for {key, node} <- tree.nodes,
+        for {key, _} <- tree.nodes,
             not MapSet.member?(set_keys, key),
             not MapSet.member?(goal.excluded, key),
             Objective.available?(tree, key, pool, goal.ascendancy),
-            transit?(tree, key, node, required, state["allocated"]),
             do: key
 
       {asc, ordinary} = Enum.split_with(eligible, &tree.nodes[&1]["ascendancyId"])
+      transit = &transit?(tree, &1, tree.nodes[&1], required, state["allocated"])
+      {asc, manual} = Enum.split_with(asc, transit)
+      choices = Enum.filter(manual, &(tree.nodes[&1]["isNotable"] && is_map_key(tree.choices["options"], &1)))
       roots = [character["start"] | extra_starts(tree, required)]
 
       request = %{
         class: class,
         state: state,
+        original: original["allocated"],
         goal: goal,
+        limits: Objective.allowance(tree, goal),
         required: required,
         branch: branch["start"],
         asc: asc,
+        asc_choices: choices,
         roots: Enum.uniq(roots),
-        ordinary: ordinary
+        ordinary: Enum.filter(ordinary, transit)
       }
 
-      {:ok, Map.put(request, :retained, surviving(tree, character, request))}
+      retained = if goal.origin == :current, do: surviving(tree, character, request)
+      {:ok, Map.put(request, :retained, retained)}
+    end
+  end
+
+  defp starting_state(_, _, state, %{origin: :class}), do: state |> Map.delete("sets") |> Map.put("allocated", %{})
+
+  defp starting_state(tree, class, state, goal), do: travel_choices(tree, class, state, goal)
+
+  # A saved shared target can belong to a weapon set in another
+  # snapshot. This is a feasibility check on the chosen starting point.
+  defp compatible_sets(state, goal) do
+    if Objective.set_conflict?(state, goal) do
+      {:error, :set_node}
     else
-      false -> {:error, :empty}
-      error -> error
+      :ok
     end
   end
 
@@ -147,43 +165,74 @@ defmodule Yap.Calculations.Routes do
   def modes(_), do: [:keep, :reuse, :fresh]
 
   def generate(tree, request, mode) when mode in [:keep, :reuse, :fresh] do
-    %{state: state, goal: goal, required: required} = request
-    original = state["allocated"]
+    connect_route(tree, request, mode, costs(request.ordinary, request.state["allocated"], mode))
+  end
+
+  # Break shortest-path ties in favour of useful transit nodes. One
+  # extra purchase always costs more than every possible tie-break.
+  def efficient(tree, request, scores) do
+    unit = 1 + Enum.sum_by(scores, fn {_, score} -> abs(score) end)
+    costs = Map.new(request.ordinary, &{&1, unit - Map.get(scores, &1, 0)})
+    connect_route(tree, request, :efficient, costs)
+  end
+
+  defp connect_route(tree, request, mode, regular_cost) do
+    %{required: required} = request
     held = if mode == :keep, do: request.retained, else: %{}
     keys = Map.keys(required) -- Map.keys(held)
     {asc, ordinary} = Enum.split_with(keys, &tree.nodes[&1]["ascendancyId"])
     roots = Graph.reachable(tree.links, request.roots, held)
-    regular_cost = costs(request.ordinary, original, mode)
 
     with {:ok, special} <- connect_asc(tree, request, held, asc, mode),
          known = purchases(tree, request, held, special),
          {:ok, path} <- connect(tree, request, regular_cost, roots, ordinary, known),
          shared = purchases(tree, request, known, path),
          {:ok, allocated} <- support_sets(tree, request, shared, regular_cost) do
-      candidate = %{state | "allocated" => allocated, "ascendancy" => goal.ascendancy}
-      budget = Allocation.budget(tree, allocated)
-      set_points = Map.new(state["sets"] || %{}, fn {set, branch} -> {set, Allocation.set_cost(tree, branch)} end)
+      finish(tree, request, mode, allocated)
+    end
+  end
 
-      cond do
-        budget.ascendancy > budget.ascendancy_limit ->
-          {:error, {:ascendancy_limit, budget}}
+  # A detour can meet the pins more cheaply when planned together. It
+  # never changes the player's mandatory pins or bypasses validation.
+  def via(tree, request, key) do
+    required = purchases(tree, request, request.required, [key])
+    generate(tree, %{request | required: required}, :fresh)
+  end
 
-        budget.passive > budget.limit ->
-          {:error, {:passive_limit, budget}}
+  # Allow unselected notables only when inspecting the path. Generating
+  # a proposal always requires the player to choose the effect first.
+  def review_path(tree, request, nodes, key) do
+    review = %{request | asc: request.asc ++ request.asc_choices}
+    connect_asc(tree, review, nodes, [key], :fresh)
+  end
 
-        Enum.any?(set_points, fn {_, points} -> points > budget.set_limit end) ->
-          {:error, :set_limit}
+  def finish(tree, request, mode, allocated) do
+    %{state: state, goal: goal} = request
+    candidate = %{state | "allocated" => allocated, "ascendancy" => goal.ascendancy}
+    budget = Allocation.budget(%{tree | limits: request.limits}, allocated)
+    set_points = Map.new(state["sets"] || %{}, fn {set, branch} -> {set, Allocation.set_cost(tree, branch)} end)
 
-        Enum.any?(goal.excluded, &Map.has_key?(allocated, &1)) ->
-          {:error, :conflict}
+    cond do
+      budget.ascendancy > budget.ascendancy_limit ->
+        {:error, {:ascendancy_limit, budget}}
 
-        not Allocation.valid?(tree, tree.classes[request.class], candidate) ->
-          {:error, :no_route}
+      budget.passive > budget.limit ->
+        {:error, {:passive_limit, budget}}
 
-        true ->
-          {:ok,
-           %{mode: mode, tree: Map.take(candidate, ~w(allocated ascendancy sets)), budget: budget, sets: set_points}}
-      end
+      Enum.any?(set_points, fn {_, points} -> points > budget.set_limit end) ->
+        {:error, :set_limit}
+
+      Enum.any?(goal.excluded, &Map.has_key?(allocated, &1)) or
+          Enum.any?(request.required, fn {key, value} ->
+            allocated[key] != value and not Travel.flexible?(request, key, allocated[key])
+          end) ->
+        {:error, :conflict}
+
+      not Allocation.valid?(tree, tree.classes[request.class], candidate) ->
+        {:error, :no_route}
+
+      true ->
+        {:ok, %{mode: mode, tree: Map.take(candidate, ~w(allocated ascendancy sets)), budget: budget, sets: set_points}}
     end
   end
 
@@ -239,7 +288,7 @@ defmodule Yap.Calculations.Routes do
     Map.filter(costs, fn {key, _} -> unlocked?(tree, known, key) end)
   end
 
-  defp unlocked?(tree, known, key) do
+  def unlocked?(tree, known, key) do
     Enum.all?(tree.nodes[key]["unlockConstraint"]["nodes"] || [], fn id ->
       target = to_string(id)
 
@@ -250,7 +299,7 @@ defmodule Yap.Calculations.Routes do
     end)
   end
 
-  defp purchases(tree, request, nodes, keys) do
+  def purchases(tree, request, nodes, keys) do
     for key <- keys, into: nodes do
       choice = request.required[key] || request.state["allocated"][key] || value(tree, key, request.goal.travel)
       {key, choice}

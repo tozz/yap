@@ -2,7 +2,7 @@ defmodule Yap.Calculations.ReportTest do
   use Yap.DataCase, async: true
 
   alias Yap.{Calculations, Gear}
-  alias Yap.Calculations.{Equipment, Profiles, Rules}
+  alias Yap.Calculations.{Equipment, Profiles, Requirements, Rules}
   import Yap.ExploreFixtures
 
   defp prepare(plan, items, level \\ 100) do
@@ -39,6 +39,45 @@ defmodule Yap.Calculations.ReportTest do
     assert "10364" in Calculations.evaluate(changed).coverage.passives
     refute Calculations.evaluate(changed).totals[:attack_damage]
     assert [%{weapon: :missing}] = Calculations.evaluate(input).skills
+  end
+
+  test "reviewed Shadow speed and defence lines follow the effective identity and text" do
+    plan = shadow(~w(10364 42857 20024 44223 49220 52980))
+    {:ok, input} = prepare(plan, %{})
+    report = Calculations.evaluate(input)
+    assert report.totals.skill_speed == 8
+    assert report.totals.shield == 5
+    assert report.totals.evasion == 8
+    changed = put_in(input.passives["49220"].text, ["8% increased Poison Duration"])
+    refute Calculations.evaluate(changed).totals[:skill_speed]
+    changed = put_in(input.passives["52980"].hash, 1)
+    refute Calculations.evaluate(changed).totals[:evasion]
+  end
+
+  test "signed and combined modifiers share a total and replacements use the right class on both releases" do
+    for version <- Yap.Trees.versions() do
+      {:ok, tree} = Yap.Trees.fetch(version.revision)
+      {:ok, gear} = Gear.fetch(Gear.latest()[Yap.GameData.patch(tree.version)])
+
+      for {class, keys, stat, amount} <- [
+            {"Shadow", ~w(65437 30634), :evasion_percent, 30},
+            {"Shadow", ~w(12174 27262), :poison, 16},
+            {"Shadow", ~w(46182 54148), :duration, 30},
+            {"Shadow", ~w(55 54148), :faster, 12},
+            {"Shadow", ~w(3215 3894), :mana_percent, -7},
+            {"Warrior", ~w(21081 32354), :armour_percent, 32},
+            {"Witch", ~w(51335), :physical_damage, 20},
+            {"Monk", ~w(62984), :evasion_percent, 24},
+            {"Mercenary", ~w(38779 44836), :evasion_percent, 32},
+            {"Duelist", ~w(34061 38057), :armour_percent, 24},
+            {"Druid", ~w(5777 44951), :armour_percent, 28}
+          ] do
+        allocated = Map.new(keys, &{&1, true})
+        {passives, _} = Yap.Calculations.Passives.resolve(tree, gear, tree.classes[class], nil, allocated)
+        {known, _, _} = Rules.passives(%{passives: passives, gear: gear, class: class})
+        assert {class, keys, known[stat]} == {class, keys, amount}
+      end
+    end
   end
 
   test "a spear can be equipped but cannot deliver Viper Strike" do
@@ -136,6 +175,18 @@ defmodule Yap.Calculations.ReportTest do
   test "attribute increases scale flat bonuses and additional attributes once" do
     assert Rules.attributes(%{"str" => 10, "dex" => 10, "int" => 10}, %{all: 5, dex: 5, dex_percent: 10}) ==
              %{str: 15, dex: 22, int: 15}
+  end
+
+  test "Intelligence can cover both dagger requirements with its own attribute scaling" do
+    knife = item("base:Metadata/Items/Weapons/OneHandWeapons/Daggers/FourDagger4")
+    assert {:ok, input} = prepare(shadow([]), %{"main1" => knife})
+    bonuses = %{int_for_dex: 1, int_percent: 20}
+    {totals, _, blocked, _} = Requirements.equip(input, bonuses)
+    assert Requirements.shortfalls(input, totals, blocked) == [%{dex: 10, int: 3}, %{int: 7}]
+    {_, _, blocked, _} = Requirements.equip(input, Map.put(bonuses, :int, 6))
+    assert blocked["main1"]
+    {_, _, blocked, _} = Requirements.equip(input, Map.put(bonuses, :int, 7))
+    assert blocked == %{}
   end
 
   test "a mixed martial pair cannot grant off-hand bonuses" do
@@ -349,15 +400,15 @@ defmodule Yap.Calculations.ReportTest do
     wand = item("base:Metadata/Items/Weapons/OneHandWeapons/Wands/FourWand1", %{"life" => 30})
     assert {:ok, input} = prepare(shadow(), %{"main1" => bow, "off1" => wand})
     assert Calculations.evaluate(input).blocked["off1"]
-    {values, _, %{}, _} = Yap.Calculations.Requirements.equip(input, %{arcane_archery: 1})
+    {values, _, %{}, _} = Requirements.equip(input, %{arcane_archery: 1})
     assert values.life == 15
     assert Rules.attributes(%{"str" => 11, "int" => 11, "dex" => 11}, %{str_percent: 6, final_attributes: -20}).str == 9
     {:ok, warrior} = prepare(with_skill("FlickerStrike"), %{})
     active = warrior.scaling[hd(warrior.skills).id]["effects"] |> hd() |> Map.fetch!("active_skill")
-    assert {:matched, _} = Yap.Calculations.Requirements.weapon(active, %{}, "1", %{hollow_palm: 1})
+    assert {:matched, _} = Requirements.weapon(active, %{}, "1", %{hollow_palm: 1})
 
     {:ok, sleeves} = prepare(shadow(), %{"gloves" => item("unique:83", %{"poison_chance" => 23})})
-    {totals, _, _, _} = Yap.Calculations.Requirements.equip(sleeves, %{hand_wraps: 1, ignore_gloves: 1})
+    {totals, _, _, _} = Requirements.equip(sleeves, %{hand_wraps: 1, ignore_gloves: 1})
     refute totals[:poison_chance]
     refute totals[:extra_poison]
   end

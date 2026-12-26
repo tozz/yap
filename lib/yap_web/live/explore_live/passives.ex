@@ -13,6 +13,7 @@ defmodule YapWeb.ExploreLive.Passives do
       tree: tree,
       class_start: character["start"],
       state: state,
+      from_class: Map.get(goal, :origin) == :class,
       branch: branch["id"],
       branch_start: branch["start"],
       pool: branch["base"] || branch["id"],
@@ -76,12 +77,33 @@ defmodule YapWeb.ExploreLive.Passives do
   end
 
   defp available?(ctx, key) do
-    Objective.available?(ctx.tree, key, ctx.pool, ctx.branch) and not Objective.set_node?(ctx.state, key)
+    Objective.available?(ctx.tree, key, ctx.pool, ctx.branch) and
+      (ctx.from_class or not Objective.set_node?(ctx.state, key))
   end
 
-  def inspect_node(ctx, key) do
-    if available?(ctx, key), do: describe(ctx, key)
+  def inspect_node(ctx, key, preview, set) do
+    targetable = available?(ctx, key)
+
+    # A passive can be visible even when only another set owns it.
+    # Show its details without borrowing that set's purchase or offering
+    # to pin a weapon mastery as a shared passive.
+    mastery = key in ctx.tree.choices["masteries"] and ctx.tree.nodes[key]["ascendancyId"] == ctx.pool
+
+    if targetable or mastery or Objective.set_node?(ctx.state, key) do
+      value = purchase(preview, set, key) || purchase(ctx.state, set, key)
+      entry = describe(ctx, key, value)
+      effect = travel_effect(ctx.tree, value)
+      stats = if effect, do: [GameData.plain(effect)], else: entry.stats
+      Map.merge(entry, %{stats: stats, selected: value, targetable: targetable})
+    end
   end
+
+  defp purchase(plan, set, key), do: plan["allocated"][key] || plan["sets"][set][key]
+
+  defp travel_effect(_, "str"), do: "+5 to Strength"
+  defp travel_effect(_, "dex"), do: "+5 to Dexterity"
+  defp travel_effect(_, "int"), do: "+5 to Intelligence"
+  defp travel_effect(tree, value), do: tree.choices["wisdom"]["effects"][value]
 
   def describe(ctx, key, choice \\ nil) do
     original = ctx.tree.nodes[key]

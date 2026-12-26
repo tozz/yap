@@ -50,7 +50,7 @@
           min-width: 2.75rem;
         }
       }
-      .saved {
+      :where(.saved) {
         display: flex;
         flex-wrap: wrap;
         gap: 0.5rem;
@@ -58,6 +58,10 @@
         justify-content: space-between;
         padding-block: 0.75rem;
         color: var(--color-stat-value);
+        p {
+          overflow-wrap: anywhere;
+          scroll-margin-top: calc(var(--bar-height) + 1rem);
+        }
       }
       .choices > span {
         font-size: 0.9375rem;

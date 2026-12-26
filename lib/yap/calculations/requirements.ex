@@ -12,15 +12,10 @@ defmodule Yap.Calculations.Requirements do
   @paired @martial ++ ~w(Quiver Wand Sceptre)
 
   def equip(input, passives) do
-    %{level: level, items: items} = input.equipment
     main = "main" <> input.weapon_set
     off = "off" <> input.weapon_set
-    rejected = pairing(items[main], items[off], passives)
-    candidates = if rejected, do: Map.delete(items, off), else: items
+    {totals, active, issues} = activate(input, passives)
 
-    {totals, unmet} = apply_items(candidates, input.attributes, passives, level, main)
-    issues = if rejected, do: Map.put(unmet, off, [rejected]), else: unmet
-    active = Map.drop(items, Map.keys(issues))
     # Repeat with verified prerequisites only. A provisional ring can
     # unlock gloves for exploration, but cannot prove they are wearable.
     certain =
@@ -39,10 +34,22 @@ defmodule Yap.Calculations.Requirements do
         certain
       end
 
-    {_, missing} = apply_items(certain, input.attributes, passives, level, main)
+    {_, missing} = apply_items(certain, input.attributes, passives, input.equipment.level, main)
     verified = Map.drop(certain, Map.keys(missing))
     provisional = Map.keys(active) -- Map.keys(verified)
     {totals, active, issues, provisional}
+  end
+
+  def activate(input, passives) do
+    %{level: level, items: items} = input.equipment
+    main = "main" <> input.weapon_set
+    off = "off" <> input.weapon_set
+    rejected = pairing(items[main], items[off], passives)
+    candidates = if rejected, do: Map.delete(items, off), else: items
+
+    {totals, unmet} = apply_items(candidates, input.attributes, passives, level, main)
+    issues = if rejected, do: Map.put(unmet, off, [rejected]), else: unmet
+    {totals, Map.drop(items, Map.keys(issues)), issues}
   end
 
   defp pairing(_, nil, _), do: nil
@@ -103,19 +110,65 @@ defmodule Yap.Calculations.Requirements do
     end
   end
 
-  defp missing(item, attrs, level, totals, main, pending) do
+  # A branch can only help an item whose level is already reachable.
+  # Keep numeric requirements alongside the ordinary player-facing
+  # messages so the search never has to interpret their wording.
+  def shortfalls(input, totals, blocked) do
+    attrs = Rules.attributes(input.attributes, totals)
+    %{items: items, level: level} = input.equipment
+    main = "main" <> input.weapon_set
+    off = "off" <> input.weapon_set
+    rejected = pairing(items[main], items[off], totals)
+
+    for slot <- Map.keys(blocked),
+        slot != off or is_nil(rejected),
+        item = items[slot],
+        is_integer(item.requirements.level) and item.requirements.level <= level,
+        slot != off or item.type not in @paired or not above_level?(items[main], level),
+        gaps = deficiencies(item, attrs, totals),
+        gaps != [],
+        choice <- alternatives(gaps, totals),
+        uniq: true do
+      for {key, amount, _available} <- choice, reduce: %{} do
+        needs ->
+          flat = Rules.flat_shortfall(input.attributes, totals, key, amount)
+          Map.update(needs, key, flat, &max(&1, flat))
+      end
+    end
+  end
+
+  # A main hand with incomplete requirements is provisional. Only a
+  # known level gate can rule out its paired off hand at this level.
+  defp above_level?(%{requirements: %{level: required}}, level) when is_integer(required), do: required > level
+  defp above_level?(_, _), do: false
+
+  defp alternatives(gaps, %{int_for_dex: 1}) do
+    case List.keytake(gaps, :dex, 0) do
+      nil -> [gaps]
+      {{:dex, amount, _}, rest} -> [gaps, [{:int, amount, nil} | rest]]
+    end
+  end
+
+  defp alternatives(gaps, _), do: [gaps]
+
+  defp deficiencies(item, attrs, totals) do
     martial = "weapon" in item.tags
     reduction = Map.get(totals, :requirements, 0) + if(martial, do: Map.get(totals, :weapon_requirements, 0), else: 0)
     factor = if martial and totals[:giants_blood] == 1, do: 3, else: 1
 
+    for key <- [:str, :dex, :int],
+        item.slot != "gloves" or totals[:ignore_gloves] != 1,
+        value = item.requirements[key],
+        needed = div(value * max(0, 100 + reduction) * factor, 100),
+        available = available(key, attrs, totals),
+        needed > available,
+        do: {key, needed, available}
+  end
+
+  defp missing(item, attrs, level, totals, main, pending) do
     attributes =
-      for {key, label} <- [str: "STR", dex: "DEX", int: "INT"],
-          item.slot != "gloves" or totals[:ignore_gloves] != 1,
-          value = item.requirements[key],
-          needed = div(value * max(0, 100 + reduction) * factor, 100),
-          available = available(key, attrs, totals),
-          needed > available do
-        "#{needed} #{label} required (#{available} available)."
+      for {key, needed, available} <- deficiencies(item, attrs, totals) do
+        "#{needed} #{String.upcase(to_string(key))} required (#{available} available)."
       end
 
     levels =

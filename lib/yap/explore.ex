@@ -7,20 +7,20 @@ defmodule Yap.Explore do
   alias Yap.{Builds, Calculations, Gear, Repo, Trees}
   alias Yap.Builds.{Build, Plan}
   alias Yap.Calculations.Equipment
-  alias Yap.Explore.{Collection, Routing}
+  alias Yap.Explore.{Collection, Goals, Routing}
   alias Yap.Gear.Picker
   alias Yap.Users.Scope
 
   @derive {Inspect, only: [:version, :revision]}
-  defstruct [:owner, :plan, :version, :revision, :items, :slots, :level, :viper_level, :uses]
+  defstruct [:owner, :plan, :version, :revision, :items, :slots, :level, :viper_level, :uses, goals: %Goals{}]
 
   def open(%Scope{user: %{id: owner}} = scope, id) when is_binary(owner) do
-    with %{} = plan <- Builds.load(scope, id),
+    with {plan, data, version} <- Builds.load_for_explore(scope, id),
          {:ok, tree} <- Trees.fetch(plan["revision"]),
          {:ok, _} <- Plan.validate(tree, plan),
          %Collection{} = collection <- Collection.load(scope, plan),
          {:ok, _} <- Picker.fetch(plan["version"], collection.gear_revision) do
-      {:ok, workspace(plan, collection)}
+      {:ok, workspace(plan, collection, %Goals{data: data, version: version})}
     else
       nil -> {:error, :unavailable}
       _ -> {:error, :invalid}
@@ -29,7 +29,7 @@ defmodule Yap.Explore do
 
   def open(_, _), do: {:error, :unavailable}
 
-  defp workspace(plan, collection) do
+  defp workspace(plan, collection, goals) do
     loadout = collection.loadouts[plan["id"]] || %{}
     uses = for {_, profile} <- collection.loadouts, id <- Enum.uniq(Map.values(profile["slots"])), do: id
 
@@ -38,6 +38,7 @@ defmodule Yap.Explore do
       revision: collection.gear_revision,
       version: collection.version,
       plan: Plan.without_notes(plan),
+      goals: goals,
       items: collection.items,
       uses: Enum.frequencies(uses),
       slots: loadout["slots"] || %{},
@@ -103,34 +104,50 @@ defmodule Yap.Explore do
 
   def preview(_, _, _), do: {:error, :unavailable}
 
-  @doc "Check the owner and both revisions on either side of the search, without holding database locks during it."
+  def save_goal(scope, workspace, at, goal, edit \\ :targets),
+    do: change_goals(scope, workspace, at, {:edit, goal, edit})
+
+  def change_goals(%Scope{user: %{id: owner}} = scope, %__MODULE__{owner: owner} = ws, at, action)
+      when is_binary(owner) do
+    with %{} = state <- snapshot(ws, at),
+         {:ok, tree} <- Trees.fetch(ws.plan["revision"]),
+         {:ok, data} <- Goals.change(ws, tree, state, action),
+         {:ok, goals} <- Goals.store(scope, ws.plan, ws.goals, data) do
+      {:ok, %{ws | goals: goals}}
+    else
+      nil -> {:error, :invalid}
+      error -> error
+    end
+  end
+
+  def change_goals(_, _, _, _), do: {:error, :unavailable}
+
+  @doc "Check the owner and all revisions around the search, without holding database locks during it."
   def routes(scope, expected, at, goal) do
-    with {:ok, ws} <- transact(scope, expected, fn plan, collection -> {:ok, workspace(plan, collection)} end),
+    with {:ok, ws} <- transact(scope, expected, fn _, _, ws -> {:ok, ws} end),
          {:ok, results} <- Routing.run(ws, at, goal) do
-      transact(scope, ws, fn _, _ -> {:ok, results} end)
+      transact(scope, ws, fn _, _, _ -> {:ok, results} end)
     end
   end
 
   def replacement(scope, expected, %Routing{} = proposal) do
-    with {:ok, ws} <- transact(scope, expected, fn plan, collection -> {:ok, workspace(plan, collection)} end) do
+    with {:ok, ws} <- transact(scope, expected, fn _, _, ws -> {:ok, ws} end) do
       Routing.replacement(ws, proposal)
     end
   end
 
   @doc "Save only a server-held proposal. Private equipment is referenced separately from the copy."
   def apply_route(scope, expected, %Routing{} = proposal, action) do
-    transact(scope, expected, fn plan, collection ->
-      ws = workspace(plan, collection)
-
+    transact(scope, expected, fn plan, collection, ws ->
       if proposal.source == Routing.source(ws) do
-        save_route(scope, plan, collection, proposal, action)
+        save_route(scope, plan, collection, ws.goals, proposal, action)
       else
         {:error, :stale}
       end
     end)
   end
 
-  defp save_route(scope, plan, collection, proposal, {:copy, name}) when is_binary(name) do
+  defp save_route(scope, plan, collection, goals, proposal, {:copy, name}) when is_binary(name) do
     copy =
       plan
       |> Routing.project(proposal, :copy)
@@ -140,31 +157,73 @@ defmodule Yap.Explore do
     cloned = Map.put(collection.loadouts, copy["id"], profile)
 
     with {:ok, 1} <- Builds.save(scope, copy),
+         {:ok, _} <- store_goals(scope, %{copy | "sequence" => 1}, %Goals{}, Goals.for_tree(goals, copy)),
          {:ok, _} <- Collection.store(scope, %{collection | loadouts: cloned}) do
       {:ok, copy["id"]}
     end
   end
 
-  defp save_route(scope, plan, collection, proposal, :replace) do
+  defp save_route(scope, plan, collection, goals, proposal, action) when action in [:replace, :clear_weights] do
     next = Routing.project(plan, proposal, :replace)
 
     if next == plan do
       {:error, :unchanged}
     else
-      with {:ok, sequence} <- Builds.save(scope, next) do
-        ws = workspace(%{next | "sequence" => sequence}, collection)
-        undo = %Routing{source: Routing.source(ws), tree: Routing.current_tree(plan), at: :current}
-        {:ok, {ws, undo}}
+      weights = if action == :clear_weights, do: goals.data["weights"]
+      data = Goals.for_tree(goals, next)
+      data = if weights, do: Map.put(data, "weights", %{}), else: data
+
+      with {:ok, saved} <- store_goals(scope, plan, goals, data),
+           {:ok, ws} <- save_plan(scope, next, collection, saved) do
+        applied(ws, goals, %{tree: Routing.current_tree(plan), weights: weights})
       end
     end
   end
 
-  defp save_route(_, _, _, _, _), do: {:error, :invalid}
+  defp save_route(scope, plan, collection, goals, proposal, {:milestone, title, index}) do
+    with {:ok, next} <- Routing.insert(plan, proposal, title, index),
+         {:ok, saved} <- store_goals(scope, plan, goals, Goals.for_tree(goals, next, index)),
+         {:ok, ws} <- save_plan(scope, next, collection, saved) do
+      applied(ws, goals, %{inserted: index, empty: not Map.has_key?(plan, "milestones")})
+    end
+  end
+
+  defp save_route(_, _, _, _, _, _), do: {:error, :invalid}
+
+  defp applied(ws, previous, undo) do
+    deferred = {previous.data["deferred_on"], ws.goals.data["deferred_on"]}
+    {:ok, {ws, Map.merge(undo, %{source: Routing.source(ws), deferred: deferred})}}
+  end
+
+  defp store_goals(_, _, %{data: data} = goals, data), do: {:ok, goals}
+  defp store_goals(scope, plan, goals, data), do: Goals.store(scope, plan, goals, data)
+
+  defp save_plan(scope, plan, collection, goals) do
+    with {:ok, sequence} <- Builds.save(scope, plan) do
+      {:ok, workspace(%{plan | "sequence" => sequence}, collection, goals)}
+    end
+  end
+
+  @doc "Undo the most recent tree replacement or milestone insertion on this acknowledged revision."
+  def undo_route(scope, expected, undo) do
+    transact(scope, expected, fn plan, collection, ws ->
+      if undo.source == Routing.source(ws) do
+        previous = Routing.restore(plan, undo)
+        data = Goals.undo_tree(ws.goals, undo)
+
+        with {:ok, goals} <- store_goals(scope, plan, ws.goals, data) do
+          save_plan(scope, previous, collection, goals)
+        end
+      else
+        {:error, :stale}
+      end
+    end)
+  end
 
   # A build can lose its third weapon set or move to another Gear revision.
   # The player can explicitly release a stranded item without editing a guide.
   def change(scope, workspace, {:release, id}) when is_binary(id) do
-    transact(scope, workspace, fn plan, collection ->
+    transact(scope, workspace, fn plan, collection, ws ->
       profiles =
         Map.new(collection.loadouts, fn {build, profile} ->
           slots = Map.reject(profile["slots"], fn {_, key} -> key == id end)
@@ -173,7 +232,7 @@ defmodule Yap.Explore do
 
       with true <- profiles != collection.loadouts,
            {:ok, saved} <- Collection.store(scope, %{collection | loadouts: profiles}) do
-        {:ok, workspace(plan, saved)}
+        {:ok, workspace(plan, saved, ws.goals)}
       else
         false -> {:error, :invalid}
         error -> error
@@ -182,9 +241,7 @@ defmodule Yap.Explore do
   end
 
   def change(scope, workspace, action) do
-    transact(scope, workspace, fn plan, collection ->
-      current = workspace(plan, collection)
-
+    transact(scope, workspace, fn plan, collection, current ->
       with :ok <- removable(collection, action),
            :ok <- capacity(collection, action),
            {:ok, updated} <- change_equipment(current, action),
@@ -196,7 +253,7 @@ defmodule Yap.Explore do
            },
            profiles = Map.put(collection.loadouts, plan["id"], profile),
            {:ok, saved} <- Collection.store(scope, %{collection | items: updated.items, loadouts: profiles}) do
-        {:ok, workspace(plan, saved)}
+        {:ok, workspace(plan, saved, current.goals)}
       end
     end)
   end
@@ -209,15 +266,15 @@ defmodule Yap.Explore do
         from b in Build,
           where: b.id == ^expected.plan["id"] and b.user_id == ^owner,
           lock: "FOR UPDATE",
-          select: b.sequence
+          select: {b.sequence, b.goals_version}
 
-      expected_seq = expected.plan["sequence"]
+      versions = {expected.plan["sequence"], expected.goals.version}
 
-      with ^expected_seq <- Repo.one(lock),
-           %{} = plan <- Builds.load(scope, expected.plan["id"]),
+      with ^versions <- Repo.one(lock),
+           {plan, data, version} <- Builds.load_for_explore(scope, expected.plan["id"]),
            %Collection{} = collection <- Collection.load(scope, plan, lock: true),
            true <- collection.gear_revision == expected.revision and collection.version == expected.version do
-        fun.(plan, collection)
+        fun.(plan, collection, workspace(plan, collection, %Goals{data: data, version: version}))
       else
         _ -> {:error, :stale}
       end

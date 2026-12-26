@@ -256,8 +256,15 @@ test("the selected Gear comparison persists across sharing, recovery and upgrade
   const upgraded = compare(tree, projected, { ...tree, equipment: equipment(next) });
   assert.equal(upgraded.valid, true);
   assert.equal(upgraded.candidate.gear_baseline, 1);
-  for (const gear_baseline of [-1, 2, "1", null, 0.5]) assert.equal(validPlan(tree, { ...selected, gear_baseline }), false);
-  assert.equal(validPlan(tree, { ...selected, milestones: undefined }), false);
+  const moved = { ...selected, gear_baseline: 2, milestones: selected.milestones.toReversed() };
+  assert.equal(validPlan(tree, moved), true);
+  assert.equal(persistedPlan(moved, 2).gear_baseline, 2);
+  for (const gear_baseline of [-1, 3, "1", null, 0.5]) assert.equal(validPlan(tree, { ...selected, gear_baseline }), false);
+  for (const milestones of [undefined, []]) {
+    const empty = { ...selected, gear: initial.gear, gear_baseline: undefined, milestones };
+    assert.equal(validPlan(tree, empty), true);
+    for (const gear_baseline of [0, 1]) assert.equal(validPlan(tree, { ...empty, gear_baseline }), false);
+  }
 });
 
 test("the replacement summary distinguishes same-name variants", () => {

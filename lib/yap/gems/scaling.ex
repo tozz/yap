@@ -115,9 +115,51 @@ defmodule Yap.Gems.Scaling do
     Repo.insert_all("gem_scaling", Enum.sort_by(rows, & &1.gem), on_conflict: :nothing, log: false)
   end
 
+  # A route search evaluates many sets and levels in its own process.
+  # Share immutable scaling rows for that search only. Include missing
+  # grants so a partial snapshot doesn't repeat the same lookup either.
+  @cache {__MODULE__, :cache}
+  def with_cache(fun) do
+    previous = Process.put(@cache, %{})
+
+    try do
+      fun.()
+    after
+      case previous do
+        nil -> Process.delete(@cache)
+        cache -> Process.put(@cache, cache)
+      end
+    end
+  end
+
   def fetch(_, []), do: %{}
 
   def fetch(revision, ids) do
+    case Process.get(@cache) do
+      nil -> load(revision, ids)
+      cache -> cached(cache, revision, ids)
+    end
+  end
+
+  defp cached(cache, revision, ids) do
+    rows = Map.get(cache, revision, %{})
+
+    rows =
+      case Enum.reject(ids, &Map.has_key?(rows, &1)) do
+        [] ->
+          rows
+
+        missing ->
+          fetched = load(revision, missing)
+          updated = for id <- missing, into: rows, do: {id, fetched[id]}
+          Process.put(@cache, Map.put(cache, revision, updated))
+          updated
+      end
+
+    for id <- ids, data = rows[id], into: %{}, do: {id, data}
+  end
+
+  defp load(revision, ids) do
     Repo.all(from s in "gem_scaling", where: s.revision == ^revision and s.gem in ^ids, select: {s.gem, s.data})
     |> Map.new(fn {id, data} -> {id, data |> :zlib.gunzip() |> JSON.decode!()} end)
   end

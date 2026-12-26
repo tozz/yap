@@ -36,6 +36,7 @@ defmodule Yap.Calculations.Report do
       effects: effects,
       metrics: metrics,
       blocked: blocked,
+      shortfalls: Requirements.shortfalls(input, totals, blocked),
       skills: skills,
       interactions: interactions(totals, skills, dual),
       coverage: %{
@@ -77,6 +78,7 @@ defmodule Yap.Calculations.Report do
   # A value is the sum of known contributions, not a projected character
   # total. Track missing rolls per stat, including those with no known value.
   defp metrics(totals, effects, gaps) do
+    blocked = Rules.blockers(totals)
     missing = for {slot, gap} <- gaps, key <- gap.unknown, do: {key, slot}
     sources = Enum.group_by(effects, & &1.stat)
 
@@ -87,6 +89,7 @@ defmodule Yap.Calculations.Report do
       status =
         cond do
           not is_map_key(totals, key) -> :unknown
+          is_map_key(blocked, key) -> :blocked
           Enum.any?(entries, &(&1.source.type == :item and gaps[&1.source.key].unknown_requirements)) -> :provisional
           unknown != [] -> :partial
           key == :extra_poison and totals[:lethal] == 1 -> :blocked
@@ -129,7 +132,16 @@ defmodule Yap.Calculations.Report do
     end
   end
 
-  defp skill(row, input, active, totals, verified) do
+  # Travel can compare competing weapon choices without preparing skill
+  # damage, support or interaction reports for each possible assignment.
+  def missing_weapons(input, active, totals, verified) do
+    Enum.count(input.skills, fn row ->
+      {_, _, weapon, _} = check_weapon(row, input, active, totals, verified)
+      weapon == :missing
+    end)
+  end
+
+  defp check_weapon(row, input, active, totals, verified) do
     effects = get_in(input.scaling, [row.id, "effects"]) || []
     primary = Enum.find(effects, &(&1["active_skill"]["is_manually_casted"] == true)) || List.first(effects)
     {status, restrictions} = Requirements.weapon(primary["active_skill"], active, input.weapon_set, totals)
@@ -141,6 +153,11 @@ defmodule Yap.Calculations.Report do
         _ -> :unknown
       end
 
+    {effects, primary, weapon, restrictions}
+  end
+
+  defp skill(row, input, active, totals, verified) do
+    {effects, primary, weapon, restrictions} = check_weapon(row, input, active, totals, verified)
     supports = Enum.flat_map(row.supports, fn key -> input.scaling[key]["effects"] || [] end)
     viper = primary["id"] == "ViperStrikePlayer" and input.gear["patch"] in ["1.0.0", "1.0.1"]
 
@@ -263,5 +280,6 @@ defmodule Yap.Calculations.Report do
        "Two different companion types are allowed. Check reservation costs before dropping a source."}
     ]
     |> Enum.flat_map(fn {enabled, message} -> if enabled, do: [message], else: [] end)
+    |> Enum.concat(Rules.warnings(Rules.blockers(totals)))
   end
 end

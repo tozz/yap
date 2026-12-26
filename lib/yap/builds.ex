@@ -26,10 +26,18 @@ defmodule Yap.Builds do
   def load(nil, _), do: nil
 
   def load(%Scope{} = scope, id) do
+    with {plan, _, _} <- load_for_explore(scope, id), do: plan
+  end
+
+  # Private Explore settings stay on the account record. Never merge
+  # them into a plan, even when loading it for its owner.
+  @doc false
+  def load_for_explore(%Scope{} = scope, id) do
     with {:ok, key} <- Ecto.UUID.cast(id),
          {b, plan, version} <-
            Repo.one(from [b, r, t] in current(scope), where: b.id == ^key, select: {b, r.plan, t.version}) do
-      Map.merge(plan, %{"id" => b.id, "sequence" => b.sequence, "revision" => b.revision, "version" => version})
+      saved = Map.merge(plan, %{"id" => b.id, "sequence" => b.sequence, "revision" => b.revision, "version" => version})
+      {saved, b.explore_goals, b.goals_version}
     else
       _ -> nil
     end

@@ -202,7 +202,7 @@ defmodule Yap.GearTargetsTest do
     assert [%{name: "Ring"}, %{name: "Any Ring"} | _] = Picker.search(picker, %{params | "query" => "ring"}).items
   end
 
-  test "a restored earlier Gear baseline survives account and guide round trips", %{plan: plan, tree: tree} do
+  test "a moved Gear baseline survives account and guide round trips", %{plan: plan, tree: tree} do
     later = Map.put(hd(plan["milestones"]), "title", "Later")
     plan = plan |> Map.update!("milestones", &(&1 ++ [later])) |> Map.put("gear_baseline", 1)
     owner = user_scope_fixture()
@@ -212,11 +212,19 @@ defmodule Yap.GearTargetsTest do
     assert %{"gear_baseline" => 1} = Builds.shared(nil, token)
     assert {:ok, %{"gear_baseline" => 0}} = Plan.validate(tree, %{plan | "gear_baseline" => 0})
 
-    for bad <- [-1, 2, "1", 1.5, nil] do
+    moved = %{plan | "milestones" => Enum.reverse(plan["milestones"]), "gear_baseline" => 2, "sequence" => 1}
+    assert {:ok, 2} = Builds.save(owner, moved)
+    assert %{"gear_baseline" => 2} = Builds.load(owner, plan["id"])
+    assert {:ok, token} = Builds.share(owner, plan["id"], 2)
+    assert %{"gear_baseline" => 2} = Builds.shared(nil, token)
+
+    for bad <- [-1, 3, "1", 1.5, nil] do
       assert {:error, :invalid} = Plan.validate(tree, %{plan | "gear_baseline" => bad})
     end
 
-    assert {:error, :invalid} = Plan.validate(tree, Map.delete(plan, "milestones"))
+    for empty <- [Map.delete(plan, "milestones"), %{plan | "milestones" => []}], baseline <- [0, 1] do
+      assert {:error, :invalid} = Plan.validate(tree, %{empty | "gear_baseline" => baseline})
+    end
 
     empty =
       plan

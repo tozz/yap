@@ -1,6 +1,7 @@
 defmodule Yap.ExploreFixtures do
   alias Yap.{Builds, Explore, Gems, Trees}
   alias Yap.Builds.Plan
+  alias Yap.Calculations.Objective
 
   @tree "1a72b08b75823aae3110523a81f164a99511e7e7"
   @path ~w(10364 17248 22050 24165 25557 30555 32984 33387 33755 39105 41029 4203 42596 4328 46034 49046 53960 55342 8569)
@@ -22,6 +23,25 @@ defmodule Yap.ExploreFixtures do
       "gem_revision" => Gems.latest()["1.0.1"],
       "skills" => [%{"id" => "SkillGemViperStrike", "set" => "all", "supports" => ["SupportGemDeadlyPoisonTwo"]}]
     })
+  end
+
+  # Resolve the reference by game identity, rather than assuming a socket
+  # number or translated passive name belongs to the same skill next patch.
+  def poison_goal(tree, state, style) when style in [:lethal, :stacking] do
+    branch = Objective.branch(tree.classes["Shadow"], "Shadow1")
+    ids = Map.new(tree.nodes, fn {key, node} -> {node["id"], key} end)
+    lethal = ids["AscendancyShadow1Notable3"]
+
+    {targets, avoid} =
+      case style do
+        :lethal -> {[lethal, ids["shadow_poison2_"], ids["poison18"]], []}
+        :stacking -> {[ids["AscendancyShadow1Small3"], ids["poison18"], ids["poison30"]], [lethal]}
+      end
+
+    if branch["name"] == "Assassin" and not Enum.member?(targets ++ avoid, nil) do
+      goal = %Objective{ascendancy: branch["id"], pins: Map.new(targets, &{&1, true}), excluded: MapSet.new(avoid)}
+      if Objective.validate(tree, "Shadow", state, goal) == :ok, do: goal
+    end
   end
 
   # Entwined Realities and a connected Scarred Faith keystone. The extra

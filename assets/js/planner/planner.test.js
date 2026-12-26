@@ -854,7 +854,10 @@ test("using Act 4 never compares its helmet to the gloves and coat added at 48 p
   milestone($, 1).open.onclick();
   assert.equal(slot("gloves").dataset.change, "New");
   $("use-milestone").click();
-  assert.equal(editor.plan.gear_baseline, undefined);
+  assert.equal(editor.plan.gear_baseline, 2);
+  assert.equal($("gear-status").textContent, "No changes since 48 points");
+  milestone($, 1).up.onclick();
+  assert.equal(editor.plan.gear_baseline, 1);
   assert.equal($("gear-status").textContent, "No changes since 48 points");
 });
 
@@ -3482,8 +3485,10 @@ test("switching sets changes visible bonuses without an edit, shared refunds inc
 });
 
 function milestone($, index = 0) {
-  const [open, replace, rename, remove] = $("milestone-list").children[index].children;
-  return { open, remove, rename, replace };
+  const [open, ...buttons] = $("milestone-list").children[index].children;
+  const [up, down] = buttons.filter((button) => button.className === "move");
+  const [replace, rename, remove] = buttons.filter((button) => button.className !== "move");
+  return { down, open, remove, rename, replace, up };
 }
 
 function renameMilestone($, index, title) {
@@ -3589,7 +3594,7 @@ test("Use milestone restores only captured choices, ascendancy and sets, and a s
   $("set-1").click();
   $("use-milestone").click();
   assert.equal(editor.set, "1");
-  assert.deepEqual(editor.plan, { ...build, name: "Renamed build" });
+  assert.deepEqual(editor.plan, { ...build, gear_baseline: 2, name: "Renamed build" });
 });
 
 test("using a matching milestone keeps the selected weapon set, redo history and saved revision", async (t) => {
@@ -3610,6 +3615,7 @@ test("using a matching milestone keeps the selected weapon set, redo history and
   assert.equal(editor.set, "2");
   assert.equal(editor.queue.sequence, sequence);
   assert.equal(editor.plan, saved);
+  assert.equal(editor.plan.gear_baseline, undefined);
   assert.equal($("redo").disabled, false);
   editor.step(true);
   assert.equal(editor.plan, edited);
@@ -3721,6 +3727,116 @@ test("milestones can be renamed inline and deleted directly, even with repeated 
   assert.equal($("milestone-picker").open, false);
   editor.step(false);
   assert.deepEqual(editor.plan.milestones, [named.milestones[1]]);
+});
+
+test("moving milestones keeps a finished build, the active preview and the restored Gear source distinct", async (t) => {
+  const final = { ...earlier, gear: { main1: uniqueBow }, notes: "Endgame", skills: [sparkRow], title: "Final" };
+  const middle = { ...earlier, gear: { main1: bow }, notes: "Use a bow." };
+  const first = { allocated: {}, ascendancy: null, title: "Act 1" };
+  const build = {
+    allocated: final.allocated,
+    gear: final.gear,
+    gear_baseline: 2,
+    gear_revision: gearRevision,
+    gem_revision: gemRevision,
+    milestones: [final, middle, first],
+    notes: "Overview",
+    skills: final.skills,
+  };
+  const { $, editor } = await openGear(t, { build });
+  const original = editor.plan;
+  const [end, source, start] = original.milestones;
+  assert.ok(milestone($).up.disabled);
+  assert.ok(milestone($, 2).down.disabled);
+  assert.equal(milestone($, 2).up.attrs["aria-label"], "Move 3. Act 1 up");
+  milestone($, 1).open.onclick();
+  $("milestone-picker").showPopover();
+  milestone($, 1).up.onclick();
+  assert.equal(document.activeElement, milestone($).open);
+  assert.ok($("milestone-picker").open);
+  assert.equal(editor.timeline.preview, source);
+  assert.equal($("milestone-label").textContent, "1. Act 2");
+  assert.equal(editor.history.current.gear_baseline, 1);
+  assert.equal(editor.timeline.gearComparison.entry, undefined);
+  assert.equal($("previous-milestone").disabled, true);
+  milestone($, 2).up.onclick();
+  assert.equal(document.activeElement, milestone($, 1).up);
+  milestone($, 1).up.onclick();
+  assert.equal(editor.timeline.preview, source);
+  assert.equal(editor.timeline.gearComparison.entry, start);
+  assert.equal($("gear-status").textContent, "1 change since Act 1");
+  assert.equal($("milestone-label").textContent, "2. Act 2");
+  assert.equal($("previous-milestone").disabled, false);
+  $("next-milestone").click();
+  assert.equal(editor.timeline.preview, end);
+  $("return-current").click();
+  assert.equal(editor.timeline.gearComparison.entry, source);
+  assert.deepEqual(editor.plan, { ...original, milestones: [start, source, end] });
+  assert.equal(editor.history.past.length, 3);
+  milestone($, 1).down.onclick();
+  assert.equal(editor.plan.gear_baseline, 3);
+  assert.equal(editor.timeline.gearComparison.entry, source);
+  $("undo").click();
+  assert.equal(editor.plan.gear_baseline, 2);
+  assert.deepEqual(editor.plan.milestones, [start, source, end]);
+  $("redo").click();
+  assert.deepEqual(editor.plan.milestones, [start, end, source]);
+  milestone($, 2).up.onclick();
+  assert.equal(editor.plan.gear_baseline, 2);
+  assert.equal(editor.timeline.gearComparison.entry, source);
+  milestone($, 2).remove.onclick();
+  assert.equal(editor.plan.gear_baseline, 2);
+  assert.equal(editor.timeline.gearComparison.entry, source);
+  milestone($, 1).remove.onclick();
+  assert.equal(editor.plan.gear_baseline, 1);
+  assert.equal(editor.timeline.gearComparison.entry, start);
+  milestone($).remove.onclick();
+  assert.equal(editor.plan.gear_baseline, undefined);
+  assert.equal(editor.timeline.gearComparison.entry, undefined);
+});
+
+test("moving identical milestones flushes pending notes and keeps each instruction with its snapshot", async (t) => {
+  const { $, editor } = await mountPlanner(t, { build: { ...guide, gear_baseline: 0 } });
+  const reply = pendingReply();
+  const save = t.mock.fn((_, draft) => (draft.sequence === 1 ? reply.promise : { sequence: draft.sequence + 1 }));
+  editor.hook.pushEvent = save;
+  $("view-notes").click();
+  writeNote(milestoneNote($), "First instructions");
+  milestoneNote($).onblur();
+  writeNote(milestoneNote($, 1), "Later instructions");
+  const before = editor.plan;
+  milestone($).down.onclick();
+  assert.equal(editor.notes.pending, false);
+  assert.equal(editor.plan.gear_baseline, 0);
+  assert.equal(milestoneNote($).value, "Later instructions");
+  assert.equal(milestoneNote($, 1).value, "First instructions");
+  assert.equal(save.mock.callCount(), 1);
+  reply.resolve({ sequence: 2 });
+  await settle();
+  assert.equal(editor.unsaved, false);
+  assert.equal(save.mock.callCount(), 3);
+  assert.deepEqual(save.mock.calls.at(-1).arguments[1].milestones, before.milestones.toReversed());
+  $("undo").click();
+  assert.equal(editor.plan, before);
+  assert.equal(milestoneNote($).value, "First instructions");
+  milestone($).remove.onclick();
+  assert.equal(milestone($).up, undefined);
+  assert.equal(milestone($).down, undefined);
+});
+
+test("moving another milestone past an unfinished rename keeps the title draft on its original entry", async (t) => {
+  const { $, editor } = await mountPlanner(t, { build: guide });
+  milestone($, 1).rename.onclick();
+  $("milestone-title").value = "Act 3";
+  milestone($).down.onclick();
+  assert.equal($("milestone-form").hidden, false);
+  assert.equal($("milestone-title").value, "Act 3");
+  $("milestone-form").dispatchEvent(new Event("submit", { cancelable: true }));
+  assert.deepEqual(editor.plan.milestones, [{ ...guide.milestones[1], title: "Act 3" }, guide.milestones[0]]);
+  $("undo").click();
+  assert.deepEqual(editor.plan.milestones, guide.milestones.toReversed());
+  $("undo").click();
+  assert.deepEqual(editor.plan.milestones, guide.milestones);
 });
 
 test("renaming and removing other rows keeps the selected tree and the latest milestone list together", async (t) => {
@@ -3965,6 +4081,8 @@ test("only included notes appear in a shared read-only guide, as literal text", 
   assert.ok($("notes-empty").hidden);
   assert.equal($("overview-text").oninput, undefined);
   assert.equal(milestone($).replace, undefined);
+  assert.equal(milestone($).up, undefined);
+  assert.equal(milestone($).down, undefined);
   assert.ok(editor.readOnly);
   assert.equal(editor.unsaved, false);
 });

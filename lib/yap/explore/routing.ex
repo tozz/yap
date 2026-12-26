@@ -3,21 +3,37 @@ defmodule Yap.Explore.Routing do
   Turn route constraints into distinct, checked proposals. A proposal only
   belongs to the build revision and equipment version that produced it.
   """
-  alias Yap.{Calculations, Explore, Trees}
+  alias Yap.{Calculations, Explore, Gear, Trees}
   alias Yap.Builds.Plan
-  alias Yap.Calculations.{Difference, Passives, Routes}
+  alias Yap.Calculations.{Branches, Completion, Detours, Difference, Passives, Priorities, Routes, Travel}
 
   @tree ~w(allocated ascendancy sets)
   @snapshot @tree ++ ~w(skills gear)
   @derive {Inspect, only: [:mode, :at, :budget]}
-  defstruct [:source, :at, :mode, :tree, :budget, :sets, :delta, :changes]
+  defstruct [
+    :source,
+    :at,
+    :mode,
+    :tree,
+    :budget,
+    :sets,
+    :delta,
+    :changes,
+    :level,
+    :insights,
+    :saved_changes,
+    :travel_changes,
+    :equipment_needs
+  ]
 
-  def source(ws), do: {ws.owner, ws.plan["id"], ws.plan["sequence"], ws.revision, ws.version}
+  def source(ws), do: {ws.owner, ws.plan["id"], ws.plan["sequence"], ws.revision, ws.version, ws.goals.version}
 
   # Use one search on this server with at most two supervised workers.
   # A second tab gets a retryable result instead of an unbounded queue.
   def run(ws, at, goal) do
-    case :global.trans({__MODULE__, self()}, fn -> search(ws, at, goal) end, [node()], 0) do
+    run = fn -> Yap.Gems.Scaling.with_cache(fn -> search(ws, at, goal) end) end
+
+    case :global.trans({__MODULE__, self()}, run, [node()], 0) do
       :aborted -> {:error, :busy}
       result -> result
     end
@@ -26,12 +42,20 @@ defmodule Yap.Explore.Routing do
   defp search(ws, at, goal) do
     with %{} = state <- Explore.snapshot(ws, at),
          {:ok, tree} <- Trees.fetch(ws.plan["revision"]),
-         {:ok, request} <- Routes.prepare(tree, ws.plan["class"], state, goal) do
-      modes = Routes.modes(request)
-      results = Calculations.compare(modes, &Routes.generate(tree, request, &1))
+         {:ok, request} <- Routes.prepare(tree, ws.plan["class"], state, goal),
+         {:ok, profile} <- profile(ws, tree, request) do
+      # A path with better transit nodes can reach a weapon set in fewer
+      # purchases. Include it before deciding feasibility or the detour cap.
+      modes = if profile, do: Routes.modes(request) ++ [:efficient], else: Routes.modes(request)
 
-      # There are at most three proposals. A more expensive path can be
-      # the only one with the attributes to keep an item or a skill active.
+      results =
+        Calculations.compare(modes, fn
+          :efficient -> Routes.efficient(tree, request, Priorities.active(profile, request.required).scores)
+          mode -> Routes.generate(tree, request, mode)
+        end)
+
+      # A more expensive path can be the only one with the attributes
+      # to keep an item or a skill active.
       # Collapse identical trees, never infer dominance from cost alone.
       distinct =
         Enum.zip(modes, results)
@@ -40,7 +64,7 @@ defmodule Yap.Explore.Routing do
           {mode, _} -> mode
         end)
         |> Enum.map(fn
-          {mode, {:ok, {:ok, route}}} -> {mode, check(ws, at, tree, route)}
+          {mode, {:ok, {:ok, route}}} -> {mode, check(ws, at, tree, route, request)}
           {mode, {:ok, error}} -> {mode, error}
           {mode, error} -> {mode, error}
         end)
@@ -52,7 +76,12 @@ defmodule Yap.Explore.Routing do
 
         routes ->
           skipped = for {mode, {:error, reason}} <- distinct, do: {mode, reason}
-          {:ok, %{routes: routes, skipped: skipped}}
+
+          case prioritize(ws, at, tree, request, profile, routes) do
+            {[], [{_, reason} | _]} -> {:error, reason}
+            {[], []} -> {:error, :no_bonuses}
+            {ranked, failures} -> {:ok, %{routes: ranked, skipped: skipped ++ failures}}
+          end
       end
     else
       nil -> {:error, :invalid}
@@ -60,10 +89,203 @@ defmodule Yap.Explore.Routing do
     end
   end
 
-  defp check(ws, at, tree, route) do
-    proposal = struct!(__MODULE__, Map.merge(route, %{source: source(ws), at: at}))
+  defp profile(_, _, %{goal: %{weights: weights}}) when map_size(weights) == 0, do: {:ok, nil}
+
+  defp profile(ws, tree, request) do
+    with {:ok, gear} <- Gear.fetch(ws.revision) do
+      {:ok, Branches.prepare(tree, request, Priorities.prepare(tree, gear, request))}
+    end
+  end
+
+  defp prioritize(_, _, _, _, nil, routes), do: {routes, []}
+
+  defp prioritize(ws, at, tree, request, profile, routes) do
+    # Re-evaluate only promising equipment branches, in the search
+    # process. The path workers never need the player's private items.
+    recheck = fn route, nodes ->
+      plan = project(ws.plan, route, :copy)
+
+      case fit(ws, %{plan | "allocated" => nodes}, request) do
+        {:ok, {_, _, needs}} -> needs
+        _ -> :incompatible
+      end
+    end
+
+    {candidates, failures} =
+      case request.goal.kind do
+        :route -> Detours.search(tree, request, profile, routes, recheck)
+        :tree -> Completion.search(tree, request, profile, routes, recheck)
+      end
+
+    checked =
+      for route <- candidates,
+          request.goal.kind == :tree or not Enum.any?(routes, &(&1.tree == route.tree)),
+          {:ok, result} <- [check(ws, at, tree, route, request)],
+          do: result
+
+    choices =
+      case request.goal.kind do
+        :route ->
+          recommend(profile, routes, checked)
+
+        :tree ->
+          fitted =
+            for route <- Completion.refit(tree, request, profile, checked, recheck),
+                not Enum.any?(checked, &(&1.tree == route.tree)),
+                {:ok, result} <- [check(ws, at, tree, route, request)],
+                do: result
+
+          complete_trees(profile, request.goal, checked ++ fitted)
+      end
+
+    ranked =
+      for route <- choices do
+        %{route | insights: Detours.insights(tree, request, profile, route)}
+      end
+
+    {ranked, failures}
+  end
+
+  defp complete_trees(profile, goal, routes) do
+    ranked =
+      routes
+      |> Enum.filter(fn route ->
+        map_size(goal.pins) > 0 or
+          Enum.any?(Priorities.totals(profile, route.tree["allocated"]), fn {_, value} -> value > 0 end)
+      end)
+      |> rank(profile)
+
+    case ranked do
+      [] ->
+        []
+
+      [best | rest] ->
+        contenders = Enum.filter(rest, &(issues(&1) <= issues(best)))
+
+        cheaper =
+          contenders
+          |> Enum.filter(&(&1.delta.totals.refunded < best.delta.totals.refunded))
+          |> Enum.min_by(& &1.delta.totals.refunded, fn -> nil end)
+
+        # Prefer an alternative that reaches goals the leader missed.
+        # Two purchases with the same total score can play very differently.
+        trade =
+          contenders
+          |> Enum.reject(&redundant?(profile, cheaper, &1))
+          |> Enum.filter(&better_goal?(profile, best, &1))
+          |> Enum.max_by(&coverage(profile, &1), fn -> nil end)
+
+        extra = for {mode, r} <- [different: trade, economical: cheaper], r, do: %{r | mode: mode}
+        [best | extra]
+    end
+  end
+
+  defp rank(routes, profile) do
+    Enum.sort_by(routes, fn route ->
+      {issues(route), Priorities.rank(profile, route.tree["allocated"])}
+    end)
+  end
+
+  defp coverage(profile, route) do
+    profile |> Priorities.totals(route.tree["allocated"]) |> Enum.count(fn {_, value} -> value > 0 end)
+  end
+
+  # Rank after checking the actual equipment and skills on every set.
+  # Keep a lower-refund alternative where it offers a real trade-off.
+  defp recommend(profile, routes, additional) do
+    cap = Detours.ceiling(routes)
+
+    # Fitting travel to equipment can turn a detour into the exact same
+    # allocation as a direct path. Keep the original label in that case.
+    ranked =
+      (routes ++ additional)
+      |> Enum.filter(&(&1.budget.passive <= cap))
+      |> Enum.uniq_by(& &1.tree)
+      |> rank(profile)
+
+    weighted = Enum.filter(ranked, &(&1.mode == :weighted))
+    Enum.uniq([hd(ranked)] ++ alternatives(profile, weighted) ++ routes)
+  end
+
+  defp alternatives(_, []), do: []
+
+  defp alternatives(profile, [preferred | rest]) do
+    alternatives = Enum.filter(rest, &(issues(&1) <= issues(preferred)))
+
+    economical =
+      alternatives
+      |> Enum.filter(&(&1.delta.totals.refunded < preferred.delta.totals.refunded))
+      |> Enum.min_by(& &1.delta.totals.refunded, fn -> nil end)
+
+    trade =
+      Enum.find(alternatives, fn other ->
+        not redundant?(profile, economical, other) and other.budget.passive == preferred.budget.passive and
+          improves?(profile, preferred, other)
+      end)
+
+    extra = for {mode, r} <- [trade: trade, economical: economical], r, do: %{r | mode: mode}
+    [preferred | extra]
+  end
+
+  # A second alternative should offer something the cheaper one does
+  # not. Equal spend and refunds with strictly weaker bonuses is noise.
+  defp redundant?(_, nil, _), do: false
+
+  defp redundant?(profile, cheaper, other) do
+    cheaper.budget.passive <= other.budget.passive and
+      cheaper.budget.ascendancy <= other.budget.ascendancy and
+      issues(cheaper) <= issues(other) and not improves?(profile, cheaper, other)
+  end
+
+  defp improves?(profile, best, other) do
+    other.delta.totals.refunded < best.delta.totals.refunded or better_goal?(profile, best, other)
+  end
+
+  defp better_goal?(profile, best, other) do
+    left = Priorities.totals(profile, best.tree["allocated"])
+    right = Priorities.totals(profile, other.tree["allocated"])
+    Enum.any?(profile.keys, &(Map.get(right, &1, 0) > Map.get(left, &1, 0)))
+  end
+
+  defp issues(route) do
+    Enum.sum_by(route.changes, fn
+      {_, :removed} -> 1
+      {_, change} -> map_size(change.blocked) + length(change.missing_weapons)
+    end)
+  end
+
+  defp check(ws, at, tree, route, request) do
+    proposal = struct!(__MODULE__, Map.merge(route, %{source: source(ws), at: at, level: request.goal.level}))
     projected = project(ws.plan, proposal, :copy)
-    compare(ws, at, tree, proposal, projected)
+
+    with {:ok, {nodes, travel, needs}} <- fit(ws, projected, request) do
+      fitted = %{
+        proposal
+        | tree: Map.put(proposal.tree, "allocated", nodes),
+          travel_changes: travel,
+          equipment_needs: needs
+      }
+
+      compare(ws, at, tree, fitted, %{projected | "allocated" => nodes})
+    end
+  end
+
+  defp fit(ws, plan, request) do
+    with {:ok, inputs} <- loadouts(%{ws | plan: plan, level: request.goal.level || ws.level}) do
+      {:ok, Travel.fit(request, plan["allocated"], inputs)}
+    end
+  end
+
+  defp loadouts(%{slots: slots}) when map_size(slots) == 0, do: {:ok, []}
+
+  defp loadouts(ws) do
+    Enum.reduce_while(Explore.sets(ws, :current), {:ok, []}, fn set, {:ok, acc} ->
+      case Calculations.prepare_saved(ws, :current, set) do
+        {:ok, %{equipment: %{items: items}}} when map_size(items) == 0 -> {:cont, {:ok, acc}}
+        {:ok, input} -> {:cont, {:ok, [input | acc]}}
+        _ -> {:halt, {:error, :incompatible}}
+      end
+    end)
   end
 
   # A copy starts with the selected snapshot's skills and Gear. Replacement
@@ -78,14 +300,20 @@ defmodule Yap.Explore.Routing do
   end
 
   defp compare(ws, at, tree, proposal, plan) do
+    scenario = %{ws | level: proposal.level || ws.level}
+
     with {:ok, _} <- Plan.validate(tree, plan),
-         {:ok, changes} <- differences(ws, at, %{ws | plan: plan}) do
+         {:ok, changes} <- differences(scenario, at, %{scenario | plan: plan}),
+         {:ok, saved} <- saved_changes(ws, at, plan, scenario.level) do
       delta = delta(tree, Explore.snapshot(ws, at), plan)
-      {:ok, %{proposal | delta: delta, changes: changes}}
+      {:ok, %{proposal | delta: delta, changes: changes, saved_changes: saved}}
     else
       _ -> {:error, :incompatible}
     end
   end
+
+  defp saved_changes(%{level: level}, _, _, level), do: {:ok, nil}
+  defp saved_changes(ws, at, plan, _), do: differences(ws, at, %{ws | plan: plan})
 
   defp differences(before, at, next) do
     old_sets = Explore.sets(before, at)
@@ -104,6 +332,7 @@ defmodule Yap.Explore.Routing do
               introduced: is_nil(old),
               interactions: unchanged,
               missing_weapons: warnings,
+              shortfalls: new.shortfalls,
               already_blocked: if(old, do: Map.keys(old.blocked), else: [])
             })
 
@@ -166,10 +395,46 @@ defmodule Yap.Explore.Routing do
 
   def current_tree(plan), do: Map.take(plan, @tree)
 
+  # Positions are zero-based. The Gear comparison points to a specific
+  # milestone (one-based), with zero reserved for no previous snapshot.
+  def insert(plan, proposal, title, index) do
+    entries = plan["milestones"] || []
+    count = length(entries)
+
+    cond do
+      count >= Plan.max_milestones() ->
+        {:error, :milestone_limit}
+
+      not is_integer(index) or index < 0 or index > count ->
+        {:error, :position}
+
+      true ->
+        source = if proposal.at == :current, do: plan, else: Enum.fetch!(entries, proposal.at)
+        entry = Map.merge(Map.take(source, ~w(skills gear)), current_tree(proposal.tree))
+        entries = List.insert_at(entries, index, Map.put(entry, "title", title))
+        {:ok, plan |> Map.put("milestones", entries) |> shift_baseline(index, 1)}
+    end
+  end
+
+  def restore(plan, %{tree: tree}), do: project(plan, %{tree: tree}, :replace)
+
+  def restore(plan, %{inserted: index, empty: empty}) do
+    if empty do
+      Map.delete(plan, "milestones")
+    else
+      plan |> Map.update!("milestones", &List.delete_at(&1, index)) |> shift_baseline(index, -1)
+    end
+  end
+
+  defp shift_baseline(%{"gear_baseline" => n} = plan, index, offset) when n > index,
+    do: %{plan | "gear_baseline" => n + offset}
+
+  defp shift_baseline(plan, _, _), do: plan
+
   def project(plan, %{at: at} = proposal, :copy) when is_integer(at) do
     source = Enum.fetch!(plan["milestones"], at)
     restored = plan |> Map.drop(@snapshot ++ ~w(gear_baseline)) |> Map.merge(Map.take(source, @snapshot))
-    restored = if at + 1 < length(plan["milestones"]), do: Map.put(restored, "gear_baseline", at + 1), else: restored
+    restored = Map.put(restored, "gear_baseline", at + 1)
 
     restored
     |> clear_unused("skills", "gem_revision")

@@ -5,6 +5,8 @@ defmodule Yap.Builds.Build do
     belongs_to :user, Yap.Users.User, type: :binary_id
     field :revision, :string
     field :sequence, :integer
+    field :explore_goals, :map, default: %{}, redact: true
+    field :goals_version, :integer, default: 0
     timestamps(type: :utc_datetime_usec)
   end
 end

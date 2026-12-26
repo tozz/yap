@@ -16,7 +16,6 @@ defmodule YapWeb.ExploreLive do
            workspace: workspace,
            page_title: "Explore · " <> workspace.plan["name"],
            at: :current,
-           goal: nil,
            undo: nil,
            slot: nil,
            stale: false
@@ -38,10 +37,9 @@ defmodule YapWeb.ExploreLive do
         socket.assigns.stale or (Map.has_key?(params, "sequence") and params["sequence"] != to_string(plan["sequence"]))
 
       at = if stale, do: :current, else: snapshot_index(workspace, params["milestone"])
-      goal = if at == socket.assigns.at, do: socket.assigns.goal
       view = if params["view"] == "routes", do: :routes, else: :equipment
 
-      {:noreply, socket |> assign(stale: stale, view: view, goal: goal) |> refresh(at, params["set"])}
+      {:noreply, socket |> assign(stale: stale, view: view) |> refresh(at, params["set"])}
     else
       {:noreply, redirect(socket, to: ~p"/builds/#{id}/explore")}
     end
@@ -55,22 +53,24 @@ defmodule YapWeb.ExploreLive do
   end
 
   def handle_event("undo-route", _, %{assigns: %{undo: %{} = undo}} = socket) do
-    case Explore.apply_route(socket.assigns.current_scope, socket.assigns.workspace, undo, :replace) do
-      {:ok, {ws, _}} ->
+    case Explore.undo_route(socket.assigns.current_scope, socket.assigns.workspace, undo) do
+      {:ok, ws} ->
+        message = if Map.has_key?(undo, :inserted), do: "Milestone removed.", else: "Previous tree restored."
+
         {:noreply,
          socket
          |> revised(ws, nil)
-         |> put_flash(:info, "Previous tree restored.")}
+         |> put_flash(:info, message)}
 
       {:error, :stale} ->
         {:noreply, assign(socket, stale: true)}
 
       _ ->
-        {:noreply, put_flash(socket, :error, "Could not restore the previous tree.")}
+        {:noreply, put_flash(socket, :error, "Could not undo that change.")}
     end
   rescue
     _ in [DBConnection.ConnectionError, Postgrex.Error] ->
-      {:noreply, put_flash(socket, :error, "Could not restore the previous tree. Please try again.")}
+      {:noreply, put_flash(socket, :error, "Could not undo that change. Please try again.")}
   end
 
   def handle_event("snapshot", %{"at" => value}, socket) do
@@ -117,10 +117,28 @@ defmodule YapWeb.ExploreLive do
   def handle_info({:equipped, ws}, socket), do: {:noreply, updated(socket, ws)}
   def handle_info(:stale_equipment, socket), do: {:noreply, assign(socket, slot: nil, stale: true)}
 
-  def handle_info({:route_goal, at, goal}, %{assigns: %{at: at}} = socket), do: {:noreply, assign(socket, goal: goal)}
-  def handle_info({:route_goal, _, _}, socket), do: {:noreply, socket}
+  def handle_info({:goals_saved, goals, edit}, socket) do
+    ws = socket.assigns.workspace
 
-  def handle_info({:route_replaced, ws, undo}, socket) do
+    if goals.version > ws.goals.version do
+      # Loading a set explicitly chooses its weights, even when both
+      # the loaded set and the previous reset have every weight off.
+      weights_changed = edit in [:load, :reset] or goals.data["weights"] != ws.goals.data["weights"]
+      ws = %{ws | goals: goals}
+
+      undo =
+        if undo = socket.assigns.undo do
+          undo = %{undo | source: Explore.Routing.source(ws)}
+          if weights_changed, do: Map.delete(undo, :weights), else: undo
+        end
+
+      {:noreply, assign(socket, workspace: ws, undo: undo)}
+    else
+      {:noreply, socket}
+    end
+  end
+
+  def handle_info({:route_saved, ws, undo}, socket) do
     {:noreply, revised(socket, ws, undo)}
   end
 
@@ -128,7 +146,7 @@ defmodule YapWeb.ExploreLive do
   # index from the originating editor no longer describes the current tree.
   defp revised(socket, ws, undo) do
     socket
-    |> assign(workspace: ws, undo: undo, goal: nil)
+    |> assign(workspace: ws, undo: undo)
     |> select(socket.assigns.view, :current, socket.assigns.set)
   end
 

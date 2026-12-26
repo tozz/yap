@@ -1,6 +1,9 @@
 defmodule Yap.Calculations.Passives do
   @moduledoc false
 
+  @travel_amount 5
+  def travel_amount, do: @travel_amount
+
   defp overrides(character, ascendancy) do
     branch = Enum.find(character["ascendancies"], &(&1["id"] == ascendancy))
     Map.merge(character["overrides"], branch["overrides"] || %{})
@@ -55,7 +58,7 @@ defmodule Yap.Calculations.Passives do
   defp choice(%{"isGenericAttribute" => true}, _, value, tree, _, _) do
     case value do
       key when key in ~w(str dex int) ->
-        %{id: key, source: %{attribute: key, amount: 5}}
+        %{id: key, source: %{attribute: key, amount: @travel_amount}}
 
       key ->
         %{id: key, source: nil, text: [tree.choices["wisdom"]["effects"][key]]}

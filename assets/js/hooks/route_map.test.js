@@ -126,6 +126,36 @@ test("fit includes refunds and constraints, inspection can zoom to a pin and ord
   assert.deepEqual(map.plan, data.plan);
 });
 
+test("the ignored toolbar follows the current branch and can focus it without changing the route", () => {
+  const map = renderer();
+  const actions = [];
+  map.camera.centerAscendancy = () => actions.push("center");
+  map.events = { select: (node) => actions.push(node) };
+  const hook = { ascendancyButton: { hidden: true }, el: { dataset: {} }, map };
+  const data = { ...projection(), route: null };
+  const update = (ascendancy) => {
+    hook.el.dataset.preview = JSON.stringify({ ...data, plan: { ...data.plan, ascendancy } });
+    RouteMap.updated.call(hook);
+  };
+  preview(map, data, hook.ascendancyButton);
+  assert.equal(hook.ascendancyButton.hidden, false);
+  map.selected = "c";
+  RouteMap.moveCamera.call(hook, "ascendancy");
+  assert.deepEqual(actions, [null, "center"]);
+  assert.deepEqual(map.plan, data.plan);
+  update(null);
+  assert.equal(hook.ascendancyButton.hidden, true);
+  RouteMap.moveCamera.call(hook, "ascendancy");
+  assert.deepEqual(actions, [null, "center"]);
+  update("Shadow2");
+  assert.equal(hook.ascendancyButton.hidden, false);
+  RouteMap.moveCamera.call(hook, "ascendancy");
+  assert.deepEqual(actions, [null, "center", "center"]);
+  const frames = map.frames.length;
+  RouteMap.moveCamera.call(hook, "fit");
+  assert.equal(map.frames.length, frames + 1);
+});
+
 test("switching snapshots refits a reused map even with the same goals and Ascendancy", () => {
   const map = renderer();
   map.update = (plan) => {
@@ -167,6 +197,35 @@ test("offscreen map scrolls back for a newly selected route or passive only", ()
     assert.equal(calls, 2);
   } finally {
     globalThis.getComputedStyle = previous;
+  }
+});
+
+test("a sticky map reveals the first comparison above the viewport only once", () => {
+  const previous = globalThis.getComputedStyle;
+  const original = globalThis.document;
+  let calls = 0;
+  globalThis.getComputedStyle = () => ({ position: "sticky", scrollMarginTop: "72px" });
+  globalThis.document = {
+    getElementById: (id) =>
+      id === "route-controls" && {
+        getBoundingClientRect: () => ({ top: -450 }),
+        scrollIntoView: () => calls++,
+      },
+  };
+  try {
+    const parentElement = { getBoundingClientRect: () => ({ top: 72 }), querySelector: () => null };
+    for (const map of [renderer(), undefined]) {
+      calls = 0;
+      const hook = { el: { dataset: {}, parentElement }, map };
+      for (const route of [null, "complete", "different", "different"]) {
+        hook.el.dataset.preview = JSON.stringify({ ...projection(), route, selected: null });
+        RouteMap.updated.call(hook);
+        assert.equal(calls, route ? 1 : 0);
+      }
+    }
+  } finally {
+    globalThis.getComputedStyle = previous;
+    globalThis.document = original;
   }
 });
 

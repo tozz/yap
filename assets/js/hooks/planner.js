@@ -142,14 +142,18 @@ class Editor {
 
   // List actions may be used during a preview. Always attach them to the
   // editable build so renaming or deleting can never save a preview as current.
-  changeMilestones(entries, removedIndex) {
+  changeMilestones(entries) {
     if (this.shared) return false;
     const plan = { ...this.history.current };
-    // The baseline counts the captures up to the restored stage. Deleting
-    // that stage falls back to its predecessor, including zero at the start.
+    // Follow a restored stage through moves, even when titles repeat.
+    // Renames and replacements keep its position. Deleting it falls back
+    // to its predecessor, including zero at the start.
     if (plan.gear_baseline !== undefined) {
-      if (removedIndex !== undefined && removedIndex < plan.gear_baseline) plan.gear_baseline--;
-      if (entries.length > plan.milestones.length || plan.gear_baseline >= entries.length) delete plan.gear_baseline;
+      const source = plan.milestones[plan.gear_baseline - 1];
+      const index = entries.indexOf(source);
+      if (index >= 0) plan.gear_baseline = index + 1;
+      else if (source && entries.length < plan.milestones.length) plan.gear_baseline--;
+      if (!entries.length || entries.length > plan.milestones.length) delete plan.gear_baseline;
     }
     if (entries.length) plan.milestones = entries;
     else delete plan.milestones;

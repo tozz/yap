@@ -9,7 +9,7 @@ defmodule Yap.Calculations.RoutesTest do
   setup do
     plan = shadow()
     {:ok, tree} = Trees.fetch(plan["revision"])
-    %{tree: tree, state: plan, goal: Objective.example(tree, "Shadow", plan, :lethal)}
+    %{tree: tree, state: plan, goal: poison_goal(tree, plan, :lethal)}
   end
 
   test "the Assassin can extend, reuse or redraw the path to two poison notables", ctx do
@@ -35,7 +35,7 @@ defmodule Yap.Calculations.RoutesTest do
     state = Plan.new(tree, "Shadow", false)
 
     for style <- [:lethal, :stacking] do
-      goal = Objective.example(tree, "Shadow", state, style)
+      goal = poison_goal(tree, state, style)
       assert {:ok, request} = Routes.prepare(tree, "Shadow", state, goal)
       assert Routes.modes(request) == [:fresh]
       assert {:ok, result} = Routes.generate(tree, request, :fresh)
@@ -140,6 +140,17 @@ defmodule Yap.Calculations.RoutesTest do
 
   test "custom constraints use a bounded search and validate each field", %{tree: tree, state: state, goal: goal} do
     for {goal, reason} <- [
+          {%{goal | level: 0}, :allowance},
+          {%{goal | level: 101}, :allowance},
+          {%{goal | level: false}, :allowance},
+          {%{goal | campaign: -1}, :allowance},
+          {%{goal | campaign: 25}, :allowance},
+          {%{goal | campaign: 2.5}, :allowance},
+          {%{goal | weights: %{life_percent: 11}}, :priority},
+          {%{goal | weights: %{poison: -1}}, :priority},
+          {%{goal | weights: %{attack_damage: "10"}}, :priority},
+          {%{goal | weights: %{unknown: 5}}, :priority},
+          {%{goal | weights: []}, :priority},
           {%{goal | excluded: MapSet.new(["22050"])}, :conflict},
           {%{goal | travel: "life"}, :invalid},
           {%{goal | pins: %{}}, :empty},
@@ -162,6 +173,20 @@ defmodule Yap.Calculations.RoutesTest do
       assert {:ok, _} = Plan.validate(tree, Map.merge(state, result.tree))
       assert {:ok, ^result} = Routes.generate(tree, request, mode)
     end
+  end
+
+  test "campaign points constrain the largest set independently of the level cap", ctx do
+    %{tree: tree, goal: goal, state: state} = ctx
+    state = Map.put(state, "sets", %{"1" => %{"52980" => true}, "2" => %{"52980" => true}})
+    goal = %{goal | level: 31, campaign: 0}
+    assert {:ok, request} = Routes.prepare(tree, "Shadow", state, goal)
+    assert {:error, :set_limit} = Routes.generate(tree, request, :keep)
+    assert {:ok, request} = Routes.prepare(tree, "Shadow", state, %{goal | campaign: 1})
+    assert {:ok, route} = Routes.generate(tree, request, :keep)
+    assert route.budget.limit == 31
+    assert route.budget.set_limit == 1
+    assert route.tree["sets"] == state["sets"]
+    assert Allocation.budget(tree, route.tree["allocated"]).limit == 123
   end
 
   test "an unpinned weapon branch is reattached even if it is far off the new path", ctx do
@@ -306,7 +331,7 @@ defmodule Yap.Calculations.RoutesTest do
   end
 
   test "switching the Assassin to stacking can keep every ordinary passive", %{tree: tree, state: state} do
-    goal = Objective.example(tree, "Shadow", state, :stacking)
+    goal = poison_goal(tree, state, :stacking)
     assert {:ok, request} = Routes.prepare(tree, "Shadow", state, goal)
     assert :keep in Routes.modes(request)
     assert {:ok, route} = Routes.generate(tree, request, :keep)
@@ -333,7 +358,7 @@ defmodule Yap.Calculations.RoutesTest do
 
   test "a dead end beyond an exclusion only refunds the stranded purchases", %{tree: tree, state: state} do
     custom = %Objective{ascendancy: "Shadow1", pins: %{"43677" => true}}
-    stacking = Objective.example(tree, "Shadow", state, :stacking)
+    stacking = poison_goal(tree, state, :stacking)
 
     for {goal, refunds} <- [{custom, ~w(33387 33755)}, {stacking, ~w(22050 33387 33755)}] do
       goal = %{goal | excluded: MapSet.put(goal.excluded, "33387")}

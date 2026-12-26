@@ -83,11 +83,12 @@
         color: var(--color-primary);
       }
       .picker {
+        --picker-width: 27rem;
         position: fixed;
         inset: auto;
         bottom: calc(anchor(top) + 0.5rem);
         left: anchor(center);
-        width: min(27rem, 100dvw - 2 * var(--map-inset) - env(safe-area-inset-left) - env(safe-area-inset-right));
+        width: min(var(--picker-width), 100dvw - 2 * var(--map-inset) - env(safe-area-inset-left) - env(safe-area-inset-right));
         padding: 0.25rem;
         margin: 0;
         position-anchor: --milestones;
@@ -153,6 +154,9 @@
       }
     }
     @layer modifiers {
+      .picker:has(.move) {
+        --picker-width: 32rem;
+      }
       :scope:has(.actions:not([hidden])) {
         width: 46rem;
         .browse {
@@ -172,7 +176,7 @@
             max(var(--map-inset), env(safe-area-inset-left)),
             anchor(left),
             100dvw -
-            27rem -
+            var(--picker-width) -
             max(var(--map-inset), env(safe-area-inset-right))
           );
           translate: none;
@@ -212,6 +216,20 @@
         .actions {
           justify-content: space-evenly;
           width: 100%;
+        }
+      }
+      @container map (width < 27rem) {
+        li:has(.move) {
+          flex-wrap: wrap;
+          .view {
+            flex-basis: 100%;
+          }
+          [aria-haspopup="dialog"] {
+            margin-inline-start: auto;
+          }
+        }
+        li:has(.move) + li {
+          border-top: 1px solid var(--color-border);
         }
       }
       @container map (width < 24rem) {

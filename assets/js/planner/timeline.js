@@ -46,6 +46,14 @@ export function bindTimeline(editor) {
   let listed;
   let rows = [];
 
+  function beginRename(index, value) {
+    const { item, rename } = rows[index];
+    editing = { index, rename };
+    item.append(form);
+    form.hidden = false;
+    title.value = value;
+  }
+
   function endRename() {
     if (!editing) return;
     form.hidden = true;
@@ -82,7 +90,27 @@ export function bindTimeline(editor) {
     $("replace-milestone").dispatchEvent(new CustomEvent("dialog:open"));
   }
 
-  function row(entry, index) {
+  function move(index, target, direction) {
+    // Read the latest entries. A note can change without rebuilding the picker.
+    const steps = entries();
+    if (!steps[target]) return;
+    const updated = steps.with(index, steps[target]).with(target, steps[index]);
+    const draft = editing && { entry: steps[editing.index], value: title.value };
+    const previous = selected;
+    if (selected >= 0) selected = updated.indexOf(steps[selected]);
+    if (!editor.changeMilestones(updated)) {
+      selected = previous;
+      return;
+    }
+    if (draft) beginRename(updated.indexOf(draft.entry), draft.value);
+    if (selected !== previous) editor.notes.reveal(selected);
+    const moved = rows[target];
+    const button = moved.moves[direction];
+    (button.disabled ? moved.open : button).focus();
+    editor.announce(`Moved ${steps[index].title} to position ${target + 1} of ${steps.length}.`);
+  }
+
+  function row(entry, index, steps) {
     const label = milestoneLabel(entry, index);
     const item = document.createElement("li");
     const open = document.createElement("button");
@@ -96,24 +124,34 @@ export function bindTimeline(editor) {
     item.append(open);
     if (shared) return { item, label, open };
 
+    const moves = {};
+    if (steps.length > 1) {
+      for (const [direction, target] of [
+        ["up", index - 1],
+        ["down", index + 1],
+      ]) {
+        const button = action(`Move ${label} ${direction}`, `chevron-${direction}`, () => move(index, target, direction));
+        button.disabled = !steps[target];
+        button.className = "move";
+        moves[direction] = button;
+        item.append(button);
+      }
+    }
     const replace = element("button", "Replace");
     replace.type = "button";
     replace.setAttribute("aria-label", `Replace ${label} with current build`);
     replace.setAttribute("aria-haspopup", "dialog");
     replace.onclick = () => review(index, label);
     const rename = action(`Rename ${label}`, "pencil", () => {
-      editing = { index, rename };
-      item.append(form);
-      form.hidden = false;
-      title.value = entry.title;
+      beginRename(index, entry.title);
       title.select();
     });
     const remove = action(`Delete ${label}`, "trash-can", () => {
       const updated = entries().toSpliced(index, 1);
-      if (index === selected) returnToBuild(updated, index);
+      if (index === selected) returnToBuild(updated);
       else {
         if (index < selected) selected--;
-        editor.changeMilestones(updated, index);
+        editor.changeMilestones(updated);
       }
       if (rows.length) rows[Math.min(index, rows.length - 1)].open.focus();
       else {
@@ -124,7 +162,7 @@ export function bindTimeline(editor) {
     });
     remove.className = "remove";
     item.append(replace, rename, remove);
-    return { item, key: snapshotKey(entry), label, open, rename, replace };
+    return { item, key: snapshotKey(entry), label, moves, open, rename, replace };
   }
 
   function render() {
@@ -201,10 +239,10 @@ export function bindTimeline(editor) {
     selected = -1;
   }
 
-  function returnToBuild(remaining, removedIndex) {
+  function returnToBuild(remaining) {
     exit();
     editor.set = original.set;
-    if (remaining) editor.changeMilestones(remaining, removedIndex);
+    if (remaining) editor.changeMilestones(remaining);
     else editor.render();
     // Changing ascendancy reframes the map during render.
     camera.restore(original.view);
@@ -235,12 +273,11 @@ export function bindTimeline(editor) {
       const entry = entries()[selected];
       if (!entry) return;
       const restored = withSnapshot(current(), entry);
-      // Remember the source even as the user edits its tree, skills or
-      // equipment. A later milestone must never supply earlier gear.
-      if (selected < entries().length - 1) restored.gear_baseline = selected + 1;
-      else delete restored.gear_baseline;
+      // Remember even the last stage, since it can move earlier in the guide.
+      restored.gear_baseline = selected + 1;
+      const baseline = current().gear_baseline ?? entries().length;
       exit();
-      if (snapshotKey(current()) === snapshotKey(entry) && restored.gear_baseline === current().gear_baseline) {
+      if (snapshotKey(current()) === snapshotKey(entry) && restored.gear_baseline === baseline) {
         editor.render();
         editor.announce("Back to the build. It already matches this milestone.");
       } else if (editor.change(restored)) {
