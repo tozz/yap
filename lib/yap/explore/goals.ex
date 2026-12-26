@@ -71,6 +71,7 @@ defmodule Yap.Explore.Goals do
     settings = %{
       default
       | kind: if(data["kind"] == "route", do: :route, else: :tree),
+        primary: Objective.primary(data["primary"]) || default.primary,
         weights: weights,
         travel: data["travel"] || default.travel,
         level: data["level"],
@@ -103,6 +104,7 @@ defmodule Yap.Explore.Goals do
   defp encode(goal) do
     %{
       "kind" => Atom.to_string(goal.kind),
+      "primary" => Atom.to_string(goal.primary),
       "ascendancy" => goal.ascendancy,
       "pins" => goal.pins,
       "excluded" => Enum.sort(goal.excluded),

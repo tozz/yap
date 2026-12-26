@@ -7,7 +7,7 @@ defmodule Yap.Explore.Comparison do
 
   alias Yap.{Calculations, Explore, Trees}
   alias Yap.Builds.Allocation
-  alias Yap.Calculations.{Difference, Mechanics, Objective}
+  alias Yap.Calculations.{Difference, Mechanics, Objective, Target, Viper}
   alias Yap.Calculations.Mechanics.{Plans, Sources}
   alias Yap.Explore.{Discovery, Routing, Trial}
 
@@ -117,11 +117,15 @@ defmodule Yap.Explore.Comparison do
     with {:ok, current} <- fixed(ctx, Trial.current()),
          ctx = Map.put(ctx, :baseline, current.sets),
          {:ok, direct} <- fixed(ctx, %{with_item | scenario: :direct}) do
+      other_trials = [without | alternatives]
+      equipped = replan(ctx, [with_item])
+      unequipped = replan(ctx, other_trials)
+
       rows = %{
         current: %{options: [current], error: nil},
         direct: %{options: [direct], error: nil},
-        with_item: replan(ctx, [with_item]),
-        without_item: replan(ctx, [without | alternatives])
+        with_item: reconsider(ctx, equipped, unequipped, [with_item]),
+        without_item: reconsider(ctx, unequipped, equipped, other_trials)
       }
 
       {:ok, %{rows: rows, goal: ctx.goal, purpose: ctx.purpose, item: with_item.equip, outcome: ctx.outcome}}
@@ -139,6 +143,7 @@ defmodule Yap.Explore.Comparison do
       mode: trial.scenario,
       tree: Routing.current_tree(ctx.state),
       level: ctx.goal.level,
+      target: Target.selection(ctx.goal.primary, ctx.set),
       budget: budget,
       sets: sets,
       travel_changes: %{}
@@ -174,10 +179,7 @@ defmodule Yap.Explore.Comparison do
           _ -> []
         end
       end)
-      |> Enum.sort_by(&rank/1)
-      |> Enum.reject(&(&1.route.trial.scenario == :without_item and &1.source not in [:none, :active]))
-      |> Enum.uniq_by(&{&1.route.trial.equip, &1.verdict.active, &1.kinship})
-      |> Enum.take(4)
+      |> shortlist()
 
     error =
       case {options, results} do
@@ -190,12 +192,48 @@ defmodule Yap.Explore.Comparison do
     %{options: options, error: error}
   end
 
+  # Separate bounded searches can overlook each other's best path. Test
+  # each finalist once with the opposite equipment, keeping its receiving
+  # side's own trial and only the passive choices from the other tree.
+  defp reconsider(%{goal: %{kind: :tree, primary: key}} = ctx, row, %{options: [other | _]}, trials)
+       when key != :weighted do
+    current = List.first(row.options)
+    tree = other.route.tree
+
+    with true <- is_nil(current) or current.route.tree != tree,
+         %Trial{} = trial <- selected_trial(current, trials),
+         equipped = Trial.preview(ctx.ws, trial),
+         {:ok, route} <- Routing.refit_comparison(equipped, ctx.at, ctx.tree, ctx.goal, ctx.set, tree["allocated"]),
+         {:ok, candidate} <- evaluate(ctx, equipped, trial, route),
+         [_ | _] = options <- shortlist(row.options ++ [candidate]) do
+      %{options: options, error: nil}
+    else
+      _ -> row
+    end
+  end
+
+  defp reconsider(_, row, _, _), do: row
+
+  defp selected_trial(nil, [first | _]), do: first
+  defp selected_trial(current, trials), do: Enum.find(trials, &(&1.equip == current.route.trial.equip))
+
+  defp shortlist(options) do
+    options
+    |> Enum.sort_by(&rank/1)
+    |> Enum.reject(&(&1.route.trial.scenario == :without_item and &1.source not in [:none, :active]))
+    |> Enum.uniq_by(&{&1.route.trial.equip, &1.verdict.active, &1.kinship})
+    |> Enum.take(4)
+  end
+
   defp rank(option) do
     route = option.route
     totals = route.delta.totals
 
-    {not option.works?, option.issues, -(route.insights[:score] || 0), route.budget.passive, route.budget.ascendancy,
-     totals.refunded, totals.changed, totals.added}
+    # Keep an over-budget Extend alternative when only it can enable
+    # the mechanic or keep an item usable. Otherwise follow Connect pins.
+    {not option.works?, option.issues, route.insights[:over_detour?] == true, -Target.score(route),
+     -(route.insights[:score] || 0), route.budget.passive, route.budget.ascendancy, totals.refunded, totals.changed,
+     totals.added}
   end
 
   defp evaluate(ctx, equipped, trial, route) do
@@ -224,6 +262,7 @@ defmodule Yap.Explore.Comparison do
              companions: Mechanics.companion_limit(report),
              possible_companions: Mechanics.companion_limit(report, :possible),
              report: report,
+             poison: poison(ctx, report, input.equipment.items),
              source: source_status(trial.equip, verdict, report),
              kinship: not is_nil(kinship) and Map.has_key?(input.passives, kinship.key)
            }}
@@ -283,6 +322,22 @@ defmodule Yap.Explore.Comparison do
       works?: works
     })
   end
+
+  # Discover can measure the swap even when the player prefers weighted
+  # goals. Keep the saved goal and the search ordering intact.
+  defp poison(%{outcome: :all_hits, goal: goal, set: set}, %{set: set} = report, items) do
+    key = if goal.primary == :viper_limit, do: :viper_limit, else: :viper_opening
+
+    case Target.measure(report, key) do
+      %{all_damage: true, elements: [_ | _]} = result ->
+        Map.put(result, :sources, Viper.element_sources(report, items))
+
+      result ->
+        result
+    end
+  end
+
+  defp poison(_, _, _), do: nil
 
   # A shared passive can disappear from a different set even when that
   # set's weapons and skill assignments did not change.

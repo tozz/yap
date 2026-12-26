@@ -70,6 +70,7 @@ defmodule Yap.Explore.Discovery do
       {:ok,
        %{
          current: current,
+         viper_status: report.viper[:status] || :skill,
          existing: %{blocked: report.blocked, weapons: Enum.filter(report.skills, &(&1.weapon in [:missing, :unknown]))},
          objective: objective,
          conflict: conflict,
@@ -222,8 +223,8 @@ defmodule Yap.Explore.Discovery do
       displaced: if(not option.equipped && displaced, do: displaced.name),
       requirements: item.requirements,
       issues: issues,
-      unknown: if(gap, do: gap.missing, else: []),
-      rolls: for({key, label, _} <- item.bonuses, value = item.values[key], do: {label, value}),
+      unknown: if(gap, do: gap.missing ++ gap.ratings, else: []),
+      rolls: for({key, label, _} <- Equipment.fields(item), value = item.values[key], do: {label, value}),
       blocked: Map.delete(changes.blocked, slot),
       unverified: List.delete(changes.unverified, slot),
       weapons: changes.weapons,

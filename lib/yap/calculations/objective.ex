@@ -14,7 +14,28 @@ defmodule Yap.Calculations.Objective do
             travel: "dex",
             level: nil,
             campaign: nil,
+            primary: :weighted,
             weights: %{}
+
+  @goals [
+    weighted: "Weighted goals",
+    life: "Maximum life",
+    armour: "Armour",
+    evasion: "Evasion",
+    shield: "Energy shield",
+    viper_opening: "Viper Strike · opening poison",
+    viper_limit: "Viper Strike · poison at limit"
+  ]
+  @primaries Keyword.keys(@goals)
+
+  def primary_options, do: for({key, label} <- @goals, do: {label, key})
+  def primary_label(key), do: Keyword.fetch!(@goals, key)
+  def primary(value), do: Enum.find(@primaries, &(Atom.to_string(&1) == value))
+
+  # Spare new attributes can add life. Preserve the player's saved
+  # preference for the other goals and let equipment take precedence.
+  def travel(%{primary: :life}), do: "str"
+  def travel(goal), do: goal.travel
 
   # Each goal has one measurable unit. The last column is a comparison
   # scale for ranking different bonuses. These are preferences, never
@@ -131,6 +152,8 @@ defmodule Yap.Calculations.Objective do
 
   def ready(%{kind: :route, pins: pins}) when map_size(pins) == 0, do: {:error, :empty}
 
+  def ready(%{kind: :tree, primary: primary}) when primary in @primaries and primary != :weighted, do: :ok
+
   def ready(%{kind: :tree, weights: weights}) do
     if Map.delete(weights, :refunds) == %{} do
       {:error, :no_goals}
@@ -214,7 +237,7 @@ defmodule Yap.Calculations.Objective do
           not (is_nil(goal.campaign) or goal.campaign in 0..tree.limits["quests"]) ->
         {:error, :allowance}
 
-      not valid_weights?(goal.weights) ->
+      goal.primary not in @primaries or not valid_weights?(goal.weights) ->
         {:error, :priority}
 
       above_limit?(purpose, map_size(pins), MapSet.size(excluded)) ->

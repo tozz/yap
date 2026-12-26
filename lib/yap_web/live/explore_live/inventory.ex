@@ -2,7 +2,7 @@ defmodule YapWeb.ExploreLive.Inventory do
   use YapWeb, :live_component
 
   alias Yap.{Explore, Gear, Trees}
-  alias Yap.Calculations.Equipment
+  alias Yap.Calculations.{Equipment, WeaponDamage}
   alias Yap.Explore.Goals
   alias Yap.Gear.Picker
   alias YapWeb.ExploreLive.Results
@@ -27,7 +27,16 @@ defmodule YapWeb.ExploreLive.Inventory do
             "#{amount} #{String.replace(key, "_", " ")}"
           end)
 
-        label = [item.summary[:variant], entry["label"], rolls] |> Enum.reject(&(&1 in [nil, ""])) |> Enum.join(" · ")
+        damage =
+          for type <- WeaponDamage.types(), range = entry["damage"][type] do
+            "#{range["min"]}–#{range["max"]} #{type}"
+          end
+
+        label =
+          [item.summary[:variant], entry["label"], rolls | damage]
+          |> Enum.reject(&(&1 in [nil, ""]))
+          |> Enum.join(" · ")
+
         %{id: id, label: label, item: item.summary, search: Picker.search_text(item, label)}
       end
       |> Enum.sort_by(&{&1.id != selected, &1.item.name, &1.label, &1.id})
@@ -71,21 +80,68 @@ defmodule YapWeb.ExploreLive.Inventory do
 
   def handle_event("more-owned", _, socket), do: {:noreply, update(socket, :limit, &(&1 + 8))}
 
+  def handle_event(
+        "read-damage",
+        %{"equipment" => %{"text" => text}},
+        %{assigns: %{editing: %{details: %{weapon: true}} = editing}} = socket
+      ) do
+    case WeaponDamage.parse(text) do
+      {:ok, damage} ->
+        raw = Map.put(editing.form.params, "damage", damage)
+        {:noreply, socket |> assign(:paste, :read) |> draft(raw) |> preview(raw)}
+
+      :ambiguous ->
+        {:noreply,
+         assign(
+           socket,
+           :paste,
+           "The copy groups elemental damage together. Enter each range below using the colours on your weapon."
+         )}
+
+      :error ->
+        {:noreply,
+         assign(
+           socket,
+           :paste,
+           "No usable ranges found. Paste the English weapon properties or enter the ranges below."
+         )}
+    end
+  end
+
   def handle_event(event, %{"equipment" => fields} = params, %{assigns: %{editing: %{id: id, item: item}}} = socket)
       when is_map(fields) and event in ["save", "compare"] do
     s = socket.assigns
 
     raw = %{
       "item" => item.id,
-      "label" => fields["label"],
+      "label" => Map.get(fields, "label", ""),
       "rolls" => rolls(Map.get(fields, "rolls", %{})),
+      "damage" => damage(Map.get(fields, "damage", %{})),
       "required_level" => fields["required_level"]
     }
 
-    case {event, params["intent"]} do
-      {"compare", _} -> {:noreply, preview(socket, raw)}
-      {"save", "spare"} when is_nil(id) -> change(socket, {:spare, nil, raw, s.slot, s.at, s.set})
-      {"save", _} -> change(socket, {:save, id, raw, s.slot, s.at, s.set})
+    socket = draft(socket, raw)
+
+    case WeaponDamage.validate(raw["damage"]) do
+      {:ok, _} ->
+        case {event, params["intent"]} do
+          {"compare", _} -> {:noreply, preview(socket, raw)}
+          {"save", "spare"} when is_nil(id) -> change(socket, {:spare, nil, raw, s.slot, s.at, s.set})
+          {"save", _} -> change(socket, {:save, id, raw, s.slot, s.at, s.set})
+        end
+
+      :error ->
+        range =
+          Enum.find(WeaponDamage.types(), fn type ->
+            is_map(raw["damage"]) and WeaponDamage.validate(Map.take(raw["damage"], [type])) == :error
+          end)
+
+        {:noreply,
+         assign(socket,
+           changes: [],
+           invalid_range: range,
+           error: "Enter both damage values with the minimum first, or leave both blank."
+         )}
     end
   end
 
@@ -118,13 +174,50 @@ defmodule YapWeb.ExploreLive.Inventory do
 
   defp rolls(_), do: nil
 
+  defp damage(values) when is_map(values) do
+    Map.new(rolls(values), fn {type, bounds} -> {type, rolls(bounds)} end)
+  end
+
+  defp damage(_), do: nil
+
+  # A valid pair can be pasted over a half-entered pair. Keep the other
+  # fields from the latest edit even when no preview could be computed.
+  # Never echo arbitrary payload shapes into input values.
+  defp draft(socket, raw) do
+    editing = socket.assigns.editing
+    keys = Enum.map(Equipment.fields(editing.details), fn {key, _, _} -> to_string(key) end)
+
+    if field?(raw["label"]) and field?(raw["required_level"]) and
+         fields?(raw["rolls"], keys) and is_map(raw["damage"]) and
+         Enum.all?(raw["damage"], fn {type, pair} ->
+           type in WeaponDamage.types() and fields?(pair, WeaponDamage.bounds())
+         end) do
+      assign(socket, editing: %{editing | form: to_form(raw, as: :equipment)}, invalid_range: nil)
+    else
+      socket
+    end
+  end
+
+  defp fields?(values, keys) do
+    is_map(values) and Enum.all?(values, fn {key, value} -> key in keys and field?(value) end)
+  end
+
+  defp field?(value), do: is_nil(value) or is_integer(value) or (is_binary(value) and byte_size(value) <= 160)
+
   defp edit(socket, instance, item, data) do
     {:ok, gear} = Gear.fetch(socket.assigns.workspace.revision)
     {:ok, details} = Equipment.describe(gear, item.id)
-    form = to_form(data, as: :equipment)
-    editing = %{id: instance, item: item, details: details, form: form}
     raw = Map.merge(%{"item" => item.id, "label" => "", "rolls" => %{}}, data)
-    {:noreply, socket |> assign(editing: editing, error: nil) |> preview(raw)}
+
+    editing = %{
+      id: instance,
+      item: item,
+      details: details,
+      form: to_form(raw, as: :equipment),
+      paste_form: to_form(%{"text" => ""}, as: :equipment)
+    }
+
+    {:noreply, socket |> assign(editing: editing, error: nil, paste: nil, invalid_range: nil) |> preview(raw)}
   end
 
   defp preview(socket, raw) do
@@ -133,7 +226,7 @@ defmodule YapWeb.ExploreLive.Inventory do
 
     case Explore.preview(s.current_scope, s.workspace, action) do
       {:ok, changes} ->
-        assign(socket, changes: changes, error: nil, editing: %{s.editing | form: to_form(raw, as: :equipment)})
+        assign(socket, changes: changes, error: nil)
 
       {:error, reason} ->
         assign(socket, changes: [], error: error(reason))
@@ -184,7 +277,7 @@ defmodule YapWeb.ExploreLive.Inventory do
       <.dialog id="equipment-picker" open on_close={JS.push("close-equipment")} size="lg" light_dismiss>
         <:title>{@title}</:title>
         <div class="equipment-picker">
-          <p :if={@error} role="alert" class="warning">{@error}</p>
+          <p :if={@error && !@editing} role="alert" class="warning">{@error}</p>
           <%= cond do %>
             <% @deleting -> %>
               <% uses = @workspace.uses[@deleting.id] %>
@@ -241,6 +334,27 @@ defmodule YapWeb.ExploreLive.Inventory do
                   <p :if={not is_map_key(details.requirements, :str)}>Requirements incomplete</p>
                 </div>
               </div>
+              <details :if={details.weapon} class="paste" id="weapon-paste">
+                <summary>Paste weapon damage</summary>
+                <.form for={@editing.paste_form} id="read-weapon" phx-submit="read-damage" phx-target={@myself}>
+                  <.input
+                    type="textarea"
+                    field={@editing.paste_form[:text]}
+                    id="weapon-text"
+                    label="Copied item text"
+                    rows="3"
+                    autocomplete="off"
+                    maxlength="8192"
+                    required
+                  />
+                  <div class="form-actions">
+                    <button class="btn soft" type="submit">Fill damage ranges</button>
+                    <span class="hint">Replaces the ranges below. Only the numbers are kept.</span>
+                  </div>
+                  <p :if={@paste == :read} role="status">Ranges filled. Check each type before saving.</p>
+                  <p :if={is_binary(@paste)} class="warning" role="alert">{@paste}</p>
+                </.form>
+              </details>
               <.form for={@editing.form} id="owned-item" phx-submit="save" phx-change="compare" phx-target={@myself}>
                 <div class="fields">
                   <ul :if={details.effects != []} class="effects">
@@ -268,6 +382,50 @@ defmodule YapWeb.ExploreLive.Inventory do
                       phx-debounce="240"
                     />
                   </div>
+                  <section :if={details.weapon} class="damage" id="weapon-ranges">
+                    <h3>Weapon damage</h3>
+                    <p class="hint">
+                      Enter every range shown on the weapon. Omit absent types. Leave all blank if unknown.
+                    </p>
+                    <div class="ranges">
+                      <span></span><span>Min</span><span>Max</span>
+                      <%= for type <- WeaponDamage.types() do %>
+                        <span>{String.capitalize(type)}</span>
+                        <.input
+                          :for={bound <- WeaponDamage.bounds()}
+                          type="number"
+                          aria-label={"#{String.capitalize(type)} damage #{bound}"}
+                          errors={if @invalid_range == type and bound == "max", do: ["Check both values."], else: []}
+                          id={"damage-#{type}-#{bound}"}
+                          name={"#{@editing.form[:damage].name}[#{type}][#{bound}]"}
+                          value={@editing.form[:damage].value[type][bound]}
+                          min="0"
+                          max="99999"
+                          step="1"
+                          autocomplete="off"
+                          phx-debounce="240"
+                        />
+                      <% end %>
+                    </div>
+                  </section>
+                  <section :if={details.defences != []}>
+                    <h3>Displayed defences</h3>
+                    <p class="hint">Use the totals at the top of the item, including quality.</p>
+                    <div class="rolls">
+                      <.input
+                        :for={{key, label, range} <- details.defences}
+                        type="number"
+                        label={label}
+                        min={range.first}
+                        max={range.last}
+                        autocomplete="off"
+                        phx-debounce="240"
+                        id={"roll-#{key}"}
+                        name={"equipment[rolls][#{key}]"}
+                        value={@editing.form.params["rolls"][to_string(key)]}
+                      />
+                    </div>
+                  </section>
                   <%= if details.bonuses != [] do %>
                     <p>Enter the bonuses on your item, including implicits. Leave unknown values blank.</p>
                     <div class="rolls">
@@ -294,6 +452,9 @@ defmodule YapWeb.ExploreLive.Inventory do
                   <Results.changes :for={change <- @changes} change={change} weights={@weights} />
                 </section>
                 <div class="form-actions">
+                  <p :if={@error} id="equipment-error" class="warning" role="alert">
+                    <strong :if={@invalid_range}>{String.capitalize(@invalid_range)} damage · </strong>{@error}
+                  </p>
                   <button type="button" class="btn" id="item-back" phx-click="back" phx-target={@myself}>Back</button>
                   <button
                     :if={is_nil(@editing.id)}

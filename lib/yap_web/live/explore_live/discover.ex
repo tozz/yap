@@ -1,9 +1,9 @@
 defmodule YapWeb.ExploreLive.Discover do
   use YapWeb, :live_component
   alias Yap.Explore
-  alias Yap.Calculations.Mechanics
+  alias Yap.Calculations.{Mechanics, Objective, Target}
   alias Yap.Explore.Comparison
-  alias YapWeb.ExploreLive.{Experiment, Finder, Results}
+  alias YapWeb.ExploreLive.{Estimates, Experiment, Finder, Results}
   import YapWeb.ExploreLive.Results, only: [numeral: 1, slot_name: 1]
   embed_templates "discover/*"
 
@@ -152,12 +152,37 @@ defmodule YapWeb.ExploreLive.Discover do
 
   defp scenarios, do: [:current, :direct, :with_item, :without_item]
 
+  defp comparison_metric(:weighted, shown) do
+    if Enum.any?(shown, fn {_, option} -> is_number(option[:poison][:value]) end) do
+      :viper_opening
+    end
+  end
+
+  defp comparison_metric(primary, _), do: primary
+
+  defp comparison_amount(metric, option) do
+    case Target.result(option.route) do
+      %{after: result} -> Estimates.target_amount(metric, result)
+      nil when not is_nil(option.poison) and metric == :viper_opening -> Estimates.target_amount(metric, option.poison)
+      nil -> "—"
+    end
+  end
+
+  defp shared_error(%{with_item: %{error: error}, without_item: %{error: error}}), do: error
+  defp shared_error(_), do: nil
+
+  defp needs_equipment?({:target, _, reason}),
+    do: reason in [:level, :main, :off, :weapon, :weapon_level, :unverified, :base, :damage, :provisional]
+
+  defp needs_equipment?(_), do: false
+
   defp failure(:busy), do: "Another search is running. Please try again in a moment."
   defp failure(:saved_goals), do: "This snapshot conflicts with saved goals. Check your targets in Routes."
   defp failure(:set_node), do: "A target belongs to a weapon set. Check the pins in Routes."
   defp failure(:set_limit), do: "The saved weapon sets exceed the point allowance."
   defp failure(:conflict), do: "A required passive depends on an excluded node."
   defp failure(:no_bonuses), do: "No available bonuses matched your priorities within this budget."
+  defp failure({:target, key, reason}), do: Estimates.target_error(key, reason)
   defp failure({:passive_limit, cost}), do: "Needs #{cost.passive} shared points. #{cost.limit} available."
 
   defp failure({:ascendancy_limit, cost}),
@@ -218,6 +243,104 @@ defmodule YapWeb.ExploreLive.Discover do
   defp lost_permission(:second), do: "Loses permission for multiple companion types."
   defp lost_permission(:goal), do: "Loses this mechanic."
 
+  defp poison_setup(assigns) do
+    ~H"""
+    <%= cond do %>
+      <% @status == :skill -> %>
+        <p class="hint" id="poison-setup">
+          To compare poison damage, add Viper Strike to Set {numeral(@set)} in Skills.
+          Then enter its gem level and dagger damage in Equipment.
+        </p>
+      <% @status in [:level, :main, :off, :weapon, :unverified, :scaling, :blocked] -> %>
+        <p class="hint" id="poison-setup">
+          {Estimates.reason(@status)}
+          <button :if={@status not in [:scaling, :blocked]} type="button" class="btn sm link" phx-click="equipment">
+            My equipment
+          </button>
+        </p>
+      <% @primary not in [:viper_opening, :viper_limit] -> %>
+        <p class="hint" id="poison-setup">
+          To optimize the tree for poison damage, choose a Viper Strike primary goal in
+          <button type="button" class="btn sm link" phx-click="routes">Routes</button>
+        </p>
+      <% true -> %>
+    <% end %>
+    """
+  end
+
+  # The direct swap holds passives fixed. A replan can gain elemental
+  # damage from its own passives even with a purely physical dagger.
+  defp swap_effect(%{direct: %{route: %{trial: %{equip: %{equipped: true}}}}}),
+    do: "Plaguefinger is already equipped. The direct swap keeps your current gloves."
+
+  defp swap_effect(%{current: %{poison: before}, direct: %{source: :active, poison: current, goal: goal}})
+       when before.status in [:known, :partial, :damage] and current.status in [:known, :partial, :damage] do
+    change = current.value - before.value
+    metric = if goal.primary == :viper_limit, do: "poison damage at the limit", else: "opening poison damage"
+
+    effect =
+      cond do
+        change == 0 ->
+          "The direct swap leaves estimated #{metric} unchanged."
+
+        change > 0 ->
+          "The direct swap adds #{Estimates.amount(change)}/s to estimated #{metric}."
+
+        true ->
+          "The direct swap reduces estimated #{metric} by #{Estimates.amount(-change)}/s."
+      end
+
+    physical =
+      if change == 0 and current.elements == [] and current.value > 0 do
+        "Physical and chaos already count. The starting hit includes no elemental damage in this estimate."
+      end
+
+    coverage =
+      if before.partial or current.partial do
+        "This partial estimate excludes unverified support effects."
+      end
+
+    [effect, limit_change(before, current), physical, coverage]
+    |> Enum.reject(&is_nil/1)
+    |> Enum.join(" ")
+  end
+
+  defp swap_effect(%{direct: %{source: :active}}),
+    do: "Plaguefinger lets elemental hit damage count toward poison."
+
+  defp swap_effect(shown), do: contrast(shown)
+
+  defp limit_change(%{limit: limit}, %{limit: limit}), do: nil
+
+  defp limit_change(before, current) do
+    change = if before.provisional_limit or current.provisional_limit, do: "may change", else: "changes"
+    "The ordinary poison limit #{change} from #{before.limit} to #{current.limit}."
+  end
+
+  defp same_passives(%{with_item: %{route: %{tree: tree}}, without_item: %{route: %{tree: tree}}}),
+    do: "Both replans chose the same passives."
+
+  defp same_passives(_), do: nil
+
+  defp replan_effect(%{
+         direct: %{poison: %{elements: []}},
+         with_item: %{
+           works?: true,
+           poison: %{all_damage: true, elements: [_ | _] = types, status: status, sources: sources}
+         }
+       })
+       when status in [:known, :partial] do
+    case {types, sources} do
+      {[type], [{_, name}]} ->
+        "The replan adds #{type} damage through #{name}. Plaguefinger lets it count toward poison."
+
+      _ ->
+        "With Plaguefinger, the replanned tree also counts #{Enum.join(types, " and ")} damage."
+    end
+  end
+
+  defp replan_effect(shown), do: same_passives(shown)
+
   defp contrast(%{with_item: nil}), do: "No replan found with the item."
   defp contrast(%{without_item: nil}), do: "No replan found without the item."
 
@@ -252,6 +375,7 @@ defmodule YapWeb.ExploreLive.Discover do
     [{"Companions", companions}, {"Poison", poison}]
   end
 
+  defp verdict(%{outcome: :all_hits} = verdict), do: Experiment.status(verdict)
   defp verdict(%{status: :blocked}), do: "Blocked in this set"
   defp verdict(%{status: :missing}), do: "No active source"
   defp verdict(%{status: :provisional}), do: "Requirements unverified"
@@ -261,7 +385,10 @@ defmodule YapWeb.ExploreLive.Discover do
   defp detail(:two), do: "Each companion must be a different type. Check Spirit before summoning."
   defp detail(:three), do: "Combining two sources that allow two companions still leaves you at two."
   defp detail(:stack), do: "Extra capacity lets ordinary poisons overlap. Each hit still needs a way to poison."
-  defp detail(:all_hits), do: "Count every damage type in a hit toward poison magnitude. The hit still needs to poison."
+
+  defp detail(:all_hits),
+    do:
+      "Physical and chaos damage already count. Plaguefinger lets fire, cold and lightning count too. The hit still needs to poison."
 
   defp detail(:necrotic),
     do: "Convert existing poison, reapply it on expiry or change the poison inflicted by a weapon."

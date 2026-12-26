@@ -3,7 +3,7 @@ defmodule Yap.Calculations.DetoursTest do
 
   alias Yap.{Explore, Gear, Trees}
   alias Yap.Builds.Plan
-  alias Yap.Calculations.{Objective, Routes}
+  alias Yap.Calculations.{Objective, Routes, Target}
   alias Yap.Explore.Routing
   import Yap.ExploreFixtures
 
@@ -297,6 +297,37 @@ defmodule Yap.Calculations.DetoursTest do
       assert best.tree["sets"] == plan["sets"]
       [roomy | _] = search(tree, plan, %{goal | level: 100, campaign: 24})
       assert roomy.budget.passive <= 17
+    end
+  end
+
+  test "a tie-breaker can unlock a set anchor without reducing the primary's detour allowance" do
+    for version <- Trees.versions() do
+      {:ok, tree} = Trees.fetch(version.revision)
+      blank = Map.put(Plan.new(tree, "Shadow", false), "ascendancy", "Shadow1")
+
+      goal = %Objective{
+        ascendancy: "Shadow1",
+        primary: :life,
+        travel: "str",
+        pins: %{"53941" => true},
+        level: 10,
+        campaign: 1,
+        weights: %{attack_damage: 10}
+      }
+
+      {:ok, request} = Routes.prepare(tree, "Shadow", blank, goal)
+      nodes = Routes.purchases(tree, request, %{}, ~w(52980 44343 55276 13411 5702 24647 56045 61196))
+      plan = Map.merge(blank, %{"allocated" => nodes, "sets" => %{"1" => %{"32545" => true}}})
+      [calculated | _] = search(tree, plan, goal)
+      assert calculated.budget.passive == 9
+      assert calculated.tree["sets"] == plan["sets"]
+
+      # A shorter path found only by the tie-breaker must not tighten
+      # the primary search's allowance and lower its result.
+      normal = %{goal | level: 100, campaign: 24}
+      [alone | _] = search(tree, plan, %{normal | weights: %{}})
+      [preferred | _] = search(tree, plan, normal)
+      assert Target.score(preferred) >= Target.score(alone)
     end
   end
 

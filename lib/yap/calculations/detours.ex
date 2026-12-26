@@ -12,8 +12,12 @@ defmodule Yap.Calculations.Detours do
   @junctions 5
   @width 4
 
+  def extra_points, do: @distance
+
   def ceiling(routes) do
-    cheapest = Enum.min_by(routes, & &1.budget.passive)
+    # A shortcut found only by a tie-breaker must not shrink the
+    # primary's allowance. Use it as the baseline if it stands alone.
+    cheapest = Enum.min_by(routes, &{&1.mode == :preferred, &1.budget.passive})
     min(cheapest.budget.passive + @distance, capacity(cheapest))
   end
 
@@ -42,6 +46,10 @@ defmodule Yap.Calculations.Detours do
   defp failures(results), do: for({:error, reason} <- results, do: {:weighted, reason})
 
   def capacity(route), do: route.budget.limit - Enum.max(Map.values(route.sets), fn -> 0 end)
+
+  # With no user pins there is no alternate path to find. A fresh route
+  # through a useful junction would silently discard the existing tree.
+  defp reroute(_, %{fit_only: true}, _, _, _), do: {[], []}
 
   # Look beyond the remaining points before pruning. Planning via a
   # notable from the start can cost less than appending it to any seed.
@@ -132,7 +140,7 @@ defmodule Yap.Calculations.Detours do
     asc = Ascendancy.suggestions(tree, request, profile, route)
 
     %{
-      score: Priorities.benefit(profile, keys),
+      score: Priorities.weighted(profile, keys),
       benefits: benefits(profile, keys),
       sources: sources,
       nearby: nearby,

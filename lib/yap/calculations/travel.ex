@@ -5,7 +5,7 @@ defmodule Yap.Calculations.Travel do
   can work in counts and choose physical sockets only after comparing fits.
   """
 
-  alias Yap.Calculations.{Passives, Report, Requirements, Rules}
+  alias Yap.Calculations.{Character, Objective, Passives, Report, Requirements, Rules, Target}
 
   @attributes %{"str" => :str, "dex" => :dex, "int" => :int}
 
@@ -32,22 +32,23 @@ defmodule Yap.Calculations.Travel do
     sockets =
       for {key, value} <- nodes, flexible?(request, key, value) do
         old = request.state["allocated"][key]
-        {not is_nil(old), key, @attributes[old || request.goal.travel]}
+        {not is_nil(old), key, @attributes[old || Objective.travel(request.goal)]}
       end
       |> Enum.sort()
 
     flexible = MapSet.new(sockets, &elem(&1, 1))
-    sets = Enum.map(inputs, &without_choices(&1, flexible, request[:comparison]))
+    sets = Enum.map(inputs, &without_choices(&1, flexible, request))
     preferred = Enum.frequencies_by(sockets, &elem(&1, 2))
-    {blocked, missing, gaps} = check(sets, preferred)
-    initial = {{length(blocked), missing, 0, 0, length(sockets)}, [], {gaps, 0}}
+    initial = check(sets, preferred)
 
     {_, changes, remaining} =
-      if gaps == [] or sockets == [] do
-        initial
+      if initial.gaps == [] or sockets == [] do
+        {nil, [], {initial.gaps, 0}}
       else
-        context = %{sets: sets, sockets: sockets, preferred: preferred, blocked: blocked}
-        search(context, [%{}], MapSet.new(), initial)
+        score = score(initial)
+        context = %{sets: sets, sockets: sockets, preferred: preferred, blocked: initial.blocked, score: score}
+        best = {{score, 0, 0, length(sockets)}, [], {initial.gaps, 0}}
+        search(context, [%{}], MapSet.new(), best)
       end
 
     defaults = for {_, key, attr} <- sockets, into: nodes, do: {key, Atom.to_string(attr)}
@@ -55,7 +56,7 @@ defmodule Yap.Calculations.Travel do
     {assigned, Enum.frequencies_by(changes, &elem(&1, 2)), remaining}
   end
 
-  defp without_choices(input, flexible, comparison) do
+  defp without_choices(input, flexible, request) do
     totals =
       for {key, entry} <- input.passives, reduce: %{} do
         acc ->
@@ -63,8 +64,12 @@ defmodule Yap.Calculations.Travel do
           Rules.add(acc, Rules.contributions(fixed, input))
       end
 
-    {input, totals, comparison}
+    {input, totals, mode(request, input.weapon_set)}
   end
+
+  defp mode(%{target: {key, set}}, set), do: key
+  defp mode(%{goal: %{primary: :weighted}, comparison: false}, _), do: :weighted
+  defp mode(_, _), do: :verify
 
   # Start with no reserved travel. The next useful distribution must
   # unlock at least one item, possibly a prerequisite for others. Only
@@ -78,56 +83,112 @@ defmodule Yap.Calculations.Travel do
     if spare < 0 or MapSet.member?(seen, counts) do
       search(context, rest, seen, best)
     else
-      {blocked, missing, gaps} = check(context.sets, counts)
+      fit = check(context.sets, counts)
 
-      # Never make a wearable item unusable on another set. At equal
-      # item coverage, prefer weapons needed by skills, then paid choices.
-      best =
-        if blocked -- context.blocked == [] do
+      # Never make a wearable item unusable on another set.
+      {best, alternatives} =
+        if fit.blocked -- context.blocked == [] do
           changes = reassign(context.sockets, context.preferred, counts)
-          rank = {length(blocked), missing, Enum.count(changes, &elem(&1, 0)), length(changes), used}
-          min(best, {rank, changes, {gaps, spare}})
+          {score, alternatives} = assignment(context, fit, changes, counts, spare)
+          rank = {score, Enum.count(changes, &elem(&1, 0)), length(changes), used}
+          {min(best, {rank, changes, {fit.gaps, spare}}), alternatives}
         else
-          best
+          {best, []}
         end
 
-      next = for gap <- gaps, do: Rules.add(counts, cost(gap))
-      search(context, next ++ rest, MapSet.put(seen, counts), best)
+      next = for gap <- fit.gaps, do: Rules.add(counts, cost(gap))
+      search(context, alternatives ++ next ++ rest, MapSet.put(seen, counts), best)
     end
+  end
+
+  # Spare choices stay on their preferred attributes. They can activate a
+  # provisional item, so test the actual distribution for calculated goals.
+  defp assignment(context, _, [], _, _), do: {context.score, []}
+  defp assignment(_, fit, _, _, 0), do: {score(fit), []}
+  defp assignment(_, %{target: nil} = fit, _, _, _), do: {score(fit), []}
+
+  defp assignment(context, fit, changes, reserved, _) do
+    assigned = Map.new(changes, fn {_, key, attr} -> {key, attr} end)
+    counts = Enum.frequencies_by(context.sockets, fn {_, key, attr} -> Map.get(assigned, key, attr) end)
+    {unusable, _, _} = score = score(check(context.sets, counts))
+
+    if unusable and usable?(fit.target) do
+      {score, below_thresholds(fit.gaps, reserved, counts)}
+    else
+      {score, []}
+    end
+  end
+
+  # Spare choices can activate an unmeasured second dagger. Move only
+  # enough points to fall just short of an item threshold. Each trial
+  # assigns every choice, so it cannot produce further alternatives.
+  defp below_thresholds(gaps, reserved, counts) do
+    for gap <- gaps,
+        {attr, need} <- cost(gap),
+        move = Map.get(counts, attr, 0) - Map.get(reserved, attr, 0) - need + 1,
+        move > 0,
+        other <- Map.values(@attributes),
+        other != attr,
+        uniq: true,
+        do: Rules.add(counts, %{attr => -move, other => move})
+  end
+
+  # A route with no usable primary result cannot reach the shortlist.
+  # Among eligible assignments match Routing.issues/1 across all sets.
+  defp score(fit), do: {not usable?(fit.target), length(fit.blocked) + fit.missing, fit.uncertain}
+
+  defp usable?(nil), do: true
+
+  defp usable?({key, input, result}) do
+    report =
+      case key do
+        goal when goal in [:viper_opening, :viper_limit] ->
+          %{viper: Report.viper_estimate(input, result)}
+
+        _ ->
+          %{ratings: Character.estimates(input, result.totals, result.verified_totals, %{})}
+      end
+
+    Target.measure(report, key).status in [:known, :partial]
   end
 
   defp check(sets, counts) do
     gains = gains(counts)
 
-    {blocked, missing, gaps} =
-      for {input, base, comparison} <- sets, reduce: {[], 0, []} do
-        {blocked, missing, goals} ->
-          {totals, issues, weapons} = loadout(input, Rules.add(base, gains), comparison)
+    {blocked, missing, uncertain, gaps, target} =
+      for {input, base, mode} <- sets, reduce: {[], 0, 0, [], nil} do
+        {blocked, missing, uncertain, goals, target} ->
+          {issues, weapons, dependencies, needs, selected} = loadout(input, Rules.add(base, gains), mode)
           slots = for slot <- Map.keys(issues), do: {input.weapon_set, slot}
-          {slots ++ blocked, missing + weapons, Requirements.shortfalls(input, totals, issues) ++ goals}
+          {slots ++ blocked, missing + weapons, uncertain + dependencies, needs ++ goals, selected || target}
       end
 
-    {blocked, missing, Enum.uniq(gaps)}
+    %{blocked: blocked, missing: missing, uncertain: uncertain, gaps: Enum.uniq(gaps), target: target}
   end
 
-  # A provisional prerequisite may make an item look wearable. During
-  # comparison, search the independent thresholds that would prove it.
-  defp loadout(input, passives, true) do
+  defp loadout(%{skills: []} = input, passives, :weighted) do
+    {totals, _, issues} = Requirements.activate(input, passives)
+    {issues, 0, 0, Requirements.shortfalls(input, totals, issues), nil}
+  end
+
+  defp loadout(input, passives, :weighted) do
+    {totals, active, issues, provisional} = Requirements.equip(input, passives)
+    missing = Report.missing_weapons(input, active, totals, Map.drop(active, provisional))
+    {issues, missing, 0, Requirements.shortfalls(input, totals, issues), nil}
+  end
+
+  # Wearing an item and verifying all its prerequisites can require
+  # different attribute totals. Visit both thresholds, without treating
+  # an item worn thanks to a provisional roll as an empty slot.
+  defp loadout(input, passives, mode) do
     result = Requirements.assess(input, passives)
     verified = Map.drop(result.active, result.provisional)
     missing = Report.missing_weapons(input, result.active, result.totals, verified)
-    {result.verified_totals, Map.merge(result.issues, result.dependencies), missing}
-  end
-
-  defp loadout(%{skills: [_ | _]} = input, passives, _) do
-    {totals, active, issues, provisional} = Requirements.equip(input, passives)
-    missing = Report.missing_weapons(input, active, totals, Map.drop(active, provisional))
-    {totals, issues, missing}
-  end
-
-  defp loadout(input, passives, _) do
-    {totals, _, issues} = Requirements.activate(input, passives)
-    {totals, issues, 0}
+    fit = Requirements.shortfalls(input, result.totals, result.issues)
+    confirm = Requirements.shortfalls(input, result.verified_totals, result.dependencies)
+    uncertain = Enum.count(result.provisional, &(not Rules.transformed?(&1, passives)))
+    selected = if mode != :verify, do: {mode, input, result}
+    {result.issues, missing, uncertain, fit ++ confirm, selected}
   end
 
   def cost(goal) do

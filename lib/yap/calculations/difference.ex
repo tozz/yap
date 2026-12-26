@@ -12,12 +12,58 @@ defmodule Yap.Calculations.Difference do
 
     report
     |> Map.take([:set, :attributes, :blocked, :interactions, :coverage])
-    |> Map.merge(%{metrics: metrics, skills: skills})
+    |> Map.merge(%{metrics: metrics, skills: skills, calculated: calculated(report), viper: status(report.viper)})
+  end
+
+  defp status(nil), do: nil
+  defp status(viper), do: Map.take(viper, [:status, :burst_limit])
+
+  defp calculated(%{calculated: values}), do: values
+
+  defp calculated(report) do
+    ratings =
+      for {key, status} <- report.ratings[:status] || %{}, into: %{} do
+        {key, estimate(report.ratings[key], status)}
+      end
+
+    case report.viper do
+      %{status: :calculated} = viper ->
+        stats =
+          for key <- [:duration, :limit, :burst_limit],
+              value = viper[key],
+              into: ratings,
+              do: {key, estimate(value, certainty(viper, key))}
+
+        for hand <- viper.hands,
+            part <- [:stab, :burst],
+            hit = hand[part],
+            key <- [:opening, :repeat],
+            into: stats do
+          label = if key == :repeat and viper.lethal, do: :necrotic_only, else: key
+          {{hand.side, part, label}, estimate(hit[key], certainty(viper, :hands))}
+        end
+
+      _ ->
+        ratings
+    end
+  end
+
+  defp estimate(value, :known), do: value
+  defp estimate(value, status), do: {value, status}
+
+  defp certainty(viper, key) do
+    cond do
+      key in viper.uncertain -> :provisional
+      viper.unverified > 0 -> :partial
+      true -> :known
+    end
   end
 
   def between(nil, next) do
     before = %{
       set: next.set,
+      calculated: %{},
+      viper: nil,
       metrics: %{},
       attributes: %{},
       skills: [],
@@ -52,9 +98,21 @@ defmodule Yap.Calculations.Difference do
 
     weapons = Map.new(before.skills, &{&1.id, &1.weapon})
     unverified = Report.unverified_slots(next)
+    old = calculated(before)
+    new = calculated(next)
+
+    calculated =
+      for key <- Enum.uniq(Map.keys(old) ++ Map.keys(new)), old[key] != new[key], into: %{} do
+        {key, {old[key], new[key]}}
+      end
 
     %{
       set: set,
+      calculated: calculated,
+      viper_issue:
+        if(next.viper && next.viper.status != :calculated && before.viper[:status] != next.viper.status,
+          do: next.viper.status
+        ),
       metrics: metrics,
       attributes: attributes,
       gained: next.interactions -- before.interactions,

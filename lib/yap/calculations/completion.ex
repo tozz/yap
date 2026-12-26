@@ -8,7 +8,7 @@ defmodule Yap.Calculations.Completion do
 
   alias Yap.Builds.Allocation
   alias Yap.Calculations
-  alias Yap.Calculations.{Ascendancy, Branches, Detours, Priorities, Routes}
+  alias Yap.Calculations.{Ascendancy, Branches, Detours, Priorities, Routes, Target}
 
   # Widening a greedy search can change its very first purchase. Keep
   # every ordinary trial and compete with it from the cheapest seed.
@@ -62,15 +62,101 @@ defmodule Yap.Calculations.Completion do
 
     {ordinary, extra} = Enum.split(results, length(strategies))
     failures = for {:error, reason} <- results, uniq: true, do: {:complete, reason}
-    standard = plans(ordinary)
+    standard = plans(ordinary) |> revisit(tree, request, profile)
     seen = MapSet.new(standard, & &1.tree)
-    additional = Enum.reject(plans(extra), &MapSet.member?(seen, &1.tree))
+    additional = plans(extra) |> revisit(tree, request, profile) |> Enum.reject(&MapSet.member?(seen, &1.tree))
     {standard, additional, skipped ++ failures}
   end
 
   defp plans(results) do
     proposals = for {:ok, plans} <- results, plan <- plans, do: plan
     Enum.uniq_by(proposals, & &1.tree)
+  end
+
+  # A full tree may need to give up several small branches to reach one
+  # better cluster. Try buying first, then make room. Reprice the finished
+  # tree so a new source of damage can compete with established bonuses.
+  defp exchange_paths(tree, request, profile, route, width) do
+    nodes = route.tree["allocated"]
+    priced = profile |> Priorities.active(nodes) |> Priorities.spread(nodes)
+    room = Detours.capacity(route) - route.budget.passive
+
+    options =
+      Branches.options(tree, request, priced, nodes, @exchange_size)
+      |> Enum.filter(&(Map.get(priced.prices, &1.key, 0) > 0))
+
+    sources = Enum.filter(options, &Target.damage_source?(priced.target, &1.key))
+    branches = Enum.uniq(Enum.take(options, width) ++ Enum.take(sources, width))
+
+    # Keep pins, all Ascendancy purchases and anything the automatic
+    # branch search cannot buy, including manually selected keystones.
+    fixed =
+      Map.reject(nodes, fn {key, _} ->
+        MapSet.member?(priced.available, key) and not is_map_key(request.required, key)
+      end)
+
+    for step <- branches, do: {step, nodes, room, fixed, priced}
+  end
+
+  def refine(tree, request, profile, seeds) do
+    width = if length(seeds) == 1, do: 2, else: 1
+    paths = Enum.flat_map(seeds, &exchange_paths(tree, request, profile, &1, width))
+
+    results =
+      Calculations.compare(paths, fn {step, nodes, room, fixed, priced} ->
+        expanded = Routes.purchases(tree, request, nodes, step.path)
+        protected = Map.put(fixed, step.key, true)
+
+        case trim(tree, request, priced, protected, expanded, step.cost - room) do
+          nil ->
+            []
+
+          base ->
+            updated = Priorities.spread(priced, base)
+            revised = exchange(tree, request, updated, fixed, base, max(0, room - step.cost), @deep)
+            final = swap(tree, request, updated, fixed, revised, @deep.swaps)
+
+            for candidate <- Enum.uniq([base, revised, final]),
+                candidate != nodes,
+                {:ok, result} <- [Routes.finish(tree, request, :complete, candidate)],
+                do: result
+        end
+      end)
+
+    failures = for {:error, reason} <- results, uniq: true, do: {:complete, reason}
+    {results |> plans() |> revisit(tree, request, profile), failures}
+  end
+
+  defp trim(_, _, _, _, nodes, need) when need <= 0, do: nodes
+
+  defp trim(tree, request, profile, fixed, nodes, need) do
+    cuts =
+      for key <- Map.keys(nodes) -- Map.keys(fixed),
+          trial = cut(tree, request, profile, fixed, nodes, [key], need),
+          do: trial
+
+    case Enum.min(cuts, fn -> nil end) do
+      nil -> nil
+      {_, _, _, lost} -> trim(tree, request, profile, fixed, Map.drop(nodes, lost), need - length(lost))
+    end
+  end
+
+  # A branch can create a new damage source, making a previously useless
+  # Ascendancy passive worthwhile. Keep the original candidate for the
+  # independent equipment checks, too.
+  defp revisit(plans, _, _, %{target: nil}), do: plans
+
+  defp revisit(plans, tree, request, profile) do
+    upgraded =
+      for route <- plans,
+          route.budget.ascendancy < route.budget.ascendancy_limit,
+          nodes = route.tree["allocated"],
+          updated = Ascendancy.allocate(tree, request, Priorities.spread(profile, nodes), route),
+          updated != nodes,
+          {:ok, result} <- [Routes.finish(tree, request, :complete, updated)],
+          do: result
+
+    Enum.uniq_by(plans ++ upgraded, & &1.tree)
   end
 
   defp seed(tree, request, profile, route) do
@@ -196,17 +282,7 @@ defmodule Yap.Calculations.Completion do
   defp exchange(_, _, _, _, nodes, room, _) when room > @exchange_size, do: nodes
 
   defp exchange(tree, request, profile, seed, nodes, room, bounds) do
-    starts = request.roots ++ List.wrap(request.branch)
-
-    cut = fn keys ->
-      kept = Allocation.reachable(tree, starts, Map.drop(nodes, keys), request.goal.ascendancy)
-      lost = Enum.reject(Map.keys(nodes), &MapSet.member?(kept, &1))
-
-      if length(lost) <= @exchange_size and not Enum.any?(lost, &is_map_key(seed, &1)) do
-        {Priorities.benefit(profile, lost) / length(lost), -length(lost), keys, lost}
-      end
-    end
-
+    cut = &cut(tree, request, profile, seed, nodes, &1, @exchange_size)
     cuts = for key <- Map.keys(nodes) -- Map.keys(seed), trial = cut.([key]), do: trial
     ranked = Enum.sort(cuts)
     # Give different point budgets a chance before repeating a cut size.
@@ -220,6 +296,16 @@ defmodule Yap.Calculations.Completion do
       {candidate, _} = grow(tree, request, profile, updated, spare, :short, bounds)
       Enum.min_by([best, candidate], &Priorities.rank(profile, &1))
     end)
+  end
+
+  defp cut(tree, request, profile, fixed, nodes, keys, limit) do
+    starts = request.roots ++ List.wrap(request.branch)
+    kept = Allocation.reachable(tree, starts, Map.drop(nodes, keys), request.goal.ascendancy)
+    lost = Enum.reject(Map.keys(nodes), &MapSet.member?(kept, &1))
+
+    if length(lost) <= limit and not Enum.any?(lost, &is_map_key(fixed, &1)) do
+      {Priorities.benefit(profile, lost) / length(lost), -length(lost), keys, lost}
+    end
   end
 
   # Several cheap cuts can describe the same arm. Try one exchange

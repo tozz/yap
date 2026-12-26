@@ -17,7 +17,7 @@ defmodule Yap.Calculations.PassiveText do
     {"Druid", "druid_class_start16", 14942} => %{generic_damage: 8},
     {"Druid", "druid_class_start17", 36908} => %{generic_damage: 8},
     {"Druid", "druid_class_start18", 25740} => %{generic_damage: 8},
-    {"Druid", "druid_class_start19", 56845} => %{generic_damage: 10},
+    {"Druid", "druid_class_start19", 56845} => %{generic_damage: 10, area_damage: 10},
     {"Druid", "druid_class_start20", 7130} => %{armour_percent: 15},
     {"Duelist", "duelist_class_start1", 64678} => %{attack_damage: 10},
     {"Duelist", "duelist_class_start2", 59974} => %{attack_damage: 8},
@@ -37,8 +37,8 @@ defmodule Yap.Calculations.PassiveText do
     {"Duelist", "duelist_class_start17", 59576} => %{attack_speed: 3},
     {"Duelist", "duelist_class_start18", 15734} => %{attack_speed: 3},
     {"Duelist", "duelist_class_start19", 6751} => %{attack_speed: 3},
-    {"Duelist", "duelist_class_start20", 19666} => %{evasion: 8},
-    {"Duelist", "duelist_class_start21_", 57676} => %{evasion: 8},
+    {"Duelist", "duelist_class_start20", 19666} => %{armour: 10, evasion: 8},
+    {"Duelist", "duelist_class_start21_", 57676} => %{armour: 10, evasion: 8},
     {"Duelist", "duelist_class_start22", 44281} => %{armour_evasion: 12},
     {"Duelist", "duelist_class_start23_", 57470} => %{armour_evasion: 12},
     {"Huntress", "huntress_class_start1", 39263} => %{attack_damage: 10},
@@ -55,8 +55,8 @@ defmodule Yap.Calculations.PassiveText do
     {"Huntress", "huntress_class_start13", 28255} => %{melee_damage: 10, projectile_damage: 10},
     {"Huntress", "huntress_class_start17", 53191} => %{accuracy_percent: 8},
     {"Huntress", "huntress_class_start18", 28615} => %{accuracy_percent: 8},
-    {"Mercenary", "mercenary_class_start1", 26652} => %{evasion: 8},
-    {"Mercenary", "mercenary_class_start2", 36777} => %{evasion: 8},
+    {"Mercenary", "mercenary_class_start1", 26652} => %{armour: 10, evasion: 8},
+    {"Mercenary", "mercenary_class_start2", 36777} => %{armour: 10, evasion: 8},
     {"Mercenary", "mercenary_class_start3", 59960} => %{armour_evasion: 12},
     {"Mercenary", "mercenary_class_start4", 42488} => %{armour_evasion: 12},
     {"Mercenary", "mercenary_class_start5", 29629} => %{armour_evasion: 12},
@@ -94,6 +94,8 @@ defmodule Yap.Calculations.PassiveText do
     {"Monk", "monk_class_start21_", 39242} => %{skill_speed: 5, mana_regen: 15},
     {"Monk", "monk_class_start22", 49718} => %{skill_speed: 3},
     {"Monk", "monk_class_start23", 19595} => %{skill_speed: 3},
+    {"Monk", "monk_class_start26", 6431} => %{extra_cold: 5},
+    {"Monk", "monk_class_start27", 53574} => %{extra_lightning: 5},
     {"Monk", "monk_class_start30", 5847} => %{mana_regen: 10},
     {"Monk", "monk_class_start31", 12021} => %{mana_regen: 10},
     {"Monk", "monk_class_start32", 20509} => %{attack_damage: 8},
@@ -129,6 +131,8 @@ defmodule Yap.Calculations.PassiveText do
     {"Shadow", "shadow_class_start30", 50744} => %{evasion_percent: 15},
     {"Shadow", "shadow_class_start32_", 2853} => %{evasion_percent: 15},
     {"Warrior", "warrior_class_start1", 62676} => %{armour_percent: 15},
+    {"Warrior", "warrior_class_start2", 41377} => %{armour: 20},
+    {"Warrior", "warrior_class_start3", 3729} => %{armour: 20},
     {"Warrior", "warrior_class_start4", 39769} => %{armour_percent: 15},
     {"Warrior", "warrior_class_start6", 11560} => %{block_chance: 5},
     {"Warrior", "warrior_class_start7", 49409} => %{block_chance: 5},
@@ -148,6 +152,8 @@ defmodule Yap.Calculations.PassiveText do
     {"Warrior", "warrior_class_start25", 57116} => %{melee_damage: 10},
     {"Warrior", "warrior_class_start26", 260} => %{melee_damage: 20},
     {"Warrior", "warrior_class_start27", 29747} => %{melee_damage: 10},
+    {"Warrior", "warrior_class_start28", 61342} => %{attack_area_damage: 10},
+    {"Warrior", "warrior_class_start29", 27288} => %{attack_area_damage: 10},
     {"Warrior", "warrior_class_start31", 2327} => %{melee_damage: 16},
     {"Warrior", "warrior_class_start32", 38272} => %{armour_percent: 15},
     {"Witch", "chaos_witch1", 40885} => %{chaos_damage: 10},
@@ -162,7 +168,7 @@ defmodule Yap.Calculations.PassiveText do
     {"Witch", "minion_offence_witch1", 183} => %{minion_damage: 10},
     {"Witch", "minion_offence_witch4", 17324} => %{minion_damage: 20},
     {"Witch", "physical_witch1", 18040} => %{physical_damage: 12},
-    {"Witch", "physical_witch4_", 64801} => %{physical_damage: 20},
+    {"Witch", "physical_witch4_", 64801} => %{extra_physical: 5, physical_damage: 20},
     {"Witch", "spell_and_minion_damage1", 17306} => %{spell_damage: 10, minion_damage: 10},
     {"Witch", "spell_and_minion_damage2", 27384} => %{spell_damage: 10, minion_damage: 10},
     {"Witch", "spell_and_minion_damage3", 31707} => %{spell_damage: 8, minion_damage: 8},
@@ -210,6 +216,8 @@ defmodule Yap.Calculations.PassiveText do
   defp ascendancy_line([:fire, :cold, :lightning], n),
     do: "+#{n}% to all [ElementalDamage|Elemental] [Resistances]"
 
+  defp ascendancy_line([:str, :dex, :int], n), do: "+#{n} to all [Attributes]"
+  defp ascendancy_line([:str_percent, :dex_percent, :int_percent], n), do: "#{n}% increased [Attributes]"
   defp ascendancy_line([key], n), do: line(key, n)
   defp ascendancy_line(_, _), do: nil
 
@@ -223,10 +231,18 @@ defmodule Yap.Calculations.PassiveText do
   defp line(:critical_unique, n),
     do: "#{n}% increased [CriticalDamageBonus|Critical Damage Bonus] against [MonsterRarity|Unique] Enemies"
 
+  defp line(:str_percent, n), do: "#{n}% increased [Strength]"
+  defp line(:armour, n), do: "+#{n} to [Armour]"
   defp line(:armour_percent, n), do: "#{n}% increased [Armour]"
   defp line(:armour_evasion, n), do: "#{n}% increased [Armour] and [Evasion] Rating"
 
   defp line(:generic_damage, n), do: "#{n}% increased Damage"
+  defp line(:area_damage, n), do: "#{n}% increased Area Damage"
+  defp line(:attack_area_damage, n), do: "#{n}% increased [Attack] Area Damage"
+  defp line(:extra_physical, n), do: "[Gain] #{n}% of Damage as Extra [Physical] Damage"
+  defp line(:extra_cold, n), do: "[Gain] #{n}% of Damage as Extra [Cold] Damage"
+  defp line(:extra_lightning, n), do: "[Gain] #{n}% of Damage as Extra [Lightning] Damage"
+  defp line(:extra_chaos, n), do: "[Gain] #{n}% of Damage as Extra [Chaos] Damage"
   defp line(:attack_damage, n), do: "#{n}% increased [Attack] Damage"
   defp line(:attack_speed, n), do: "#{n}% increased [Attack] Speed"
   defp line(:physical_damage, n), do: "#{n}% increased [Physical] Damage"

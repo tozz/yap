@@ -219,6 +219,10 @@
         gap: 0.75rem;
         align-items: end;
       }
+      #route-objective {
+        display: block;
+        margin-top: 0.875rem;
+      }
       .weights {
         padding-top: 0.875rem;
         margin-top: 1rem;
@@ -429,6 +433,11 @@
           corner-shape: var(--control-corner-shape);
         }
       }
+      @media (width < 32rem) {
+        :scope:has(#route-objective) .map {
+          height: clamp(13.5rem, 26dvh, 20rem);
+        }
+      }
       @media (width < 24rem) {
         .tools:has([data-action="ascendancy"]:not([hidden])) .caption {
           display: none;
@@ -441,6 +450,22 @@
     }
   }
 
+  @scope (.goal-result) {
+    @layer defaults {
+      :scope {
+        margin-block: 0.875rem;
+        font-variant-numeric: tabular-nums;
+        overflow-wrap: anywhere;
+      }
+    }
+
+    @layer elements {
+      > strong {
+        font-size: 1.25rem;
+        color: var(--color-stat-value);
+      }
+    }
+  }
   @scope (.goal-library) {
     @layer defaults {
       :scope {

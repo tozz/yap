@@ -38,6 +38,7 @@ defmodule Yap.Calculations.Routes do
       request = %{
         class: class,
         comparison: purpose in [:equipment, :fit],
+        fit_only: purpose == :fit,
         state: state,
         original: original["allocated"],
         goal: goal,
@@ -181,10 +182,10 @@ defmodule Yap.Calculations.Routes do
 
   # Break shortest-path ties in favour of useful transit nodes. One
   # extra purchase always costs more than every possible tie-break.
-  def efficient(tree, request, scores) do
+  def efficient(tree, request, scores, mode \\ :efficient) do
     unit = 1 + Enum.sum_by(scores, fn {_, score} -> abs(score) end)
     costs = Map.new(request.ordinary, &{&1, unit - Map.get(scores, &1, 0)})
-    connect_route(tree, request, :efficient, costs)
+    connect_route(tree, request, mode, costs)
   end
 
   defp connect_route(tree, request, mode, regular_cost) do
@@ -312,7 +313,9 @@ defmodule Yap.Calculations.Routes do
 
   def purchases(tree, request, nodes, keys) do
     for key <- keys, into: nodes do
-      choice = request.required[key] || request.state["allocated"][key] || value(tree, key, request.goal.travel)
+      choice =
+        request.required[key] || request.state["allocated"][key] || value(tree, key, Objective.travel(request.goal))
+
       {key, choice}
     end
   end
@@ -346,7 +349,7 @@ defmodule Yap.Calculations.Routes do
     required =
       for {key, choice} <- goal.pins, into: retained do
         if tree.nodes[key]["isGenericAttribute"] do
-          {key, state["allocated"][key] || goal.travel}
+          {key, state["allocated"][key] || Objective.travel(goal)}
         else
           {key, choice}
         end
@@ -370,7 +373,11 @@ defmodule Yap.Calculations.Routes do
         socket = if owner, do: to_string(owner), else: target
 
         selected =
-          if owner, do: target, else: fixed[socket] || state["allocated"][socket] || value(tree, socket, goal.travel)
+          if owner do
+            target
+          else
+            fixed[socket] || state["allocated"][socket] || value(tree, socket, Objective.travel(goal))
+          end
 
         cond do
           # A valid set can satisfy a local dependency itself. Never move

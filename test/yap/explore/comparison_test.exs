@@ -1,7 +1,7 @@
 defmodule Yap.Explore.ComparisonTest do
   use Yap.DataCase, async: false
   alias Yap.{Builds, Explore, Gear, Trees}
-  alias Yap.Calculations.Objective
+  alias Yap.Calculations.{Objective, Target}
   alias Yap.Explore.Routing
   import Yap.ExploreFixtures
   import Yap.UsersFixtures
@@ -463,6 +463,89 @@ defmodule Yap.Explore.ComparisonTest do
     assert alternative.route.changes["1"].missing_weapons == []
     assert alternative.route.budget.ascendancy == 2
     assert alternative.route.budget.passive == 0
+  end
+
+  test "Plaguefinger changes a calculated replan but a hypothetical copy cannot equip it", %{scope: scope} do
+    ws = workspace(scope, shadow([]))
+    weapon = measured_dagger(physical: {8, 12}, fire: {180, 230})
+    {:ok, ws} = Explore.change(scope, ws, {:viper_level, 15})
+    {:ok, ws} = Explore.change(scope, ws, {:save, nil, weapon, "main1", :current, "1"})
+    goal = %Objective{ascendancy: "Shadow1", kind: :tree, primary: :viper_limit, level: 65, campaign: 24}
+    {:ok, ws} = Explore.save_goal(scope, ws, :current, goal)
+    rows = compare(scope, ws, :all_hits, :plaguefinger, "1-gloves")
+    current = best(rows.current).route
+    direct = best(rows.direct).route
+    proposed = best(rows.with_item).route
+    alternative = best(rows.without_item).route
+    assert Target.result(current).after.value == Target.result(proposed).before.value
+    assert Target.score(direct) > Target.score(current)
+    assert Target.score(proposed) > Target.score(direct)
+    assert Target.score(proposed) > Target.score(alternative)
+    assert Target.result(proposed).after.all_damage
+    refute Target.result(alternative).after.all_damage
+    refute alternative.tree == proposed.tree
+    assert {:ok, copy} = Explore.confirm_route(scope, ws, proposed, :copy)
+    refute Target.result(copy).after.all_damage
+    assert Target.score(copy) < Target.score(proposed)
+    assert {:ok, saved} = Explore.open(scope, ws.plan["id"])
+    assert saved.slots == ws.slots
+  end
+
+  test "the gloved replan checks a stronger physical tree found without the gloves", %{scope: scope} do
+    plan = put_in(shadow([]), ["skills", Access.at(0), "supports"], [])
+    ws = workspace(scope, plan)
+    {:ok, ws} = Explore.change(scope, ws, {:viper_level, 15})
+    weapon = measured_dagger(physical: {30, 60})
+    {:ok, ws} = Explore.change(scope, ws, {:save, nil, weapon, "main1", :current, "1"})
+
+    start = %Objective{ascendancy: "Shadow1", kind: :tree, level: 91, campaign: 24, weights: %{poison: 5, faster: 5}}
+    {:ok, %{routes: [weighted | _]}} = Routing.run(ws, :current, start)
+    {:ok, {ws, _}} = Explore.apply_route(scope, ws, weighted, :replace)
+    goal = %{start | primary: :viper_limit, weights: %{}}
+    {:ok, ws} = Explore.save_goal(scope, ws, :current, goal)
+    rows = compare(scope, ws, :all_hits, :plaguefinger, "1-gloves")
+    armed = best(rows.with_item).route
+    plain = best(rows.without_item).route
+    assert Target.result(armed).after.all_damage
+    refute Target.result(plain).after.all_damage
+    assert Target.score(armed) >= Target.score(plain)
+    assert Target.score(plain) > 3_084
+    assert {:ok, ^ws} = Explore.open(scope, ws.plan["id"])
+  end
+
+  test "Connect pins with no destinations keeps existing purchases for a calculated comparison", %{scope: scope} do
+    ws = workspace(scope, shadow())
+    weapon = measured_dagger(physical: {12, 30}, fire: {100, 200})
+    {:ok, ws} = Explore.change(scope, ws, {:viper_level, 15})
+    {:ok, ws} = Explore.change(scope, ws, {:save, nil, weapon, "main1", :current, "1"})
+    goal = %Objective{ascendancy: "Shadow1", kind: :route, primary: :viper_limit, level: 65, campaign: 24}
+    {:ok, ws} = Explore.save_goal(scope, ws, :current, goal)
+    rows = compare(scope, ws, :all_hits, :plaguefinger, "1-gloves")
+
+    for row <- [rows.with_item, rows.without_item] do
+      assert best(row).route.delta.refunded == []
+      assert best(row).route.delta.totals.added <= 8
+      assert Target.score(best(row).route) > 0
+    end
+  end
+
+  test "Discover respects the Connect pins detour budget even when Extend scores higher", %{scope: scope} do
+    weapon = measured_dagger(physical: {12, 30}, fire: {100, 200})
+    ws = workspace(scope, shadow([]))
+    {:ok, ws} = Explore.change(scope, ws, {:viper_level, 15})
+    {:ok, ws} = Explore.change(scope, ws, {:save, nil, weapon, "main1", :current, "1"})
+    {:ok, ws} = Explore.change(scope, ws, {:save, nil, item("unique:97"), "gloves", :current, "1"})
+    goal = %Objective{ascendancy: "Shadow1", kind: :tree, primary: :viper_limit, level: 65, campaign: 24}
+    {:ok, %{routes: [full | _]}} = Routing.run(ws, :current, goal)
+    {:ok, {ws, _}} = Explore.apply_route(scope, ws, full, :replace)
+    goal = %{goal | kind: :route, pins: %{"10364" => true}}
+    {:ok, ws} = Explore.save_goal(scope, ws, :current, goal)
+    {:ok, %{routes: [preferred | _]}} = Routing.run(ws, :current, goal)
+    assert preferred.budget.passive <= 9
+    assert Target.score(full) > Target.score(preferred)
+    rows = compare(scope, ws, :all_hits, :plaguefinger, "1-gloves")
+    assert best(rows.with_item).route.tree == preferred.tree
+    assert best(rows.without_item).route.budget.passive <= 9
   end
 
   test "complete replans share the same weighted goals and allowances", %{scope: scope} do

@@ -76,6 +76,7 @@
       metrics={@report.metrics}
       goal_warnings={@report.goal_warnings}
       requirements={@report.requirements}
+      viper_status={@report.viper[:status] || :skill}
       current_scope={@current_scope}
       at={@at}
       set={@set}
@@ -137,16 +138,15 @@
           />
           <div class="form-actions"><button type="submit" class="btn soft" disabled={@stale}>Update level</button></div>
         </.form>
-        <p class="hint">Used for item requirements only. Equipment applies to every snapshot of this build.</p>
-        <.form :if={@viper} for={%{}} id="viper-level" class="level" phx-submit="viper-level">
+        <p class="hint">Used for life and item requirements across all snapshots of this build.</p>
+        <.form :if={@viper} for={@viper_form} id="viper-level" class="level" phx-submit="viper-level">
           <.input
             id="viper-gem-level"
             disabled={@stale}
-            name="level"
+            field={@viper_form[:level]}
             label="Viper Strike level"
             type="number"
             placeholder="Unknown"
-            value={@workspace.viper_level}
             min="1"
             max="20"
           />
@@ -157,7 +157,7 @@
       </section>
       <section aria-labelledby="effects-title" id="effect-report" aria-live="polite">
         <div class="section-title">
-          <h2 id="effects-title">Known bonuses</h2>
+          <h2 id="effects-title">Character</h2>
           <span>Set {numeral(@set)}</span>
         </div>
         <p class="hint">
@@ -174,6 +174,7 @@
             <dd id={"total-#{key}"}>{@report.attributes[key]}</dd>
           </div>
         </dl>
+        <Estimates.character report={@report} partial={@provisional} />
         <h3>Skill requirements</h3>
         <p :if={@report.skills == []} class="hint">Choose a skill in the planner to check its weapon requirements.</p>
         <div :for={{skill, index} <- Enum.with_index(@report.skills)} class="skill" id={"requirement-#{index}"}>
@@ -188,7 +189,18 @@
             {if part.triggered, do: "#{part.name} when triggered", else: "Initial hit"} · {part.more}% more poison magnitude
           </p>
           <p :for={support <- skill.supports}>
-            {support.name} · <span :if={poison}>{support.more}% more poison magnitude, </span>{abs(support.hit)}% less hit damage
+            {support.name}
+            <span :if={poison && support[:more]}> · {support.more}% more poison magnitude</span>
+            <span :if={support[:hit]}> · {abs(support.hit)}% less hit damage</span>
+            <span :if={support[:max_phys]}> · {support.max_phys}% more maximum physical hit damage</span>
+            <span :if={poison && support[:extra]}>
+              · +{support.extra} ordinary poison capacity{if @report.poison.repeat_blocked,
+                do: " blocked by Lethal Venom"}
+            </span>
+            <span :if={poison && support[:duration]}> · {abs(support.duration)}% less poison duration</span>
+            <span :if={support[:extra_physical]}> · {support.extra_physical}% gained as extra physical damage · {abs(
+              support.elemental
+            )}% less elemental damage</span>
           </p>
           <p :if={skill.other_supports > 0} class="hint">Unverified support effects · {skill.other_supports}</p>
         </div>
@@ -221,7 +233,7 @@
         <details id="effect-coverage">
           <summary id="coverage-summary">Calculation coverage</summary>
           <p>
-            These are known contributions. Damage per second, final defences, gem requirements, reservation costs and unlisted item effects are outside this calculation.
+            Estimates use the known contributions above. Blank rolls are unknown. Combat uptime, enemy mitigation, gem requirements, reservation costs and unlisted item effects are excluded.
           </p>
           <p :if={map_size(@unresolved) > 0}>Unverified passive effects</p>
           <ul :if={map_size(@unresolved) > 0}>
@@ -242,6 +254,7 @@
               <li :for={line <- gaps.outside}>{line} · unverified</li>
             </ul>
             <p :if={gaps.missing != []}>Unknown rolls · {Enum.join(gaps.missing, ", ")}</p>
+            <p :if={gaps.ratings != []}>Unknown defences · {Enum.join(gaps.ratings, ", ")}</p>
           </div>
         </details>
       </section>

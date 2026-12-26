@@ -1,24 +1,23 @@
 defmodule Yap.Calculations.Priorities do
   @moduledoc """
-  Relative preferences over reviewed passive contributions. Only purchased
-  effects enter the comparison. Unresolved effects, item rolls and implied
-  combat outcomes are never assigned a value.
+  Rank tree proposals by the selected calculated result, then by
+  weighted passive bonuses. The search estimates the cost and benefit
+  of new paths before the final equipment and skill checks.
   """
 
-  alias Yap.Calculations.{Ascendancy, Objective, Passives, Routes, Rules, Travel}
+  alias Yap.Calculations.{Ascendancy, Objective, Passives, Routes, Rules, Target, Travel}
 
-  def prepare(tree, gear, request, weapon_set \\ nil) do
+  def prepare(tree, gear, request, weapon_set \\ nil, target \\ nil) do
     %{class: class, goal: goal} = request
     candidate = Routes.purchases(tree, request, %{}, request.ordinary ++ request.asc)
     {entries, _} = Passives.resolve(tree, gear, tree.classes[class], goal.ascendancy, candidate)
     input = %{gear: gear, class: class}
     keys = List.delete(Objective.priorities(goal), :refunds)
 
-    {effects, restrictions, attributes, modifiers} =
+    {all, restrictions, attributes, modifiers} =
       for {key, entry} <- entries, reduce: {%{}, %{}, %{}, %{}} do
         {effects, restrictions, attributes, modifiers} ->
           values = Rules.contributions(entry, input)
-          bonuses = Map.take(values, keys)
           blockers = Rules.blockers(values)
 
           gains =
@@ -29,8 +28,15 @@ defmodule Yap.Calculations.Priorities do
             end
 
           modifiers = if equipment_modifier?(values), do: Map.put(modifiers, key, 1), else: modifiers
-          {put(effects, key, bonuses), put(restrictions, key, blockers), put(attributes, key, gains), modifiers}
+          {put(effects, key, values), put(restrictions, key, blockers), put(attributes, key, gains), modifiers}
       end
+
+    effects =
+      for {key, values} <- all, reduce: %{} do
+        acc -> put(acc, key, Map.take(values, keys))
+      end
+
+    target = Target.index(target, all)
 
     # Common integer scale keeps comparisons deterministic across workers.
     factors =
@@ -43,7 +49,8 @@ defmodule Yap.Calculations.Priorities do
     %{
       keys: keys,
       effects: effects,
-      scores: scores(effects, factors, original),
+      target: target,
+      prices: Target.prices(target, request.required),
       original: original,
       attributes: attributes,
       modifiers: modifiers,
@@ -53,6 +60,7 @@ defmodule Yap.Calculations.Priorities do
       restrictions: restrictions,
       blocked: %{}
     }
+    |> reprice(factors)
   end
 
   # A percentage bonus cannot be valued like a flat attribute. Nominate
@@ -117,12 +125,28 @@ defmodule Yap.Calculations.Priorities do
         acc -> put(acc, key, Map.drop(bonuses, keys))
       end
 
-    %{
-      profile
-      | effects: effects,
-        scores: scores(effects, profile.factors, profile.original),
-        blocked: Map.merge(profile.blocked, blocked, fn _, left, right -> Enum.uniq(left ++ right) end)
-    }
+    blocked = Map.merge(profile.blocked, blocked, fn _, left, right -> Enum.uniq(left ++ right) end)
+    reprice(%{profile | effects: effects, blocked: blocked}, profile.factors)
+  end
+
+  # For additive path estimates even all the secondary preferences
+  # together cannot outweigh one unit of the primary. Keep the two
+  # scores separate for exact ranking and for explanations.
+  defp reprice(profile, factors) do
+    secondary = scores(profile.effects, factors, profile.original)
+
+    scores =
+      if profile.target do
+        scale = 1 + Enum.sum_by(secondary, fn {_, score} -> abs(score) end)
+
+        for {key, price} <- profile.prices, into: secondary do
+          {key, price * scale + Map.get(secondary, key, 0)}
+        end
+      else
+        secondary
+      end
+
+    Map.merge(profile, %{scores: scores, secondary: secondary})
   end
 
   defp scores(effects, factors, original) do
@@ -140,7 +164,18 @@ defmodule Yap.Calculations.Priorities do
 
   def without_refunds(profile) do
     factors = Map.delete(profile.factors, :refunds)
-    %{profile | factors: factors, scores: scores(profile.effects, factors, profile.original)}
+    reprice(%{profile | factors: factors}, factors)
+  end
+
+  def tie_breakers?(%{target: %Target{}, factors: weights}) when map_size(weights) > 0, do: true
+  def tie_breakers?(_), do: false
+
+  def primary(profile) do
+    if tie_breakers?(profile) do
+      reprice(%{profile | factors: %{}, effects: %{}, keys: []}, %{})
+    else
+      profile
+    end
   end
 
   # Explore a second mix by giving less priority to bonuses already
@@ -154,7 +189,7 @@ defmodule Yap.Calculations.Priorities do
         {key, max(1, div(weight * 4 * unit, 4 * unit + covered))}
       end
 
-    %{profile | scores: scores(profile.effects, factors, profile.original)}
+    reprice(%{profile | prices: Target.prices(profile.target, nodes)}, factors)
   end
 
   def totals(profile, %{tree: tree} = route), do: totals(for_routes(profile, [route]), tree["allocated"])
@@ -170,6 +205,7 @@ defmodule Yap.Calculations.Priorities do
   end
 
   def benefit(profile, keys), do: Enum.sum_by(keys, &Map.get(profile.scores, &1, 0))
+  def weighted(profile, keys), do: Enum.sum_by(keys, &Map.get(profile.secondary, &1, 0))
 
   # Avoiding a refund can earn credit during the search, but by itself
   # it is not a stat boost to advertise on a nearby notable.
@@ -177,11 +213,20 @@ defmodule Yap.Calculations.Priorities do
 
   def refunds(profile, nodes), do: Enum.count(profile.original, &(not is_map_key(nodes, &1)))
 
-  def rank(profile, %{tree: tree} = route), do: rank(for_routes(profile, [route]), tree["allocated"])
+  def rank(profile, %{tree: tree} = route) do
+    fitted = for_routes(profile, [route])
+    rank(fitted, tree["allocated"], Target.score(route))
+  end
 
   def rank(profile, nodes) do
+    amount = if profile.target, do: Target.estimate(profile.target, nodes), else: 0
+    rank(profile, nodes, amount)
+  end
+
+  defp rank(profile, nodes, amount) do
     refunds = refunds(profile, nodes)
-    score = benefit(active(profile, nodes), Map.keys(nodes))
-    {-score, refunds, map_size(nodes)}
+    score = weighted(active(profile, nodes), Map.keys(nodes))
+    tie = {-score, refunds, map_size(nodes)}
+    if profile.target, do: {-amount, tie}, else: tie
   end
 end

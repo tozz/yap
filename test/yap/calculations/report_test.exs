@@ -87,6 +87,67 @@ defmodule Yap.Calculations.ReportTest do
     assert r.blocked == %{}
   end
 
+  test "damage restrictions apply to the destination of gains and to conditional personal damage" do
+    fire = Rules.blockers(%{only_fire: 1})
+    weapon = Rules.blockers(%{no_elemental_damage: 1})
+    both = Rules.blockers(%{only_fire: 1, no_elemental_damage: 1})
+
+    for key <- ~w(extra_fire physical_as_fire elemental_as_fire)a do
+      refute fire[key]
+      assert weapon[key]
+    end
+
+    for key <- ~w(extra_physical extra_chaos physical_as_chaos attack_as_chaos)a do
+      assert fire[key]
+      refute weapon[key]
+    end
+
+    for key <- ~w(extra_cold elemental_as_cold lightning_as_cold extra_lightning elemental_as_lightning
+                  physical_as_lightning cold_as_lightning)a do
+      assert fire[key]
+      assert weapon[key]
+    end
+
+    for key <- ~w(area_damage attack_area_damage dagger_damage one_handed_damage one_handed_melee_damage
+                  dual_attack_damage)a do
+      refute fire[key]
+      refute weapon[key]
+      assert both[key]
+    end
+  end
+
+  test "Eldritch Battery leaves shield scaling useful only when converted life supplies a base" do
+    for {modifiers, expected} <- [
+          {%{life_to_shield: 5, fixed_life: 1}, 0},
+          {%{life_to_shield: 40, fixed_life: 1}, 0},
+          {%{life_to_shield: 50, fixed_life: 1}, 6},
+          {%{life_to_shield: 40}, 1659},
+          {%{life_to_shield: 40, no_shield: 1}, 0}
+        ] do
+      stats = Map.merge(%{shield_to_mana: 1, shield: 109, shield_percent: 453}, modifiers)
+      ratings = Yap.Calculations.Character.ratings(60, %{"str" => 7, "int" => 11, "dex" => 11}, stats)
+      blocked = Rules.blockers(stats)
+      assert ratings.shield == expected
+      assert blocked[:shield]
+      assert Map.has_key?(blocked, :shield_percent) == (expected == 0)
+    end
+  end
+
+  test "Ghostwrithe's fixed conversion is verified separately from its rolls and requirements" do
+    body = item("unique:18", %{"shield" => 109, "chaos" => 32, "str" => 0, "life" => 0})
+    assert {:ok, input} = prepare(shadow([]), %{"body" => body}, 60)
+    report = Calculations.evaluate(input)
+    assert %{value: 35, status: :verified} = report.metrics.life_to_shield
+    assert report.ratings.status.life == :known
+    assert report.metrics.shield.status == :provisional
+    assert report.metrics.chaos.status == :provisional
+
+    uncertain = put_in(input.equipment.items["body"].requirements, %{level: nil})
+    report = Calculations.evaluate(uncertain)
+    assert report.metrics.life_to_shield.status == :provisional
+    assert report.ratings.status.life == :provisional
+  end
+
   test "numeric attributes on class overrides unlock equipment without guessing other effects" do
     plan = shadow(~w(10364 42857 20024 44223 49220))
     result = evaluate(plan, %{"main1" => item("unique:443")})

@@ -8,14 +8,12 @@ defmodule Yap.Calculations.Ascendancy do
   alias Yap.Calculations.{Objective, Priorities, Routes, Rules}
 
   def verified(tree, request, entries, input) do
-    goals = for {stat, _, _} <- Objective.priorities(), stat != :refunds, do: stat
-
     for key <- request.asc,
         node = tree.nodes[key],
         node["isKeystone"] != true and node["isNotable"] != true and node["isFree"] != true,
         (node["grantedPassivePoints"] || 0) == 0,
         not is_map_key(tree.choices["conversions"], key),
-        bonuses = Map.take(Rules.verified_bonuses(entries[key], input), goals),
+        bonuses = Rules.verified_bonuses(entries[key], input),
         map_size(bonuses) > 0,
         into: %{},
         do: {key, bonuses}
@@ -31,6 +29,23 @@ defmodule Yap.Calculations.Ascendancy do
     search(tree, request, active, [nodes], nodes, room)
   end
 
+  # A small attribute bonus can enable equipment without directly
+  # improving the selected stat. Try it before spending ordinary points
+  # on travel, keeping the original routes in the same comparison.
+  def fitting(tree, request, profile, routes, verify) do
+    for %{equipment_needs: {[_ | _], _}} = route <- routes,
+        route.budget.ascendancy < route.budget.ascendancy_limit,
+        nodes = route.tree["allocated"],
+        key <- adjacent(tree, request, profile, nodes),
+        is_map_key(profile.attributes, key) or is_map_key(profile.modifiers, key),
+        {:ok, plan} <- [Routes.finish(tree, request, route.mode, Map.put(nodes, key, true))],
+        {:ok, fitted} <- [verify.(plan)],
+        fitted.equipment_needs != route.equipment_needs do
+      fitted
+    end
+    |> Enum.take(2)
+  end
+
   defp search(_, _, _, [], best, _), do: best
   defp search(_, _, _, _, best, 0), do: best
 
@@ -38,8 +53,8 @@ defmodule Yap.Calculations.Ascendancy do
     next =
       for nodes <- plans,
           key <- adjacent(tree, request, profile, nodes),
-          is_map_key(profile.effects, key),
           Map.get(profile.scores, key, 0) > 0,
+          is_map_key(profile.effects, key) or Map.get(profile.prices, key, 0) > 0,
           uniq: true,
           do: Map.put(nodes, key, true)
 
@@ -50,10 +65,13 @@ defmodule Yap.Calculations.Ascendancy do
 
   def suggestions(tree, request, profile, route) do
     nodes = route.tree["allocated"]
+    # Attributes and other calculated inputs can improve the primary
+    # result, but only weighted stats have labels in the suggestions.
+    goals = for {stat, _, _} <- Objective.priorities(), stat != :refunds, do: stat
 
     for key <- adjacent(tree, request, profile, nodes),
         route.budget.ascendancy < route.budget.ascendancy_limit,
-        effect = profile.ascendancies[key],
+        effect = Map.take(profile.ascendancies[key], goals),
         bonuses = Enum.sort(Map.drop(effect, Map.keys(profile.blocked))),
         bonuses != [],
         request.goal.kind == :tree or Enum.any?(bonuses, fn {stat, _} -> stat in profile.keys end),

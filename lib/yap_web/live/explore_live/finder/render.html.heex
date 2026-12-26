@@ -140,7 +140,7 @@
           Set {Results.numeral(@set)} is removed. The map shows set I.
         </p>
         <p :if={map_size(@goal.weights) > 0} id="active-weights" class="hint">{weights(@goal)}</p>
-        <p :if={map_size(Map.delete(@goal.weights, :refunds)) > 0} class="hint">
+        <p :if={@goal.primary == :weighted and map_size(Map.delete(@goal.weights, :refunds)) > 0} class="hint">
           Known modifiers from shared and Ascendancy passives. Final damage and survival depend on the rest of the build.
         </p>
         <div class="alternatives" role="group" aria-label="Preview a route">
@@ -154,14 +154,20 @@
             phx-value-mode={route.mode}
             aria-pressed={to_string(route.mode == @selected.mode)}
           >
-            <strong>{label(route.mode)}</strong>
+            <strong>{if route.mode == :weighted && route.target, do: "Goal detour", else: label(route.mode)}</strong>
             <span>{point_label(route)}</span>
             <span class="gain">+{route.delta.totals.added}</span>
             <span class="cost">−{route.delta.totals.refunded}</span>
+            <small :if={result = Target.result(route)}>
+              {Objective.primary_label(result.key)} · {Estimates.target_amount(result.key, result.after)}
+            </small>
             <small :if={route.insights && map_size(Map.delete(@goal.weights, :refunds)) > 0}>
-              {if route.insights.benefits == [],
-                do: "No matching known bonuses",
-                else: benefits(route.insights.benefits)}
+              <%= case route.insights.benefits do %>
+                <% [] -> %>
+                  {if route.target, do: "No matching tie-breaker modifiers", else: "No matching known bonuses"}
+                <% bonuses -> %>
+                  {benefits(bonuses)}
+              <% end %>
             </small>
           </button>
         </div>
@@ -169,6 +175,7 @@
           <strong>{heading}</strong> {detail}
         </p>
       <% end %>
+      <Estimates.target :if={result = preview_target(@selected, @experiment)} result={result} />
       <div class="summary" aria-live="polite">
         <strong>{@selected.budget.passive} / {@selected.budget.limit} shared</strong>
         <span :if={@goal.ascendancy}>{@selected.budget.ascendancy} / {@selected.budget.ascendancy_limit} Ascendancy</span>
@@ -222,6 +229,9 @@
       </p>
       <details :if={@sources != []} id="route-sources" class="node-list" phx-mounted={JS.ignore_attributes("open")}>
         <summary>Contributing passives · {length(@sources)}</summary>
+        <p :if={@selected.target} class="hint">
+          Each gain compares this tree with the same gear and all other passives held fixed. Gains can overlap.
+        </p>
         <button
           :for={entry <- @sources}
           type="button"
@@ -231,7 +241,15 @@
           phx-value-key={entry.key}
           phx-value-focus="true"
         >
-          <span>{entry.name}<small>{benefits(entry.benefits)}</small></span>
+          <span>
+            {entry.name}
+            <small :if={entry[:gain]}>
+              +{Estimates.amount(entry.gain)} {if @goal.primary in [:viper_opening, :viper_limit],
+                do: "poison/s",
+                else: String.downcase(Objective.primary_label(@goal.primary))}
+            </small>
+            <small :if={entry.benefits != []}>{benefits(entry.benefits)}</small>
+          </span>
           <span class="icon fa-light-crosshairs" aria-hidden="true" />
         </button>
       </details>
@@ -333,9 +351,54 @@
           aria-pressed={to_string(@goal.kind == kind)}
         >{title}</button>
       </div>
+      <% missing = Target.missing(@goal, @requirements, @viper_status, @workspace.viper_level) %>
+      <.form
+        for={@primary_form}
+        id="route-objective"
+        phx-change="primary"
+        phx-target={@myself}
+        phx-auto-recover="ignore"
+      >
+        <.input
+          type="select"
+          field={@primary_form[:primary]}
+          id="route-primary"
+          label="Primary goal"
+          aria-describedby={goal_hint(@goal.primary, missing)}
+          options={Objective.primary_options()}
+          disabled={!is_nil(@job)}
+        />
+        <p :if={@goal.primary != :weighted} class="hint" id="goal-scope">
+          Set {Results.numeral(@set)} ·
+          <%= case @goal.primary do %>
+            <% :viper_opening -> %>
+              Maximize one stab’s poison damage per second against an unpoisoned enemy.
+            <% :viper_limit -> %>
+              Maximize ordinary poison damage per second at full stacks. Maintaining them depends on attack speed and duration.
+            <% _ -> %>
+              Maximize the estimated value with your equipped items.
+          <% end %>
+        </p>
+        <p
+          :if={missing}
+          id="goal-input"
+          role="status"
+          class="warning"
+        >
+          {Estimates.target_error(@goal.primary, missing)}
+          <button
+            :if={missing in [:level, :main, :off, :weapon, :weapon_level, :unverified]}
+            class="btn sm link"
+            type="button"
+            phx-click="equipment"
+          >
+            My equipment
+          </button>
+        </p>
+      </.form>
       <%= if @goal.kind == :tree do %>
         <p class="hint">
-          Set weights for your target level. Pins are optional.
+          Pins are optional.
           <%= if @goal.ascendancy do %>
             Explore adds matching small Ascendancy passives. Pin any must-have notables.
           <% else %>
@@ -348,7 +411,7 @@
         </p>
       <% end %>
       <p :if={@conflict} class="warning" id="target-conflict">
-        Saved targets conflict with this snapshot. Only compatible weights apply.
+        Saved targets conflict with this snapshot. Only compatible goals apply.
         Changing pins, exclusions or Ascendancy here replaces the saved targets.
       </p>
       <div class="parameters">
@@ -372,18 +435,21 @@
               type="button"
               class="btn"
               id={"travel-#{attr}"}
-              disabled={!is_nil(@job)}
+              disabled={!is_nil(@job) or @goal.primary == :life}
               phx-click="travel"
               phx-target={@myself}
               phx-value-attribute={attr}
-              aria-pressed={to_string(@goal.travel == attr)}
+              aria-pressed={to_string(Objective.travel(@goal) == attr)}
             >
               {String.upcase(attr)}
             </button>
           </div>
         </div>
       </div>
-      <p :if={map_size(@workspace.slots) > 0} class="hint travel">
+      <p :if={@goal.primary == :life} class="hint travel">
+        New travel nodes add Strength after meeting gear requirements.
+      </p>
+      <p :if={@goal.primary != :life and map_size(@workspace.slots) > 0} class="hint travel">
         Travel nodes can fill gaps in gear requirements.
       </p>
       <.form
@@ -447,7 +513,7 @@
           aria-labelledby="weights-title"
         >
           <div class="line">
-            <h3 id="weights-title">Goal weights</h3>
+            <h3 id="weights-title">{if @goal.primary == :weighted, do: "Goal weights", else: "Tie-breakers"}</h3>
             <div class="form-actions">
               <button
                 :if={@workspace.goals.data["weights"] not in [nil, %{}]}
@@ -462,6 +528,8 @@
           </div>
           <p class="hint">
             <%= cond do %>
+              <% @goal.primary != :weighted -> %>
+                Optional. Weights break ties between equal results.
               <% Objective.ready(@goal) == {:error, :no_goals} -> %>
                 Choose at least one bonus. Give the most important goals a higher weight.
               <% @goal.weights == %{} -> %>
@@ -628,7 +696,7 @@
             id="generate-routes"
             phx-click="generate"
             phx-target={@myself}
-            disabled={@set_conflict or Objective.ready(@goal) != :ok}
+            disabled={@set_conflict or not is_nil(missing) or Objective.ready(@goal) != :ok}
           >{if @goal.kind == :tree, do: "Build tree", else: "Find routes"}</button>
         <% end %>
       </div>
@@ -725,29 +793,38 @@
       <p :if={route.delta.ascendancy}>
         Ascendancy · {branch_name(@branches, route.tree["ascendancy"])}
       </p>
-      <p :if={is_nil(route.trial) or @goal.level != @workspace.level}>
-        Target level {@goal.level} · {points(@goal.campaign, "campaign point")}
+      <% saved = route.saved_changes || route.changes %>
+      <% rebased = not is_nil(route.trial) or (@confirm.action == :replace and @at != :current) %>
+      <div :if={is_nil(route.trial) || route.saved_changes} role="group" aria-labelledby="confirm-target-level">
+        <p id="confirm-target-level">
+          Target level {@goal.level} · {points(@goal.campaign, "campaign point")}
+        </p>
+        <.requirements :if={route.saved_changes} id="preview-requirements" changes={route.changes} except={saved} />
+      </div>
+      <p :if={route.saved_changes && is_nil(route.target)}>
+        Your character stays at level {@workspace.level}.
       </p>
-      <.requirements
-        :if={route.saved_changes}
-        id="preview-requirements"
-        changes={route.changes}
-        except={route.saved_changes}
+      <Estimates.target
+        :if={result = Target.result(%{route | changes: saved})}
+        result={result}
+        saved_level={@workspace.level}
       />
       <p :for={{set, reason} <- confirmation_warnings(route, @goal.weights)} class="warning">
         Set {Results.numeral(set)} after saving · {reason}
       </p>
-      <details :if={route.trial || (@confirm.action == :replace and @at != :current)} open={is_nil(route.trial)}>
+      <.requirements id="confirm-requirements" changes={saved} />
+      <details :if={rebased || route.saved_changes} id="confirm-changes" open={rebased and is_nil(route.trial)}>
         <summary>
-          {if @confirm.action == :copy, do: "Changes in the copy", else: "Changes to the current build"}
+          <%= cond do %>
+            <% not rebased -> %>
+              Compare equipment
+            <% @confirm.action == :copy -> %>
+              Changes in the copy
+            <% true -> %>
+              Changes to the current build
+          <% end %>
         </summary>
-        <.comparison :for={{set, diff} <- Enum.sort(route.changes)} set={set} diff={diff} weights={@goal.weights} />
-      </details>
-      <p :if={route.saved_changes && is_nil(route.trial)}>Your character stays at level {@workspace.level}.</p>
-      <.requirements id="confirm-requirements" changes={route.saved_changes || route.changes} />
-      <details :if={route.saved_changes}>
-        <summary>Compare equipment</summary>
-        <.comparison :for={{set, diff} <- Enum.sort(route.saved_changes)} set={set} diff={diff} weights={@goal.weights} />
+        <.comparison :for={{set, diff} <- Enum.sort(saved)} set={set} diff={diff} weights={@goal.weights} />
       </details>
       <.form for={%{}} id="confirm-route-form" phx-submit="save" phx-target={@myself} phx-value-nonce={@confirm.nonce}>
         <.input

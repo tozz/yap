@@ -88,6 +88,19 @@ defmodule Yap.Calculations.Requirements do
     {totals, Map.drop(items, Map.keys(issues)), issues}
   end
 
+  # For branch estimates only, give the search an opportunity to reach
+  # attribute requirements. Every candidate must still go through assess/2.
+  def potential(input, passives) do
+    %{items: items, level: level} = input.equipment
+    eligible = Map.reject(items, fn {_, item} -> above_level?(item, level) end)
+
+    if hand_conflict(eligible, input.weapon_set, passives) do
+      Map.delete(eligible, "off" <> input.weapon_set)
+    else
+      eligible
+    end
+  end
+
   @doc "Check both hands together independently of attribute and level requirements."
   def hand_conflict(items, set, passives), do: pairing(items["main" <> set], items["off" <> set], passives)
 
@@ -100,7 +113,8 @@ defmodule Yap.Calculations.Requirements do
       (is_nil(main) or not paired?(items["off" <> set]) or verifiable?(main))
   end
 
-  defp verifiable?(item) do
+  @doc "Whether the item itself can be verified independently of level and attribute investment."
+  def verifiable?(item) do
     is_map_key(item.requirements, :str) and not is_nil(item.requirements.level) and
       not (item.unique and item.flags == [])
   end

@@ -132,8 +132,8 @@ defmodule Yap.Explore do
   def change_goals(_, _, _, _), do: {:error, :unavailable}
 
   @doc "Check the owner and all revisions around the search, without holding database locks during it."
-  def routes(scope, expected, at, goal) do
-    checked_search(scope, expected, &Routing.run(&1, at, goal))
+  def routes(scope, expected, at, goal, set \\ "1") do
+    checked_search(scope, expected, &Routing.run(&1, at, goal, set))
   end
 
   @doc "Compare a reviewed source on both sides of a replan. No inventory or build writes."

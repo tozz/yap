@@ -5,11 +5,17 @@ defmodule Yap.Calculations.Equipment do
   implicits, never a guess at which modifiers a planned base might receive.
   """
 
+  alias Yap.Calculations.WeaponDamage
   alias Yap.Gear.Picker
 
   @shared ~w(helmet body gloves boots amulet ring1 ring2 belt)
   @hands ~w(main1 off1 main2 off2 main3 off3)
   @slots @shared ++ @hands
+  @defences [
+    {"armour", :armour, "Armour"},
+    {"evasion", :evasion, "Evasion rating"},
+    {"energy_shield", :shield, "Energy shield"}
+  ]
 
   # Measured contributions only. Nothing here asserts that an item is
   # craftable or that all the affixes of a rare have been entered.
@@ -67,6 +73,8 @@ defmodule Yap.Calculations.Equipment do
            name: base["name"],
            type: base["item_class"],
            tags: base["tags"],
+           defences: defences(base),
+           weapon: weapon?(base),
            requirements: requirements(base, nil),
            bonuses: @bonuses,
            effects: [],
@@ -91,6 +99,8 @@ defmodule Yap.Calculations.Equipment do
            name: item["name"],
            type: base["item_class"] || item["item_class"],
            tags: base["tags"] || [],
+           defences: defences(base),
+           weapon: weapon?(base),
            requirements: requirements(base, item["required_level"]),
            bonuses: bonuses,
            effects: item["effects"] || [],
@@ -103,6 +113,14 @@ defmodule Yap.Calculations.Equipment do
   end
 
   def describe(_, _), do: :error
+
+  defp defences(base) do
+    for {property, key, label} <- @defences, base["properties"][property], do: {key, label, 0..99_999}
+  end
+
+  defp weapon?(base), do: is_integer(base["properties"]["attack_time"])
+
+  def fields(item), do: item.bonuses ++ item.defences
 
   defp requirements(base, level) do
     case base["requirements"] do
@@ -134,9 +152,12 @@ defmodule Yap.Calculations.Equipment do
            is_binary(name) and byte_size(name) <= 160 and String.valid?(name) and not String.contains?(name, <<0>>),
          true <- String.length(name) <= 40,
          {:ok, description} <- describe(gear, id),
-         {:ok, values} <- values(description.bonuses, rolls),
+         {:ok, values} <- values(fields(description), rolls),
+         {:ok, damage} <- WeaponDamage.validate(Map.get(item, "damage", %{})),
+         true <- description.weapon or damage == %{},
          {:ok, level} <- level(item["required_level"], description.requirements.level) do
-      {:ok, %{"item" => id, "rolls" => values, "label" => String.trim(name), "required_level" => level}}
+      entry = %{"item" => id, "rolls" => values, "label" => String.trim(name), "required_level" => level}
+      {:ok, if(damage == %{}, do: entry, else: Map.put(entry, "damage", damage))}
     else
       _ -> :error
     end
@@ -197,13 +218,23 @@ defmodule Yap.Calculations.Equipment do
     with {:ok, picker} <- Picker.fetch(version, gear["revision"]) do
       Enum.reduce_while(items, {:ok, %{level: level, items: %{}}}, fn {slot, raw}, {:ok, acc} ->
         with true <- slot in slots(set),
-             {:ok, %{"item" => id, "rolls" => rolls, "required_level" => level}} <- validate(gear, raw),
+             {:ok, %{"item" => id, "rolls" => rolls, "required_level" => level} = entry} <- validate(gear, raw),
              %{slots: permitted, class: class} <- catalogue_item(picker, id),
              true <- slot in permitted,
              {:ok, item} <- describe(gear, id) do
-          bonuses = for {key, _, _} <- item.bonuses, value = rolls[Atom.to_string(key)], into: %{}, do: {key, value}
+          bonuses = for {key, _, _} <- fields(item), value = rolls[Atom.to_string(key)], into: %{}, do: {key, value}
           requirements = %{item.requirements | level: level || item.requirements.level}
-          equipped = Map.merge(item, %{slot: slot, type: class, values: bonuses, id: id, requirements: requirements})
+
+          equipped =
+            Map.merge(item, %{
+              slot: slot,
+              type: class,
+              values: bonuses,
+              damage: Map.get(entry, "damage", %{}),
+              id: id,
+              requirements: requirements
+            })
+
           {:cont, {:ok, put_in(acc, [:items, slot], equipped)}}
         else
           _ -> {:halt, :error}

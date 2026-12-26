@@ -44,6 +44,9 @@
               map_size(settings["pins"]),
               "pin"
             )} · {points(map_size(settings["weights"]), "weight")}
+            <span :if={settings["primary"] not in [nil, "weighted"]}>
+              · {Objective.primary_label(Objective.primary(settings["primary"]))}
+            </span>
           </p>
         </div>
         <div class="actions">

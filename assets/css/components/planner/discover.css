@@ -241,6 +241,11 @@
         color: var(--color-text-muted);
       }
 
+      .metric {
+        margin-inline-start: auto;
+        color: var(--color-stat-value);
+      }
+
       .scenarios {
         display: grid;
         grid-template-columns: repeat(4, minmax(0, 1fr));
@@ -257,6 +262,11 @@
         transition:
           background-color var(--duration-feedback) ease-out,
           border-color var(--duration-feedback) ease-out;
+      }
+
+      .amount {
+        font-size: 1.125rem;
+        font-weight: 600;
       }
 
       .cost {
@@ -295,6 +305,10 @@
       }
 
       @media (width < 54rem) {
+        .metric {
+          margin-inline-start: 0;
+        }
+
         .scenarios {
           grid-template-columns: repeat(2, minmax(0, 1fr));
         }

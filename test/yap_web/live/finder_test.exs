@@ -90,6 +90,138 @@ defmodule YapWeb.FinderTest do
   end
 
   @tag :no_targets
+  test "a calculated primary is saved with the build and named goals, independently of its tie-breakers", ctx do
+    %{view: view, scope: scope, ws: ws, conn: conn} = ctx
+    assert has_element?(view, "#route-primary option[selected][value='weighted']")
+    refute has_element?(view, "#route-primary[aria-describedby]")
+    view |> form("#route-objective", primary: "life") |> render_change()
+    assert has_element?(view, "#route-primary[aria-describedby='goal-scope']")
+    view |> settings_form(%{level: "42", campaign: "8"}) |> render_change()
+    assert has_element?(view, "#generate-routes:enabled")
+    assert has_element?(view, "#weights-title", "Tie-breakers")
+    assert has_element?(view, "#travel-str[aria-pressed=true][disabled]")
+    view |> settings_form(%{attack_speed: "10"}) |> render_change()
+    save_set(view, "Endurance")
+    view |> form("#route-objective", primary: "weighted") |> render_change()
+    assert has_element?(view, "#travel-dex[aria-pressed=true]:enabled")
+    view |> element("#manage-goals") |> render_click()
+    assert has_element?(view, "#goal-sets .entry", "Maximum life")
+    review_set(view, "Load", "Endurance")
+    assert has_element?(view, "#goal-sets", "Primary goal · Maximum life")
+    apply_set(view)
+    view |> element("#reset-weights") |> render_click()
+
+    {:ok, again, _} = live(log_in_user(conn, scope.user), ~p"/builds/#{ws.plan["id"]}/explore?view=routes")
+    assert has_element?(again, "#route-primary option[selected][value='life']")
+    refute has_element?(again, "#route_attack_speed")
+    generate(again)
+    assert has_element?(again, "#route-controls .goal-result", "Maximum life · Set I")
+    assert has_element?(again, "#route-sources .node small", "maximum life")
+    refute Map.has_key?(projection(again), "target")
+    again |> element("#route-replace") |> render_click()
+    assert has_element?(again, "#confirm-route .goal-result", "Maximum life")
+    assert {:ok, before} = Explore.report(scope, ws, :current, "1")
+    assert has_element?(again, "#confirm-route .goal-result", "Character level 100")
+    assert has_element?(again, "#confirm-route .goal-result strong", "#{before.ratings.life} →")
+    refute has_element?(again, "#confirm-route details .goal-result")
+    again |> form("#confirm-route-form") |> render_submit()
+    assert has_element?(again, "#route-primary option[selected][value='life']")
+    assert {:ok, saved} = Explore.open(scope, ws.plan["id"])
+    assert saved.goals.data["primary"] == "life"
+    refute Map.has_key?(saved.plan, "primary")
+  end
+
+  @tag :no_targets
+  test "a poison search follows the chosen weapon set and keeps the result labelled while inspecting another", ctx do
+    %{scope: scope, ws: ws, conn: conn} = ctx
+    dagger = measured_dagger(physical: {12, 21}, fire: {100, 152})
+    {:ok, ws} = Explore.change(scope, ws, {:save, nil, dagger, "main2", :current, "2"})
+    {:ok, ws} = Explore.change(scope, ws, {:save, nil, item("unique:97"), "gloves", :current, "2"})
+    {:ok, view, _} = live(log_in_user(conn, scope.user), ~p"/builds/#{ws.plan["id"]}/explore?view=routes&set=2")
+    view |> form("#route-objective", primary: "viper_limit") |> render_change()
+    view |> settings_form(%{level: "60"}) |> render_change()
+    assert has_element?(view, "#goal-input", "gem level")
+    assert has_element?(view, "#goal-input[role=status]")
+    assert has_element?(view, "#route-primary[aria-describedby='goal-scope goal-input']")
+    view |> element("#goal-input button") |> render_click()
+    view |> form("#viper-level", level: 15) |> render_submit()
+    view |> element("#show-routes") |> render_click()
+    refute has_element?(view, "#goal-input")
+    assert has_element?(view, "#route-primary[aria-describedby='goal-scope']")
+    assert has_element?(view, "#goal-scope", "Set II")
+    generate(view)
+    assert has_element?(view, "#preview-complete", "poison at limit")
+    assert has_element?(view, ".goal-result", "Plaguefinger")
+    assert has_element?(view, ".goal-result", "Lethal Venom")
+    assert has_element?(view, "#route-sources .node small", "poison/s")
+    view |> element("#explore-set-1") |> render_click()
+    assert has_element?(view, ".goal-result", "Set II")
+    view |> element("#edit-route") |> render_click()
+    assert has_element?(view, "#goal-scope", "Set I")
+    assert has_element?(view, "#generate-routes[disabled]")
+    assert has_element?(view, "#goal-input", "usable dagger")
+    refute has_element?(view, "#route-copy")
+    view |> form("#explore-snapshot", at: "0") |> render_change()
+    assert has_element?(view, "#goal-input", "Add Viper Strike")
+  end
+
+  @tag :no_targets
+  test "an unaffordable dagger explains the missing starting result and the check at the saved level", ctx do
+    ws = workspace(ctx.scope, shadow([]))
+    {:ok, ws} = Explore.change(ctx.scope, ws, {:level, 1})
+    {:ok, ws} = Explore.change(ctx.scope, ws, {:viper_level, 15})
+    weapon = measured_dagger(physical: {100, 140})
+    weapon = Map.put(weapon, "item", "base:Metadata/Items/Weapons/OneHandWeapons/Daggers/FourDagger9")
+    {:ok, ws} = Explore.change(ctx.scope, ws, {:save, nil, weapon, "main1", :current, "1"})
+    {:ok, view, _} = live(log_in_user(ctx.conn, ctx.scope.user), ~p"/builds/#{ws.plan["id"]}/explore?view=routes")
+    view |> form("#route-objective", primary: "viper_limit") |> render_change()
+    assert has_element?(view, "#goal-input", "target level")
+    view |> settings_form(%{level: "65", campaign: "24"}) |> render_change()
+    generate(view)
+    assert has_element?(view, ".goal-result", "Starting tree · No usable dagger")
+    assert has_element?(view, ".goal-result strong", "— →")
+    assert has_element?(view, ".goal-result strong", "/s")
+    view |> element("#route-replace") |> render_click()
+    assert has_element?(view, "#confirm-route .goal-result", "Character level 1")
+    assert has_element?(view, "#confirm-route .goal-result .warning", "usable dagger")
+    refute has_element?(view, "#confirm-route .goal-result strong", "/s")
+  end
+
+  @tag :no_targets
+  test "a calculated life gain is distinct from a missing percentage modifier", %{view: view} do
+    view |> form("#route-objective", primary: "life") |> render_change()
+    view |> settings_form(%{level: "8", campaign: "0", life_percent: "5"}) |> render_change()
+    generate(view)
+    assert has_element?(view, ".goal-result", "Maximum life")
+    assert has_element?(view, "#tree-balance", "No matching tie-breaker modifiers for maximum life")
+    refute has_element?(view, "#route-controls", "No known gain for maximum life")
+  end
+
+  @tag :no_targets
+  test "a failed search for one set cannot show a stale warning on another", ctx do
+    ws = workspace(ctx.scope, shadow([]))
+    {:ok, ws} = Explore.change(ctx.scope, ws, {:viper_level, 15})
+    first = measured_dagger(cold: {80, 100})
+    second = measured_dagger(physical: {80, 100})
+    {:ok, ws} = Explore.change(ctx.scope, ws, {:save, nil, first, "main1", :current, "1"})
+    {:ok, ws} = Explore.change(ctx.scope, ws, {:save, nil, second, "main2", :current, "2"})
+    {:ok, view, _} = live(log_in_user(ctx.conn, ctx.scope.user), ~p"/builds/#{ws.plan["id"]}/explore?view=routes")
+    view |> settings_form(%{level: "2", campaign: "0"}) |> render_change()
+    view |> form("#route-objective", primary: "viper_opening") |> render_change()
+    generate(view)
+    assert has_element?(view, "#route-error", "No eligible poison damage")
+    view |> element("#explore-set-2") |> render_click()
+    refute has_element?(view, "#route-error")
+    view |> element("#explore-set-1") |> render_click()
+    view |> element("#generate-routes") |> render_click()
+    view |> element("#explore-set-2") |> render_click()
+    render_async(view, 5000)
+    refute has_element?(view, "#route-error")
+    generate(view)
+    assert has_element?(view, ".goal-result", "Set II")
+  end
+
+  @tag :no_targets
   test "searchable goals are optional until added and round-trip through named sets", ctx do
     %{view: view, scope: scope, ws: ws, conn: conn} = ctx
     assert has_element?(view, "#goal-query[role=combobox][aria-controls=goal-options]")
@@ -980,6 +1112,31 @@ defmodule YapWeb.FinderTest do
     assert has_element?(view, "#route-controls .summary", "/ 108 shared")
   end
 
+  @tag :no_targets
+  test "a milestone replacement shows one comparison per set at the character's saved level", ctx do
+    %{scope: scope, ws: ws, view: view} = ctx
+    view |> element("#show-equipment") |> render_click()
+    view |> form("#character-level", level: "5") |> render_submit()
+    view |> form("#explore-snapshot", at: "0") |> render_change()
+    view |> element("#show-routes") |> render_click()
+    view |> form("#route-objective", primary: "life") |> render_change()
+    view |> settings_form(%{level: "50", campaign: "0"}) |> render_change()
+    generate(view)
+    assert has_element?(view, "#route-controls .goal-result strong", "630 →")
+    view |> element("#route-replace") |> render_click()
+    assert has_element?(view, "#confirm-changes[open] summary", "Changes to the current build")
+
+    dialog = view |> element("#confirm-route") |> render() |> LazyHTML.from_fragment()
+    rows = dialog |> LazyHTML.query(".build-changes dl div:first-child dd") |> Enum.map(&LazyHTML.text/1)
+    view |> form("#confirm-route-form") |> render_submit()
+    assert {:ok, saved} = Explore.open(scope, ws.plan["id"])
+    assert {:ok, report} = Explore.report(scope, saved, :current, "1")
+    assert saved.level == 5
+    expected = "90 → #{report.ratings.life}"
+    assert dialog |> LazyHTML.query(".goal-result strong") |> LazyHTML.text() |> String.trim() == expected
+    assert rows == [expected, expected]
+  end
+
   test "each level appears once without empty headings or repeated checks in save dialogs", ctx do
     %{scope: scope, conn: conn} = ctx
     ws = workspace(scope, Map.drop(shadow([]), ~w(skills gem_revision)))
@@ -1014,7 +1171,14 @@ defmodule YapWeb.FinderTest do
       view |> element(action) |> render_click()
       assert has_element?(view, "#confirm-route", "Your character stays at level 100.")
       assert has_element?(view, "#confirm-requirements p[data-new=true]", "can no longer equip Gloves")
-      assert has_element?(view, "#preview-requirements p[data-new=false]", "still cannot equip Gloves")
+      assert has_element?(view, "#confirm-target-level", "Target level 30")
+
+      assert has_element?(
+               view,
+               "#confirm-target-level + #preview-requirements p[data-new=false]",
+               "still cannot equip Gloves"
+             )
+
       view |> element("#confirm-route-form button", "Cancel") |> render_click()
     end
   end

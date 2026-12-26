@@ -85,7 +85,9 @@ defmodule Yap.Calculations.Profiles do
          true <- @requirements[id] == {item["required_level"], lvl, str, dex, int},
          true <- Enum.map(rules, &elem(&1, 0)) == effects do
       outside = for {line, :outside} <- rules, do: line
+
       {fields, flags} = for({_, op} <- rules, op != :outside, do: op) |> Enum.split_with(&is_tuple/1)
+
       {:ok, fields, flags, outside}
     else
       _ -> :unreviewed
@@ -99,6 +101,9 @@ defmodule Yap.Calculations.Profiles do
   # profiles. In particular, a line granting extra poison capacity on a
   # weapon with Avatar of Fire is not a reason to recommend that weapon.
   @restrictions %{
+    "Ghostwrithe" =>
+      {"FourUniqueBodyInt1_", "Armours/BodyArmours/FourBodyInt1", "35% of Maximum Life Converted to Energy Shield",
+       :ghostwrithe},
     "Mask of the Sanguimancer" =>
       {"FourUniqueHelmetDexInt2_", "Armours/Helmets/FourHelmetDexInt2", "Blood Magic", :no_mana},
     "Blood Price" => {"FourUniqueHelmetStr8", "Armours/Helmets/FourHelmetStr8", "Blood Magic", :no_mana},

@@ -3,9 +3,18 @@ defmodule YapWeb.ExploreLive.Finder do
 
   alias Yap.{Explore, Trees}
   alias Yap.Builds.{Allocation, Plan}
-  alias Yap.Calculations.{Objective, Report, Rules}
+  alias Yap.Calculations.{Objective, Report, Rules, Target}
   alias Yap.Explore.{Goals, Routing}
-  alias YapWeb.ExploreLive.{Experiment, Passives, Results}
+  alias YapWeb.ExploreLive.{Estimates, Experiment, Passives, Results}
+
+  # When neither tree has an estimate, the comparison already explains
+  # what is missing and links to the relevant inputs.
+  defp preview_target(route, experiment) do
+    case Target.result(route) do
+      %{before: %{value: nil}, after: %{value: nil}} when not is_nil(experiment) -> nil
+      result -> result
+    end
+  end
 
   @impl true
   def update(assigns, socket) do
@@ -16,9 +25,11 @@ defmodule YapWeb.ExploreLive.Finder do
     ws = if local && local.goals.version > ws.goals.version, do: local, else: ws
     experiment = assigns[:experiment]
     refresh = is_nil(local) or ws.goals.version != local.goals.version or experiment != socket.assigns[:experiment]
+    changed_set = Map.has_key?(assigns, :set) and socket.assigns[:set] != assigns.set
     socket = assign(socket, %{assigns | workspace: ws})
 
     if not refresh do
+      socket = if changed_set, do: switch_set(socket), else: socket
       s = socket.assigns
       inspected = s.inspected && inspect_node(context(s), s, s.inspected.key)
       {:ok, socket |> assign(inspected: inspected) |> project()}
@@ -60,6 +71,17 @@ defmodule YapWeb.ExploreLive.Finder do
       {:ok, if(experiment, do: select(socket, experiment.route), else: socket)}
     end
   end
+
+  # A completed preview keeps the label of the set it optimized while
+  # the player inspects another. In the editor, discard a stale search
+  # or its error so it cannot describe the newly selected set.
+  defp switch_set(%{assigns: %{goal: %{primary: key}, selected: nil, library: nil} = s} = socket)
+       when key != :weighted do
+    socket = if s.job, do: cancel_async(socket, s.job), else: socket
+    assign(socket, job: nil, error: nil)
+  end
+
+  defp switch_set(socket), do: socket
 
   @impl true
   def handle_event("dismiss", _, socket), do: {:noreply, assign(socket, confirm: nil, error: nil)}
@@ -178,6 +200,13 @@ defmodule YapWeb.ExploreLive.Finder do
     {:noreply, reset(socket, %{goal | origin: origin})}
   end
 
+  def handle_event("primary", %{"primary" => value}, socket) do
+    case Objective.primary(value) do
+      nil -> {:noreply, socket}
+      key -> update_settings(socket, %{socket.assigns.goal | primary: key})
+    end
+  end
+
   def handle_event("settings", %{"route" => params}, socket) when is_map(params) do
     goal = socket.assigns.goal
 
@@ -242,6 +271,8 @@ defmodule YapWeb.ExploreLive.Finder do
     update_goal(socket, %{goal | ascendancy: id, weights: weights})
   end
 
+  def handle_event("travel", _, %{assigns: %{goal: %{primary: :life}}} = socket), do: {:noreply, socket}
+
   def handle_event("travel", %{"attribute" => attribute}, socket) when attribute in ~w(str dex int) do
     update_goal(socket, %{socket.assigns.goal | travel: attribute}, :travel)
   end
@@ -293,14 +324,14 @@ defmodule YapWeb.ExploreLive.Finder do
   end
 
   def handle_event("generate", _, socket) do
-    %{workspace: ws, current_scope: scope, at: at, goal: goal} = socket.assigns
+    %{workspace: ws, current_scope: scope, at: at, set: set, goal: goal} = socket.assigns
     job = {:routes, make_ref()}
 
     {:noreply,
      socket
      |> assign(job: job, error: nil, inspected: nil)
      |> project()
-     |> start_async(job, fn -> Explore.routes(scope, ws, at, goal) end)}
+     |> start_async(job, fn -> Explore.routes(scope, ws, at, goal, set) end)}
   end
 
   def handle_event("edit", _, socket) do
@@ -376,8 +407,18 @@ defmodule YapWeb.ExploreLive.Finder do
 
   defp number(_), do: :invalid
 
+  defp primary_form(goal), do: to_form(%{"primary" => to_string(goal.primary)}, as: nil)
+
+  defp goal_hint(:weighted, _), do: nil
+  defp goal_hint(_, nil), do: "goal-scope"
+  defp goal_hint(_, _), do: "goal-scope goal-input"
+
   defp settings(goal) do
-    values = %{"level" => goal.level, "campaign" => goal.campaign, "ascendancy_points" => goal.ascendancy_points}
+    values = %{
+      "level" => goal.level,
+      "campaign" => goal.campaign,
+      "ascendancy_points" => goal.ascendancy_points
+    }
 
     params =
       for {key, weight} <- goal.weights, into: values do
@@ -437,10 +478,11 @@ defmodule YapWeb.ExploreLive.Finder do
     excluded = for key <- Enum.sort(goal.excluded), do: Passives.describe(ctx, key)
     mode = if goal.kind == :tree, do: "Complete tree", else: "Connect pins"
     branch = branch_name(s.branches, goal.ascendancy)
-    travel = String.upcase(goal.travel)
+    travel = String.upcase(Objective.travel(goal))
 
     [
       "#{mode} · #{branch} · #{travel} travel",
+      if(goal.primary != :weighted, do: "Primary goal · " <> Objective.primary_label(goal.primary)),
       "Level #{goal.level} · #{points(goal.campaign, "campaign point")}",
       if(goal.kind == :tree && goal.ascendancy, do: points(goal.ascendancy_points, "Ascendancy point")),
       if(required != [], do: "Required · " <> names(%{entries: required})),
@@ -470,7 +512,7 @@ defmodule YapWeb.ExploreLive.Finder do
         socket = assign(socket, workspace: ws, conflict: keep, notice: nil)
 
         if edit in [:settings, :reset] and is_nil(s.selected) do
-          {:noreply, assign(socket, goal: goal, settings: settings(goal), error: nil)}
+          {:noreply, assign(socket, goal: goal, settings: settings(goal), primary_form: primary_form(goal), error: nil)}
         else
           {:noreply, reset(socket, goal)}
         end
@@ -491,6 +533,7 @@ defmodule YapWeb.ExploreLive.Finder do
     |> assign(
       goal: goal,
       settings: settings(goal),
+      primary_form: primary_form(goal),
       pinned: pinned,
       excluded: excluded,
       constrained: Objective.constrained?(ctx.tree, goal),
@@ -547,7 +590,7 @@ defmodule YapWeb.ExploreLive.Finder do
       node = Passives.describe(ctx, entry.key, route.tree["allocated"][entry.key])
       Map.put(entry, :name, node.name)
     end
-    |> Enum.sort_by(&{&1[:cost], &1.name, &1.key})
+    |> Enum.sort_by(&{&1[:cost], -(&1[:gain] || 0), &1.name, &1.key})
   end
 
   defp benefits(entries) do
@@ -558,10 +601,13 @@ defmodule YapWeb.ExploreLive.Finder do
   end
 
   defp weights(goal) do
-    goal
-    |> Objective.priorities()
-    |> Enum.sort_by(&goal.weights[&1], :desc)
-    |> Enum.map_join(" · ", &"#{Objective.priority_label(&1)} #{goal.weights[&1]}")
+    labels =
+      goal
+      |> Objective.priorities()
+      |> Enum.sort_by(&goal.weights[&1], :desc)
+      |> Enum.map_join(" · ", &"#{Objective.priority_label(&1)} #{goal.weights[&1]}")
+
+    if goal.primary == :weighted, do: labels, else: "Tie-breakers · " <> labels
   end
 
   defp travel_changes(counts) do
@@ -636,11 +682,14 @@ defmodule YapWeb.ExploreLive.Finder do
           {is_nil(goal.ascendancy),
            "Choose an Ascendancy in #{if route.trial, do: "Routes", else: "Edit goals"} to include its passives."},
           {ascendancy > 0, "#{points(ascendancy)} left in Ascendancy. #{unspent(route)}"},
-          {missing != [], "No known gain for #{Enum.join(missing, ", ")}."}
+          {missing != [], missing_bonuses(goal.primary, missing)}
         ],
         show,
         do: text
   end
+
+  defp missing_bonuses(:weighted, keys), do: "No known gain for #{Enum.join(keys, ", ")}."
+  defp missing_bonuses(_, keys), do: "No matching tie-breaker modifiers for #{Enum.join(keys, ", ")}."
 
   defp unspent(%{trial: %{}, insights: %{decisions: [_ | _]}}), do: "Review the available notables in Routes."
   defp unspent(%{insights: %{decisions: [_ | _]}}), do: "Review the notables below to unlock more bonuses."
@@ -834,7 +883,8 @@ defmodule YapWeb.ExploreLive.Finder do
   defp message(:priority, _), do: "Choose a weight from 0 to 10 for each goal."
   defp message(:allowance, _), do: "Check the target level, campaign and Ascendancy points for this tree."
   defp message(:empty, _), do: "Require at least one passive."
-  defp message(:no_goals, _), do: "Give at least one bonus a weight above zero to build a tree."
+  defp message(:no_goals, _), do: "Choose a calculated goal or give a bonus a weight above zero."
+  defp message({:target, key, reason}, _), do: Estimates.target_error(key, reason)
 
   defp message(:no_bonuses, _),
     do:
@@ -898,6 +948,7 @@ defmodule YapWeb.ExploreLive.Finder do
   defp label(:reuse), do: "Prefer reuse"
   defp label(:fresh), do: "From class start"
   defp label(:efficient), do: "Useful path"
+  defp label(:preferred), do: "Path with tie-breakers"
   defp label(:weighted), do: "Weighted goals"
   defp label(:economical), do: "Fewer refunds"
   defp label(:trade), do: "Same points"

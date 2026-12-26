@@ -1,6 +1,7 @@
 defmodule YapWeb.ExploreLive.Results do
   use YapWeb, :html
   alias Yap.Calculations.Objective
+  alias YapWeb.ExploreLive.Estimates
 
   @names %{
     "helmet" => "Helmet",
@@ -13,12 +14,16 @@ defmodule YapWeb.ExploreLive.Results do
     "ring2" => "Ring 2"
   }
   @equipment_metrics [
-    {:life, "Maximum life", ""},
+    {:life, "Flat life", ""},
+    {:armour, "Flat armour", ""},
+    {:final_life, "More or less life", "%"},
+    {:life_to_shield, "Life converted to energy shield", "%"},
+    {:evasion_as_armour, "Evasion gained as armour", "%"},
     {:life_percent, "Maximum life modifier", "%"},
     {:mana_percent, "Maximum mana modifier", "%"},
-    {:shield, "Maximum energy shield", ""},
+    {:shield, "Flat energy shield", ""},
     {:shield_percent, "Energy shield modifier", "%"},
-    {:evasion, "Evasion rating", ""},
+    {:evasion, "Flat evasion", ""},
     {:evasion_percent, "Evasion modifier", "%"},
     {:armour_percent, "Armour modifier", "%"},
     {:spirit, "Spirit", ""},
@@ -35,6 +40,26 @@ defmodule YapWeb.ExploreLive.Results do
     {:lightning, "Lightning resistance", "%"},
     {:chaos, "Chaos resistance", "%"},
     {:attack_damage, "Attack damage", "%"},
+    {:area_damage, "Area damage", "%"},
+    {:attack_area_damage, "Attack area damage", "%"},
+    {:dagger_damage, "Dagger damage", "%"},
+    {:one_handed_damage, "One-handed weapon damage", "%"},
+    {:one_handed_melee_damage, "One-handed melee weapon damage", "%"},
+    {:dual_attack_damage, "Attack damage while dual wielding", "%"},
+    {:attack_as_chaos, "Attack damage as extra chaos", "%"},
+    {:extra_chaos, "Damage as extra chaos", "%"},
+    {:extra_physical, "Damage as extra physical", "%"},
+    {:extra_fire, "Damage as extra fire", "%"},
+    {:extra_cold, "Damage as extra cold", "%"},
+    {:extra_lightning, "Damage as extra lightning", "%"},
+    {:physical_as_chaos, "Physical damage as extra chaos", "%"},
+    {:physical_as_fire, "Physical damage as extra fire", "%"},
+    {:physical_as_lightning, "Physical damage as extra lightning", "%"},
+    {:elemental_as_fire, "Elemental damage as extra fire", "%"},
+    {:elemental_as_lightning, "Elemental damage as extra lightning", "%"},
+    {:elemental_as_cold, "Elemental damage as extra cold", "%"},
+    {:cold_as_lightning, "Cold damage as extra lightning", "%"},
+    {:lightning_as_cold, "Lightning damage as extra cold", "%"},
     {:physical_damage, "Physical damage", "%"},
     {:skill_speed, "Skill speed", "%"},
     {:critical_unique, "Critical damage bonus against unique enemies", "%"},
@@ -87,7 +112,8 @@ defmodule YapWeb.ExploreLive.Results do
 
     {goals, others} = Enum.split_with(bonuses, fn {key, _} -> Map.has_key?(assigns.weights, key) end)
     goals = Enum.sort_by(goals, fn {key, _} -> assigns.weights[key] end, :desc)
-    assigns = assign(assigns, :rows, Keyword.values(goals) ++ attrs ++ Keyword.values(others))
+    calculated = Estimates.changes(assigns.change.calculated)
+    assigns = assign(assigns, :rows, Keyword.values(goals) ++ calculated ++ attrs ++ Keyword.values(others))
 
     ~H"""
     <div class="build-changes">
@@ -110,6 +136,7 @@ defmodule YapWeb.ExploreLive.Results do
       </div>
       <p :for={text <- @change.lost} class="hint">Removed · {text}</p>
       <p :for={text <- @change.gained}>{text}</p>
+      <p :if={@change.viper_issue} class="hint">{Estimates.reason(@change.viper_issue)}</p>
       <p :if={@change.incomplete} class="hint">Some rolls, effects or requirements are unverified.</p>
     </div>
     """
@@ -137,6 +164,7 @@ defmodule YapWeb.ExploreLive.Results do
   defp display({nil, :unknown}, _), do: "Unknown"
   defp display({nil, _}, _), do: "—"
   defp display({n, :blocked}, unit), do: signed(n) <> unit <> " blocked"
+  defp display({n, :converted}, unit), do: signed(n) <> unit <> " converted"
   defp display({n, :partial}, unit), do: signed(n) <> unit <> " known"
   defp display({n, :provisional}, unit), do: signed(n) <> unit <> " provisional"
   defp display({n, :conditional}, unit), do: signed(n) <> unit <> " conditional"

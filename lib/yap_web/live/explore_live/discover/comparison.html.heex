@@ -1,6 +1,8 @@
 <section class="equipment-comparison" id="equipment-comparison" aria-labelledby="comparison-title">
   <% item = @comparison.item %>
   <% goal = @comparison.goal %>
+  <% metric = comparison_metric(goal.primary, @shown) %>
+  <% error = shared_error(@comparison.rows) %>
   <div class="heading">
     <div>
       <h2 tabindex="-1" id="comparison-title" phx-mounted={JS.focus()}>{item.name}</h2>
@@ -18,6 +20,7 @@
       Level {goal.level} · {goal.campaign} campaign
       <span :if={goal.ascendancy}> · {goal.ascendancy_points} Ascendancy</span>
     </span>
+    <strong :if={metric} class="metric" id="comparison-metric">{Objective.primary_label(metric)}</strong>
   </div>
   <div class="scenarios" role="group" aria-label="Compare trees">
     <button
@@ -29,22 +32,54 @@
       phx-value-scenario={scenario}
       phx-target={@myself}
       aria-pressed={to_string(@scenario == scenario)}
+      aria-describedby={metric && "comparison-metric"}
       disabled={!@shown[scenario]}
     >
       <strong>{Experiment.title(scenario)}</strong>
       <%= if option = @shown[scenario] do %>
+        <span :if={metric} class="amount">{comparison_amount(metric, option)}</span>
         <span class="cost">
           {option.route.budget.passive} shared · {option.route.budget.ascendancy} Asc.
         </span>
         <span class="verdict" data-status={to_string(option.works?)}>{Experiment.status(option)}</span>
+        <span :if={option.poison && is_number(option.poison.value) && metric not in [:viper_opening, :viper_limit]}>
+          Opening poison · {Estimates.target_amount(:viper_opening, option.poison)}
+        </span>
         <span :if={option.verdict.status != :blocked} class="hint">{source_label(option)}</span>
       <% else %>
-        <span class="warning">{failure(@comparison.rows[scenario].error)}</span>
+        <%= if error do %>
+          <span class="hint">Unavailable</span>
+        <% else %>
+          <span class="warning">{failure(@comparison.rows[scenario].error)}</span>
+        <% end %>
       <% end %>
     </button>
   </div>
   <div class="reading">
-    <p role="status">{contrast(@shown)}</p>
+    <p role="status" id="comparison-result">
+      <%= cond do %>
+        <% @comparison.outcome == :all_hits -> %>
+          {swap_effect(@shown)}
+          {replan_effect(@shown)}
+        <% error -> %>
+          Neither replan was available.
+        <% true -> %>
+          {contrast(@shown)}
+          {same_passives(@shown)}
+      <% end %>
+    </p>
+    <p :if={error} class="warning" id="replan-error">
+      {failure(error)}
+      <button :if={needs_equipment?(error)} type="button" class="btn sm link" phx-click="equipment">
+        My equipment
+      </button>
+    </p>
+    <.poison_setup
+      :if={@comparison.outcome == :all_hits and is_nil(error)}
+      status={@shown[@scenario].poison.status}
+      primary={goal.primary}
+      set={@set}
+    />
     <p :for={notice <- notices(@shown[@scenario])} class="warning">{notice}</p>
     <p :if={@shown.current.kinship && !@shown[@scenario].kinship} class="hint">
       Refunding Trusted Kinship removes 30% more reservation efficiency for companion skills
@@ -76,8 +111,12 @@
   <p class="hint">
     <%= if @comparison.purpose == :fit do %>
       No required passives. Both replans adjust your existing tree · {MapSet.size(goal.excluded)} excluded
+      <span :if={goal.primary != :weighted}>
+        · Up to {Yap.Calculations.Detours.extra_points()} extra points toward {Objective.primary_label(goal.primary)}
+      </span>
     <% else %>
       Both replans use your saved goals in Routes · {map_size(goal.pins)} required · {MapSet.size(goal.excluded)} excluded
+      <span :if={goal.primary != :weighted}> · {Objective.primary_label(goal.primary)} first</span>
       <span :for={key <- Yap.Calculations.Objective.priorities(goal)}>
         · {Yap.Calculations.Objective.priority_label(key)} {goal.weights[key]}
       </span>

@@ -4,7 +4,7 @@ defmodule YapWeb.ExploreLive do
   alias Yap.{Explore, Trees}
   alias Yap.Calculations.{Equipment, Mechanics}
   alias Yap.Gear.Picker
-  alias YapWeb.ExploreLive.{Discover, Finder, Inventory, Results}
+  alias YapWeb.ExploreLive.{Discover, Estimates, Finder, Inventory, Results}
   import YapWeb.ExploreLive.Results, only: [numeral: 1, slot_name: 1]
 
   @impl true
@@ -232,7 +232,8 @@ defmodule YapWeb.ExploreLive do
         equipped: equipped,
         report: report,
         provisional: Yap.Calculations.Report.incomplete?(report),
-        viper: Enum.any?(report.skills, &(&1.parts != [])),
+        viper: not is_nil(report.viper),
+        viper_form: to_form(%{"level" => workspace.viper_level}, as: nil),
         metrics: metrics,
         slots: slots,
         class_name: branch["name"] || plan["class"],

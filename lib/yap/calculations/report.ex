@@ -3,7 +3,7 @@ defmodule Yap.Calculations.Report do
   Known contributions and dependencies for one weapon set. No DPS, effective
   life, crafting validity or unconditional uptime is inferred from this report.
   """
-  alias Yap.Calculations.{Requirements, Rules}
+  alias Yap.Calculations.{Character, Requirements, Rules, Viper}
 
   def toxicity_effect, do: "Overwhelming Toxicity doubles your poison limit. Poisons have 50% less duration."
 
@@ -37,17 +37,15 @@ defmodule Yap.Calculations.Report do
     gaps = item_gaps(active, provisional, item_limits)
     limits = restrictions(reliable, totals)
 
-    poison =
-      cond do
-        is_map_key(limits.blocked, :poison) -> :blocked
-        is_map_key(limits.possible, :poison) -> :provisional
-        true -> :available
-      end
-
+    poison = poison_status(limits)
     metrics = metrics(totals, effects, gaps, limits)
+    ratings = Character.estimates(input, totals, reliable, gaps)
+    viper = viper_estimate(skills, input.weapon_set, active, verified, totals, reliable, poison)
 
     %{
       rules: Rules.version(),
+      ratings: ratings,
+      viper: viper,
       set: input.weapon_set,
       attributes: Rules.attributes(input.attributes, totals),
       totals: totals,
@@ -82,6 +80,58 @@ defmodule Yap.Calculations.Report do
         repeat_blocked: lethal
       }
     }
+  end
+
+  # Use the same skill rows, support constants and weapon checks when
+  # estimating branches. Actual eligibility is checked on the fitted tree.
+  def viper_model(input, items, totals) do
+    case Enum.find(input.skills, &Viper.skill?/1) do
+      nil ->
+        {:error, :skill}
+
+      row ->
+        details = skill(row, input, items, totals, items)
+        Viper.prepare(details, items, input.weapon_set, :available)
+    end
+  end
+
+  # A travel choice can verify a dagger or change which hand is active.
+  # Reuse the fitted loadout without rebuilding the entire report.
+  def viper_estimate(input, assessment) do
+    active = assessment.active
+    verified = Map.drop(active, assessment.provisional)
+    totals = spirit(assessment.totals)
+    reliable = assessment.verified_totals
+    status = reliable |> restrictions(totals) |> poison_status()
+
+    skills =
+      for row <- input.skills, Viper.skill?(row), do: skill(row, input, active, totals, verified)
+
+    viper_estimate(skills, input.weapon_set, active, verified, totals, reliable, status)
+  end
+
+  defp poison_status(limits) do
+    cond do
+      is_map_key(limits.blocked, :poison) -> :blocked
+      is_map_key(limits.possible, :poison) -> :provisional
+      true -> :available
+    end
+  end
+
+  defp viper_estimate(skills, set, active, verified, totals, reliable, status) do
+    off = "off" <> set
+    uncertain = match?(%{type: "Dagger"}, active[off]) and not is_map_key(verified, off)
+    status = if uncertain and status == :available, do: :provisional, else: status
+
+    case Viper.calculate(skills, active, set, totals, status) do
+      %{status: :calculated} = result ->
+        confirmed = if totals == reliable, do: result, else: Viper.calculate(skills, verified, set, reliable, status)
+        uncertain = for key <- [:hands, :limit, :burst_limit, :duration], result[key] != confirmed[key], do: key
+        Map.merge(result, %{provisional: uncertain != [], uncertain: uncertain})
+
+      result ->
+        result
+    end
   end
 
   def warnings_at_level(%Requirements{} = check, level) when level in 1..100 do
@@ -166,11 +216,14 @@ defmodule Yap.Calculations.Report do
     |> Enum.sort()
   end
 
-  def incomplete?(%{coverage: coverage, skills: skills}) do
-    coverage.passives != [] or coverage.missing != [] or coverage.grants > 0 or
+  def incomplete?(%{coverage: coverage, skills: skills} = report) do
+    (not is_nil(report[:viper]) and
+       (report.viper.status != :calculated or is_nil(report.viper.burst_limit))) or
+      coverage.passives != [] or coverage.missing != [] or coverage.grants > 0 or
       Enum.any?(skills, &(&1.other_supports > 0 or &1.weapon == :unknown)) or
       Enum.any?(coverage.items, fn {_, gap} ->
-        gap.unknown_requirements or gap.missing != [] or gap.outside != [] or (gap.unique and not gap.reviewed)
+        gap.unknown_requirements or gap.missing != [] or gap.ratings != [] or gap.outside != [] or
+          (gap.unique and not gap.reviewed)
       end)
   end
 
@@ -188,6 +241,9 @@ defmodule Yap.Calculations.Report do
         cond do
           not is_map_key(totals, key) ->
             :unknown
+
+          key == :evasion and totals[:evasion_to_armour] == 1 ->
+            :converted
 
           is_map_key(limits.blocked, key) ->
             :blocked
@@ -217,7 +273,7 @@ defmodule Yap.Calculations.Report do
 
   defp uncertain?(%{source: %{type: :item, key: slot}, stat: stat}, gaps) do
     gap = gaps[slot]
-    gap.unknown_requirements or (gap.unique and not gap.reviewed and not Rules.restriction?(stat))
+    gap.unknown_requirements or stat in gap.unverified_rolls
   end
 
   defp uncertain?(_, _), do: false
@@ -276,12 +332,22 @@ defmodule Yap.Calculations.Report do
 
       {unknown, labels} = Enum.unzip(missing)
 
+      ratings =
+        for {key, label, _} <- item.defences,
+            Rules.applies?(item, key, passives),
+            not Map.has_key?(item.values, key),
+            do: {key, label}
+
       {slot,
        %{
          unknown_requirements: slot in provisional,
+         # Requirements.assess/2 retains reviewed fixed effects on partial
+         # profiles, but drops entered rolls when verifying equipment.
+         unverified_rolls: if(item.unique and not item.reviewed, do: Map.keys(item.values), else: []),
          transformed: Rules.transformed?(slot, passives),
          missing: labels,
-         unknown: unknown,
+         ratings: Keyword.values(ratings),
+         unknown: unknown ++ Keyword.keys(ratings),
          outside: item.outside,
          unique: item.unique,
          reviewed: item.unique and item.reviewed
@@ -333,6 +399,7 @@ defmodule Yap.Calculations.Report do
           id: effect["id"],
           name: effect["active_skill"]["display_name"],
           triggered: effect != primary,
+          multiplier: Viper.damage_multiplier(effect, input.viper_level),
           poison: values["global_poison_on_hit"] == 1,
           more: values["active_skill_poison_effect_+%_final"],
           separate: values["display_skill_hits_with_both_weapons_when_dual_wielding"] == 1,
@@ -342,14 +409,11 @@ defmodule Yap.Calculations.Report do
       end
 
     linked =
-      for effect <- supports,
+      for key <- row.supports,
           viper,
-          effect["id"] == "SupportDeadlyPoisonPlayerTwo",
-          values = constants(effect),
-          more = values["support_deadly_poison_poison_effect_+%_final"],
-          hit = values["support_deadly_poison_hit_damage_+%_final"] do
-        %{id: effect["id"], name: "Deadly Poison II", more: more, hit: hit}
-      end
+          [effect] <- [input.scaling[key]["effects"]],
+          support = Viper.support(effect["id"], constants(effect)),
+          do: support
 
     %{
       id: row.id,
@@ -359,6 +423,7 @@ defmodule Yap.Calculations.Report do
       requires: restrictions || [],
       parts: parts,
       supports: linked,
+      requested_level: if(viper, do: input.viper_level),
       level: if(viper, do: viper_values(primary, input.viper_level)),
       other_supports: length(row.supports) - length(linked)
     }

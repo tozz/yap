@@ -26,6 +26,24 @@ defmodule YapWeb.ExperimentTest do
     render_async(view, 10_000)
   end
 
+  defp compare_gloves(ctx, plan, items, goal) do
+    ws = workspace(ctx.scope, plan)
+    {:ok, ws} = Explore.change(ctx.scope, ws, {:level, goal.level})
+    {:ok, ws} = Explore.change(ctx.scope, ws, {:viper_level, 16})
+
+    equipped =
+      for {slot, item} <- items, reduce: ws do
+        current ->
+          {:ok, next} = Explore.change(ctx.scope, current, {:save, nil, item, slot, :current, "1"})
+          next
+      end
+
+    {:ok, saved} = Explore.save_goal(ctx.scope, equipped, :current, goal)
+    view = open(ctx.conn, saved, "all_hits")
+    compare(view, "plaguefinger")
+    view
+  end
+
   test "Connect pins and comparisons ignore the same hidden Complete tree allowance", ctx do
     view = open(ctx.conn, ctx.ws)
     click(view, "show-routes")
@@ -129,6 +147,167 @@ defmodule YapWeb.ExperimentTest do
     assert {:ok, copy} = Explore.open(ctx.scope, id)
     assert copy.plan["gear"]["off1"]["item"] == "unique:443"
     assert copy.items[copy.slots["off1"]]["label"] == "Forest"
+  end
+
+  test "Discover explains how to measure poison while preserving a comparison without any skill", ctx do
+    plan = Map.drop(shadow([]), ~w(skills gem_revision))
+    ws = workspace(ctx.scope, plan)
+    view = open(ctx.conn, ws)
+    click(view, "discover-all_hits")
+    assert has_element?(view, "#poison-setup", "add Viper Strike to Set I in Skills")
+    compare(view, "plaguefinger")
+    assert has_element?(view, "#scenario-current", "Physical and chaos only")
+    refute has_element?(view, "#scenario-current", "No active source")
+    assert has_element?(view, "#scenario-direct", "All hit damage counts")
+    assert has_element?(view, "#comparison-result", "Both replans chose the same passives")
+    assert has_element?(view, "#poison-setup", "gem level and dagger damage")
+    refute has_element?(view, "#equipment-comparison", "Opening poison")
+    click(view, "explore-set-2")
+    assert has_element?(view, "#poison-setup", "Set II")
+    assert {:ok, ^ws} = Explore.open(ctx.scope, ws.plan["id"])
+  end
+
+  test "weighted comparisons show the direct swap even when both trees have the same physical hit", ctx do
+    ws = workspace(ctx.scope, shadow([]))
+    weapon = measured_dagger(physical: {30, 60})
+    {:ok, ws} = Explore.change(ctx.scope, ws, {:viper_level, 15})
+    {:ok, ws} = Explore.change(ctx.scope, ws, {:save, nil, weapon, "main1", :current, "1"})
+    goal = %Objective{ascendancy: "Shadow1", kind: :tree, level: 20, campaign: 0, weights: %{poison: 5, faster: 5}}
+    {:ok, ws} = Explore.save_goal(ctx.scope, ws, :current, goal)
+    view = open(ctx.conn, ws, "all_hits")
+    compare(view, "plaguefinger")
+    assert has_element?(view, "#comparison-result", "direct swap leaves estimated opening poison damage unchanged")
+    assert has_element?(view, "#comparison-result", "no elemental damage")
+    assert has_element?(view, "#comparison-metric", "Viper Strike · opening poison")
+
+    for arm <- ~w(current direct with_item without_item) do
+      assert has_element?(view, "#scenario-#{arm} .amount", "/s")
+    end
+
+    view |> element("#poison-setup button", "Routes") |> render_click()
+    assert has_element?(view, "#route-primary option[selected][value=weighted]")
+    assert {:ok, ^ws} = Explore.open(ctx.scope, ws.plan["id"])
+  end
+
+  test "unverified daggers direct players to equipment before any damage entry or search", ctx do
+    ws = workspace(ctx.scope, shadow([]))
+    {:ok, ws} = Explore.change(ctx.scope, ws, {:viper_level, 15})
+    {:ok, ws} = Explore.change(ctx.scope, ws, {:save, nil, item("unique:471"), "main1", :current, "1"})
+    goal = %Objective{ascendancy: "Shadow1", kind: :tree, primary: :viper_opening, level: 65}
+    {:ok, ws} = Explore.save_goal(ctx.scope, ws, :current, goal)
+    view = open(ctx.conn, ws, "all_hits")
+    assert has_element?(view, "#poison-setup", "verified requirements")
+    compare(view, "plaguefinger")
+    assert has_element?(view, "#replan-error", "verified requirements")
+    assert has_element?(view, "#scenario-with_item:disabled", "Unavailable")
+    assert has_element?(view, "#scenario-without_item:disabled", "Unavailable")
+    refute has_element?(view, "#poison-setup")
+    refute has_element?(view, "#route-controls .goal-result")
+    refute has_element?(view, "#equipment-comparison .case", "verified requirements")
+    click(view, "show-routes")
+    assert has_element?(view, "#goal-input", "verified requirements")
+    assert has_element?(view, "#generate-routes:disabled")
+    view |> element("#goal-input button", "My equipment") |> render_click()
+    assert has_element?(view, "#equipment-view")
+  end
+
+  test "Discover compares the calculated goal in all scenarios and rechecks the copy", ctx do
+    ws = workspace(ctx.scope, shadow([]))
+    weapon = measured_dagger(physical: {20, 32}, fire: {80, 175})
+    {:ok, ws} = Explore.change(ctx.scope, ws, {:viper_level, 15})
+    {:ok, ws} = Explore.change(ctx.scope, ws, {:save, nil, weapon, "main1", :current, "1"})
+    goal = %Objective{ascendancy: "Shadow1", kind: :tree, primary: :viper_opening, level: 50}
+    {:ok, ws} = Explore.save_goal(ctx.scope, ws, :current, goal)
+    view = open(ctx.conn, ws, "all_hits")
+    compare(view, "plaguefinger")
+
+    assert has_element?(view, "#comparison-metric", "Viper Strike · opening poison")
+
+    for arm <- ~w(current direct with_item without_item) do
+      assert has_element?(view, "#scenario-#{arm} .amount", "/s")
+    end
+
+    assert has_element?(view, "#comparison-result", "direct swap adds")
+    refute has_element?(view, "#poison-setup")
+    refute has_element?(view, "#comparison-result", "no elemental damage")
+    assert has_element?(view, "#route-controls .goal-result", "Plaguefinger")
+    click(view, "route-copy")
+    assert has_element?(view, "#trial-save-details", "hypothetical")
+    assert has_element?(view, "#confirm-route .goal-result", "opening poison")
+    refute has_element?(view, "#confirm-route .goal-result", "Plaguefinger")
+  end
+
+  test "a replan can gain elemental damage from the same passive in both trees", ctx do
+    monk = %{shadow([]) | "class" => "Monk", "ascendancy" => nil}
+    goal = %Objective{kind: :route, level: 20, campaign: 0, pins: %{"32683" => true}}
+    view = compare_gloves(ctx, monk, %{"main1" => measured_dagger(physical: {20, 35})}, goal)
+
+    assert has_element?(view, "#comparison-result", "opening poison damage unchanged")
+    assert has_element?(view, "#comparison-result", "cold damage through Essence of the Mountain")
+    assert has_element?(view, "#scenario-with_item .amount", "30.06/s")
+    assert has_element?(view, "#scenario-without_item .amount", "28.63/s")
+  end
+
+  test "the selected replan can equip a dagger the direct swap cannot", ctx do
+    weapon = measured_dagger(physical: {20, 35}, fire: {35, 75})
+    dagger = Map.put(weapon, "item", "base:Metadata/Items/Weapons/OneHandWeapons/Daggers/FourDagger3")
+    goal = %Objective{ascendancy: "Shadow1", kind: :tree, primary: :viper_opening, level: 62, campaign: 0}
+    view = compare_gloves(ctx, shadow([]), %{"main1" => dagger}, goal)
+
+    assert has_element?(view, "#scenario-with_item[aria-pressed=true] .amount", "/s")
+    refute has_element?(view, "#poison-setup")
+    click(view, "scenario-direct")
+    assert has_element?(view, "#poison-setup", "usable dagger")
+  end
+
+  test "unknown supports keep the swap estimate partial even when its starting value is zero", ctx do
+    goal = %Objective{kind: :tree, level: 18, campaign: 0, ascendancy: "Shadow1", weights: %{attack_damage: 8}}
+
+    for {support, ranges, expected} <- [
+          {"SupportGemChaosInfusion", [fire: {20, 35}], "0/s partial"},
+          {"SupportGemFireInfusion", [physical: {20, 35}], "20.45/s partial"}
+        ] do
+      plan = put_in(shadow([]), ["skills", Access.at(0), "supports"], [support])
+      view = compare_gloves(ctx, plan, %{"main1" => measured_dagger(ranges)}, goal)
+      assert has_element?(view, "#scenario-current .amount", expected)
+      assert has_element?(view, "#comparison-result", "excludes unverified support effects")
+      refute has_element?(view, "#comparison-result", "this stab deals no elemental damage")
+    end
+  end
+
+  test "a glove swap can increase the opening poison and reduce the ordinary limit", ctx do
+    items = %{
+      "main1" => measured_dagger(physical: {20, 35}, fire: {6, 9}),
+      "gloves" => item("unique:83"),
+      "boots" => item("base:Metadata/Items/Armours/Boots/FourBootsInt1", %{"dex" => 40})
+    }
+
+    goal = %Objective{kind: :tree, primary: :viper_opening, level: 37, campaign: 0, ascendancy: "Shadow1"}
+    opening = compare_gloves(ctx, shadow([]), items, goal)
+    assert has_element?(opening, "#comparison-result", "adds 7.81/s to estimated opening poison damage")
+    assert has_element?(opening, "#comparison-result", "ordinary poison limit changes from 2 to 1")
+    limit = compare_gloves(ctx, shadow([]), items, %{goal | primary: :viper_limit})
+    assert has_element?(limit, "#comparison-result", "reduces estimated poison damage at the limit by 20.82/s")
+    assert has_element?(limit, "#comparison-metric", "poison at limit")
+  end
+
+  test "Discover copy and replacement leave the target-level values in the preview", ctx do
+    ws = workspace(ctx.scope, shadow([]))
+    {:ok, ws} = Explore.change(ctx.scope, ws, {:level, 5})
+    goal = %Objective{ascendancy: "Shadow1", kind: :tree, primary: :life, level: 50, campaign: 0}
+    {:ok, ws} = Explore.save_goal(ctx.scope, ws, :current, goal)
+    view = open(ctx.conn, ws, "all_hits")
+    compare(view, "plaguefinger")
+    assert has_element?(view, "#route-controls .goal-result strong", "630 →")
+
+    for {action, label} <- [{"route-copy", "Changes in the copy"}, {"route-replace", "Changes to the current build"}] do
+      click(view, action)
+      assert has_element?(view, "#confirm-changes:not([open]) summary", label)
+      assert has_element?(view, "#confirm-route .goal-result strong", "90 →")
+      assert has_element?(view, "#confirm-route .build-changes dd", "90 →")
+      refute has_element?(view, "#confirm-route .build-changes dd", "630 →")
+      click(view, "cancel-route")
+    end
   end
 
   test "weighted comparisons point to the controls that actually exist", ctx do

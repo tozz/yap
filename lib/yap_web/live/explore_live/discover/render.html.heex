@@ -120,6 +120,12 @@
                 </div>
               </div>
               <p :if={item.trial.unknown != []} class="hint">Unknown rolls · {Enum.join(item.trial.unknown, ", ")}</p>
+              <.poison_setup
+                :if={item.role == :plaguefinger}
+                status={@discovery.viper_status}
+                primary={@discovery.objective.primary}
+                set={@set}
+              />
               <%= if @job && elem(@job, 1) == item.role do %>
                 <div class="working">
                   <span role="status">Replanning with and without {item.name}…</span>

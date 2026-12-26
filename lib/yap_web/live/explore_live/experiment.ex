@@ -15,6 +15,8 @@ defmodule YapWeb.ExploreLive.Experiment do
   def status(%{source: :provisional}), do: "Requirements unclear"
   def status(%{source: :absent}), do: "Inactive item"
   def status(%{verdict: verdict}), do: status(verdict)
+  def status(%{outcome: :all_hits, status: :missing}), do: "Physical and chaos only"
+  def status(%{outcome: :all_hits, status: :allowed}), do: "All hit damage counts"
   def status(%{status: :allowed}), do: "Allowed"
   def status(%{status: :conditional}), do: "Conditional"
   def status(%{status: :missing}), do: "No active source"

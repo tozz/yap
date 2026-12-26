@@ -9,6 +9,22 @@ defmodule Yap.ExploreFixtures do
   @ring "base:Metadata/Items/Rings/FourRingLake2"
 
   def dagger, do: @dagger
+
+  def measured_dagger(ranges) do
+    damage = for {type, {low, high}} <- ranges, into: %{}, do: {to_string(type), %{"min" => low, "max" => high}}
+    Map.put(item(@dagger), "damage", damage)
+  end
+
+  def assassin(revision) do
+    {:ok, tree} = Trees.fetch(revision)
+
+    Map.merge(Plan.new(tree, "Shadow", false), %{
+      "ascendancy" => "Shadow1",
+      "gem_revision" => Gems.latest()[Gems.patch(tree.version)],
+      "skills" => shadow([])["skills"]
+    })
+  end
+
   def ring, do: @ring
   def item(id, rolls \\ %{}), do: %{"item" => id, "rolls" => rolls}
 

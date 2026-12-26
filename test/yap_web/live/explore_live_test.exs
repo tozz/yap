@@ -68,6 +68,93 @@ defmodule YapWeb.ExploreLiveTest do
     assert Builds.load(scope, ws.plan["id"])["sequence"] == 1
   end
 
+  test "paste fills editable damage properties, previews privately and preserves explicit manual corrections",
+       %{conn: conn, path: path, scope: scope, ws: ws} do
+    {:ok, view, _} = live(log_in_user(conn, scope.user), path)
+    assert has_element?(view, "#estimate-life", "1230")
+    assert has_element?(view, "#viper-result", "usable dagger")
+    view |> form("#character-level", level: "65") |> render_submit()
+    assert has_element?(view, "#estimate-life", "810")
+    view |> form("#viper-level", level: "20") |> render_submit()
+    view |> element("#equip-main1") |> render_click()
+    view |> form("#find-equipment", query: "Glass Shank") |> render_change()
+    view |> element("#equipment-results .pick[phx-value-id='#{dagger()}']") |> render_click()
+
+    view
+    |> form("#owned-item", equipment: %{damage: %{physical: %{min: "5"}}, label: "Twin fang", rolls: %{life: "27"}})
+    |> render_change()
+
+    assert has_element?(view, "#equipment-picker [role=alert]", "minimum first")
+
+    view
+    |> form("#read-weapon", equipment: %{text: "Physical Damage: 45-99\nElemental Damage: 3-17"})
+    |> render_submit()
+
+    assert has_element?(view, "#weapon-paste [role=alert]", "groups elemental damage")
+    refute has_element?(view, "#damage-physical-min[value='45']")
+
+    text = "Private name\nPhysical Damage: 45-99 (augmented)\nFire Damage: 3-17"
+    view |> form("#read-weapon", equipment: %{text: text}) |> render_submit()
+    assert has_element?(view, "#weapon-paste [role=status]", "Ranges filled")
+    assert has_element?(view, "#damage-physical-min[value='45']")
+    assert has_element?(view, "#damage-fire-max[value='17']")
+    assert has_element?(view, "#roll-life[value='27']")
+    assert has_element?(view, "#equipment-preview", "opening poison/s")
+    assert {:ok, %{items: items}} = Explore.open(scope, ws.plan["id"])
+    assert items == %{}
+    view |> form("#owned-item", equipment: %{damage: %{physical: %{min: "102"}}}) |> render_submit()
+    assert has_element?(view, "#equipment-picker [role=alert]", "minimum first")
+    assert has_element?(view, "#damage-physical-min[value='102']")
+    view |> form("#owned-item", equipment: %{damage: %{physical: %{min: "45", max: "101"}}}) |> render_submit()
+    refute has_element?(view, "#equipment-picker")
+    assert has_element?(view, "#viper-main", "Initial stab")
+    assert has_element?(view, "#hit-breakdown", "Hit only")
+    assert has_element?(view, "#viper-result", "16 s Necrotic Poison")
+    assert has_element?(view, "#estimate-life", "837")
+    assert {:ok, saved} = Explore.open(scope, ws.plan["id"])
+    saved_item = saved.items[saved.slots["main1"]]
+    assert saved_item["damage"]["physical"] == %{"min" => 45, "max" => 101}
+    assert saved_item["label"] == "Twin fang"
+    refute Map.has_key?(saved_item, "text")
+    view |> element("#explore-set-2") |> render_click()
+    refute has_element?(view, "#viper-main")
+    assert has_element?(view, "#estimate-life", "810")
+  end
+
+  test "a shared glove displays measured defences and changes poison eligibility only on applicable weapons",
+       %{conn: conn, path: path, scope: scope, ws: ws} do
+    {:ok, ws} = Explore.change(scope, ws, {:viper_level, 15})
+    {:ok, _} = Explore.change(scope, ws, {:save, nil, measured_dagger(fire: {20, 40}), "main1", :current, "1"})
+    {:ok, view, _} = live(log_in_user(conn, scope.user), path)
+    assert has_element?(view, "#viper-result .warning", "No damage from the verified effects")
+    view |> element("#equip-gloves") |> render_click()
+    view |> form("#find-equipment", query: "Plaguefinger") |> render_change()
+    view |> element("#equipment-results .pick[phx-value-id='unique:97']") |> render_click()
+    refute has_element?(view, "#weapon-ranges")
+    view |> form("#owned-item", equipment: %{rolls: %{evasion: "15", shield: "11"}}) |> render_change()
+    assert has_element?(view, "#equipment-preview", "opening poison/s")
+    assert has_element?(view, "#equipment-preview", "Energy shield")
+    view |> form("#owned-item") |> render_submit()
+    assert has_element?(view, "#viper-result", "Plaguefinger includes elemental")
+    refute has_element?(view, "#hit-breakdown", "Hit only")
+    assert has_element?(view, "#estimate-shield", "11")
+  end
+
+  test "blocked support capacity is explicit while the duration cost still applies", %{conn: conn, scope: scope} do
+    plan = put_in(shadow(), ["skills", Access.at(0), "supports"], ["SupportGemComorbidity"])
+    ws = workspace(scope, plan)
+    {:ok, ws} = Explore.change(scope, ws, {:viper_level, 7})
+    {:ok, _} = Explore.change(scope, ws, {:save, nil, measured_dagger(physical: {40, 100}), "main1", :current, "1"})
+    {:ok, view, _} = live(log_in_user(conn, scope.user), ~p"/builds/#{plan["id"]}/explore")
+    assert has_element?(view, "#requirement-0", "blocked by Lethal Venom")
+    assert has_element?(view, "#requirement-0", "20% less poison duration")
+    assert has_element?(view, "#viper-result", "3.42 s")
+    view |> element("#equip-main1") |> render_click()
+    view |> form("#find-equipment", query: "Glass Shank") |> render_change()
+    view |> element("#equipment-results .pick[phx-value-id='#{dagger()}']") |> render_click()
+    assert has_element?(view, "#equipment-preview", "Enter the damage ranges")
+  end
+
   test "snapshot and level are separate from guide allocation", %{conn: conn, scope: scope} do
     milestone = %{"allocated" => %{}, "title" => "Act 2", "ascendancy" => nil}
     ws = workspace(scope, Map.put(shadow(), "milestones", [milestone]))

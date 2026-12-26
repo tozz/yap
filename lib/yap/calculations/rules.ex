@@ -8,7 +8,7 @@ defmodule Yap.Calculations.Rules do
   alias Yap.Calculations.Mechanics.Passive
   alias Yap.Calculations.PassiveText
 
-  @version 5
+  @version 6
   @stats %{
     "base_strength" => [:str],
     "base_dexterity" => [:dex],
@@ -23,6 +23,7 @@ defmodule Yap.Calculations.Rules do
     "intelligence_+%" => [:int_percent],
     "all_attributes_+%" => [:str_percent, :dex_percent, :int_percent],
     "gemling_all_attributes_+%_final" => [:final_attributes],
+    "gemling_double_basic_attribute_bonuses" => [:double_attribute_bonus],
     "keystone_hollow_palm_technique" => [:hollow_palm],
     "keystone_arcane_archery" => [:arcane_archery],
     "keystone_lord_of_the_wilds" => [:lord_of_wilds],
@@ -35,6 +36,9 @@ defmodule Yap.Calculations.Rules do
     "keystone_fire_spells_become_chaos_spells" => [:fire_spell_chaos],
     "base_maximum_life" => [:life],
     "maximum_life_+%" => [:life_percent],
+    "titan_maximum_life_+%_final" => [:final_life],
+    "oracle_maximum_life_+%_final" => [:final_life],
+    "maximum_life_%_to_convert_to_maximum_energy_shield" => [:life_to_shield],
     "life_regeneration_rate_+%" => [:life_regen],
     "maximum_mana_+%" => [:mana_percent],
     "mana_regeneration_rate_+%" => [:mana_regen],
@@ -42,6 +46,8 @@ defmodule Yap.Calculations.Rules do
     "stun_threshold_+%" => [:stun_threshold],
     "ailment_threshold_+%" => [:ailment_threshold],
     "physical_damage_reduction_rating_+%" => [:armour_percent],
+    "base_physical_damage_reduction_rating" => [:armour],
+    "evasion_rating_%_to_gain_as_armour" => [:evasion_as_armour],
     "base_evasion_rating" => [:evasion],
     "base_maximum_energy_shield" => [:shield],
     "maximum_energy_shield_+%" => [:shield_percent],
@@ -60,6 +66,26 @@ defmodule Yap.Calculations.Rules do
     "base_chaos_damage_resistance_%" => [:chaos],
     "damage_+%" => [:generic_damage],
     "attack_damage_+%" => [:attack_damage],
+    "attack_area_damage_+%" => [:attack_area_damage],
+    "area_damage_+%" => [:area_damage],
+    "dagger_damage_+%" => [:dagger_damage],
+    "damage_+%_with_one_handed_weapons" => [:one_handed_damage],
+    "damage_+%_with_one_handed_melee_weapons" => [:one_handed_melee_damage],
+    "damage_while_dual_wielding_+%" => [:dual_attack_damage],
+    "non_skill_base_all_damage_%_to_gain_as_chaos_with_attacks" => [:attack_as_chaos],
+    "non_skill_base_all_damage_%_to_gain_as_chaos" => [:extra_chaos],
+    "non_skill_base_all_damage_%_to_gain_as_physical" => [:extra_physical],
+    "non_skill_base_all_damage_%_to_gain_as_fire" => [:extra_fire],
+    "non_skill_base_all_damage_%_to_gain_as_cold" => [:extra_cold],
+    "non_skill_base_all_damage_%_to_gain_as_lightning" => [:extra_lightning],
+    "non_skill_base_physical_damage_%_to_gain_as_chaos" => [:physical_as_chaos],
+    "non_skill_base_physical_damage_%_to_gain_as_fire" => [:physical_as_fire],
+    "non_skill_base_physical_damage_%_to_gain_as_lightning" => [:physical_as_lightning],
+    "non_skill_base_elemental_damage_%_to_gain_as_fire" => [:elemental_as_fire],
+    "non_skill_base_elemental_damage_%_to_gain_as_cold" => [:elemental_as_cold],
+    "non_skill_base_elemental_damage_%_to_gain_as_lightning" => [:elemental_as_lightning],
+    "non_skill_base_cold_damage_%_to_gain_as_lightning" => [:cold_as_lightning],
+    "non_skill_base_lightning_damage_%_to_gain_as_cold" => [:lightning_as_cold],
     "attack_speed_+%" => [:attack_speed],
     "physical_damage_+%" => [:physical_damage],
     "elemental_damage_+%" => [:elemental_damage],
@@ -147,8 +173,14 @@ defmodule Yap.Calculations.Rules do
   @poison_damage ~w(poison opening duration slowed_duration faster extra_poison double_poison poison_chance opening_chance final_poison_duration reapply)a
   @bleeding [:bleed, :bleed_duration]
   @ignite [:ignite, :ignite_duration]
-  @personal_damage ~w(generic_damage attack_damage spell_damage melee_damage projectile_damage hit_unique
-                      hit_rare_unique critical_damage critical_unique)a
+  @personal_damage ~w(generic_damage attack_damage spell_damage melee_damage projectile_damage area_damage
+                      attack_area_damage dagger_damage one_handed_damage one_handed_melee_damage dual_attack_damage
+                      hit_unique hit_rare_unique critical_damage critical_unique)a
+  # A gain is restricted by the damage it adds, regardless of its source.
+  @cold_lightning_gains ~w(extra_cold elemental_as_cold lightning_as_cold extra_lightning elemental_as_lightning
+                           physical_as_lightning cold_as_lightning)a
+  @non_fire_gains @cold_lightning_gains ++ ~w(extra_physical extra_chaos physical_as_chaos attack_as_chaos)a
+  @elemental_gains @cold_lightning_gains ++ ~w(extra_fire elemental_as_fire physical_as_fire)a
   @restrictions [
     {:fixed_life, [:life, :life_percent, :life_regen, :chaos],
      "Chaos Inoculation fixes maximum Life at 1 and grants immunity to chaos damage."},
@@ -169,7 +201,8 @@ defmodule Yap.Calculations.Rules do
      "Withering Disintegration prevents damage over time, including poison."},
     {:only_fire,
      [:physical_damage, :cold_damage, :lightning_damage, :chaos_damage, :cold_penetration, :lightning_penetration] ++
-       @poison_damage, "Avatar of Fire prevents physical damage and all other non-fire damage, including poison."},
+       @non_fire_gains ++ @poison_damage,
+     "Avatar of Fire prevents physical damage and all other non-fire damage, including poison."},
     {:no_elemental_damage,
      [
        :elemental_damage,
@@ -181,13 +214,13 @@ defmodule Yap.Calculations.Rules do
        :fire_penetration,
        :lightning_penetration,
        :cold_penetration
-     ], "Your weapon prevents elemental damage."},
+     ] ++ @elemental_gains, "Your weapon prevents elemental damage."},
     {:no_elemental_ailments, [:shock, :chill | @ignite], "Plaguefinger prevents elemental ailments."},
     {:no_spirit, [:reservation, :herald_efficiency, :companion_efficiency],
      "Spirit reservation efficiency cannot help without Spirit."},
     {:no_mana, [:mana, :mana_percent, :mana_regen], "Blood Magic removes Mana."},
     {:evasion_to_armour, [:evasion, :evasion_percent],
-     "Iron Reflexes converts Evasion to Armour. The conversion is not calculated."},
+     "Iron Reflexes converts base Evasion to Armour before percentage modifiers."},
     {:shield_to_mana, [:shield, :shield_percent],
      "Eldritch Battery converts Energy Shield to Mana. The conversion is not calculated."}
   ]
@@ -231,6 +264,17 @@ defmodule Yap.Calculations.Rules do
     else
       {keys, reason}
     end
+  end
+
+  # Chaos Inoculation leaves one life. Round the incoming shield before
+  # applying percentage bonuses, just as Character.ratings/3 does.
+  defp restriction(:shield_to_mana, %{fixed_life: 1, life_to_shield: value}, keys, _) when round(value / 100) == 0 do
+    {keys,
+     "Eldritch Battery converts native energy shield to mana. With Chaos Inoculation, life conversion rounds to zero."}
+  end
+
+  defp restriction(:shield_to_mana, %{life_to_shield: value}, _, _) when value > 0 do
+    {[:shield], "Eldritch Battery converts native energy shield to mana before life converts to energy shield."}
   end
 
   defp restriction(_, _, keys, reason), do: {keys, reason}
@@ -299,6 +343,19 @@ defmodule Yap.Calculations.Rules do
   # Conditions stay attached to their own contributions. Never fold an
   # opening hit, a triggered hit or a weapon-local stat into a global sum.
   defp scope(:opening), do: {:poison_magnitude, :increase, :unpoisoned}
+  defp scope(:dagger_damage), do: {:damage, :increase, :daggers}
+  defp scope(:one_handed_damage), do: {:damage, :increase, :one_handed_weapons}
+  defp scope(:one_handed_melee_damage), do: {:damage, :increase, :one_handed_melee_weapons}
+  defp scope(:dual_attack_damage), do: {:attack_damage, :increase, :dual_wielding}
+  defp scope(:attack_area_damage), do: {:area_damage, :increase, :attacks}
+  defp scope(:life_to_shield), do: {:life, :convert, :always}
+  defp scope(:final_life), do: {:life, :multiply, :always}
+  defp scope(:double_attribute_bonus), do: {:attribute_bonus, :double, :always}
+  defp scope(:attack_as_chaos), do: {:attack_as_chaos, :gain, :attacks}
+
+  defp scope(stat) when stat in @non_fire_gains or stat in @elemental_gains or stat == :evasion_as_armour,
+    do: {stat, :gain, :always}
+
   defp scope(:critical_unique), do: {:critical_damage_bonus, :increase, :unique_enemy}
   defp scope(:hit_unique), do: {:hit_damage, :increase, :unique_enemy}
   defp scope(:hit_rare_unique), do: {:hit_damage, :increase, :rare_or_unique_enemy}
@@ -351,6 +408,7 @@ defmodule Yap.Calculations.Rules do
               :attack_speed,
               :attack_damage,
               :generic_damage,
+              :area_damage,
               :physical_damage,
               :elemental_damage,
               :fire_damage,
@@ -512,7 +570,12 @@ defmodule Yap.Calculations.Rules do
         {key, div(amount * factor, 100)}
       end
 
-    for key <- item.flags, applies?(item, key, passives), into: values, do: {key, 1}
+    for key <- item.flags, applies?(item, key, passives), into: values do
+      case key do
+        :ghostwrithe -> {:life_to_shield, 35}
+        _ -> {key, 1}
+      end
+    end
   end
 
   @attribute_factors %{str: :str_percent, dex: :dex_percent, int: :int_percent}
