@@ -146,19 +146,19 @@
           color: var(--color-primary);
           cursor: pointer;
         }
-        .sequence {
-          margin-top: 1rem;
-          ol {
-            padding-inline-start: 1.375rem;
-            list-style: decimal;
-          }
-          li {
-            margin-top: 0.875rem;
-            text-wrap: pretty;
-          }
-          li::marker {
-            color: var(--color-primary);
-          }
+      }
+      .sequence {
+        margin-top: 1rem;
+        ol {
+          padding-inline-start: 1.375rem;
+          list-style: decimal;
+        }
+        li {
+          margin-top: 0.875rem;
+          text-wrap: pretty;
+        }
+        li::marker {
+          color: var(--color-primary);
         }
       }
       #save-character {
