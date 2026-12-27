@@ -772,7 +772,11 @@
       <%= if route.trial do %>
         <details :if={@confirm.changes != []} id="trial-passives">
           <summary>
-            {route.delta.totals.added} added · {route.delta.totals.refunded} refunded · {route.delta.totals.changed} changed
+            <%= if route.trial.scenario == :improve do %>
+              {Experiment.refunds(@experiment.cost)} · {route.delta.totals.added} added · {route.delta.totals.refunded} removed · {route.delta.totals.changed} changed
+            <% else %>
+              {route.delta.totals.added} added · {route.delta.totals.refunded} refunded · {route.delta.totals.changed} changed
+            <% end %>
           </summary>
           <p :for={change <- @confirm.changes}>
             <strong>{change.label} {length(change.entries)}</strong> · {names(change)}
@@ -834,7 +838,7 @@
           label="Build name"
           maxlength="60"
           required
-          value={copy_name(@workspace.plan["name"])}
+          value={copy_name(@workspace.plan["name"], route.trial)}
         />
         <%= if @confirm.action == :milestone do %>
           <.input
@@ -856,7 +860,10 @@
           />
         <% end %>
         <.input
-          :if={@confirm.action == :replace and @workspace.goals.data["weights"] not in [nil, %{}]}
+          :if={
+            @confirm.action == :replace and Yap.Explore.Trial.allowed?(route.trial, :clear_weights) and
+              @workspace.goals.data["weights"] not in [nil, %{}]
+          }
           type="checkbox"
           id="clear-weights-on-replace"
           name="clear_weights"

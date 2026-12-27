@@ -34,6 +34,15 @@ defmodule Yap.Calculations.Equipment do
   def slots(set) when set in ~w(1 2 3), do: ["main" <> set, "off" <> set | @shared]
   def slots(_), do: []
 
+  # A physical item can be shared across sets but never worn twice in
+  # the same set. Include stored hands even if a milestone hides set III.
+  def distinct?(loadout) do
+    Enum.all?(~w(1 2 3), fn branch ->
+      ids = loadout |> Map.take(slots(branch)) |> Map.values()
+      Enum.uniq(ids) == ids
+    end)
+  end
+
   def catalogue_item(picker, id) when is_binary(id) and byte_size(id) <= 512 do
     with true <- String.starts_with?(id, ["base:", "unique:"]),
          %{} = item <- picker.items[id] do
@@ -77,6 +86,7 @@ defmodule Yap.Calculations.Equipment do
            weapon: weapon?(base),
            requirements: requirements(base, nil),
            bonuses: @bonuses,
+           grants: base["skills_granted"] || [],
            effects: [],
            outside: [],
            flags: [],
@@ -103,6 +113,7 @@ defmodule Yap.Calculations.Equipment do
            weapon: weapon?(base),
            requirements: requirements(base, item["required_level"]),
            bonuses: bonuses,
+           grants: if(reviewed, do: Yap.Calculations.Profiles.grants(item), else: []),
            effects: item["effects"] || [],
            outside: outside,
            flags: flags,

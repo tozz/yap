@@ -54,7 +54,7 @@ defmodule Yap.Calculations.Difference do
   defp certainty(viper, key) do
     cond do
       key in viper.uncertain -> :provisional
-      viper.unverified > 0 -> :partial
+      viper.unverified > 0 or key in Map.get(viper, :missing_inputs, []) -> :partial
       true -> :known
     end
   end

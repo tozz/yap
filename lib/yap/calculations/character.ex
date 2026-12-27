@@ -11,33 +11,46 @@ defmodule Yap.Calculations.Character do
 
   @keys [:life, :armour, :evasion, :shield]
 
-  def estimates(input, stats, reliable, gaps) do
-    if supported?(input) do
-      calc = fn totals -> ratings(input.equipment.level, input.attributes, totals) end
-      values = calc.(stats)
-      confirmed = if reliable == stats, do: values, else: calc.(reliable)
-      missing = gaps |> Map.values() |> Enum.flat_map(& &1.unknown) |> MapSet.new()
-      incomplete_life = not values.life_sources.fixed and Enum.any?([:life, :all, :str], &MapSet.member?(missing, &1))
+  # The source is the displayed rating of a single equipped item, before
+  # character modifiers. The same relation drives both the calculation
+  # and the prompt for missing values.
+  @transfers [
+    {:evasion_per_glove_armour, "gloves", :armour, :evasion},
+    {:evasion_per_helmet_shield, "helmet", :shield, :evasion},
+    {:armour_per_boot_shield, "boots", :shield, :armour},
+    {:shield_per_eight_helmet_armour, "helmet", :armour, :shield},
+    {:body_evasion_per_shield, "body", :evasion, :shield},
+    {:body_shield_as_life, "body", :shield, :life}
+  ]
 
-      incomplete = %{
-        life: incomplete_life,
-        armour:
-          MapSet.member?(missing, :armour) or
-            ((stats[:evasion_to_armour] == 1 or is_map_key(stats, :evasion_as_armour)) and
-               MapSet.member?(missing, :evasion)),
-        evasion: stats[:evasion_to_armour] != 1 and MapSet.member?(missing, :evasion),
-        shield:
-          not is_map_key(stats, :no_shield) and
-            ((not is_map_key(stats, :shield_to_mana) and MapSet.member?(missing, :shield)) or
-               (incomplete_life and is_map_key(stats, :life_to_shield)))
-      }
+  def estimates(input, assessment, gaps) do
+    if supported?(input) do
+      %{totals: stats, active: active, verified_totals: reliable, provisional: provisional} = assessment
+      values = ratings(input.equipment.level, input.attributes, stats, active)
+
+      confirmed =
+        if reliable == stats and provisional == [] do
+          values
+        else
+          verified =
+            Map.reject(active, fn {slot, item} -> slot in provisional or (item.unique and not item.reviewed) end)
+
+          ratings(input.equipment.level, input.attributes, reliable, verified)
+        end
+
+      missing =
+        for {slot, gap} <- gaps, key <- gap.unknown, reduce: MapSet.new() do
+          fields -> fields |> MapSet.put(key) |> MapSet.put({slot, key})
+        end
+
+      inputs = inputs(stats, values.life_sources.fixed)
 
       status =
         for key <- @keys, into: %{} do
           state =
             cond do
               confirmed[key] != values[key] -> :provisional
-              incomplete[key] -> :partial
+              Enum.any?(inputs[key], &MapSet.member?(missing, &1)) -> :partial
               true -> :known
             end
 
@@ -48,13 +61,51 @@ defmodule Yap.Calculations.Character do
     end
   end
 
-  def ratings(level, base_attributes, stats) do
-    strength = Rules.attributes(base_attributes, stats).str
+  def missing_inputs(report, key) do
+    fields = inputs(report.totals, report.ratings.life_sources.fixed)[key] || []
+
+    direct =
+      for {slot, gap} <- Enum.sort(report.coverage.items),
+          {field, label} <- Enum.zip(gap.unknown, gap.missing ++ gap.ratings),
+          field in fields or {slot, field} in fields,
+          do: {slot, label}
+
+    Enum.uniq(direct ++ (get_in(report.coverage, [:dependencies, key]) || []))
+  end
+
+  # Keep the prompt for missing equipment rolls in sync with conversions.
+  defp inputs(stats, fixed) do
+    life = if fixed, do: [], else: [:life, :all, :str]
+    life = if not fixed and is_map_key(stats, :life_per_four_dex), do: [:dex | life], else: life
+    evasion = stats[:evasion_to_armour] == 1
+    shield = if is_map_key(stats, :shield_to_mana), do: [], else: [:shield]
+    shield = if is_map_key(stats, :life_to_shield), do: shield ++ life, else: shield
+    evade = if is_map_key(stats, :evasion_per_ten_int), do: [:evasion, :int, :all], else: [:evasion]
+
+    direct = %{
+      life: life,
+      armour: if(evasion or is_map_key(stats, :evasion_as_armour), do: [:armour, :evasion], else: [:armour]),
+      evasion: if(evasion, do: [], else: evade),
+      shield: if(is_map_key(stats, :no_shield), do: [], else: shield)
+    }
+
+    for {rule, slot, source, dest} <- @transfers, is_map_key(stats, rule), reduce: direct do
+      inputs ->
+        for {key, fields} <- direct, dest in fields, reduce: inputs do
+          acc -> Map.update!(acc, key, &[{slot, source} | &1])
+        end
+    end
+  end
+
+  def ratings(level, base_attributes, stats, items \\ %{}) do
+    attributes = Rules.attributes(base_attributes, stats)
+    stats = from_equipment(stats, items)
+    strength = attributes.str
     inherent = if stats[:giants_blood] == 1, do: strength, else: 2 * strength
     from_strength = if stats[:double_attribute_bonus] == 1, do: 2 * inherent, else: inherent
 
     base = 16 + 12 * level
-    flat = Map.get(stats, :life, 0)
+    flat = Map.get(stats, :life, 0) + div(attributes.dex, 4) * Map.get(stats, :life_per_four_dex, 0)
     fixed = stats[:fixed_life] == 1
     life = if fixed, do: 1, else: base + from_strength + flat
     conversion = min(100, Map.get(stats, :life_to_shield, 0))
@@ -72,6 +123,8 @@ defmodule Yap.Calculations.Character do
       end
 
     evasion = 7 + Map.get(stats, :evasion, 0)
+    bonus = div(attributes.int, 10) * Map.get(stats, :evasion_per_ten_int, 0)
+    evasion_stats = Map.update(stats, :evasion_percent, bonus, &(&1 + bonus))
     converted = if stats[:evasion_to_armour] == 1, do: evasion, else: 0
     armour = (Map.get(stats, :armour, 0) + converted) * 100 + evasion * Map.get(stats, :evasion_as_armour, 0)
 
@@ -89,7 +142,7 @@ defmodule Yap.Calculations.Character do
     %{
       life: maximum,
       armour: rating(armour, stats, :armour_percent, 100),
-      evasion: rating(evasion - converted, stats, :evasion_percent),
+      evasion: rating(evasion - converted, evasion_stats, :evasion_percent),
       shield: shield,
       life_sources: %{
         level: level,
@@ -103,6 +156,25 @@ defmodule Yap.Calculations.Character do
       }
     }
   end
+
+  defp from_equipment(stats, items) do
+    for {rule, slot, source, dest} <- @transfers,
+        factor = stats[rule],
+        factor > 0,
+        item = items[slot],
+        Rules.applies?(item, source, stats),
+        value = item.values[source],
+        reduce: stats do
+      totals ->
+        amount = transfer(rule, value, factor)
+        Map.update(totals, dest, amount, &(&1 + amount))
+    end
+  end
+
+  defp transfer(:body_shield_as_life, value, factor), do: div(value * factor, 100)
+  defp transfer(:body_evasion_per_shield, value, step), do: div(value, step)
+  defp transfer(:shield_per_eight_helmet_armour, value, factor), do: div(value, 8) * factor
+  defp transfer(_, value, factor), do: value * factor
 
   defp rating(base, stats, key, scale \\ 1), do: max(0, round(base * (100 + Map.get(stats, key, 0)) / (100 * scale)))
 end

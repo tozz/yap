@@ -361,6 +361,16 @@ defmodule Yap.Calculations.Viper do
   @gain_stats @gains |> Map.values() |> Enum.flat_map(&Keyword.values/1)
   def gains_damage?(effects), do: Enum.any?(@gain_stats, &(Map.get(effects, &1, 0) > 0))
 
+  # For branch prices only. Sockets that differ only in unrelated stats
+  # can share one hit calculation. Final reports still use every stat.
+  @rate_stats @shared ++
+                @gain_stats ++
+                Map.values(@modifiers) ++
+                ~w(dual_attack_damage melee_damage elemental_damage elemental_attack
+                   faster poison opening extra_poison double_poison lethal all_hit_damage
+                   no_elemental_damage no_damage_over_time only_fire)a
+  def rate_effects(bonuses), do: Map.filter(bonuses, fn {stat, _} -> stat in @rate_stats end)
+
   # Identify the passives behind new elemental damage in a comparison.
   # A gain from an absent damage type contributes nothing, even when a
   # different passive grants the same destination element.

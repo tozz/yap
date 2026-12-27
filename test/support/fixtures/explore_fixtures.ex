@@ -63,6 +63,22 @@ defmodule Yap.ExploreFixtures do
     })
   end
 
+  # Level 90 Assassin. Two independent links through a loop mean that
+  # refunding both can disconnect otherwise unrelated parts of the tree.
+  def poison_assassin do
+    plan = shadow(~w(
+      1420 1599 1990 2408 2500 3597 3640 4083 4743 5048 5655 6030 6078 7054 7294 7576 8560 10364 10733
+      11604 12174 12237 12253 12925 13799 14262 14267 14658 14882 15671 16387 17088 17101 17372 17724
+      18055 18864 20916 21746 22517 23374 24958 25055 25362 26598 27513 27910 28272 28976 29458 29517
+      31273 31286 32183 32701 32896 33463 33866 34015 35173 35644 35696 35985 36479 36576 36778 36931
+      37026 37250 37691 38025 38676 39307 39881 40462 41017 41580 41877 42118 42596 42750 42857 42959
+      43677 44360 44553 45012 45193 45304 46782 47009 49220 49485 49996 51741 52695 53595 53698 53938
+      54984 56045 56761 57230 58915 59644 60138 61119 61196 62438 63431 64325 64462 64667 65009
+    ))
+
+    put_in(plan, ["skills", Access.at(0), "supports"], [])
+  end
+
   # Resolve the reference by game identity, rather than assuming a socket
   # number or translated passive name belongs to the same skill next patch.
   def poison_goal(tree, state, style) when style in [:lethal, :stacking] do
@@ -88,6 +104,20 @@ defmodule Yap.ExploreFixtures do
     travel = Map.new(~w(28002 32194 37629 45923 48305 52319 55933), &{&1, "int"})
     passives = Map.new(~w(5571 11335 32905 47190 49547 50084) ++ extra, &{&1, true})
     %{"ascendancy" => "Druid1", "allocated" => Map.merge(travel, passives)}
+  end
+
+  def duelist_milestone do
+    %{
+      "title" => "Masteries",
+      "ascendancy" => "Duelist1",
+      "allocated" => %{"34463" => true, "50042" => true},
+      "sets" => %{"1" => %{"8478" => true}, "3" => %{"59915" => true, "32805" => true}},
+      "skills" => [
+        %{"id" => "SkillGemHeraldOfPlague", "supports" => ["SupportGemDeadlyHeralds"], "set" => "13"},
+        %{"id" => "SkillGemViperStrike", "supports" => [], "set" => "3"},
+        %{"id" => "SkillGemBlink", "supports" => [], "set" => "all"}
+      ]
+    }
   end
 
   def workspace(scope, plan \\ shadow()) do

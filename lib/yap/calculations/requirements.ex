@@ -41,6 +41,7 @@ defmodule Yap.Calculations.Requirements do
     certain =
       for {slot, item} <- active,
           verifiable?(item),
+          not needs_rarity?(item, passives),
           not Rules.transformed?(slot, passives),
           into: %{} do
         # A reviewed restriction can apply even when a unique's entered
@@ -62,7 +63,13 @@ defmodule Yap.Calculations.Requirements do
         certain
       end
 
-    {verified_totals, missing} = apply_items(certain, input.attributes, passives, input.equipment.level, main)
+    {verified_totals, missing} =
+      if certain == active do
+        {totals, %{}}
+      else
+        apply_items(certain, input.attributes, passives, input.equipment.level, main)
+      end
+
     verified = Map.drop(certain, Map.keys(missing))
     provisional = Map.keys(active) -- Map.keys(verified)
 
@@ -88,11 +95,63 @@ defmodule Yap.Calculations.Requirements do
     {totals, Map.drop(items, Map.keys(issues)), issues}
   end
 
+  # A blank attribute is not a confirmed zero. Test the legal upper
+  # bounds only for reachability, using the same activation waves as the
+  # real equipment. An item still cannot unlock itself or bypass a level
+  # or hand restriction. These values never enter the player's totals.
+  def possible_unlocks(_, _, _, []), do: {[], [], []}
+
+  def possible_unlocks(input, passives, active, shortfalls) do
+    attributes = [:all | Enum.flat_map(shortfalls, &Map.keys/1)]
+
+    missing =
+      for {slot, item} <- input.equipment.items,
+          {key, label, range} <- item.bonuses,
+          key in attributes and not is_map_key(item.values, key),
+          Rules.applies?(item, key, passives),
+          do: {slot, key, label, range.last}
+
+    fields = for {slot, _, label, _} <- missing, is_map_key(active, slot), do: {slot, label}
+
+    if fields == [] do
+      {[], [], []}
+    else
+      bounded =
+        Enum.reduce(missing, input, fn {slot, key, _, upper}, acc ->
+          put_in(acc.equipment.items[slot].values[key], upper)
+        end)
+
+      possible = assess(bounded, passives)
+
+      case Map.keys(possible.active) -- Map.keys(active) do
+        [] ->
+          {[], [], []}
+
+        slots ->
+          # Two unlocks can cancel each other. A second dagger changes
+          # the hit and a conversion can erase a newly gained defence.
+          # Bound those effects independently, leaving the other items
+          # and all their prerequisites in place.
+          intermediate =
+            for slot <- slots,
+                length(slots) > 1,
+                item = possible.active[slot],
+                item.flags != [] or item.type == "Dagger",
+                without = update_in(bounded.equipment.items, &Map.delete(&1, slot)),
+                check = assess(without, passives),
+                map_size(check.active) > map_size(active),
+                do: check
+
+          {slots, Enum.sort(fields), [possible | intermediate]}
+      end
+    end
+  end
+
   # For branch estimates only, give the search an opportunity to reach
   # attribute requirements. Every candidate must still go through assess/2.
   def potential(input, passives) do
     %{items: items, level: level} = input.equipment
-    eligible = Map.reject(items, fn {_, item} -> above_level?(item, level) end)
+    eligible = Map.reject(items, fn {_, item} -> above_level?(item, level) or forbidden?(item, passives) end)
 
     if hand_conflict(eligible, input.weapon_set, passives) do
       Map.delete(eligible, "off" <> input.weapon_set)
@@ -197,6 +256,7 @@ defmodule Yap.Calculations.Requirements do
     for slot <- Map.keys(blocked),
         slot != off or possible,
         item = items[slot],
+        not forbidden?(item, totals),
         is_integer(item.requirements.level) and item.requirements.level <= level,
         gaps = deficiencies(item, attrs, totals),
         gaps != [],
@@ -214,6 +274,14 @@ defmodule Yap.Calculations.Requirements do
   # known level gate can rule out its paired off hand at this level.
   defp above_level?(%{requirements: %{level: required}}, level) when is_integer(required), do: required > level
   defp above_level?(_, _), do: false
+
+  # A base alone does not distinguish normal, magic and rare copies.
+  # Under Smith's Masterwork a unique is impossible, an ordinary base
+  # remains provisional until the equipment format records its rarity.
+  defp needs_rarity?(%{slot: "body"}, %{normal_body_only: 1}), do: true
+  defp needs_rarity?(_, _), do: false
+
+  defp forbidden?(item, totals), do: item.unique and needs_rarity?(item, totals)
 
   defp alternatives(gaps, %{int_for_dex: 1}) do
     case List.keytake(gaps, :dex, 0) do
@@ -239,6 +307,13 @@ defmodule Yap.Calculations.Requirements do
   end
 
   defp missing(item, attrs, level, totals, main, pending) do
+    rarity =
+      if forbidden?(item, totals) do
+        ["Smith’s Masterwork requires normal body armour."]
+      else
+        []
+      end
+
     attributes =
       for {key, needed, available} <- deficiencies(item, attrs, totals) do
         "#{needed} #{String.upcase(to_string(key))} required (#{available} available)."
@@ -253,7 +328,7 @@ defmodule Yap.Calculations.Requirements do
       required = if item.type in ~w(Quiver Wand), do: "bow", else: "main weapon"
       ["The #{required} must meet its requirements first." | levels ++ attributes]
     else
-      levels ++ attributes
+      rarity ++ levels ++ attributes
     end
   end
 

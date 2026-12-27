@@ -176,5 +176,30 @@ defmodule YapWeb.ExploreLive.Results do
   def slot_name("main" <> _), do: "Main hand"
   def slot_name("off" <> _), do: "Off hand"
   def slot_name(slot), do: Map.fetch!(@names, slot)
+
+  def item_details(item, entry) do
+    rolls =
+      entry["rolls"]
+      |> Enum.sort()
+      |> Enum.map_join(" · ", fn {key, amount} -> roll(key, amount) end)
+
+    damage =
+      for type <- Yap.Calculations.WeaponDamage.types(), range = entry["damage"][type] do
+        "#{range["min"]}–#{range["max"]} #{type}"
+      end
+
+    [item[:variant], entry["label"], rolls | damage]
+    |> Enum.reject(&(&1 in [nil, ""]))
+    |> Enum.join(" · ")
+  end
+
+  defp roll(key, amount) when key in ~w(attack_speed poison_chance), do: "#{amount}% #{String.replace(key, "_", " ")}"
+  defp roll(key, amount) when key in ~w(fire cold lightning chaos), do: "#{amount}% #{key} resistance"
+  defp roll("all", amount), do: "#{amount} to all attributes"
+  defp roll("shield", amount), do: "#{amount} energy shield"
+  defp roll("spirit", amount), do: "#{amount} Spirit"
+  defp roll(key, amount) when key in ~w(str dex int), do: "#{amount} #{String.upcase(key)}"
+  defp roll(key, amount), do: "#{amount} #{key}"
+
   def numeral(set), do: %{"1" => "I", "2" => "II", "3" => "III"}[set]
 end

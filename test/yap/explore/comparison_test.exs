@@ -615,17 +615,7 @@ defmodule Yap.Explore.ComparisonTest do
   test "set III from a milestone preserves each set, its mastery and the linked skills on a copy", %{scope: scope} do
     base = %{shadow([]) | "class" => "Duelist", "ascendancy" => nil}
 
-    step = %{
-      "title" => "Masteries",
-      "ascendancy" => "Duelist1",
-      "allocated" => %{"34463" => true, "50042" => true},
-      "sets" => %{"1" => %{"8478" => true}, "3" => %{"59915" => true, "32805" => true}},
-      "skills" => [
-        %{"id" => "SkillGemHeraldOfPlague", "supports" => ["SupportGemDeadlyHeralds"], "set" => "13"},
-        %{"id" => "SkillGemViperStrike", "supports" => [], "set" => "3"},
-        %{"id" => "SkillGemBlink", "supports" => [], "set" => "all"}
-      ]
-    }
+    step = duelist_milestone()
 
     ws = workspace(scope, Map.put(base, "milestones", [step]))
     {:ok, ws} = Explore.change(scope, ws, {:save, nil, item(dagger()), "main3", 0, "3"})

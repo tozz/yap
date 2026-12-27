@@ -129,6 +129,10 @@ defmodule Yap.Calculations.Priorities do
     reprice(%{profile | effects: effects, blocked: blocked}, profile.factors)
   end
 
+  # A local respec starts with a measured set. Its keystones are fixed.
+  # The final comparison still checks the candidate's actual item effects.
+  def for_set(profile, blocked), do: restrict(%{profile | restrictions: %{}}, blocked)
+
   # For additive path estimates even all the secondary preferences
   # together cannot outweigh one unit of the primary. Keep the two
   # scores separate for exact ranking and for explanations.
@@ -206,6 +210,18 @@ defmodule Yap.Calculations.Priorities do
 
   def benefit(profile, keys), do: Enum.sum_by(keys, &Map.get(profile.scores, &1, 0))
   def weighted(profile, keys), do: Enum.sum_by(keys, &Map.get(profile.secondary, &1, 0))
+
+  def weighted(profile, keys, blocked) when map_size(blocked) == 0, do: weighted(profile, keys)
+
+  def weighted(profile, keys, blocked) do
+    ignored = Map.keys(blocked)
+
+    Enum.sum_by(keys, fn key ->
+      bonus = Map.get(profile.effects, key, %{}) |> Map.drop(ignored)
+      credit = if MapSet.member?(profile.original, key), do: Map.get(profile.factors, :refunds, 0), else: 0
+      score(bonus, profile.factors) + credit
+    end)
+  end
 
   # Avoiding a refund can earn credit during the search, but by itself
   # it is not a stat boost to advertise on a nearby notable.

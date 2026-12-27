@@ -24,9 +24,10 @@ defmodule Yap.Calculations.Travel do
 
   def flexible?(_, _, _), do: false
 
-  def fit(_, nodes, []), do: {nodes, %{}, {[], 0}}
+  def fit(request, nodes, inputs, keep \\ nil)
+  def fit(_, nodes, [], _), do: {nodes, %{}, {[], 0}}
 
-  def fit(request, nodes, inputs) do
+  def fit(request, nodes, inputs, keep) do
     # A seed can already have been fitted. Start with the player's
     # preferences again, since later bonuses can free up travel choices.
     sockets =
@@ -46,7 +47,16 @@ defmodule Yap.Calculations.Travel do
         {nil, [], {initial.gaps, 0}}
       else
         score = score(initial)
-        context = %{sets: sets, sockets: sockets, preferred: preferred, blocked: initial.blocked, score: score}
+
+        context = %{
+          sets: sets,
+          sockets: sockets,
+          preferred: preferred,
+          blocked: initial.blocked,
+          score: score,
+          keep: keep
+        }
+
         best = {{score, 0, 0, length(sockets)}, [], {initial.gaps, 0}}
         search(context, [%{}], MapSet.new(), best)
       end
@@ -88,7 +98,7 @@ defmodule Yap.Calculations.Travel do
       # Never make a wearable item unusable on another set.
       {best, alternatives} =
         if fit.blocked -- context.blocked == [] do
-          changes = reassign(context.sockets, context.preferred, counts)
+          changes = reassign(context.sockets, context.preferred, counts, context.keep)
           {score, alternatives} = assignment(context, fit, changes, counts, spare)
           rank = {score, Enum.count(changes, &elem(&1, 0)), length(changes), used}
           {min(best, {rank, changes, {fit.gaps, spare}}), alternatives}
@@ -146,7 +156,7 @@ defmodule Yap.Calculations.Travel do
           %{viper: Report.viper_estimate(input, result)}
 
         _ ->
-          %{ratings: Character.estimates(input, result.totals, result.verified_totals, %{})}
+          %{ratings: Character.estimates(input, result, %{})}
       end
 
     Target.measure(report, key).status in [:known, :partial]
@@ -201,7 +211,7 @@ defmodule Yap.Calculations.Travel do
 
   # Use new travel before touching a saved choice. Only give up surplus
   # slots, leaving the rest on their preferred attribute.
-  defp reassign(sockets, preferred, required) do
+  defp reassign(sockets, preferred, required, keep) do
     missing =
       for {key, n} <- Enum.sort(required), reduce: [] do
         list -> List.duplicate(key, max(0, n - Map.get(preferred, key, 0))) ++ list
@@ -213,7 +223,7 @@ defmodule Yap.Calculations.Travel do
       |> Enum.flat_map(fn {attr, group} ->
         Enum.take(group, max(0, length(group) - Map.get(required, attr, 0)))
       end)
-      |> Enum.sort()
+      |> Enum.sort_by(fn {old, key, attr} -> {old, attr == keep, key} end)
 
     Enum.zip_with(spare, missing, fn {old, key, _}, target -> {old, key, target} end)
   end

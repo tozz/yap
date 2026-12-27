@@ -85,6 +85,9 @@ defmodule YapWeb.ExploreLive.Estimates do
             <% end %>
           </p>
           <p :if={@viper.provisional} class="warning">Provisional poison results depend on unverified equipment.</p>
+          <p :if={@viper[:missing_inputs] not in [nil, []]} class="warning">
+            Missing attribute rolls could change which items are active and how much poison you deal.
+          </p>
           <p :if={@viper.lethal} class="hint">
             Lethal Venom blocks another ordinary poison until expiry. Each has a {@viper.reapply}% chance to return as a 16 s Necrotic Poison.
           </p>
@@ -219,7 +222,10 @@ defmodule YapWeb.ExploreLive.Estimates do
           <% end %>
           Excludes bursts, Necrotic Poison and enemy mitigation.
         </p>
-        <p :if={@value[:partial] && @value[:limit]} class="hint">Unverified support effects are excluded.</p>
+        <p :if={@value[:missing_equipment]} class="hint">
+          Missing attribute rolls could change which items are active.
+        </p>
+        <p :if={@value[:unverified_supports]} class="hint">Unverified support effects are excluded.</p>
         <p :if={@value.status == :partial && !@value[:limit]} class="hint">
           Only known values contribute to this estimate.
         </p>

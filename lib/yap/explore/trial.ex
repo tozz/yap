@@ -1,7 +1,8 @@
 defmodule Yap.Explore.Trial do
   @moduledoc """
-  One equipment change for an Explore comparison. A hypothetical item can
-  become a guide target. Only a real instance can enter a private loadout.
+  Equipment changes for an Explore comparison. Discover can turn a
+  hypothetical item into a guide target. Improve only previews it.
+  Only a real instance can enter a private loadout.
   """
 
   alias Yap.Calculations.{Equipment, Requirements}
@@ -18,6 +19,7 @@ defmodule Yap.Explore.Trial do
     :outcome,
     :set,
     :applied,
+    swaps: [],
     empty: [],
     copy?: false,
     replace?: false
@@ -108,15 +110,18 @@ defmodule Yap.Explore.Trial do
 
   def preview(ws, trial) do
     ws = %{ws | slots: Map.drop(ws.slots, trial.empty)}
+    ws = Enum.reduce(trial.swaps, ws, &swap(&2, &1))
     if trial.equip, do: swap(ws, trial.equip), else: ws
   end
 
   def allowed?(nil, _), do: true
   def allowed?(trial, {:copy, _}), do: trial.copy?
+  def allowed?(%{scenario: :improve}, :clear_weights), do: false
   def allowed?(trial, action) when action in [:replace, :clear_weights], do: trial.replace?
   def allowed?(_, _), do: false
 
   def copy_gear(plan, nil, _), do: plan
+  def copy_gear(plan, %{scenario: :improve}, _), do: plan
 
   def copy_gear(plan, trial, revision) do
     slots =
@@ -191,6 +196,11 @@ defmodule Yap.Explore.Trial do
   end
 
   def copy_equipment(profile, nil), do: profile
+
+  def copy_equipment(profile, %{scenario: :improve, swaps: swaps}) do
+    installed = for %{slot: slot, instance: id} <- swaps, is_binary(id), into: %{}, do: {slot, id}
+    %{profile | "slots" => Map.merge(profile["slots"], installed)}
+  end
 
   def copy_equipment(profile, trial) do
     slots = Map.drop(profile["slots"], trial.empty)

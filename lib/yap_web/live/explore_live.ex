@@ -4,7 +4,7 @@ defmodule YapWeb.ExploreLive do
   alias Yap.{Explore, Trees}
   alias Yap.Calculations.{Equipment, Mechanics}
   alias Yap.Gear.Picker
-  alias YapWeb.ExploreLive.{Discover, Estimates, Finder, Inventory, Results}
+  alias YapWeb.ExploreLive.{Discover, Estimates, Finder, Improve, Inventory, Results}
   import YapWeb.ExploreLive.Results, only: [numeral: 1, slot_name: 1]
 
   @impl true
@@ -16,6 +16,7 @@ defmodule YapWeb.ExploreLive do
            workspace: workspace,
            page_title: "Explore · " <> workspace.plan["name"],
            at: :current,
+           improve_settings: %{},
            undo: nil,
            slot: nil,
            stale: false
@@ -42,12 +43,18 @@ defmodule YapWeb.ExploreLive do
         case params["view"] do
           "routes" -> :routes
           "discover" -> :discover
+          "improve" -> :improve
           _ -> :equipment
         end
 
       outcome = Mechanics.parse(params["outcome"])
 
-      {:noreply, socket |> assign(stale: stale, view: view, outcome: outcome) |> refresh(at, params["set"])}
+      settings = if view in [:equipment, :improve], do: socket.assigns.improve_settings, else: %{}
+
+      {:noreply,
+       socket
+       |> assign(stale: stale, view: view, outcome: outcome, improve_settings: settings)
+       |> refresh(at, params["set"])}
     else
       {:noreply, redirect(socket, to: ~p"/builds/#{id}/explore")}
     end
@@ -56,7 +63,7 @@ defmodule YapWeb.ExploreLive do
   @impl true
   def handle_event(_, _, %{assigns: %{stale: true}} = socket), do: {:noreply, socket}
 
-  def handle_event(view, _, socket) when view in ~w(equipment routes discover) do
+  def handle_event(view, _, socket) when view in ~w(equipment routes discover improve) do
     {:noreply, select(socket, view, socket.assigns.at, socket.assigns.set)}
   end
 
@@ -131,6 +138,12 @@ defmodule YapWeb.ExploreLive do
   @impl true
   def handle_info({:equipped, ws}, socket), do: {:noreply, updated(socket, ws)}
   def handle_info(:stale_equipment, socket), do: {:noreply, assign(socket, slot: nil, stale: true)}
+
+  # A trip to Equipment unmounts Improve. Keep just the form values in
+  # this LiveView so the return visit uses fresh reports for the same set.
+  def handle_info({:improve_settings, at, set, fields}, socket) do
+    {:noreply, update(socket, :improve_settings, &Map.put(&1, {at, set}, fields))}
+  end
 
   def handle_info({:discovery_pin, goals}, socket) do
     {:noreply, updated} = handle_info({:goals_saved, goals, :targets}, socket)

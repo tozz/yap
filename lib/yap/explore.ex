@@ -7,7 +7,7 @@ defmodule Yap.Explore do
   alias Yap.{Builds, Calculations, Gear, Repo, Trees}
   alias Yap.Builds.{Build, Plan}
   alias Yap.Calculations.Equipment
-  alias Yap.Explore.{Collection, Comparison, Discovery, Goals, Routing, Trial}
+  alias Yap.Explore.{Collection, Comparison, Discovery, Goals, Improvement, Routing, Trial}
   alias Yap.Gear.Picker
   alias Yap.Users.Scope
 
@@ -136,6 +136,11 @@ defmodule Yap.Explore do
     checked_search(scope, expected, &Routing.run(&1, at, goal, set))
   end
 
+  @doc "Find measured improvements on the selected snapshot without changing the saved build."
+  def improve(scope, expected, at, set, options) do
+    checked_search(scope, expected, &Improvement.run(&1, at, set, options))
+  end
+
   @doc "Compare a reviewed source on both sides of a replan. No inventory or build writes."
   def compare_item(scope, expected, at, set, outcome, role, choice, selections \\ %{}) do
     checked_search(scope, expected, &Comparison.run(&1, at, set, outcome, role, Map.put(selections, role, choice)))
@@ -156,12 +161,17 @@ defmodule Yap.Explore do
     with {:ok, ws} <- transact(scope, expected, fn _, _, ws -> {:ok, ws} end) do
       cond do
         proposal.source != Routing.source(ws) -> {:error, :stale}
+        match?(%Trial{scenario: :improve}, proposal.trial) -> confirm_improvement(proposal, action)
         proposal.trial -> Comparison.confirm(ws, proposal, action)
         action == :replace -> Routing.replacement(ws, proposal)
         true -> {:ok, proposal}
       end
     end
   end
+
+  defp confirm_improvement(%{trial: %{copy?: true}} = proposal, :copy), do: {:ok, proposal}
+  defp confirm_improvement(%{trial: %{replace?: true}} = proposal, :replace), do: {:ok, proposal}
+  defp confirm_improvement(_, _), do: {:error, :invalid}
 
   @doc "Save only a server-held proposal. Private equipment is referenced separately from the copy."
   def apply_route(scope, expected, %Routing{} = proposal, action) do
@@ -190,7 +200,7 @@ defmodule Yap.Explore do
     cloned = Map.put(collection.loadouts, copy["id"], profile)
 
     with {:ok, 1} <- Builds.save(scope, copy),
-         {:ok, _} <- store_goals(scope, %{copy | "sequence" => 1}, %Goals{}, Goals.for_tree(goals, copy)),
+         {:ok, _} <- store_goals(scope, %{copy | "sequence" => 1}, %Goals{}, route_goals(goals, copy, proposal)),
          {:ok, _} <- Collection.store(scope, %{collection | loadouts: cloned}) do
       {:ok, copy["id"]}
     end
@@ -203,7 +213,7 @@ defmodule Yap.Explore do
       {:error, :unchanged}
     else
       weights = if action == :clear_weights, do: goals.data["weights"]
-      data = Goals.for_tree(goals, next)
+      data = route_goals(goals, next, proposal)
       data = if weights, do: Map.put(data, "weights", %{}), else: data
 
       with {:ok, saved} <- store_goals(scope, plan, goals, data),
@@ -222,6 +232,11 @@ defmodule Yap.Explore do
   end
 
   defp save_route(_, _, _, _, _, _), do: {:error, :invalid}
+
+  # Improve keeps the player's Ascendancy and validates existing pins.
+  # A separate, still selectable Routes Ascendancy must stay selectable.
+  defp route_goals(goals, _, %{trial: %Trial{scenario: :improve}}), do: goals.data
+  defp route_goals(goals, plan, _), do: Goals.for_tree(goals, plan)
 
   defp applied(ws, previous, undo) do
     deferred = {previous.data["deferred_on"], ws.goals.data["deferred_on"]}
@@ -371,10 +386,7 @@ defmodule Yap.Explore do
          true <- slot in permitted do
       slots = Map.put(workspace.slots, slot, key)
 
-      if Enum.all?(~w(1 2 3), fn branch ->
-           ids = slots |> Map.take(Equipment.slots(branch)) |> Map.values()
-           Enum.uniq(ids) == ids
-         end) do
+      if Equipment.distinct?(slots) do
         {:ok, %{workspace | slots: slots}}
       else
         {:error, :duplicate}

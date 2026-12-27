@@ -1,0 +1,185 @@
+<div id={@id}>
+  <section class="build-improvement" id="improve-view" aria-labelledby="improve-title">
+    <div class="line">
+      <h2 id="improve-title">Improve my build</h2>
+      <span class="hint">Level {@workspace.level} · Set {Results.numeral(@set)}</span>
+    </div>
+    <.form
+      for={@form}
+      id="improve-settings"
+      phx-target={@myself}
+      phx-change="settings"
+      phx-submit="search"
+      phx-auto-recover="ignore"
+    >
+      <.input type="select" field={@form[:primary]} label="Primary goal" options={goals()} disabled={!is_nil(@job)} />
+      <.input
+        type="select"
+        field={@form[:equipment]}
+        label="Equipment"
+        options={equipment_options()}
+        disabled={!is_nil(@job)}
+      />
+      <.input
+        type="select"
+        field={@form[:refunds]}
+        label="Max refunds"
+        options={Enum.to_list(0..Respec.max_refunds())}
+        disabled={!is_nil(@job)}
+      />
+      <.input
+        type="number"
+        field={@form[:minimum_life]}
+        label="Minimum life"
+        min="1"
+        max="999999"
+        placeholder="Optional"
+        disabled={!is_nil(@job)}
+      />
+      <div class="form-actions">
+        <button
+          :if={!@job}
+          type="submit"
+          class="btn primary"
+          id="improve-search"
+          disabled={@error == :invalid_life or !Safeguards.measured?(@baseline)}
+        >Find improvements</button>
+        <button :if={@job} type="button" class="btn" id="improve-cancel" phx-click="cancel" phx-target={@myself}>Cancel search</button>
+      </div>
+    </.form>
+    <p id="improve-baseline">
+      Current estimate <strong>{Estimates.target_amount(@primary, @baseline)}</strong>
+      <span class="hint">{label(@primary)}</span>
+    </p>
+    <p :if={!Safeguards.measured?(@baseline)} id="improve-missing" class="warning" role="status">
+      {issue(@primary, @baseline, @report)}
+      <button type="button" class="btn sm link" phx-click="equipment">My equipment</button>
+    </p>
+    <p :if={!@result && !@job} class="hint">
+      Keep the same point spend, Ascendancy and weapon branches. Changing a travel attribute costs one refund here.
+      A life minimum applies to every set.
+    </p>
+    <p :if={!@result && !@job && @form[:equipment].value != "passives"} class="hint">
+      Try one or two items from your collection. Set refunds to 0 for equipment changes alone.
+      <span :if={@form[:equipment].value == "upgrades"}>Suggestions that need a new unique stay separate.</span>
+    </p>
+    <p :if={@job} role="status" id="improve-progress">Checking alternatives across weapon sets…</p>
+    <p :if={@error} class="warning" id="improve-error" role="alert">
+      {failure(@error)}
+      <button :if={@error == :saved_goals} type="button" class="btn sm link" phx-click="routes">Routes</button>
+      <button :if={@error == :over_budget} type="button" class="btn sm link" phx-click="equipment">My equipment</button>
+    </p>
+    <div :if={!@selected} id="starting-values">
+      <table>
+        <caption>Starting values by weapon set</caption>
+        <thead>
+          <tr>
+            <th scope="col">Estimate</th>
+            <th :for={row <- @starting} scope="col">Set {Results.numeral(row.set)}</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr :for={{name, key} <- current_goals(@starting)}>
+            <th scope="row">{name}</th>
+            <td :for={row <- @starting}>
+              <strong :if={key == @primary and row.set == @set}>{Estimates.target_amount(key, row.stats[key])}</strong>
+              <span :if={key != @primary or row.set != @set}>{Estimates.target_amount(key, row.stats[key])}</span>
+            </td>
+          </tr>
+        </tbody>
+      </table>
+      <p class="hint">A dash means no estimate is available. Partial values leave out unknown bonuses.</p>
+    </div>
+    <.companions :if={!@selected} sets={@starting} title="Current companions" />
+    <div :if={@result} id="improve-result" class="result" tabindex="-1" phx-mounted={JS.focus()}>
+      <%= if @selected do %>
+        <p :if={hd(@result.options).kind == :upgrade} class="hint">No verified gain found with your current items.</p>
+        <div :for={{upgrade, group} <- groups(@result.options)}>
+          <h3 :if={upgrade}>Requires a new unique</h3>
+          <div class="options" role="group" aria-label={if upgrade, do: "One new unique", else: "Compare improvements"}>
+            <button
+              :for={{option, index} <- group}
+              type="button"
+              class="option"
+              id={"improve-option-#{index}"}
+              phx-click="preview"
+              phx-value-index={index}
+              phx-target={@myself}
+              aria-pressed={to_string(@selected == option)}
+            >
+              <strong>{title(option, @result.options)}</strong>
+              <span class="value">{Estimates.target_amount(@primary, Target.result(option.route).after)} · {gain(option)}</span>
+              <span>{Experiment.refunds(option.cost)}</span>
+            </button>
+          </div>
+        </div>
+        <Experiment.substitutions :if={@selected.route.trial.swaps != []} swaps={@selected.route.trial.swaps} />
+        <dl :if={@selected.comparison != []} id="improve-breakdown">
+          <div :for={{name, value} <- @selected.comparison}>
+            <dt>{part(name, @selected)}</dt>
+            <dd>{part_value(@primary, value)}</dd>
+          </div>
+          <div>
+            <dt>Together</dt>
+            <dd><strong>{Estimates.target_amount(@primary, Target.result(@selected.route).after)}</strong></dd>
+          </div>
+        </dl>
+        <.companions sets={@selected.sets} title="With these changes" />
+        <p :for={loss <- losses(@starting, @selected)} class="warning">{loss}</p>
+        <% uncertain = uncertain(@starting, @selected) %>
+        <p :if={uncertain != []} class="hint">
+          Some estimates are now incomplete · {Enum.join(uncertain, ", ")}. See the comparison by set below.
+        </p>
+      <% else %>
+        <p :if={@below != []} id="no-match" class="warning" role="status">
+          <strong>No improvement met the life minimum on every set.</strong>
+          Starting values · {Enum.join(@below, " · ")}.
+        </p>
+        <p :if={@below == []} id="keep-build" role="status">
+          <strong>Keep this setup.</strong>
+          <%= cond do %>
+            <% @form[:refunds].value == "0" && @form[:equipment].value == "passives" -> %>
+              Passive changes require at least one refund.
+            <% @result.checked == 0 && @result.singles == 0 && @result.pairs == 0 -> %>
+              No eligible exchanges found. Try a higher refund limit or a different goal.
+            <% true -> %>
+              No verified improvement found within these limits.
+          <% end %>
+        </p>
+      <% end %>
+      <p class="hint">
+        Checked {tested(@result, @form[:equipment].value)}.
+        <span :if={@result.sampled}>Pairs sampled from a shortlist.</span>
+        <span :if={@result.replans > 0}>Tested nearby paths for {count(@result.replans, "loadout")}.</span>
+        Only reviewed effects count.
+      </p>
+      <p
+        :if={@form[:equipment].value != "passives" && @result.singles == @result.hypothetical && @result.pairs == 0}
+        class="hint"
+      >
+        No eligible spare items found. Add items or check their requirements in
+        <button type="button" class="btn sm link" phx-click="equipment">My equipment</button>
+      </p>
+      <p :if={@form[:equipment].value == "upgrades" && !Enum.any?(@result.options, &(&1.kind == :upgrade))} class="hint">
+        No further improvement verified with one new unique.
+      </p>
+      <details :if={@result.blocked != %{} || @result.skipped != %{}} id="improve-blocked">
+        <summary>Why alternatives were skipped</summary>
+        <p :for={{reason, count} <- Enum.sort(@result.skipped)}>{skipped(reason)} ({count})</p>
+        <p :for={{{reason, set}, count} <- Enum.sort(@result.blocked)}>
+          Set {Results.numeral(set)} · {blocked(reason)} ({count})
+        </p>
+      </details>
+    </div>
+  </section>
+  <.live_component
+    :if={@selected}
+    module={Finder}
+    id={"preview-#{@id}"}
+    workspace={@workspace}
+    current_scope={@current_scope}
+    at={@at}
+    set={@set}
+    experiment={@selected}
+  />
+</div>

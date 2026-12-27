@@ -151,11 +151,15 @@ Sign in, open a saved account build and choose **Explore**. The account route `/
 
 Select a slot, search owned items and the pinned catalogue, then enter the actual bonuses including implicits. For Sylvan’s Effigy, enter the Spirit total displayed on the sceptre. Leave unknown rolls blank. Check **If equipped** for changes on each affected set before saving. Keep a spare for later or equip it now. Edits to an item follow it across builds. Each account can store 300 items per Gear revision. A build follows its guide's Gear pin or its previous equipment pin, then the latest compatible catalogue when neither exists. A stale tab must reload before it can change a collection.
 
-The server checks item levels, attributes, hand conflicts, weapon restrictions and some passive, unique and gem interactions. An item cannot enable itself. Dependencies are evaluated in waves. The [calculation report](lib/yap/calculations/report.ex) marks unverified dependencies as provisional. A partial estimate includes the known contributions and leaves unknown rolls out. Blank values remain unknown when you compare two items.
+The server checks item levels, attributes, hand conflicts, weapon restrictions and some passive, unique and gem interactions. An item cannot enable itself. Dependencies are evaluated in waves. The [calculation report](lib/yap/calculations/report.ex) marks unverified dependencies as provisional. For example, Smith’s Masterwork excludes unique body armour. A base item stays provisional under that passive because the collection does not record its rarity.
+
+A partial estimate includes only known contributions. If a blank attribute roll could activate another item and change a result, Explore flags that result and identifies the missing roll. For example, Dexterity on a dagger can enable an off-hand weapon that changes the poison estimate. Equipment above your character level cannot activate this way.
 
 ### Check character and poison estimates
 
 Set **Character level** under **Equipment**. Enter the armour, evasion and energy shield printed at the top of each item, including local modifiers and quality. **How life adds up** breaks down level, Strength, flat bonuses, conversions and percentage modifiers. [Character ratings](lib/yap/calculations/character.ex) use the reviewed [1.0 character constants](https://github.com/PathOfBuildingCommunity/PathOfBuilding-PoE2/blob/3efe42db984f3975330d878d5995abb6f4bc3daa/src/Data/Misc.lua#L292-L293) and [conversion order](https://github.com/PathOfBuildingCommunity/PathOfBuilding-PoE2/blob/3efe42db984f3975330d878d5995abb6f4bc3daa/src/Modules/CalcDefence.lua#L1334-L1437). Enemy mitigation and effective health are outside these estimates.
+
+Some passives depend on a specific piece. For example, Leather Bound Gauntlets uses the armour on your gloves to grant evasion. Crimson Power uses the energy shield on your body armour to grant life. Enter these local ratings even if your goal is a different stat.
 
 For an Assassin, link **Viper Strike** in Skills, equip a dagger and enter the gem level. Paste English item properties with **Fill damage ranges** or enter the displayed low and high values by type. Check each range before saving. Combined elemental lines without type names need manual entry. Enter all types shown on the weapon. Leaving every type blank means the damage is unknown. Unverified unique daggers cannot establish weapon eligibility. The copied text is discarded.
 
@@ -164,6 +168,30 @@ The [Viper Strike calculation](lib/yap/calculations/viper.ex) separates the [ini
 These are non-critical, pre-mitigation estimates from the entered weapon, pinned skill data and reviewed effects. Coverage includes Deadly Poison I and II, Swift Affliction I and II, Escalating Poison, Heft, Brutality I and II, and the Pure Brutality restriction. The report flags other supports. It excludes gem quality and requirements, added damage on other items, hit frequency, sustained DPS, reservation costs and crafting.
 
 The [reviewed profiles](lib/yap/calculations/profiles.ex) match exact game identities, bases and effects for specific patches. Sync logs changed profiles and leaves them unverified. Run `Yap.Calculations.Profiles.pending(catalogue)` on any stored revision to see what requires review. Keep earlier contracts when reviewing a new revision. Unreviewed item text never becomes executable rules.
+
+### Improve the selected build
+
+Open **Explore → Improve** on a saved build or milestone. Choose maximum life, armour, evasion, energy shield, or either Viper Strike poison estimate. Set a limit of 0–10 refunds and, optionally, a minimum life for every weapon set. Changing an existing travel attribute counts as one refund in this search. Set the actual character level in **Equipment**. Complete the relevant item values first, entering zero for a known absent bonus and leaving unknown rolls blank.
+
+You can switch to **Equipment** to fill in missing rolls and return to **Improve** with your search settings intact. These settings are kept separately for each snapshot and weapon set until you reload or visit Routes or Discover.
+
+The [local search](lib/yap/calculations/respec.ex) checks nearby branch exchanges at the same shared point spend. It can change travel attributes or take a nearby passive to meet item requirements. It keeps existing Ascendancy purchases, weapon branches, keystones, jewel sockets, special choices and pinned travel attributes. The selected snapshot must already satisfy the saved pins and exclusions in Routes. Weights can break ties. The server checks the resulting equipment, skill weapons, skills granted by passives and equipment, and reviewed mechanics on every set. Companion permissions alone do not verify final Spirit costs.
+
+Choose how much freedom to give the search.
+
+- **Keep equipped** checks passive changes with the equipment already assigned to the build.
+- **Try owned items** also checks single swaps and pairs from the private collection. Use zero refunds for equipment alone. Shared slots affect all sets. Hand changes apply to the selected set. Explore can move an item to the other hand or reverse the two hands when both placements are legal. One physical item can belong to two sets but cannot fill both hands of one set.
+- **Also try one new unique** adds a separate preview for one unowned, reviewed mechanic source from the pinned export. It can work together with one owned item. No rolls are invented. The hypothetical preview cannot be saved.
+
+The [equipment search](lib/yap/explore/upgrades.ex) checks every eligible single placement. It checks all pairs up to 48 owned placements and samples a spread per slot for larger collections. It keeps candidates for damage types, life minimums, attribute requirements and verified mechanics even when those items are worse alone. It tries nearby passive changes on up to four owned loadouts and two that need a new unique. Two supervised workers share the work. Unsupported unique effects or missing requirements can exclude a swap. Blank values can prevent estimates, and only the selected goal and any requested life minimum must be measurable for a proposal.
+
+For equal results the search favors fewer refunds, fewer item changes and then the saved passive weights. Further ties favor fewer lost or newly uncertain estimates across sets, then more verified life.
+
+Only a measured gain over the unchanged snapshot qualifies. Inspect the individual items, the combined effect, the map and per-set losses before saving. A suggestion to keep the current setup means the bounded search found no verified improvement. Save a private copy from any snapshot to use an owned combination. The copy references the original collection entries and leaves the guide’s Gear targets unchanged. On the current build you can also confirm a passive-only replacement and use **Undo**.
+
+To try the [Poison Assassin example](test/yap/explore/upgrades_test.exs), equip a dagger with 30–60 physical damage and save Plaguefinger and a dagger with 20–40 physical and 30–60 fire damage as spares. Set Viper Strike’s level in Equipment, select **Viper Strike · opening poison** and run **Try owned items** with zero refunds. The comparison shows how a weaker physical hit benefits from the gloves. Raise the refund limit to compare nearby paths with the pair equipped. The same tests check a Spirit Walker who needs Intelligence from another item or a travel change to equip Sylvan’s Effigy.
+
+The [new-character proposal](docs/explore-new-character.md) describes a future workflow for planning from a class, excluding unavailable items and progressing before key drops.
 
 ### Discover mechanics
 

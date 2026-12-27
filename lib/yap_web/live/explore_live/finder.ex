@@ -960,8 +960,10 @@ defmodule YapWeb.ExploreLive.Finder do
     if total == 1, do: "1 pt", else: "#{total} pts"
   end
 
-  defp copy_name(name) do
-    String.codepoints(name) |> Enum.take(52) |> Enum.join() |> String.trim_trailing() |> Kernel.<>(" · Route")
+  defp copy_name(name, trial) do
+    suffix = if match?(%{scenario: :improve}, trial), do: " · Improved", else: " · Route"
+    prefix = name |> String.codepoints() |> Enum.take(60 - String.length(suffix)) |> Enum.join()
+    String.trim_trailing(prefix) <> suffix
   end
 
   defp branch_name(branches, id) do

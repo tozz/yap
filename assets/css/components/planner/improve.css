@@ -1,0 +1,206 @@
+@layer components {
+  @scope (.build-improvement) {
+    @layer defaults {
+      :scope {
+        display: grid;
+        grid-template-columns: minmax(0, 1fr);
+        gap: 0.625rem;
+        padding-top: 1.5rem;
+        font-variant-numeric: tabular-nums;
+      }
+    }
+    @layer elements {
+      .line {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 0.375rem 1rem;
+        align-items: baseline;
+        justify-content: space-between;
+      }
+      h2 {
+        font-size: 1.5rem;
+      }
+      h3 {
+        margin-top: 0.375rem;
+        font-size: 1.125rem;
+      }
+      .hint {
+        font-size: 0.9375rem;
+        color: var(--color-text-muted);
+      }
+      .warning {
+        color: var(--color-danger-text);
+      }
+      form {
+        display: grid;
+        grid-template-columns: minmax(16rem, 2fr) minmax(13rem, 1.5fr) repeat(2, minmax(8rem, 1fr)) auto;
+        gap: 1rem;
+        align-items: end;
+        > * {
+          min-width: 0;
+        }
+        .form-actions {
+          margin: 0;
+        }
+        @media (width < 65rem) {
+          grid-template-columns: 1fr 1fr;
+          gap: 0.75rem;
+          .form-actions {
+            grid-column: 1 / -1;
+          }
+          .btn {
+            width: 100%;
+          }
+        }
+        @media (width < 38rem) {
+          > :nth-child(-n + 2) {
+            grid-column: 1 / -1;
+          }
+        }
+      }
+      :where(#improve-baseline) strong {
+        margin-inline: 0.375rem 0.75rem;
+        color: var(--color-stat-value);
+      }
+      .result {
+        display: grid;
+        grid-template-columns: minmax(0, 1fr);
+        gap: 0.5rem;
+        scroll-margin-top: calc(var(--bar-height) + 1rem);
+      }
+      table {
+        width: 100%;
+        max-width: 46rem;
+        margin-block: 0.875rem 0.625rem;
+        table-layout: fixed;
+        border-collapse: collapse;
+        caption {
+          padding-bottom: 0.5rem;
+          font: 600 1.25rem / 1.3 var(--font-serif);
+          text-align: start;
+        }
+        th,
+        td {
+          padding-block: 0.5rem;
+          text-align: end;
+          border-bottom: 1px solid var(--color-border);
+        }
+        tbody th {
+          font-weight: 400;
+        }
+        th:first-child {
+          width: 40%;
+          text-align: start;
+        }
+        thead {
+          color: var(--color-text-muted);
+        }
+        strong {
+          color: var(--color-stat-value);
+        }
+      }
+      .options {
+        display: grid;
+        grid-template-columns: repeat(auto-fit, minmax(min(100%, 16rem), 1fr));
+        margin-top: 0.375rem;
+        border-block: 1px solid var(--color-border);
+      }
+      #improve-breakdown {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 0.5rem 1.5rem;
+        dt {
+          font-size: 0.9375rem;
+          color: var(--color-text-muted);
+        }
+        dd {
+          margin: 0;
+        }
+        strong {
+          color: var(--color-stat-value);
+        }
+        @media (width < 40rem) {
+          display: grid;
+          grid-template-columns: minmax(0, 1fr);
+          gap: 0.375rem;
+          > div {
+            display: flex;
+            flex-wrap: wrap;
+            gap: 0.125rem 0.5rem;
+            justify-content: space-between;
+          }
+        }
+      }
+      .option {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 0.25rem 1rem;
+        align-items: baseline;
+        padding: 0.75rem 1rem;
+        text-align: start;
+        border-bottom: 2px solid transparent;
+        @media (width < 32rem) {
+          display: grid;
+          grid-template-columns: minmax(0, 1fr) auto;
+          padding-inline: 0.75rem;
+          .value {
+            grid-row: 2;
+            grid-column: 1 / -1;
+          }
+        }
+      }
+      .value {
+        flex-grow: 1;
+        font-weight: 600;
+        color: var(--color-stat-value);
+      }
+      summary {
+        font-weight: 600;
+        color: var(--color-primary);
+        cursor: pointer;
+      }
+    }
+    @layer states {
+      summary:is(:hover, :focus-visible) {
+        color: var(--color-primary-hover);
+      }
+      .option:is(:hover, :focus-visible) {
+        background: var(--color-control-hover);
+      }
+      .option[aria-pressed="true"] {
+        background: var(--color-primary-soft);
+        border-color: var(--color-primary);
+        strong {
+          color: var(--color-primary);
+        }
+      }
+      .option:focus-visible {
+        border-color: var(--color-focus-border);
+      }
+    }
+  }
+  @scope (.item-substitutions) {
+    @layer defaults {
+      :scope {
+        display: grid;
+        grid-template-columns: repeat(auto-fit, minmax(min(100%, 22rem), 1fr));
+        gap: 0.75rem 1.5rem;
+        padding: 0.5rem 0;
+        margin: 0;
+        overflow-wrap: anywhere;
+      }
+    }
+    @layer elements {
+      li {
+        display: flex;
+        gap: 0.75rem;
+        align-items: center;
+      }
+      .description {
+        display: block;
+        font-size: 0.9375rem;
+        color: var(--color-text-muted);
+      }
+    }
+  }
+}

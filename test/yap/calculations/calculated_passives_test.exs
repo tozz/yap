@@ -1,9 +1,9 @@
 defmodule Yap.Calculations.CalculatedPassivesTest do
   use Yap.DataCase, async: false
 
-  alias Yap.{Explore, Gear, Trees}
+  alias Yap.{Calculations, Explore, Gear, Trees}
   alias Yap.Builds.Plan
-  alias Yap.Calculations.{Objective, Passives, Rules, Target}
+  alias Yap.Calculations.{Character, Objective, Passives, Priorities, Routes, Rules, Target}
   alias Yap.Explore.Routing
   import Yap.ExploreFixtures
 
@@ -20,6 +20,78 @@ defmodule Yap.Calculations.CalculatedPassivesTest do
   defp best(ws, goal) do
     assert {:ok, %{routes: [route | _], skipped: []}} = Routing.run(ws, :current, goal)
     route
+  end
+
+  test "grouping unrelated passive effects never changes Viper prices" do
+    for version <- Trees.versions() do
+      {tree, gear} = data(version)
+      plan = assassin(tree.revision)
+      main = measured_dagger(physical: {20, 40}, fire: {30, 60}, cold: {2, 8}, lightning: {1, 21}, chaos: {10, 30})
+      dual = %{"main1" => main, "off1" => main, "gloves" => item("unique:97")}
+
+      for items <- [%{"main1" => main}, dual], primary <- [:viper_opening, :viper_limit] do
+        goal = %Objective{ascendancy: "Shadow1", kind: :tree, primary: primary, level: 90, campaign: 24}
+        assert {:ok, request} = Routes.prepare(tree, "Shadow", plan, goal)
+
+        assert {:ok, input} =
+                 Calculations.prepare(plan, gear["revision"], equipment: %{level: 90, items: items}, viper_level: 15)
+
+        assert {:ok, basis} = Target.prepare(input, tree, request)
+        target = Priorities.prepare(tree, gear, request, "1", basis).target
+        groups = Enum.group_by(target.effects, &elem(&1, 1), &elem(&1, 0))
+        assert map_size(target.groups) < map_size(groups)
+
+        for nodes <- [%{}, poison_assassin()["allocated"]] do
+          assert Target.prices(target, nodes) == Target.prices(%{target | groups: groups}, nodes)
+        end
+      end
+    end
+  end
+
+  test "life per Dexterity and evasion per Intelligence use whole units and track missing rolls" do
+    for version <- Trees.versions() do
+      {tree, gear} = data(version)
+      base = %{"str" => 7, "int" => 19, "dex" => 15}
+      input = %{gear: gear, class: "Witch", attributes: base, equipment: %{level: 60}}
+      {entries, _} = Passives.resolve(tree, gear, tree.classes["Witch"], nil, %{"54031" => true, "53185" => true})
+      boar = Rules.contributions(entries["54031"], input)
+      owl = Rules.contributions(entries["53185"], input)
+      stats = Rules.add(boar, owl) |> Map.put(:evasion, 93)
+      baseline = Character.ratings(60, base, Map.drop(stats, [:life_per_four_dex, :evasion_per_ten_int]))
+      assessment = %{totals: stats, active: %{}, verified_totals: stats, provisional: []}
+      result = Character.estimates(input, assessment, %{"ring1" => %{unknown: [:dex, :int]}})
+      assert result.life == baseline.life + 3
+      assert result.evasion == 106
+      assert %{life: :partial, evasion: :partial, armour: :known, shield: :known} = result.status
+      next = Character.ratings(60, base, Map.put(stats, :all, 1))
+      assert next.life == result.life + 3
+      assert next.evasion == 109
+    end
+  end
+
+  test "cross-slot bonuses use only the source item's local value on both patches" do
+    for version <- Trees.versions() do
+      {tree, gear} = data(version)
+      input = %{gear: gear, class: "Witch"}
+      base = tree.classes["Witch"]["base"]
+      without = Character.ratings(60, base, %{})
+
+      for {key, slot, source, destination, amount} <- [
+            {"51446", "gloves", :armour, :evasion, 29},
+            {"55193", "helmet", :shield, :evasion, 29},
+            {"31724", "boots", :shield, :armour, 58},
+            {"18959", "helmet", :armour, :shield, 3},
+            {"34324", "body", :evasion, :shield, 2},
+            {"31223", "body", :shield, :life, 29}
+          ] do
+        {entries, _} = Passives.resolve(tree, gear, tree.classes["Witch"], "Witch2", %{key => true})
+        stats = Rules.contributions(entries[key], input)
+        local = %{slot: slot, values: %{source => 29}}
+        items = %{slot => local, "ring1" => %{slot: "ring1", values: %{source => 100}}}
+        assert Character.ratings(60, base, stats, items)[destination] == without[destination] + amount
+        assert Character.ratings(60, base, stats, Map.delete(items, slot))[destination] == without[destination]
+      end
+    end
   end
 
   test "starting Armour can supply its own base without equipment" do

@@ -7,10 +7,18 @@ defmodule Yap.Calculations.Report do
 
   def toxicity_effect, do: "Overwhelming Toxicity doubles your poison limit. Poisons have 50% less duration."
 
-  def evaluate(input) do
-    {passives, partial, evidence} = Rules.passives(input)
+  def evaluate(input), do: evaluate(input, Rules.passives(input))
 
-    %{totals: totals, active: active, issues: blocked, provisional: provisional, verified_totals: reliable} =
+  # Item comparisons all start on this exact allocation. Capture only
+  # its passive facts and reevaluate the equipment dependencies each time.
+  def equipment_evaluator(input) do
+    passives = Rules.passives(input)
+    fn equipment -> evaluate(%{input | equipment: equipment}, passives) end
+  end
+
+  defp evaluate(input, {passives, partial, evidence}) do
+    assessment =
+      %{totals: totals, active: active, issues: blocked, provisional: provisional, verified_totals: reliable} =
       Requirements.assess(input, passives)
 
     totals = spirit(totals)
@@ -39,8 +47,11 @@ defmodule Yap.Calculations.Report do
 
     poison = poison_status(limits)
     metrics = metrics(totals, effects, gaps, limits)
-    ratings = Character.estimates(input, totals, reliable, gaps)
+    ratings = Character.estimates(input, assessment, gaps)
     viper = viper_estimate(skills, input.weapon_set, active, verified, totals, reliable, poison)
+    shortfalls = Requirements.shortfalls(input, totals, blocked)
+    {conditional, fields, alternatives} = Requirements.possible_unlocks(input, passives, active, shortfalls)
+    {ratings, viper, dependencies} = dependent_estimates(input, passives, ratings, viper, fields, alternatives)
 
     %{
       rules: Rules.version(),
@@ -56,15 +67,17 @@ defmodule Yap.Calculations.Report do
       blockers: limits.blocked,
       goal_warnings: goal_warnings(limits),
       requirements: Requirements.snapshot(input, passives),
-      shortfalls: Requirements.shortfalls(input, totals, blocked),
+      shortfalls: shortfalls,
       skills: skills,
       interactions:
         interactions(reliable, skills, dual, passives, poison == :available) ++
-          grants(verified) ++ possible_restrictions(uncertain_flags),
+          grants(verified, input.scaling) ++ possible_restrictions(uncertain_flags),
       coverage: %{
         passives: partial |> Enum.uniq() |> Enum.sort(),
         items: gaps,
-        grants: length(input.granted_skills),
+        conditional: conditional,
+        dependencies: dependencies,
+        grants: length(input.granted_skills) + Enum.sum_by(verified, fn {_, item} -> length(item.grants) end),
         missing: for({:skill, id} <- input.unresolved, do: id)
       },
       poison: %{
@@ -81,6 +94,47 @@ defmodule Yap.Calculations.Report do
       }
     }
   end
+
+  # Only mark estimates that can change when a blocked item comes online.
+  # Blanks on a different stat need not prevent a measured improvement.
+  defp dependent_estimates(_, _, ratings, viper, _, []), do: {ratings, viper, %{}}
+  defp dependent_estimates(_, _, nil, viper, _, _), do: {nil, viper, %{}}
+
+  defp dependent_estimates(input, passives, ratings, viper, fields, alternatives) do
+    changed =
+      for possible <- alternatives,
+          missing = item_gaps(possible.active, possible.provisional, passives),
+          upper = Character.estimates(input, possible, missing),
+          {key, :known} <- ratings.status,
+          upper.status[key] != :known or upper[key] != ratings[key],
+          uniq: true,
+          do: key
+
+    status = Map.merge(ratings.status, Map.new(changed, &{&1, :partial}))
+    {viper, poison} = dependent_poison(input, viper, alternatives)
+    {%{ratings | status: status}, viper, Map.new(changed ++ poison, &{&1, fields})}
+  end
+
+  defp dependent_poison(input, %{status: :calculated} = viper, alternatives) do
+    parts =
+      for possible <- alternatives,
+          upper = viper_estimate(input, possible),
+          key <- [:hands, :limit, :burst_limit, :duration],
+          upper[key] != viper[key] or key in (upper[:uncertain] || []),
+          uniq: true,
+          do: key
+
+    goals =
+      cond do
+        :hands in parts -> [:viper_opening, :viper_limit]
+        :limit in parts -> [:viper_limit]
+        true -> []
+      end
+
+    {Map.put(viper, :missing_inputs, parts), goals}
+  end
+
+  defp dependent_poison(_, viper, _), do: {viper, []}
 
   # Use the same skill rows, support constants and weapon checks when
   # estimating branches. Actual eligibility is checked on the fitted tree.
@@ -280,10 +334,21 @@ defmodule Yap.Calculations.Report do
 
   # Carry the exact grant from a checked item into the per-set change list.
   # Its presence says nothing about the skill's level, cost or uptime.
-  defp grants(verified) do
-    for {_, %{unique: true, reviewed: true} = item} <- Enum.sort(verified),
-        "Grants Skill: " <> grant <- item.effects,
+  defp grants(verified, scaling) do
+    for {_, item} <- Enum.sort(verified),
+        grant <- grant_names(item, scaling),
         do: "#{item.name} grants #{grant}."
+  end
+
+  defp grant_names(%{unique: true, reviewed: true} = item, _) do
+    for "Grants Skill: " <> grant <- item.effects, do: grant
+  end
+
+  defp grant_names(item, scaling) do
+    for id <- item.grants do
+      effects = scaling[id]["effects"] || []
+      Enum.find_value(effects, "an item skill", & &1["active_skill"]["display_name"])
+    end
   end
 
   defp possible_restrictions(flags) do
@@ -371,9 +436,13 @@ defmodule Yap.Calculations.Report do
     # A provisional quiver cannot invalidate a verified bow. Only mark a
     # requirement uncertain when it actually depends on a provisional item.
     weapon =
-      case Requirements.weapon(primary["active_skill"], verified, input.weapon_set, totals) do
-        {^status, _} -> status
-        _ -> :unknown
+      if map_size(verified) == map_size(active) do
+        status
+      else
+        case Requirements.weapon(primary["active_skill"], verified, input.weapon_set, totals) do
+          {^status, _} -> status
+          _ -> :unknown
+        end
       end
 
     {effects, primary, weapon, restrictions}
@@ -491,6 +560,8 @@ defmodule Yap.Calculations.Report do
       {is_integer(penalty),
        "Each dagger hits separately on Viper Strike’s initial stab, with #{penalty}% less damage."},
       {totals[:hand_wraps] == 1, "Way of the Stonefist changes glove modifiers. Original glove bonuses are excluded."},
+      {totals[:normal_body_only] == 1,
+       "Smith’s Masterwork requires normal body armour. A base alone cannot confirm rarity."},
       {totals[:minion_amulet] == 1, "Necromantic Talisman transfers amulet bonuses to minions."},
       {is_map_key(totals, :chaos_ignite), "Blackflame makes Ignite deal chaos damage."},
       {is_map_key(totals, :fire_bleed), "Blistering Bond makes Bleeding deal fire damage."},
@@ -514,7 +585,7 @@ defmodule Yap.Calculations.Report do
        "Viper Strike already poisons on hit. Extra chance cannot improve that guarantee."},
       {poison? and totals[:all_hit_damage] == 1,
        "Plaguefinger lets all hit damage contribute to poison magnitude. You cannot inflict elemental ailments."},
-      {not poison? and totals[:all_hit_damage] == 1, "Plaguefinger prevents elemental ailments."},
+      {not poison? and totals[:all_hit_damage] == 1, "With Plaguefinger, you cannot inflict elemental ailments."},
       {poison? and is_map_key(totals, :necrotic_weapon), "Poisons from Splinter of Lorrata are Necrotic."},
       {totals[:distinct_companions] == 1,
        "Sylvan’s Effigy allows one companion of each type. Spirit and skill costs still apply."},

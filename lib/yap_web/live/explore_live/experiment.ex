@@ -1,7 +1,7 @@
 defmodule YapWeb.ExploreLive.Experiment do
   use YapWeb, :html
   alias Yap.Calculations.Mechanics
-  import YapWeb.ExploreLive.Results, only: [numeral: 1, slot_name: 1]
+  import YapWeb.ExploreLive.Results, only: [numeral: 1, slot_name: 1, item_details: 2]
 
   def title(:current), do: "Starting tree"
   def title(:direct), do: "Direct swap"
@@ -36,8 +36,48 @@ defmodule YapWeb.ExploreLive.Experiment do
   def spirit(%{value: n}) when is_integer(n), do: "#{n} Spirit from known sources"
   def spirit(_), do: "Available Spirit unknown"
 
+  def refunds(1), do: "1 refund"
+  def refunds(count), do: "#{count} refunds"
+
+  attr :swaps, :list, required: true
+
+  def substitutions(assigns) do
+    ~H"""
+    <ul class="item-substitutions">
+      <li :for={swap <- @swaps}>
+        <span class="gear-art"><img src={swap.summary.icon} alt="" /></span>
+        <div>
+          <strong>{swap.summary.name}</strong>
+          · {save_slot(swap.slot)}
+          <span :if={swap.entry} class="description">{item_details(swap.summary, swap.entry)}</span>
+          <span :if={!swap.entry} class="description">Not owned · reviewed effects only</span>
+          <span :if={swap.replaced} class="description">
+            Replaces {swap.replaced.item.name}
+            <%= if (details = item_details(swap.replaced.item, swap.replaced.entry)) != "" do %>
+              · {details}
+            <% end %>
+          </span>
+        </div>
+      </li>
+    </ul>
+    """
+  end
+
   attr :option, :map, required: true
   attr :set, :string, required: true
+
+  def overview(%{option: %{route: %{trial: %{scenario: :improve}}}} = assigns) do
+    ~H"""
+    <h2 id="route-title">Suggested changes</h2>
+    <p class="hint">
+      {refunds(@option.cost)} · Same point spend on every set
+    </p>
+    <p :if={@option.kind == :upgrade} class="hint">Preview only. This setup needs a unique you don’t own.</p>
+    <p :if={@option.kind in [:combined, :equipment]} class="hint">
+      Save a private copy to equip these items. Your current build keeps its equipment.
+    </p>
+    """
+  end
 
   def overview(assigns) do
     assigns = assign(assigns, trial: assigns.option.route.trial, result: assigns.option.verdict)
@@ -82,6 +122,16 @@ defmodule YapWeb.ExploreLive.Experiment do
   attr :trial, :map, required: true
   attr :action, :atom, required: true
   attr :level, :integer, required: true
+
+  def confirm(%{trial: %{scenario: :improve}} = assigns) do
+    ~H"""
+    <p :if={@action == :replace}>Only the passive tree changes. Your equipment, Skills, Gear and notes stay as they are.</p>
+    <%= if @trial.swaps != [] do %>
+      <p>The copy equips these items from your collection. Gear targets stay as written.</p>
+      <.substitutions swaps={@trial.swaps} />
+    <% end %>
+    """
+  end
 
   def confirm(assigns) do
     trial = assigns.trial

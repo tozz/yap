@@ -16,7 +16,7 @@
       </div>
       <div class="btn-group" role="group" aria-label="Explore build">
         <button
-          :for={{view, label} <- [equipment: "Equipment", routes: "Routes", discover: "Discover"]}
+          :for={{view, label} <- [equipment: "Equipment", routes: "Routes", discover: "Discover", improve: "Improve"]}
           type="button"
           class="btn"
           id={"show-#{view}"}
@@ -90,6 +90,17 @@
       at={@at}
       set={@set}
       outcome={@outcome}
+    />
+    <.live_component
+      :if={@view == :improve and not @stale}
+      module={Improve}
+      id={"improve-#{@plan["id"]}-#{@at}-#{@set}"}
+      saved_settings={@improve_settings[{@at, @set}]}
+      workspace={@workspace}
+      current_scope={@current_scope}
+      at={@at}
+      set={@set}
+      report={@report}
     />
     <div :if={@view == :equipment} class="loadout" id="equipment-view">
       <section aria-labelledby="equipment-title">

@@ -20,22 +20,7 @@ defmodule YapWeb.ExploreLive.Inventory do
       for {id, entry} <- ws.items,
           item = Equipment.catalogue_item(picker, entry["item"]),
           assigns.slot in item.slots do
-        rolls =
-          entry["rolls"]
-          |> Enum.sort()
-          |> Enum.map_join(" · ", fn {key, amount} ->
-            "#{amount} #{String.replace(key, "_", " ")}"
-          end)
-
-        damage =
-          for type <- WeaponDamage.types(), range = entry["damage"][type] do
-            "#{range["min"]}–#{range["max"]} #{type}"
-          end
-
-        label =
-          [item.summary[:variant], entry["label"], rolls | damage]
-          |> Enum.reject(&(&1 in [nil, ""]))
-          |> Enum.join(" · ")
+        label = Results.item_details(item.summary, entry)
 
         %{id: id, label: label, item: item.summary, search: Picker.search_text(item, label)}
       end

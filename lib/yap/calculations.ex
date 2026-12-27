@@ -67,8 +67,14 @@ defmodule Yap.Calculations do
   def with_equipment(%__MODULE__{} = input, items) do
     with {:ok, tree} <- Trees.fetch(input.tree_revision),
          {:ok, equipped} <- Equipment.resolve(input.gear, tree.version, input.weapon_set, items) do
-      {:ok, %{input | equipment: equipped}}
+      needed = base_grants(equipped) -- Map.keys(input.scaling)
+      names = Scaling.fetch(input.scaling_revision, needed)
+      {:ok, %{input | equipment: equipped, scaling: Map.merge(input.scaling, names)}}
     end
+  end
+
+  defp base_grants(equipment) do
+    for {_, %{unique: false} = item} <- equipment.items, id <- item.grants, uniq: true, do: id
   end
 
   defp resolve(tree, validated, gear_revision, opts) do
@@ -93,7 +99,7 @@ defmodule Yap.Calculations do
       # A build without sockets can still grant active skills. Resolve
       # those against the exact data pin, never the newest gem release.
       scaling_revision = validated["gem_revision"] || gear["repoe_revision"]
-      scaling = Scaling.fetch(scaling_revision, ids)
+      scaling = Scaling.fetch(scaling_revision, Enum.uniq(ids ++ base_grants(equipment)))
       unknown = for id <- ids, not Map.has_key?(scaling, id), do: {:skill, id}
 
       {:ok,

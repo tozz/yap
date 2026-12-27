@@ -339,7 +339,13 @@ defmodule YapWeb.FinderTest do
 
     for action <- ["#route-copy", "#route-replace", "#route-milestone"] do
       view |> element(action) |> render_click()
-      assert has_element?(view, "#confirm-route .warning", "Set I after saving · Plaguefinger")
+
+      assert has_element?(
+               view,
+               "#confirm-route .warning",
+               "Set I after saving · With Plaguefinger, you cannot inflict elemental ailments."
+             )
+
       view |> element("#cancel-route") |> render_click()
     end
   end

@@ -8,7 +8,7 @@ defmodule Yap.Calculations.Rules do
   alias Yap.Calculations.Mechanics.Passive
   alias Yap.Calculations.PassiveText
 
-  @version 6
+  @version 7
   @stats %{
     "base_strength" => [:str],
     "base_dexterity" => [:dex],
@@ -32,9 +32,18 @@ defmodule Yap.Calculations.Rules do
     "quiver_mod_effect_+%" => [:quiver_effect],
     "equipped_jewellery_effect_of_bonuses_+%" => [:jewellery_effect],
     "ascendancy_hand_wraps" => [:hand_wraps],
+    "cannot_use_non_normal_body_armour" => [:normal_body_only],
     "minions_get_amulet_stats_instead_of_you" => [:minion_amulet],
     "keystone_fire_spells_become_chaos_spells" => [:fire_spell_chaos],
     "base_maximum_life" => [:life],
+    "X_life_per_4_dexterity" => [:life_per_four_dex],
+    "evasion_+%_per_10_intelligence" => [:evasion_per_ten_int],
+    "evasion_rating_+_per_1_armour_on_gloves" => [:evasion_per_glove_armour],
+    "evasion_rating_+_per_1_helmet_energy_shield" => [:evasion_per_helmet_shield],
+    "armour_+_per_1_boots_energy_shield" => [:armour_per_boot_shield],
+    "energy_shield_+_per_8_helmet_armour" => [:shield_per_eight_helmet_armour],
+    "maximum_energy_shield_+1_per_x_body_armour_evasion_rating" => [:body_evasion_per_shield],
+    "gain_%_life_from_body_es" => [:body_shield_as_life],
     "maximum_life_+%" => [:life_percent],
     "titan_maximum_life_+%_final" => [:final_life],
     "oracle_maximum_life_+%_final" => [:final_life],
@@ -215,7 +224,7 @@ defmodule Yap.Calculations.Rules do
        :lightning_penetration,
        :cold_penetration
      ] ++ @elemental_gains, "Your weapon prevents elemental damage."},
-    {:no_elemental_ailments, [:shock, :chill | @ignite], "Plaguefinger prevents elemental ailments."},
+    {:no_elemental_ailments, [:shock, :chill | @ignite], "With Plaguefinger, you cannot inflict elemental ailments."},
     {:no_spirit, [:reservation, :herald_efficiency, :companion_efficiency],
      "Spirit reservation efficiency cannot help without Spirit."},
     {:no_mana, [:mana, :mana_percent, :mana_regen], "Blood Magic removes Mana."},

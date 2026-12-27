@@ -96,6 +96,14 @@ defmodule Yap.Calculations.Profiles do
 
   def fetch(_, _), do: :unreviewed
 
+  # Only called for exact profile matches. Use the same pinned identifiers
+  # as base weapons and passive grants so changing the provider is allowed.
+  def grants(%{"game_id" => "Sylvan's Effigy"}),
+    do: ~w(Metadata/Items/Gems/SkillGemDiscipline Metadata/Items/Gems/SkillGemAzmerianWolf)
+
+  def grants(%{"game_id" => "Splinter of Loratta"}), do: ["Metadata/Items/Gem/SkillGemPlayerDefaultSpearThrow"]
+  def grants(_), do: []
+
   # A reviewed restriction can invalidate an otherwise useful combination.
   # Keep the ordinary item form and unreviewed rolls for these partial
   # profiles. In particular, a line granting extra poison capacity on a

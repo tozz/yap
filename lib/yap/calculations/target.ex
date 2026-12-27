@@ -90,15 +90,20 @@ defmodule Yap.Calculations.Target do
     Report.viper_model(input, items, required)
   end
 
-  defp model(input, _, _, _) do
+  defp model(input, _, items, _) do
     if Character.supported?(input) do
-      {:ok, {input.equipment.level, input.attributes}}
+      {:ok, {input.equipment.level, input.attributes, items}}
     else
       {:error, :ratings}
     end
   end
 
   def index(nil, _), do: nil
+
+  def index(%{key: key} = target, effects) when key in @poison do
+    groups = Enum.group_by(effects, fn {_, bonuses} -> Viper.rate_effects(bonuses) end, &elem(&1, 0))
+    %{target | effects: effects, groups: Map.delete(groups, %{})}
+  end
 
   def index(target, effects) do
     groups = Enum.group_by(effects, &elem(&1, 1), &elem(&1, 0))
@@ -173,8 +178,8 @@ defmodule Yap.Calculations.Target do
     end
   end
 
-  defp value(%{key: key, model: {level, attributes}}, stats) do
-    Character.ratings(level, attributes, stats)[key]
+  defp value(%{key: key, model: {level, attributes, items}}, stats) do
+    Character.ratings(level, attributes, stats, items)[key]
   end
 
   defp rate(viper, :viper_opening), do: viper.average.opening
@@ -189,17 +194,19 @@ defmodule Yap.Calculations.Target do
   @doc "Read a measured result without changing which goal drives the route search."
   def measure(nil, _), do: %{status: :absent, value: nil}
 
-  def measure(%{viper: viper}, key) when key in @poison do
+  def measure(%{viper: viper} = report, key) when key in @poison do
     case viper do
       nil ->
         %{status: :skill, value: nil}
 
       %{status: :calculated} ->
         amount = rate(viper, key)
+        missing = get_in(report, [:coverage, :dependencies, key]) != nil
 
         status =
           cond do
             :hands in viper.uncertain or (key == :viper_limit and :limit in viper.uncertain) -> :provisional
+            missing -> :partial
             amount <= 0 -> :damage
             viper.unverified > 0 -> :partial
             true -> :known
@@ -208,7 +215,9 @@ defmodule Yap.Calculations.Target do
         %{
           status: status,
           value: amount,
-          partial: viper.unverified > 0,
+          partial: missing or viper.unverified > 0,
+          missing_equipment: missing,
+          unverified_supports: viper.unverified > 0,
           limit: viper.limit,
           provisional_limit: :limit in viper.uncertain,
           lethal: viper.lethal,

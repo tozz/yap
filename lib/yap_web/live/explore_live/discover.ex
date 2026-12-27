@@ -295,12 +295,17 @@ defmodule YapWeb.ExploreLive.Discover do
         "Physical and chaos already count. The starting hit includes no elemental damage in this estimate."
       end
 
-    coverage =
-      if before.partial or current.partial do
+    equipment =
+      if before[:missing_equipment] || current[:missing_equipment] do
+        "Missing attribute rolls could change which items are active."
+      end
+
+    supports =
+      if before[:unverified_supports] || current[:unverified_supports] do
         "This partial estimate excludes unverified support effects."
       end
 
-    [effect, limit_change(before, current), physical, coverage]
+    [effect, limit_change(before, current), physical, equipment, supports]
     |> Enum.reject(&is_nil/1)
     |> Enum.join(" ")
   end
@@ -396,7 +401,10 @@ defmodule YapWeb.ExploreLive.Discover do
   defp effect(:effigy), do: "Allows one companion of each type. Grants Azmerian Wolf and Discipline."
   defp effect(:fostering), do: "Allows two different companion types and adds 10–30 Spirit."
   defp effect(:snakebite), do: "Allows one extra poison and adds a chance to poison on hit."
-  defp effect(:plaguefinger), do: "All hit damage contributes to poison magnitude. Prevents elemental ailments."
+
+  defp effect(:plaguefinger),
+    do: "All hit damage contributes to poison magnitude. You cannot inflict elemental ailments."
+
   defp effect(:splinter), do: "Hits with this spear always inflict Necrotic Poison. You deal no elemental damage."
   defp effect(:escalating), do: "Supported hits can apply one extra poison with 20% less duration."
   defp effect(:viper), do: "With two daggers, the initial stab can inflict an extra poison."
