@@ -23,7 +23,7 @@ defmodule Yap.Explore.Improvement do
   }
 
   alias Yap.Calculations.Mechanics.Sources
-  alias Yap.Explore.{Goals, Routing, Trial, Upgrades}
+  alias Yap.Explore.{Availability, Goals, Routing, Trial, Upgrades}
 
   defp estimates(report) do
     for {_, key} <- Objective.primary_options(), key != :weighted, into: %{}, do: {key, Target.measure(report, key)}
@@ -59,7 +59,8 @@ defmodule Yap.Explore.Improvement do
   def run(_, _, _, _), do: {:error, :invalid}
 
   defp prepare(ws, at, set, key) do
-    with %{} = state <- Explore.snapshot(ws, at),
+    with :ok <- Availability.ready(ws.availability),
+         %{} = state <- Explore.snapshot(ws, at),
          true <- set in Explore.sets(ws, at),
          {:ok, tree} <- Trees.fetch(ws.plan["revision"]),
          {:ok, request} <- request(tree, ws, state, key, set),
@@ -298,7 +299,7 @@ defmodule Yap.Explore.Improvement do
 
     replannable =
       case status do
-        {:blocked, {:equipment, set}} ->
+        {:blocked, {reason, set}} when reason in [:equipment, :required_item] ->
           report = reports[set]
           provisional = Report.unverified_slots(report)
           # A provisional attribute can make the displayed requirement
@@ -361,11 +362,15 @@ defmodule Yap.Explore.Improvement do
         if reason, do: {reason, set}
       end)
 
-    cond do
-      failure -> {:blocked, failure}
-      is_nil(value) -> {:blocked, {:unknown, ctx.set}}
-      value > ctx.baseline.value -> :gain
-      true -> :unchanged
+    with :ok <- Availability.candidate(ctx.ws, ctx.set, reports[ctx.set], swaps) do
+      cond do
+        failure -> {:blocked, failure}
+        is_nil(value) -> {:blocked, {:unknown, ctx.set}}
+        value > ctx.baseline.value -> :gain
+        true -> :unchanged
+      end
+    else
+      {:error, reason} -> {:blocked, {reason, ctx.set}}
     end
   end
 
@@ -509,7 +514,7 @@ defmodule Yap.Explore.Improvement do
          %{before: original, after: measured} <- Target.result(route),
          true <- original == ctx.baseline and Safeguards.measured?(measured) and measured.value == candidate.value,
          true <- route.delta.totals.refunded + route.delta.totals.changed == candidate.cost,
-         plan = Routing.project(equipped.plan, route, :copy),
+         plan = Routing.project(equipped, route, :copy),
          {:ok, resolved} <- inputs(%{equipped | plan: plan}, :current),
          reports = reports(resolved),
          ^measured <- Target.measure(reports[ctx.set], ctx.key),

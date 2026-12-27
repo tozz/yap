@@ -1,5 +1,5 @@
 @layer components {
-  @scope (.build-explorer) to (.equipment-picker, .route-finder, .mechanic-discovery, .equipment-comparison, .build-improvement) {
+  @scope (.build-explorer) to (.item-rules, .equipment-picker, .route-finder, .build-discovery, .build-improvement) {
     @layer defaults {
       :scope {
         width: min(100%, 78rem);

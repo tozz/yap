@@ -1,0 +1,40 @@
+defmodule YapWeb.ExploreLive.RouteMap do
+  @moduledoc "The shared interactive tree preview and its viewport controls."
+  use YapWeb, :html
+
+  attr :class, :string, required: true
+  attr :revision, :string, required: true
+  attr :preview, :string, required: true
+
+  def canvas(assigns) do
+    ~H"""
+    <div
+      id="route-map"
+      phx-hook="RouteMap"
+      phx-update="ignore"
+      class="map"
+      data-revision={@revision}
+      data-class={@class}
+      data-preview={@preview}
+    >
+      <canvas aria-label="Passive tree. Choose a node to inspect it." />
+      <p class="loading" role="status">Loading the passive tree…</p>
+      <div class="tools">
+        <button type="button" class="btn icon-only" aria-label="Zoom in" data-action="in">
+          <span class="icon fa-light-plus" aria-hidden="true" />
+        </button>
+        <button type="button" class="btn icon-only" aria-label="Zoom out" data-action="out">
+          <span class="icon fa-light-minus" aria-hidden="true" />
+        </button>
+        <button type="button" class="btn" aria-label="Fit route" data-action="fit">
+          <span class="icon fa-light-crosshairs" aria-hidden="true" /><span class="caption">Fit route</span>
+        </button>
+        <button type="button" class="btn" aria-label="Show Ascendancy start" data-action="ascendancy" hidden>
+          Ascendancy
+        </button>
+      </div>
+      <output hidden />
+    </div>
+    """
+  end
+end

@@ -1,0 +1,108 @@
+<details id="plan-preferences" class="character-preferences" phx-mounted={JS.ignore_attributes("open")}>
+  <summary>
+    Skills, passives &amp; priorities
+    <small :if={@skills != [] or @pins != [] or @priorities != []}>
+      {Options.counts(@skills, @pins, @priorities)}
+    </small>
+  </summary>
+  <p>Require up to three skills and eight passives. Set weights from 1 to 10 to override suggested priorities.</p>
+  <ul id="plan-requirements">
+    <%= for {kind, entries} <- [{"skill", @skills}, {"passive", @pins}, {"goal", @priorities}] do %>
+      <li :for={item <- entries}>
+        <%= if kind == "goal" do %>
+          <.form for={%{}} id={"weight-#{item.id}"} phx-change="weight" phx-submit="weight" phx-auto-recover="ignore">
+            <.input
+              type="select"
+              label={item.label}
+              name={"weight[#{item.id}]"}
+              value={item.value}
+              options={Enum.to_list(1..10)}
+            />
+          </.form>
+        <% else %>
+          <div class="name">
+            <strong>{item.label}</strong>
+            <small>{item.detail}</small>
+          </div>
+        <% end %>
+        <button
+          type="button"
+          class="btn sm"
+          aria-label={"Remove #{item.label}"}
+          phx-click="remove"
+          phx-value-kind={kind}
+          phx-value-key={item.id}
+        >
+          Remove
+        </button>
+      </li>
+    <% end %>
+  </ul>
+  <.form for={%{}} id="plan-search" phx-change="search" phx-submit="search" phx-auto-recover="ignore">
+    <.input
+      type="select"
+      id="requirement-kind"
+      name="kind"
+      label="Find a"
+      value={@kind}
+      options={[{"Skill", "skill"}, {"Passive", "passive"}, {"Priority", "goal"}]}
+    />
+    <.input
+      type="search"
+      name="query"
+      id="requirement-query"
+      label="Search"
+      placeholder={%{"skill" => "Skill name", "passive" => "Name or effect", "goal" => "Bonus to improve"}[@kind]}
+      value={@query}
+      phx-debounce="150"
+      maxlength="80"
+      autocomplete="off"
+    />
+  </.form>
+  <p :if={@error} class="warning" role="alert" id="preference-error" tabindex="-1" phx-mounted={JS.focus()}>
+    {@error}
+  </p>
+  <ul id="plan-matches">
+    <li :for={item <- @matches}>
+      <div class="name">
+        <strong>{item.label}</strong>
+        <small>{item.detail}</small>
+      </div>
+      <%= cond do %>
+        <% added?(@kind, item.id, @draft) -> %>
+          <span>Added</span>
+        <% item.options != [] -> %>
+          <div class="options">
+            <button
+              :for={{label, value} <- item.options}
+              class="btn sm"
+              type="button"
+              phx-click="add"
+              phx-value-kind={@kind}
+              phx-value-key={item.id}
+              phx-value-option={value}
+            >
+              {label}
+            </button>
+          </div>
+        <% true -> %>
+          <button
+            type="button"
+            class="btn sm"
+            phx-click="add"
+            phx-value-kind={@kind}
+            phx-value-key={item.id}
+            aria-label={"#{if @kind == "goal", do: "Add", else: "Require"} #{item.label}"}
+          >
+            {if @kind == "goal", do: "Add", else: "Require"}
+          </button>
+      <% end %>
+    </li>
+  </ul>
+  <div :if={@more or @page > 0} class="paging">
+    <button class="btn sm" type="button" phx-click="page" phx-value-dir="prev" disabled={@page == 0}>Previous</button>
+    <span>Page {@page + 1}</span>
+    <button class="btn sm" type="button" phx-click="page" phx-value-dir="next" disabled={!@more}>Next</button>
+  </div>
+  <p :if={@matches == [] and String.trim(@query) != ""}>No matches on this tree. Try a different search.</p>
+</details>

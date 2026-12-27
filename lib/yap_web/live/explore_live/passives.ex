@@ -42,7 +42,7 @@ defmodule YapWeb.ExploreLive.Passives do
     Enum.sort(children ++ MapSet.to_list(connected))
   end
 
-  def find(ctx, query, count) do
+  def find(ctx, query, count, offset \\ 0) do
     case String.downcase(String.trim(query)) do
       "" ->
         {[], false}
@@ -58,9 +58,12 @@ defmodule YapWeb.ExploreLive.Passives do
           end
 
         entries =
-          results |> Enum.sort() |> Enum.take(count) |> Enum.map(fn record -> describe(ctx, elem(record, 4)) end)
+          results
+          |> Enum.sort()
+          |> Enum.slice(offset, count)
+          |> Enum.map(fn record -> describe(ctx, elem(record, 4)) end)
 
-        {entries, length(results) > count}
+        {entries, length(results) > offset + count}
     end
   end
 

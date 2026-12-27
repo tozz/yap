@@ -1,0 +1,380 @@
+defmodule YapWeb.CharacterLiveTest do
+  use YapWeb.ConnCase, async: false
+  import Phoenix.LiveViewTest
+  import Yap.ExploreFixtures
+  import Yap.UsersFixtures
+
+  alias Yap.{Builds, Explore, Trees}
+
+  setup %{conn: conn} do
+    scope = user_scope_fixture()
+    %{scope: scope, anonymous: conn, conn: log_in_user(conn, scope.user)}
+  end
+
+  defp click(view, selector), do: view |> element(selector) |> render_click()
+  defp choose(view, options), do: view |> form("#character-settings", options) |> render_change()
+
+  defp run(view, options) do
+    view |> form("#character-settings", options) |> render_submit()
+    render_async(view, 8_000)
+  end
+
+  defp attribute(view, selector, name) do
+    view
+    |> element(selector)
+    |> render()
+    |> LazyHTML.from_fragment()
+    |> LazyHTML.query(selector)
+    |> LazyHTML.attribute(name)
+    |> hd()
+  end
+
+  defp preview(view), do: attribute(view, "#route-map", "data-preview") |> JSON.decode!()
+
+  test "a second tab changing the collection refreshes the SSF fallback before saving", ctx do
+    ws = workspace(ctx.scope)
+    {:ok, view, _} = live(ctx.conn, ~p"/builds/plan")
+    click(view, "#toggle-item-rules")
+    click(view, "#item-mode-ssf")
+    run(view, mechanic: "all_hits", use_owned: "true")
+    assert has_element?(view, "#try-fallback")
+    {:ok, ws} = Explore.change(ctx.scope, ws, {:spare, nil, item(dagger()), "main1", :current, "1"})
+    click(view, "#try-fallback")
+    render_async(view, 8_000)
+    assert has_element?(view, "#suggested-gear", "Owned")
+    view |> form("#save-character") |> render_submit()
+    {"/builds/" <> id, _} = assert_redirect(view)
+    {:ok, saved} = Explore.open(ctx.scope, id)
+    assert saved.slots == %{"main1" => hd(Map.keys(ws.items))}
+  end
+
+  test "preference errors appear beside the skills search", ctx do
+    {:ok, view, _} = live(ctx.conn, ~p"/builds/plan")
+
+    for key <- ~w(SkillGemTameBeast SkillGemWolfPack SkillGemRhoaMount SkillGemViperStrike) do
+      render_click(view, "add", %{"kind" => "skill", "key" => key})
+    end
+
+    assert has_element?(view, "#plan-preferences [role=alert]", "up to three")
+    refute has_element?(view, "#character-settings [role=alert]")
+    click(view, "#plan-requirements [phx-value-key='SkillGemRhoaMount']")
+    refute has_element?(view, "#plan-preferences [role=alert]")
+  end
+
+  test "recovery restores one complete draft from either step and discards any stale preview", ctx do
+    {:ok, view, _} = live(ctx.conn, ~p"/builds/plan")
+    choose(view, ascendancy: "Shadow1", level: "73", mechanic: "necrotic", use_owned: "true")
+    click(view, "#toggle-item-rules")
+    click(view, "#item-mode-ssf")
+    render_click(view, "item-rule", %{"action" => "exclude", "item" => "unique:97"})
+    render_click(view, "add", %{"kind" => "passive", "key" => "22050"})
+    render_click(view, "add", %{"kind" => "skill", "key" => "SkillGemViperStrike"})
+    render_click(view, "add", %{"kind" => "goal", "key" => "life_percent"})
+    view |> form("#weight-life_percent", weight: %{life_percent: "8"}) |> render_change()
+    assert has_element?(view, "#character-settings[phx-auto-recover=ignore]")
+    assert has_element?(view, "#draft-recovery[phx-change=recover-draft] input[name=token]")
+    token = attribute(view, "#draft-token", "value")
+    run(view, [])
+    assert has_element?(view, "#save-character")
+    preview_token = attribute(view, "#draft-token", "value")
+
+    for state <- [token, preview_token] do
+      {:ok, recovered, _} = live(ctx.conn, ~p"/builds/plan")
+      render_change(recovered, "recover-draft", %{"token" => state})
+      assert has_element?(recovered, "select[name=ascendancy] option[selected]", "Assassin")
+      assert has_element?(recovered, "#level[value='73']")
+      assert has_element?(recovered, "#use_owned[checked]")
+      assert has_element?(recovered, "#mechanic option[selected]", "Necrotic")
+      assert has_element?(recovered, "#item-rules-summary", "Solo self-found · Plaguefinger · Excluded")
+      assert has_element?(recovered, "#plan-requirements", "Viper Strike")
+      assert has_element?(recovered, "#plan-requirements", "Lethal Venom")
+      assert has_element?(recovered, "#weight-life_percent option[selected]", "8")
+      refute has_element?(recovered, "#save-character")
+    end
+
+    for {conn, state} <- [
+          {ctx.conn, token <> "invalid"},
+          {log_in_user(ctx.anonymous, user_scope_fixture().user), token}
+        ] do
+      {:ok, recovered, _} = live(conn, ~p"/builds/plan")
+      render_change(recovered, "recover-draft", %{"token" => state})
+      refute has_element?(recovered, "#plan-requirements", "Lethal Venom")
+      assert has_element?(recovered, "#item-rules-summary", "All items allowed")
+      assert has_element?(recovered, "#character-error", "restore")
+    end
+
+    assert Builds.list(ctx.scope) == []
+  end
+
+  test "priority searches accept the same shorthand and word order as Routes", ctx do
+    {:ok, view, _} = live(ctx.conn, ~p"/builds/plan")
+
+    for {term, key} <- [{"ES", "shield_percent"}, {" dmg  ele ", "elemental_damage"}, {"hp", "life_percent"}] do
+      view |> form("#plan-search", kind: "goal", query: term) |> render_change()
+      assert has_element?(view, "#plan-matches [phx-value-key='#{key}']")
+    end
+  end
+
+  test "an SSF fallback must satisfy all required items and companion types", ctx do
+    {:ok, view, _} = live(ctx.conn, ~p"/builds/plan")
+    click(view, "#toggle-item-rules")
+    click(view, "#item-mode-ssf")
+    view |> form("#item-search", query: "Plaguefinger") |> render_change()
+    click(view, "#item-matches [phx-value-action=require]")
+    run(view, mechanic: "all_hits")
+    assert has_element?(view, "#drop-preview", "Plaguefinger")
+    refute has_element?(view, "#try-fallback")
+    refute has_element?(view, "#save-character")
+    {:ok, view, _} = live(ctx.conn, ~p"/builds/plan?class=Huntress")
+    click(view, "#toggle-item-rules")
+    click(view, "#item-mode-ssf")
+
+    for key <- ~w(SkillGemTameBeast SkillGemWolfPack SkillGemRhoaMount) do
+      render_click(view, "add", %{"kind" => "skill", "key" => key})
+    end
+
+    run(view, mechanic: "three", ascendancy: "Huntress2")
+    assert has_element?(view, "#drop-preview")
+    refute has_element?(view, "#try-fallback")
+    click(view, "#edit-character")
+    click(view, "#plan-requirements [phx-value-key='SkillGemRhoaMount']")
+    run(view, [])
+    click(view, "#try-fallback")
+    render_async(view, 8_000)
+    assert has_element?(view, "#direction-title", "Two companions")
+    assert has_element?(view, "#save-character")
+    assert has_element?(view, "#suggested-skills", "Tame Beast")
+    refute has_element?(view, "#suggested-gear", "Sylvan")
+  end
+
+  test "SSF distinguishes an owned copy above the target level from a missing drop", ctx do
+    ws = workspace(ctx.scope)
+    gloves = Map.put(item("unique:97"), "required_level", 90)
+    {:ok, ws} = Explore.change(ctx.scope, ws, {:spare, nil, gloves, "gloves", :current, "1"})
+    {:ok, view, _} = live(ctx.conn, ~p"/builds/plan")
+    click(view, "#toggle-item-rules")
+    click(view, "#item-mode-ssf")
+    run(view, level: "70", mechanic: "all_hits", use_owned: "true")
+    assert has_element?(view, "#drop-preview", "Plaguefinger needs level 90")
+    refute has_element?(view, "#save-character")
+    refute render(view) =~ hd(Map.keys(ws.items))
+    click(view, "#edit-character")
+    run(view, level: "90")
+    assert has_element?(view, "#save-character")
+    assert has_element?(view, "#suggested-gear", "Owned")
+    refute has_element?(view, "#drop-preview")
+  end
+
+  test "a pin that prevents changing class or Ascendancy restores the last valid selects", ctx do
+    {:ok, view, _} = live(ctx.conn, ~p"/builds/plan")
+    choose(view, ascendancy: "Shadow1")
+    render_click(view, "add", %{"kind" => "passive", "key" => "22050"})
+
+    for settings <- [[class: "Huntress"], [ascendancy: "Shadow2"]] do
+      previous = attribute(view, "select[name=class]", "id")
+      choose(view, settings)
+      assert has_element?(view, "#character-settings [role=alert]", "passive")
+      refute attribute(view, "select[name=class]", "id") == previous
+      assert has_element?(view, "select[name=class] option[selected]", "Shadow")
+      assert has_element?(view, "select[name=ascendancy] option[selected]", "Assassin")
+      assert has_element?(view, "#plan-requirements", "Lethal Venom")
+    end
+
+    click(view, "#plan-requirements [phx-value-key='22050']")
+    choose(view, class: "Huntress")
+    assert has_element?(view, "select[name=class] option[selected]", "Huntress")
+    refute has_element?(view, "#character-error")
+  end
+
+  test "identical passive names remain reachable and allocated nodes can be inspected with a button", ctx do
+    {:ok, view, _} = live(ctx.conn, ~p"/builds/plan")
+    assert has_element?(view, "#plan-preferences[phx-mounted]")
+    view |> form("#plan-search", kind: "passive", query: "Dexterity") |> render_change()
+    refute has_element?(view, "#plan-matches [phx-value-key='57816']")
+    click(view, "#plan-preferences [phx-value-dir=next]")
+    click(view, "#plan-matches [phx-value-key='57816']")
+    assert has_element?(view, "#plan-requirements", "#57816")
+    run(view, mechanic: "all_hits")
+    click(view, "#show-allocated")
+    click(view, "#allocated-passives [phx-value-key='57816']")
+    assert preview(view)["focus"] == "57816"
+    assert has_element?(view, "#route-socket", "Dexterity")
+  end
+
+  test "late goal events neither reset a weight nor re-add a removed priority", ctx do
+    {:ok, view, _} = live(ctx.conn, ~p"/builds/plan")
+    add = %{"kind" => "goal", "key" => "life_percent"}
+    weight = %{"weight" => %{"life_percent" => "9"}}
+    render_click(view, "add", add)
+    render_change(view, "weight", weight)
+    render_click(view, "add", add)
+    assert has_element?(view, "#weight-life_percent option[selected]", "9")
+    render_click(view, "remove", add)
+    render_change(view, "weight", weight)
+    refute has_element?(view, "#weight-life_percent")
+  end
+
+  test "the inventory is refreshed after a stale preview", ctx do
+    ws = workspace(ctx.scope)
+    {:ok, ws} = Explore.change(ctx.scope, ws, {:spare, nil, item("unique:97"), "gloves", :current, "1"})
+    {:ok, view, _} = live(ctx.conn, ~p"/builds/plan")
+    run(view, use_owned: "true", mechanic: "all_hits")
+    assert has_element?(view, "#suggested-gear", "Owned")
+    {:ok, _} = Explore.change(ctx.scope, ws, {:delete, hd(Map.keys(ws.items))})
+    view |> form("#save-character") |> render_submit()
+    assert has_element?(view, "#character-error", "changed")
+    click(view, "#edit-character")
+    click(view, "#toggle-item-rules")
+    view |> form("#item-search", query: "plaguefinger", kind: "unique") |> render_change()
+    assert has_element?(view, "#item-matches", "Plaguefinger")
+    refute has_element?(view, "#item-matches", "Owned")
+  end
+
+  test "a shortfall names the allowance and keeps other options usable", ctx do
+    {:ok, view, _} = live(ctx.conn, ~p"/builds/plan?class=Huntress")
+    run(view, ascendancy: "Huntress2", mechanic: "two", level: "10", campaign: "0")
+    assert has_element?(view, "#no-directions", "shared points")
+    run(view, level: "90", mechanic: "", ascendancy_points: "0")
+    assert has_element?(view, "#direction-title")
+  end
+
+  test "insufficient Ascendancy points render the missing cost", ctx do
+    {:ok, view, _} = live(ctx.conn, ~p"/builds/plan")
+    choose(view, ascendancy: "Shadow1")
+    view |> form("#plan-search", kind: "passive", query: "Lethal Venom") |> render_change()
+    click(view, "#plan-matches [phx-value-key='22050']")
+    run(view, mechanic: "necrotic", ascendancy_points: "0")
+    assert has_element?(view, "#no-directions", "2 Ascendancy points")
+  end
+
+  test "a late exclusion cannot remove the next direction’s item", ctx do
+    {:ok, view, _} = live(ctx.conn, ~p"/builds/plan?class=Huntress")
+    run(view, ascendancy: "Huntress2")
+    original = view |> element("#exclude-off1") |> render() |> LazyHTML.from_fragment() |> LazyHTML.query("button")
+    token = original |> LazyHTML.attribute("phx-value-token") |> List.first()
+    click(view, "#direction-1")
+    assert has_element?(view, "#direction-title", "Three companions")
+    render_click(view, "exclude", %{"slot" => "off1", "token" => token})
+    render_async(view, 8_000)
+    assert has_element?(view, "#direction-title", "Three companions")
+    click(view, "#edit-character")
+    assert has_element?(view, "#item-rules-summary", "All items allowed")
+  end
+
+  test "only signed in players can plan, with the selected class and revision", ctx do
+    assert {:error, {:redirect, %{to: "/users/log-in"}}} = live(ctx.anonymous, ~p"/builds/plan")
+    {:ok, guest, _} = live(ctx.anonymous, ~p"/builds")
+    refute has_element?(guest, "#plan-character")
+    {:ok, library, _} = live(ctx.conn, ~p"/builds")
+    assert has_element?(library, "#plan-character[href='/builds/plan']")
+    {:ok, picker, _} = live(ctx.conn, ~p"/")
+    click(picker, "#class-huntress")
+    path = attribute(picker, "#plan-selected-class", "href")
+    assert path =~ "class=Huntress"
+    {:ok, view, _} = live(ctx.conn, path)
+    assert has_element?(view, "#class option[selected]", "Huntress")
+    revision = List.last(Trees.versions()).revision
+    {:ok, view, _} = live(ctx.conn, ~p"/builds/plan?#{[revision: revision]}")
+    assert has_element?(view, "#character-planner", "1.0.0c")
+    assert {:error, {:redirect, %{to: "/builds"}}} = live(ctx.conn, ~p"/builds/plan?class=missing")
+  end
+
+  test "compare, inspect and save the exact current preview without any catalogue inventory", ctx do
+    {:ok, view, _} = live(ctx.conn, ~p"/builds/plan")
+    run(view, ascendancy: "Shadow1")
+    assert has_element?(view, "#direction-0[aria-pressed=true]", "Stacking poison")
+    assert has_element?(view, "#direction-2", "Necrotic poison")
+    assert has_element?(view, "#open-ascendancy")
+    physical = preview(view)
+    assert Enum.sort(Map.keys(physical["plan"])) -- ~w(allocated ascendancy sets) == []
+    old_name = attribute(view, "#character-name", "name")
+    click(view, "#direction-1")
+    assert has_element?(view, "#suggested-skills", "Deadly Poison")
+    assert has_element?(view, "#suggested-gear", "Plaguefinger")
+    assert has_element?(view, "#suggested-gear", "Gauze Wraps · Level 4")
+    assert has_element?(view, "#character-source", "Plaguefinger")
+    assert preview(view)["plan"]["allocated"] != physical["plan"]["allocated"]
+    render_click(view, "inspect", %{"key" => "10364"})
+    assert has_element?(view, "#route-socket", "Attack Damage")
+    assert preview(view)["selected"] == "10364"
+    click(view, "#route-socket button")
+    assert is_nil(preview(view)["selected"])
+    render_submit(view, "save", Plug.Conn.Query.decode(old_name <> "=Stale"))
+    assert has_element?(view, "#character-error", "changed")
+    assert Builds.list(ctx.scope) == []
+    tree = preview(view)["plan"]
+    view |> form("#save-character") |> render_submit()
+    {"/builds/" <> id, _} = assert_redirect(view)
+    assert {:ok, ws} = Explore.open(ctx.scope, id)
+    assert ws.plan["allocated"] == tree["allocated"]
+    assert ws.plan["gear"]["gloves"]["item"] == "unique:97"
+    assert ws.items == %{}
+  end
+
+  test "an exclusion replans without dropping a hard mechanic and lets the player choose an alternative", ctx do
+    {:ok, view, _} = live(ctx.conn, ~p"/builds/plan")
+    run(view, ascendancy: "Shadow1", mechanic: "all_hits")
+    click(view, "#exclude-gloves")
+    render_async(view, 8_000)
+    refute has_element?(view, "#save-character")
+    assert has_element?(view, "#no-directions", "Plaguefinger is excluded")
+    click(view, "#try-fallback")
+    render_async(view, 8_000)
+    assert has_element?(view, "#direction-title", "Stacking poison")
+    refute has_element?(view, "#suggested-gear", "Plaguefinger")
+    click(view, "#edit-character")
+    assert has_element?(view, "#mechanic option[selected]", "Stack ordinary")
+    click(view, "#toggle-item-rules")
+    assert has_element?(view, "#applied-items", "Plaguefinger")
+    assert Builds.list(ctx.scope) == []
+  end
+
+  test "Huntress can opt into a real sceptre, otherwise SSF can only preview the drop", ctx do
+    ws = workspace(ctx.scope)
+    {:ok, ws} = Explore.change(ctx.scope, ws, {:spare, nil, item("unique:443"), "main1", :current, "1"})
+    {:ok, view, _} = live(ctx.conn, ~p"/builds/plan")
+    choose(view, class: "Huntress")
+    click(view, "#toggle-item-rules")
+    click(view, "#item-rules [phx-value-action=ssf]")
+    run(view, ascendancy: "Huntress2", mechanic: "three")
+    assert has_element?(view, "#drop-preview", "SSF")
+    assert has_element?(view, "#reservation-check", "Spirit")
+    refute has_element?(view, "#save-character")
+    click(view, "#edit-character")
+    run(view, use_owned: "true")
+    assert has_element?(view, "#suggested-gear", "Owned")
+    refute render(view) =~ hd(Map.keys(ws.items))
+    assert has_element?(view, "#save-character")
+    view |> form("#save-character") |> render_submit()
+    {"/builds/" <> id, _} = assert_redirect(view)
+    {:ok, saved} = Explore.open(ctx.scope, id)
+    assert saved.slots == %{"off1" => hd(Map.keys(ws.items))}
+    assert saved.availability.mode == :ssf
+    assert saved.plan["ascendancy"] == "Huntress2"
+  end
+
+  test "skills, passive effects and priorities are searchable, editable and retained across planning", ctx do
+    {:ok, view, _} = live(ctx.conn, ~p"/builds/plan")
+    choose(view, ascendancy: "Shadow1")
+
+    for {kind, term, key} <- [
+          {"skill", "viper strike", "SkillGemViperStrike"},
+          {"passive", "Lethal Venom", "22050"},
+          {"goal", "life", "life_percent"}
+        ] do
+      view |> form("#plan-search", kind: kind, query: term) |> render_change()
+      click(view, "#plan-matches [phx-value-key='#{key}']")
+      assert has_element?(view, "#plan-requirements [phx-value-key='#{key}']")
+    end
+
+    view |> form("#weight-life_percent", weight: %{life_percent: "8"}) |> render_change()
+    run(view, mechanic: "necrotic")
+    assert "22050" in preview(view)["required"]
+    assert has_element?(view, "#route-controls details", "8 / 10")
+    click(view, "#edit-character")
+    assert has_element?(view, "#plan-requirements", "Viper Strike")
+    assert has_element?(view, "#weight-life_percent option[selected]", "8")
+    click(view, "#plan-requirements [phx-value-key='22050']")
+    refute has_element?(view, "#plan-requirements", "Lethal Venom")
+  end
+end

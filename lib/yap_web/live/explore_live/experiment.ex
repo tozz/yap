@@ -1,7 +1,7 @@
 defmodule YapWeb.ExploreLive.Experiment do
   use YapWeb, :html
   alias Yap.Calculations.Mechanics
-  import YapWeb.ExploreLive.Results, only: [numeral: 1, slot_name: 1, item_details: 2]
+  import YapWeb.ExploreLive.Results, only: [numeral: 1, slot_name: 1, full_slot_name: 1, item_details: 2]
 
   def title(:current), do: "Starting tree"
   def title(:direct), do: "Direct swap"
@@ -40,6 +40,7 @@ defmodule YapWeb.ExploreLive.Experiment do
   def refunds(count), do: "#{count} refunds"
 
   attr :swaps, :list, required: true
+  attr :rules, :map, default: nil
 
   def substitutions(assigns) do
     ~H"""
@@ -48,7 +49,7 @@ defmodule YapWeb.ExploreLive.Experiment do
         <span class="gear-art"><img src={swap.summary.icon} alt="" /></span>
         <div>
           <strong>{swap.summary.name}</strong>
-          · {save_slot(swap.slot)}
+          · {full_slot_name(swap.slot)}
           <span :if={swap.entry} class="description">{item_details(swap.summary, swap.entry)}</span>
           <span :if={!swap.entry} class="description">Not owned · reviewed effects only</span>
           <span :if={swap.replaced} class="description">
@@ -57,6 +58,15 @@ defmodule YapWeb.ExploreLive.Experiment do
               · {details}
             <% end %>
           </span>
+          <button
+            :if={@rules && swap.item not in @rules.required}
+            type="button"
+            class="btn sm link"
+            phx-click="item-rule"
+            phx-value-action="exclude"
+            phx-value-item={swap.item}
+            aria-label={"Exclude #{swap.summary.name}"}
+          >Exclude item</button>
         </div>
       </li>
     </ul>
@@ -90,6 +100,10 @@ defmodule YapWeb.ExploreLive.Experiment do
         <span :if={sources(@result)}> · {sources(@result)}</span>
       </p>
       <p :if={@option.over?} class="warning">This allocation exceeds the comparison’s point allowance.</p>
+      <p :if={@option.drop_only} class="hint">Optional SSF drop. Add it to your collection before saving this setup.</p>
+      <p :if={match?({:error, _}, @option.availability)} class="warning">
+        {YapWeb.ExploreLive.ItemRules.message(elem(@option.availability, 1))}
+      </p>
       <p :for={reason <- @result.blockers} class="warning">{reason}</p>
       <p :if={@option.source == :blocked && Mechanics.permits?(@result)} class="hint">
         The other sources still apply independently of this item.
@@ -115,10 +129,6 @@ defmodule YapWeb.ExploreLive.Experiment do
     """
   end
 
-  defp save_slot("main" <> set = slot), do: "Set #{numeral(set)} · #{slot_name(slot)}"
-  defp save_slot("off" <> set = slot), do: "Set #{numeral(set)} · #{slot_name(slot)}"
-  defp save_slot(slot), do: slot_name(slot)
-
   attr :trial, :map, required: true
   attr :action, :atom, required: true
   attr :level, :integer, required: true
@@ -127,7 +137,7 @@ defmodule YapWeb.ExploreLive.Experiment do
     ~H"""
     <p :if={@action == :replace}>Only the passive tree changes. Your equipment, Skills, Gear and notes stay as they are.</p>
     <%= if @trial.swaps != [] do %>
-      <p>The copy equips these items from your collection. Gear targets stay as written.</p>
+      <p>The copy equips these items from your collection.</p>
       <.substitutions swaps={@trial.swaps} />
     <% end %>
     """
@@ -144,14 +154,15 @@ defmodule YapWeb.ExploreLive.Experiment do
         <p :if={@item}>
           <%= cond do %>
             <% @trial.move_from && @trial.move_from.interim == :move -> %>
-              <strong>{@item.name}</strong> moves from {save_slot(@trial.move_from.slot)} to {save_slot(@item.slot)}.
+              <strong>{@item.name}</strong>
+              moves from {full_slot_name(@trial.move_from.slot)} to {full_slot_name(@item.slot)}.
               The interim item moves with it. <span :if={@trial.target}>This replaces the destination target.</span>
             <% @trial.target["item"] == @item.item -> %>
-              <strong>{save_slot(@item.slot)} · {@item.name}</strong> stays the Gear target.
+              <strong>{full_slot_name(@item.slot)} · {@item.name}</strong> stays the Gear target.
             <% @trial.target -> %>
-              <strong>{save_slot(@item.slot)} · {@item.name}</strong> replaces the Gear target.
+              <strong>{full_slot_name(@item.slot)} · {@item.name}</strong> replaces the Gear target.
             <% true -> %>
-              <strong>{save_slot(@item.slot)} · {@item.name}</strong> becomes an essential Gear target.
+              <strong>{full_slot_name(@item.slot)} · {@item.name}</strong> becomes an essential Gear target.
           <% end %>
           <%= if @item.instance do %>
             The copy equips your owned item<span :if={@item.label not in [nil, ""]}> “{@item.label}”</span>.
@@ -160,13 +171,13 @@ defmodule YapWeb.ExploreLive.Experiment do
           <% end %>
         </p>
         <p :if={@trial.move_from && @trial.move_from.interim != :move}>
-          The copy removes this target from {save_slot(@trial.move_from.slot)}.
+          The copy removes this target from {full_slot_name(@trial.move_from.slot)}.
           <span :if={@trial.move_from.interim == :promote}>The interim item takes its place.</span>
         </p>
         <p :if={@trial.guide_warning} class="warning">Check the Gear targets. {@trial.guide_warning}</p>
-        <p :for={slot <- @trial.empty}>The copy unequips the item in {save_slot(slot)}.</p>
+        <p :for={slot <- @trial.empty}>The copy unequips the item in {full_slot_name(slot)}.</p>
         <p :if={@trial.omit && elem(@trial.omit, 1) != []}>
-          The copy removes the tested item from Gear in {Enum.map_join(elem(@trial.omit, 1), ", ", &save_slot/1)}.
+          The copy removes the tested item from Gear in {Enum.map_join(elem(@trial.omit, 1), ", ", &full_slot_name/1)}.
           An interim item takes its place where available.
         </p>
       <% else %>

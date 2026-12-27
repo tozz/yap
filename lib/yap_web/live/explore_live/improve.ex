@@ -212,6 +212,7 @@ defmodule YapWeb.ExploreLive.Improve do
   end
 
   defp failure(:invalid_life), do: "Enter a whole number from 1 to 999,999 for minimum life, or leave it blank."
+  defp failure(:unmatched), do: YapWeb.ExploreLive.ItemRules.message(:unmatched)
 
   defp failure(:invalid),
     do: "Choose a goal, 0 to #{Respec.max_refunds()} refunds and an optional positive life minimum."
@@ -227,6 +228,10 @@ defmodule YapWeb.ExploreLive.Improve do
   defp failure(_), do: "The search was interrupted. Try again."
 
   defp blocked(:equipment), do: "Item requirements would fail or become uncertain."
+
+  defp blocked(reason) when reason in [:required_item, :excluded_item, :unmatched],
+    do: YapWeb.ExploreLive.ItemRules.message(reason)
+
   defp blocked(:occupied), do: "This item is in the other hand. Both hands must change together."
   defp blocked(:weapon), do: "A skill would lose its usable weapon or verified damage."
   defp blocked(:grant), do: "A granted skill would be lost."

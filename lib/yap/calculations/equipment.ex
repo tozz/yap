@@ -65,8 +65,8 @@ defmodule Yap.Calculations.Equipment do
   defp allowed?(%{summary: %{id: "type:" <> _}}, _), do: false
   defp allowed?(item, slot), do: slot in usable_slots(item)
 
-  # An off-hand candidate may still need Giant's Blood to activate. The
-  # normal guide picker remains independent of equipment-specific rules.
+  # Inventory can hold an unverified base too. Check the pairing and
+  # Giant's Blood on the chosen tree before treating it as active.
   defp usable_slots(%{class: class}) when class in ["Two Hand Mace", "Two Hand Sword", "Two Hand Axe"], do: @hands
   defp usable_slots(%{class: class}) when class in ~w(Spear Flail), do: ~w(main1 main2 main3)
   defp usable_slots(item), do: item.slots

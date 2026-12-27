@@ -1,0 +1,268 @@
+defmodule Yap.Explore.CharacterPlan.Loadout do
+  @moduledoc """
+  Fit required items and a weapon for set I. Real copies and catalogue
+  targets stay separate. Generic stat priorities are guide instructions,
+  never numerical bonuses used to solve requirements.
+  """
+  alias Yap.Calculations.{Equipment, Requirements}
+  alias Yap.Explore.CharacterPlan.Hands
+
+  @limit 8
+
+  def options(ctx, setup) do
+    rules = ctx.draft.availability
+    required = Enum.sort(MapSet.union(rules.required, setup.key_items))
+
+    with :ok <- allowed(ctx, required),
+         {:ok, weapons} <- Hands.prepare(ctx, setup) do
+      slots = Equipment.slots("1")
+
+      placements =
+        for id <- required do
+          entry = Equipment.catalogue_item(ctx.picker, id)
+          {id, Enum.filter(slots, &(&1 in entry.slots and &1 in ctx.picker.items[id].slots))}
+        end
+
+      layouts =
+        placements
+        |> place(%{})
+        |> Enum.flat_map(&Hands.complete(&1, ctx, weapons))
+        |> Enum.uniq()
+        |> Enum.take(@limit)
+        |> alternatives(fn slots ->
+          for copies <- copies(ctx, slots, weapons.passives), do: equipment(ctx, slots, copies, setup)
+        end)
+
+      if layouts == [], do: {:error, :hands}, else: {:ok, layouts}
+    end
+  end
+
+  defp allowed(ctx, ids) do
+    Enum.reduce_while(ids, :ok, fn id, _ ->
+      {:ok, item} = Equipment.describe(ctx.gear, id)
+
+      cond do
+        id in ctx.draft.availability.excluded -> {:halt, {:error, {:excluded, item.name}}}
+        not Requirements.verifiable?(item) -> {:halt, {:error, :unverified_item}}
+        item.requirements.level > ctx.draft.level -> {:halt, {:error, {:level, item.name, item.requirements.level}}}
+        true -> {:cont, :ok}
+      end
+    end)
+  end
+
+  defp place([], slots), do: [slots]
+
+  defp place([{id, options} | rest], slots) do
+    for slot <- options, not is_map_key(slots, slot), layout <- place(rest, Map.put(slots, slot, id)), do: layout
+  end
+
+  # Consider a first choice per layout before retrying different copies.
+  # Keep the same bound at every slot, even in a large collection.
+  defp alternatives(options, expand) do
+    options
+    |> Enum.flat_map(fn option -> Enum.with_index(expand.(option)) end)
+    |> Enum.sort_by(&elem(&1, 1))
+    |> Enum.take(@limit)
+    |> Enum.map(&elem(&1, 0))
+  end
+
+  defp copies(ctx, slots, passives) do
+    for {slot, id} <- Enum.sort(slots), options = ctx.owned[id], reduce: [%{}] do
+      choices ->
+        alternatives(choices, fn copies ->
+          used = Map.values(copies)
+
+          available =
+            options
+            |> Enum.reject(fn {instance, _} -> instance in used end)
+            |> Enum.uniq_by(&attributes/1)
+
+          case available do
+            [] ->
+              [copies]
+
+            [{instance, _}] ->
+              [Map.put(copies, slot, instance)]
+
+            _ ->
+              needs = shortfalls(ctx, slots, copies, slot, passives)
+              ranked = Enum.sort_by(available, &rank(&1, needs), :desc)
+              for {instance, _} <- Enum.take(ranked, @limit), do: Map.put(copies, slot, instance)
+          end
+        end)
+    end
+  end
+
+  # When many hand layouts compete for the same shortlist, try the
+  # copy that helps other items activate before one with higher raw rolls.
+  # The final tree still has to meet every requirement independently.
+  defp shortfalls(ctx, slots, copies, slot, passives) do
+    raw = %{level: ctx.draft.level, items: items(ctx, slots, copies)}
+    {:ok, equipment} = Equipment.resolve(ctx.gear, ctx.draft.version, "1", raw)
+    input = %{weapon_set: "1", attributes: ctx.tree.classes[ctx.draft.class]["base"], equipment: equipment}
+    {totals, _, blocked} = Requirements.activate(input, passives)
+
+    input
+    |> Requirements.shortfalls(totals, Map.delete(blocked, slot))
+    |> Enum.reduce(%{}, fn gaps, acc -> Map.merge(acc, gaps, fn _, x, y -> max(x, y) end) end)
+  end
+
+  defp attributes({_, %{"rolls" => rolls}}) do
+    all = Map.get(rolls, "all", 0)
+    for key <- [:str, :dex, :int], do: {key, all + Map.get(rolls, Atom.to_string(key), 0)}
+  end
+
+  defp rank(copy, needs) do
+    attrs = attributes(copy)
+    useful = Enum.sum_by(attrs, fn {key, n} -> min(n, Map.get(needs, key, 0)) end)
+    {useful, Enum.sum_by(attrs, &elem(&1, 1))}
+  end
+
+  defp equipment(ctx, slots, copies, setup) do
+    drops = for {slot, "unique:" <> _ = id} <- slots, not Map.has_key?(copies, slot), do: id
+    targets = guide(ctx, slots, setup)
+    %{ids: slots, copies: copies, targets: targets, drops: Enum.sort(drops)}
+  end
+
+  defp items(ctx, slots, copies) do
+    for {slot, id} <- slots, into: %{} do
+      raw = ctx.inventory.items[copies[slot]] || %{"item" => id, "rolls" => %{}}
+      {slot, raw}
+    end
+  end
+
+  def workspace(ctx, plan, equipment) do
+    items = items(ctx, equipment.ids, equipment.copies)
+
+    %Yap.Explore{
+      owner: ctx.draft.owner,
+      plan: plan,
+      revision: ctx.draft.gear_revision,
+      version: ctx.inventory.version,
+      level: ctx.draft.level,
+      availability: ctx.draft.availability,
+      slots: Map.new(items, fn {slot, _} -> {slot, slot} end),
+      items: items
+    }
+  end
+
+  @priority_effects %{
+    "IncreasedLife" => :life,
+    "FireResistance" => :fire,
+    "ColdResistance" => :cold,
+    "LightningResistance" => :lightning,
+    "ChaosResistance" => :chaos,
+    "MovementVelocity" => :movement_speed
+  }
+
+  def adjust(gear, report, picker) do
+    for {slot, target} <- gear, into: %{} do
+      {slot, adjust_target(target, slot, report, picker)}
+    end
+  end
+
+  defp adjust_target(%{"interim" => interim} = target, slot, report, picker) do
+    %{target | "interim" => adjust_target(interim, slot, report, picker)}
+  end
+
+  defp adjust_target(%{"stats" => stats} = target, slot, report, picker) do
+    totals = report.totals
+    allowed = picker.items[target["item"]].stats
+
+    stats =
+      if slot == "body" and Map.has_key?(totals, :normal_body_only) do
+        []
+      else
+        stats
+        |> Enum.flat_map(&priorities(&1, report))
+        |> Enum.filter(&Map.has_key?(allowed, &1))
+        |> Enum.take(4)
+      end
+
+    %{target | "stats" => stats}
+  end
+
+  defp adjust_target(target, _, _, _), do: target
+
+  defp priorities("IncreasedLife", %{blockers: %{life: _} = blocked}) when not is_map_key(blocked, :shield) do
+    ~w(LocalEnergyShield EnergyShield)
+  end
+
+  defp priorities(stat, %{totals: totals})
+       when stat in ~w(BaseSpirit LocalIncreasedSpiritPercent) and
+              (is_map_key(totals, :no_spirit) or is_map_key(totals, :no_item_spirit)),
+       do: []
+
+  defp priorities("SpellCriticalStrikeChance", %{totals: %{no_critical_hits: 1}}), do: []
+
+  defp priorities(stat, report) do
+    if Map.has_key?(report.blockers, @priority_effects[stat]), do: [], else: [stat]
+  end
+
+  @core %{
+    "helmet" => "Helmet",
+    "body" => "Body Armour",
+    "gloves" => "Gloves",
+    "boots" => "Boots",
+    "ring1" => "Ring",
+    "ring2" => "Ring",
+    "belt" => "Belt",
+    "amulet" => "Amulet"
+  }
+
+  defp guide(ctx, slots, setup) do
+    generic = Map.new(@core, fn {slot, type} -> {slot, "type:" <> type} end)
+
+    for {slot, id} <- Map.merge(generic, slots), entry = ctx.picker.items[id], into: %{} do
+      target =
+        if String.starts_with?(id, "unique:") do
+          unique = %{"item" => id, "importance" => "essential"}
+          interim = "type:" <> entry.class
+
+          if ctx.picker.items[interim] && slot in ctx.picker.items[interim].slots do
+            Map.put(unique, "interim", ordinary(ctx, setup, slot, interim))
+          else
+            unique
+          end
+        else
+          ordinary(ctx, setup, slot, id)
+        end
+
+      {slot, target}
+    end
+  end
+
+  defp ordinary(ctx, setup, slot, id) do
+    entry = ctx.picker.items[id]
+    preferences = stats(slot, entry.class, setup.direction.mechanic)
+    stats = preferences |> Enum.filter(&Map.has_key?(entry.stats, &1)) |> Enum.take(4)
+    %{"item" => id, "stats" => stats}
+  end
+
+  defp stats(_, "Sceptre", _),
+    do:
+      ~w(LocalIncreasedSpiritPercent AlliesInPresenceAllDamage GlobalIncreaseMinionSpellSkillGemLevelWeapon MinionLife)
+
+  defp stats(_, "Wand", _),
+    do: ~w(WandMoreSpellDamage GlobalIncreaseSpellSkillGemLevelWeapon IncreasedCastSpeed SpellCriticalStrikeChance)
+
+  defp stats("main1", _, :all_hits),
+    do: ~w(LocalFireDamage LocalLightningDamage LocalColdDamage LocalIncreasedAttackSpeed)
+
+  defp stats("main1", "Spear", key) when key in [:two, :three],
+    do: ~w(LocalLightningDamage LocalPhysicalDamage LocalIncreasedAttackSpeed IncreasedWeaponElementalDamagePercent)
+
+  defp stats("main1", "Dagger", key) when key in [:stack, :necrotic],
+    do: ~w(LocalPhysicalDamage LocalPhysicalDamagePercent LocalIncreasedAttackSpeed DamagingAilmentEffect)
+
+  defp stats("main1", _, _),
+    do: ~w(LocalPhysicalDamage LocalPhysicalDamagePercent LocalIncreasedAttackSpeed)
+
+  defp stats("boots", _, _), do: ~w(MovementVelocity IncreasedLife LightningResistance ColdResistance)
+  defp stats("body", _, _), do: ~w(IncreasedLife BaseSpirit FireResistance ChaosResistance)
+  defp stats("amulet", _, _), do: ~w(BaseSpirit IncreasedLife Dexterity Intelligence)
+  defp stats("ring1", _, :all_hits), do: ~w(FireDamage ColdDamage LightningDamage IncreasedLife)
+  defp stats("ring1", _, _), do: ~w(IncreasedLife FireResistance LightningResistance)
+  defp stats("ring2", _, _), do: ~w(IncreasedLife ColdResistance ChaosResistance)
+  defp stats(_, _, _), do: ~w(IncreasedLife ColdResistance FireResistance LightningResistance)
+end

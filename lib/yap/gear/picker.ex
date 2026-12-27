@@ -132,6 +132,25 @@ defmodule Yap.Gear.Picker do
   defp source(revision, %{revision: revision}), do: {:ok, nil}
   defp source(revision, _), do: Gear.fetch(revision)
 
+  @doc "Resolve an exact item across exports only when both sides identify one variant."
+  def equivalent(picker, %{revision: same}, id) when picker.revision == same, do: picker.items[id]
+
+  def equivalent(picker, previous, "unique:" <> key = id) do
+    with {:ok, catalogue} <- Gear.fetch(previous.revision),
+         %{} = item <- catalogue["uniques"][key],
+         [^id] <- previous.variants[identity(item)] do
+      resolve(id, catalogue, picker)
+    else
+      _ -> nil
+    end
+  end
+
+  def equivalent(picker, previous, "base:" <> _ = id) do
+    if Map.has_key?(previous.items, id), do: picker.items[id]
+  end
+
+  def equivalent(_, _, _), do: nil
+
   # The numeric row index of a unique may move across exports. Never
   # substitute another variant, even when it shares the same name.
   defp resolve("unique:" <> key, %{"uniques" => uniques}, picker) do
@@ -203,7 +222,7 @@ defmodule Yap.Gear.Picker do
         detail =
           subtitle([
             (base && base["name"]) || label(class),
-            level_label(item["required_level"]),
+            level_label(max(item["required_level"] || 0, base["requirements"]["level"] || 0)),
             unique_variants[id],
             if(is_nil(base), do: "Unverified base")
           ])
@@ -285,10 +304,13 @@ defmodule Yap.Gear.Picker do
 
   defp unique_class(nil, item), do: item["item_class"]
 
-  # These are independent guide targets. Include one-handed options in
-  # the off hand, without claiming that a particular pair can be equipped.
+  # These are independent guide targets. Some placements need a passive
+  # (e.g. Giant's Blood). Explore verifies actual pairings against the tree.
   defp slots("LifeFlask", _), do: ["life"]
   defp slots("ManaFlask", _), do: ["mana"]
+
+  defp slots(class, base) when is_map(base) and class in ["Two Hand Mace", "Two Hand Sword", "Two Hand Axe"],
+    do: @hands ++ @offhands
 
   defp slots(class, base) do
     case Equipment.slot(Equipment.family(class)) do

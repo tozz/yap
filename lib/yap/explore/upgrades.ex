@@ -18,7 +18,12 @@ defmodule Yap.Explore.Upgrades do
     ws = ctx.ws
     slots = Equipment.slots(ctx.set)
     worn = Map.take(ws.slots, slots) |> Map.values()
-    owned = for {id, item} <- Enum.sort(ws.items), id not in worn, do: {id, item}
+
+    owned =
+      for {id, item} <- Enum.sort(ws.items),
+          id not in worn,
+          item["item"] not in ws.availability.excluded,
+          do: {id, item}
 
     with {:ok, picker} <- Picker.fetch(ws.plan["version"], ws.revision) do
       entries =
@@ -43,6 +48,7 @@ defmodule Yap.Explore.Upgrades do
 
     for {_, source} <- Enum.sort(ctx.catalogue.items),
         not MapSet.member?(owned, source.key),
+        source.key not in ctx.ws.availability.excluded,
         do: {nil, %{"item" => source.key, "rolls" => %{}}}
   end
 
@@ -118,6 +124,7 @@ defmodule Yap.Explore.Upgrades do
 
     for {from, to} <- [{main, off}, {off, main}],
         instance = ctx.ws.slots[from],
+        ctx.ws.items[instance]["item"] not in ctx.ws.availability.excluded,
         {:ok, move} <- [placement(ctx, to, instance, ctx.ws.items[instance])],
         do: move
   end
@@ -162,7 +169,13 @@ defmodule Yap.Explore.Upgrades do
     life = if ctx.minimum, do: [Enum.max_by(by_value, &potential(:life, &1))], else: []
     helpers = for attr <- [:str, :dex, :int], do: Enum.max_by(by_value, &attribute(&1, attr))
     providers = by_value |> Enum.filter(&mechanic?/1) |> Enum.uniq_by(&hd(&1.swaps).item)
-    Enum.uniq(leaders ++ power ++ damage_leaders(ctx.key, by_value) ++ life ++ helpers ++ providers)
+
+    required =
+      by_value
+      |> Enum.filter(&(hd(&1.swaps).item in ctx.ws.availability.required))
+      |> Enum.uniq_by(&hd(&1.swaps).item)
+
+    Enum.uniq(leaders ++ power ++ damage_leaders(ctx.key, by_value) ++ life ++ helpers ++ providers ++ required)
   end
 
   # Keep a wearable dagger per damage type in addition to raw power.

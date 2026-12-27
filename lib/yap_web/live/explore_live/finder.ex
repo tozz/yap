@@ -5,7 +5,7 @@ defmodule YapWeb.ExploreLive.Finder do
   alias Yap.Builds.{Allocation, Plan}
   alias Yap.Calculations.{Objective, Report, Rules, Target}
   alias Yap.Explore.{Goals, Routing}
-  alias YapWeb.ExploreLive.{Estimates, Experiment, Passives, Results}
+  alias YapWeb.ExploreLive.{Estimates, Experiment, Passives, Results, RouteMap}
 
   # When neither tree has an estimate, the comparison already explains
   # what is missing and links to the relevant inputs.
@@ -34,6 +34,7 @@ defmodule YapWeb.ExploreLive.Finder do
       inspected = s.inspected && inspect_node(context(s), s, s.inspected.key)
       {:ok, socket |> assign(inspected: inspected) |> project()}
     else
+      socket = if socket.assigns[:job], do: cancel_async(socket, socket.assigns.job), else: socket
       plan = assigns.workspace.plan
       class = plan["class"]
       {:ok, tree} = Trees.fetch(plan["revision"])
@@ -43,10 +44,10 @@ defmodule YapWeb.ExploreLive.Finder do
       {goal, conflict} = Goals.restore(tree, class, state, ws.goals)
 
       goal =
-        if experiment do
-          %{experiment.goal | ascendancy: experiment.route.tree["ascendancy"]}
-        else
-          Objective.with_defaults(goal, tree, ws.level)
+        cond do
+          experiment -> %{experiment.goal | ascendancy: experiment.route.tree["ascendancy"]}
+          local && local.availability != ws.availability -> socket.assigns.goal
+          true -> Objective.with_defaults(goal, tree, ws.level)
         end
 
       socket =
@@ -75,8 +76,7 @@ defmodule YapWeb.ExploreLive.Finder do
   # A completed preview keeps the label of the set it optimized while
   # the player inspects another. In the editor, discard a stale search
   # or its error so it cannot describe the newly selected set.
-  defp switch_set(%{assigns: %{goal: %{primary: key}, selected: nil, library: nil} = s} = socket)
-       when key != :weighted do
+  defp switch_set(%{assigns: %{selected: nil, library: nil} = s} = socket) do
     socket = if s.job, do: cancel_async(socket, s.job), else: socket
     assign(socket, job: nil, error: nil)
   end
@@ -345,16 +345,14 @@ defmodule YapWeb.ExploreLive.Finder do
     end
   end
 
-  def handle_event("copy", _, %{assigns: %{selected: %Routing{trial: nil} = route}} = socket) do
-    confirm(socket, route, :copy)
-  end
-
-  def handle_event("milestone", _, %{assigns: %{selected: %Routing{} = route}} = socket) do
-    confirm(socket, route, :milestone)
-  end
-
-  def handle_event(event, _, %{assigns: %{selected: %Routing{} = route}} = socket) when event in ["copy", "replace"] do
-    action = if event == "copy", do: :copy, else: :replace
+  def handle_event(event, _, %{assigns: %{selected: %Routing{} = route}} = socket)
+      when event in ["copy", "replace", "milestone"] do
+    action =
+      case event do
+        "copy" -> :copy
+        "replace" -> :replace
+        "milestone" -> :milestone
+      end
 
     case Explore.confirm_route(socket.assigns.current_scope, socket.assigns.workspace, route, action) do
       {:ok, current} -> confirm(socket, current, action)
@@ -879,6 +877,9 @@ defmodule YapWeb.ExploreLive.Finder do
     do: "This route needs #{points(cost.passive)}. #{availability(cost.limit)}"
 
   defp message(:set_limit, _), do: "This route leaves too few points for your weapon sets."
+
+  defp message(reason, _) when reason in [:required_item, :excluded_item, :unmatched, :drop_only],
+    do: YapWeb.ExploreLive.ItemRules.message(reason)
 
   defp message(:priority, _), do: "Choose a weight from 0 to 10 for each goal."
   defp message(:allowance, _), do: "Check the target level, campaign and Ascendancy points for this tree."

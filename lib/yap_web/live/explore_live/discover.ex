@@ -177,6 +177,10 @@ defmodule YapWeb.ExploreLive.Discover do
   defp needs_equipment?(_), do: false
 
   defp failure(:busy), do: "Another search is running. Please try again in a moment."
+
+  defp failure(reason) when reason in [:required_item, :excluded_item, :unmatched, :drop_only],
+    do: YapWeb.ExploreLive.ItemRules.message(reason)
+
   defp failure(:saved_goals), do: "This snapshot conflicts with saved goals. Check your targets in Routes."
   defp failure(:set_node), do: "A target belongs to a weapon set. Check the pins in Routes."
   defp failure(:set_limit), do: "The saved weapon sets exceed the point allowance."

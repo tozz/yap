@@ -1,17 +1,6 @@
 // Only the labels of available goals are searched here. The LiveComponent
 // validates additions and owns the selected weights and the saved build.
-const synonyms = {
-  aoe: "area of effect",
-  armor: "armour",
-  as: "attack speed",
-  cdr: "cooldown",
-  dmg: "damage",
-  es: "energy shield",
-  hp: "maximum life",
-  ms: "movement speed",
-  phys: "physical",
-  respec: "refunds",
-};
+import synonyms from "./goal_synonyms.json" with { type: "json" };
 
 function wordsOf(text) {
   return text

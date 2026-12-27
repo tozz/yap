@@ -1,0 +1,234 @@
+<section class="item-rules" id={@id} aria-label="Item availability">
+  <div class="summary">
+    <button
+      id="toggle-item-rules"
+      type="button"
+      class="btn sm link"
+      phx-click="toggle"
+      phx-target={@myself}
+      aria-expanded={to_string(@open)}
+    >
+      <span class="icon fa-light-sliders" aria-hidden="true" /> Item rules
+      <span class="icon fa-light-chevron-down" aria-hidden="true" />
+    </button>
+    <span id="item-rules-summary">{if @rules.mode == :ssf, do: "Solo self-found", else: "Trade"} · {@summary}</span>
+  </div>
+  <p :if={@error} role="alert" id="item-rules-error" class="warning" tabindex="-1" phx-mounted={JS.focus()}>
+    {message(@error)}
+  </p>
+  <div :if={@worn != []} id="excluded-equipped">
+    <p class="warning">Excluded but still equipped. Unequip here or remove the exclusion to continue.</p>
+    <ul>
+      <li :for={item <- @worn}>
+        <div class="name">
+          <strong>{item.name}</strong><small>{Results.full_slot_name(item.slot)}</small>
+        </div>
+        <button
+          type="button"
+          class="btn sm"
+          id={"unequip-excluded-#{item.slot}"}
+          aria-label={"Unequip #{item.name} from #{Results.full_slot_name(item.slot)}"}
+          phx-click="unequip-excluded"
+          phx-value-slot={item.slot}
+        >Unequip</button>
+      </li>
+    </ul>
+  </div>
+  <p :if={@rules.unresolved != []} class="warning">
+    No verified match in this export for {Enum.join(@rules.unresolved, ", ")}.
+    <button type="button" class="btn sm" phx-click="item-rule" phx-value-action="drop-unmatched">Remove unmatched rules</button>
+  </p>
+  <div :if={@open} class="editor" id="item-rules-editor">
+    <div class="intro">
+      <div class="btn-group" role="group" aria-label="Item access">
+        <button
+          :for={{mode, name} <- [trade: "Trade", ssf: "Solo self-found"]}
+          type="button"
+          class="btn"
+          id={"item-mode-#{mode}"}
+          aria-pressed={to_string(@rules.mode == mode)}
+          phx-click="item-rule"
+          phx-value-action={mode}
+        >{name}</button>
+      </div>
+      <p class="hint">
+        <%= if @rules.mode == :ssf do %>
+          Unowned uniques are optional drops. Preview them without depending on them.
+        <% else %>
+          You can plan for items you don’t own. Prices and trade availability are unknown.
+        <% end %>
+      </p>
+    </div>
+    <div>
+      <.form for={%{}} id="item-search" phx-change="search" phx-submit="search" phx-target={@myself} class="lookup">
+        <.input
+          type="search"
+          name="query"
+          id="item-rule-query"
+          label="Find an item"
+          value={@query}
+          placeholder="Search by name or base"
+          phx-debounce="150"
+          maxlength="100"
+          autocomplete="off"
+        />
+        <.input
+          type="select"
+          name="kind"
+          id="item-kind"
+          label="Show"
+          value={@kind}
+          options={[{"Uniques", "unique"}, {"Bases", "rare"}, {"All items", "all"}]}
+        />
+      </.form>
+      <ul id="item-matches" phx-update="stream">
+        <li :for={{dom_id, item} <- @streams.matches} id={dom_id}>
+          <span class="gear-art"><img src={item.icon} alt="" /></span>
+          <div class="name">
+            <strong>{item.name}</strong><span :if={item.id in @owned} class="owned"> · Owned</span>
+            <small>
+              {item.detail}<span :if={item.requirement == :guide_only}> · Gear targets only</span><span :if={
+                item.requirement == :unverified_item
+              }> · Requirements unverified</span>
+            </small>
+          </div>
+          <div class="actions">
+            <%= cond do %>
+              <% item.id in @rules.excluded -> %>
+                <span>Excluded</span>
+              <% item.id in @rules.required -> %>
+                <span>Required</span>
+              <% true -> %>
+                <button
+                  :if={item.requirement == :ok}
+                  type="button"
+                  class="btn sm"
+                  phx-click="item-rule"
+                  phx-value-action="require"
+                  phx-value-item={item.id}
+                  aria-label={"Require #{item.name}"}
+                >Require</button>
+                <button
+                  type="button"
+                  class="btn sm"
+                  phx-click="item-rule"
+                  phx-value-action="exclude"
+                  phx-value-item={item.id}
+                  aria-label={"Exclude #{item.name}"}
+                >Exclude</button>
+            <% end %>
+          </div>
+        </li>
+      </ul>
+      <p :if={@total == 0} role="status" class="hint">
+        No matching items. Check the name or try a different item type.
+      </p>
+      <div :if={@total > 6} class="paging">
+        <button
+          type="button"
+          class="btn sm"
+          phx-click="page"
+          phx-target={@myself}
+          phx-value-dir="prev"
+          disabled={@offset == 0}
+        >Previous</button>
+        <span>{@offset + 1}–{@last} of {@total}</span>
+        <button
+          type="button"
+          class="btn sm"
+          phx-click="page"
+          phx-target={@myself}
+          phx-value-dir="next"
+          disabled={@last == @total}
+        >Next</button>
+      </div>
+    </div>
+    <div>
+      <h3>Rules for this build</h3>
+      <p class="hint">
+        Require an item on the selected set or exclude every copy from suggestions. Your collection stays unchanged.
+      </p>
+      <ul id="applied-items" phx-update="stream">
+        <li :for={{dom_id, item} <- @streams.applied} id={dom_id}>
+          <span class="gear-art"><img src={item.icon} alt="" /></span>
+          <div class="name">
+            <strong>{item.name}</strong><span :if={item.id in @owned} class="owned"> · Owned</span>
+            <small>{item.label} · {item.detail}</small>
+          </div>
+          <button
+            type="button"
+            class="btn sm"
+            aria-label={"Remove rule for #{item.name}"}
+            phx-click="item-rule"
+            phx-value-action="allow"
+            phx-value-item={item.id}
+          >Remove</button>
+        </li>
+      </ul>
+      <p :if={@count == 0} class="empty">No items required or excluded.</p>
+      <.form
+        :if={MapSet.size(@rules.excluded) > 0}
+        for={%{}}
+        id="save-exclusions"
+        phx-submit="save-list"
+        phx-target={@myself}
+        class="save"
+      >
+        <.input
+          type="text"
+          name="name"
+          id="exclusion-name"
+          label="Save exclusions for other builds"
+          placeholder="List name"
+          value=""
+          required
+          maxlength="60"
+        />
+        <div class="form-actions"><button type="submit" class="btn soft">Save list</button></div>
+      </.form>
+      <p :if={@list_error} class="warning" id="list-error" role="alert">{@list_error}</p>
+      <h3 :if={@list_count > 0}>Saved exclusions</h3>
+      <p :if={@list_count > 0} class="hint">
+        Apply adds exclusions here. Changes on this build won’t edit a saved list.
+      </p>
+      <ul id="saved-exclusions" phx-update="stream">
+        <li :for={{dom_id, list} <- @streams.lists} id={dom_id}>
+          <div class="name"><strong>{list.name}</strong><small>{list.count} excluded</small></div>
+          <div class="actions">
+            <%= if @deleting == list.id do %>
+              <button
+                type="button"
+                class="btn sm danger"
+                phx-click="delete-list"
+                phx-target={@myself}
+                phx-value-list={list.id}
+              >Delete list</button>
+              <button type="button" class="btn sm" phx-click="cancel-delete" phx-target={@myself}>Cancel</button>
+            <% else %>
+              <button
+                type="button"
+                class="btn sm"
+                phx-click="item-rule"
+                phx-value-action="apply"
+                phx-value-list={list.id}
+              >Apply</button>
+              <button
+                type="button"
+                class="btn sm soft"
+                aria-label={"Delete #{list.name}"}
+                phx-click="ask-delete"
+                phx-target={@myself}
+                phx-value-list={list.id}
+              >
+                <span class="icon fa-light-trash-can" aria-hidden="true" />
+              </button>
+            <% end %>
+          </div>
+        </li>
+      </ul>
+      <div class="form-actions">
+        <button type="button" class="btn" phx-click="toggle" phx-target={@myself}>Done</button>
+      </div>
+    </div>
+  </div>
+</section>

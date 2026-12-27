@@ -4,7 +4,7 @@ defmodule YapWeb.ExploreLive do
   alias Yap.{Explore, Trees}
   alias Yap.Calculations.{Equipment, Mechanics}
   alias Yap.Gear.Picker
-  alias YapWeb.ExploreLive.{Discover, Estimates, Finder, Improve, Inventory, Results}
+  alias YapWeb.ExploreLive.{Discover, Estimates, Finder, Improve, Inventory, ItemRules, Results}
   import YapWeb.ExploreLive.Results, only: [numeral: 1, slot_name: 1]
 
   @impl true
@@ -16,6 +16,7 @@ defmodule YapWeb.ExploreLive do
            workspace: workspace,
            page_title: "Explore · " <> workspace.plan["name"],
            at: :current,
+           rules_error: nil,
            improve_settings: %{},
            undo: nil,
            slot: nil,
@@ -62,6 +63,16 @@ defmodule YapWeb.ExploreLive do
 
   @impl true
   def handle_event(_, _, %{assigns: %{stale: true}} = socket), do: {:noreply, socket}
+
+  def handle_event("unequip-excluded", %{"slot" => slot}, socket) do
+    if slot in Explore.Availability.worn_exclusions(socket.assigns.workspace) do
+      change_rules(socket, {:unequip, slot})
+    else
+      {:noreply, socket}
+    end
+  end
+
+  def handle_event("item-rule", params, socket), do: change_rules(socket, ItemRules.action(params))
 
   def handle_event(view, _, socket) when view in ~w(equipment routes discover improve) do
     {:noreply, select(socket, view, socket.assigns.at, socket.assigns.set)}
@@ -192,6 +203,24 @@ defmodule YapWeb.ExploreLive do
     push_patch(socket, to: ~p"/builds/#{ws.plan["id"]}/explore?#{params}", replace: true)
   end
 
+  defp change_rules(socket, action) do
+    s = socket.assigns
+
+    result =
+      case action do
+        {:unequip, _} -> Explore.change(s.current_scope, s.workspace, action)
+        _ -> Explore.availability(s.current_scope, s.workspace, action)
+      end
+
+    case result do
+      {:ok, ws} -> {:noreply, socket |> assign(rules_error: nil) |> updated(ws)}
+      {:error, :stale} -> {:noreply, assign(socket, stale: true)}
+      {:error, reason} -> {:noreply, assign(socket, rules_error: reason)}
+    end
+  rescue
+    _ in [DBConnection.ConnectionError, Postgrex.Error] -> {:noreply, assign(socket, rules_error: :failed)}
+  end
+
   defp update_level(socket, action) do
     case Explore.change(socket.assigns.current_scope, socket.assigns.workspace, action) do
       {:ok, ws} -> {:noreply, updated(socket, ws)}
@@ -239,6 +268,12 @@ defmodule YapWeb.ExploreLive do
 
       assign(socket,
         plan: plan,
+        owned: Explore.Availability.owned(workspace.items),
+        excluded_worn:
+          for(
+            slot <- Enum.sort(Explore.Availability.worn_exclusions(workspace)),
+            do: %{slot: slot, name: picker.items[workspace.items[workspace.slots[slot]]["item"]].summary.name}
+          ),
         at: at,
         sets: sets,
         set: set,

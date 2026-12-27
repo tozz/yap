@@ -157,7 +157,7 @@ defmodule Yap.Explore.Goals do
   def change(ws, tree, state, {:load, id}) do
     with {:ok, item} <- lookup(ws.goals, id) do
       case restore(tree, ws.plan["class"], state, %__MODULE__{data: item["settings"]}) do
-        {_, false} -> {:ok, Map.put(item["settings"], "named", named(ws.goals))}
+        {_, false} -> {:ok, Map.merge(item["settings"], Map.take(ws.goals.data, ~w(named availability)))}
         {_, true} -> {:error, :incompatible_goal}
       end
     end
@@ -213,7 +213,7 @@ defmodule Yap.Explore.Goals do
   end
 
   defp update(data, goal, settings, edit) do
-    settings = Map.merge(Map.take(data, ["named"]), settings)
+    settings = Map.merge(Map.take(data, ~w(named availability)), settings)
 
     # Hidden controls were not edited. A reset is the only weight edit
     # that should also clear an inactive Ascendancy-specific preference.

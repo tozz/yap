@@ -175,8 +175,17 @@
             </button>
           </div>
           <button id="start-build" class="btn primary lg" type="button" phx-click="start">
-            Start planning <span class="icon fa-light-arrow-right" aria-hidden="true" />
+            {if @current_scope, do: "Start with a blank tree", else: "Start planning"}
+            <span class="icon fa-light-arrow-right" aria-hidden="true" />
           </button>
+          <.link
+            :if={@current_scope}
+            id="plan-selected-class"
+            class="btn"
+            href={~p"/builds/plan?#{[class: @selected["name"], revision: @revision]}"}
+          >
+            Plan a character
+          </.link>
           <button :if={@example_available?} id="open-example" type="button" phx-click="start" phx-value-example="true">
             <span class="icon fa-light-bolt" aria-hidden="true" /> Explore Arc Stormweaver
           </button>
@@ -204,9 +213,14 @@
       <section class="build-library" id="build-library" aria-labelledby="library-title">
         <header>
           <h1 id="library-title">My builds</h1>
-          <.link navigate={~p"/"} id="new-build" class="btn primary">
-            <span class="icon fa-light-plus" aria-hidden="true" /> New build
-          </.link>
+          <div class="cluster">
+            <.link :if={@current_scope} href={~p"/builds/plan"} id="plan-character" class="btn">
+              Plan a character
+            </.link>
+            <.link navigate={~p"/"} id="new-build" class="btn primary">
+              <span class="icon fa-light-plus" aria-hidden="true" /> New build
+            </.link>
+          </div>
         </header>
         <%= if @current_scope do %>
           <h2>Saved to your account</h2>

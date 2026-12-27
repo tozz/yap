@@ -1,0 +1,413 @@
+defmodule Yap.Explore.CharacterPlan do
+  @moduledoc """
+  Generate a few distinct target guides from a private draft. Searching
+  never creates a build. On acceptance reconstruct the guide against its
+  original pins and atomically save only real inventory references.
+  """
+  alias Yap.{Builds, Calculations, Explore, Repo}
+  alias Yap.Builds.{Allocation, Plan}
+  alias Yap.Calculations.{Mechanics, Objective}
+  alias Yap.Calculations.Mechanics.Sources
+  alias Yap.Explore.{Availability, Collection, Goals, Routing}
+  alias Yap.Explore.CharacterPlan.{Directions, Draft, Loadout}
+
+  @derive {Inspect, only: [:budget]}
+  defstruct [:draft, :inventory_version, :direction, :goal, :plan, :equipment, :budget, :proof, :optional, :warnings]
+
+  def generate(scope, draft) do
+    with {:ok, ctx} <- context(scope, draft) do
+      # Search directions sequentially. Each route uses the bounded CPU
+      # pool already shared by Discover and Improve.
+      Routing.exclusive(fn ->
+        inventory = if draft.use_owned, do: Draft.inventory(scope, draft), else: %Collection{}
+        ctx = with_inventory(ctx, inventory)
+
+        results = for dir <- Directions.candidates(ctx), do: {dir, generate_direction(ctx, dir)}
+        choices = for {_, {:ok, choice}} <- results, do: choice
+        issues = for {dir, {:error, reason}} <- results, do: %{title: dir.title, reason: reason}
+        fallback = fallback(ctx, choices)
+
+        if draft.use_owned and Draft.inventory(scope, draft).version != inventory.version do
+          {:error, :stale}
+        else
+          {:ok, %{choices: choices, issues: issues, fallback: fallback}}
+        end
+      end)
+    end
+  end
+
+  # Changing a mechanic cannot remove a required item, pin or skill.
+  # Offer a switch only when we have a savable alternative in hand.
+  defp fallback(%{draft: %{mechanic: key} = draft} = ctx, choices) when key in [:three, :all_hits] do
+    if Enum.all?(choices, & &1.optional) do
+      mechanic = if key == :three, do: :two, else: :stack
+      next = %{ctx | draft: %{draft | mechanic: mechanic}}
+      [dir] = Directions.candidates(next)
+
+      case generate_direction(next, dir) do
+        {:ok, %{optional: false} = choice} -> choice
+        _ -> nil
+      end
+    end
+  end
+
+  defp fallback(_, _), do: nil
+
+  defp context(scope, draft) do
+    with {:ok, ctx} <- Draft.load(scope, draft),
+         :ok <- Draft.validate(ctx),
+         :ok <- Availability.ready(draft.availability),
+         base = Plan.new(ctx.tree, draft.class, false),
+         {:ok, input} <- Calculations.prepare(base, draft.gear_revision) do
+      sources = Sources.load(ctx.tree, %{input | scaling_revision: draft.gem_revision, ascendancy: draft.ascendancy})
+      {:ok, Map.put(ctx, :sources, sources)}
+    end
+  end
+
+  defp with_inventory(ctx, inventory) do
+    owned =
+      if ctx.draft.use_owned do
+        inventory.items
+        |> Enum.filter(fn {_, item} -> (item["required_level"] || 0) <= ctx.draft.level end)
+        |> Enum.sort_by(fn {id, item} -> {item["required_level"] || 0, id} end)
+        |> Enum.group_by(fn {_, item} -> item["item"] end)
+      else
+        %{}
+      end
+
+    Map.merge(ctx, %{inventory: inventory, owned: owned})
+  end
+
+  defp generate_direction(ctx, dir) do
+    first_working(Directions.variants(ctx, dir), &generate_variant(ctx, &1))
+  end
+
+  defp generate_variant(ctx, dir) do
+    with {:ok, setup} <- Directions.setup(ctx, dir),
+         {:ok, options} <- Loadout.options(ctx, setup) do
+      # Check a simpler base when a mid-level weapon cannot be equipped.
+      first_working(options, fn equipment ->
+        plan = template(ctx, setup, equipment)
+        ws = Loadout.workspace(ctx, plan, equipment)
+
+        with {:ok, _} <- Plan.validate(ctx.tree, plan) do
+          if empty_start?(setup.goal) do
+            verify(ctx, setup, equipment, plan)
+          else
+            with {:ok, results} <- Routing.search(ws, :current, setup.goal, :routes, "1") do
+              first_working(results.routes, fn route ->
+                verify(ctx, setup, equipment, Routing.project(plan, route, :copy))
+              end)
+            end
+          end
+        end
+      end)
+    end
+  end
+
+  defp empty_start?(goal) do
+    goal.level == 1 and goal.campaign == 0 and map_size(goal.pins) == 0 and
+      (goal.ascendancy == nil or goal.ascendancy_points == 0)
+  end
+
+  defp first_working(items, check) do
+    Enum.reduce_while(items, {:error, :no_route}, fn item, _ ->
+      case check.(item) do
+        {:ok, _} = success -> {:halt, success}
+        {:error, reason} = error when reason in [:equipment, :hands, :weapon] -> {:cont, error}
+        error -> {:halt, error}
+      end
+    end)
+  end
+
+  defp template(ctx, setup, equipment) do
+    d = ctx.draft
+    dir = setup.direction
+    name = "#{d.class} · #{dir.title}"
+
+    Plan.new(ctx.tree, d.class, false)
+    |> Map.merge(%{
+      "name" => if(Plan.valid_name?(name), do: name, else: d.class <> " build"),
+      "ascendancy" => dir.branch,
+      "skills" => setup.skills,
+      "gear" => equipment.targets,
+      "gem_revision" => d.gem_revision,
+      "gear_revision" => d.gear_revision
+    })
+  end
+
+  defp verify(ctx, setup, equipment, plan) do
+    %{tree: tree, draft: draft} = ctx
+    goal = setup.goal
+    ws = Loadout.workspace(ctx, plan, equipment)
+
+    with {:ok, _} <- Plan.validate(tree, plan),
+         {:ok, budget} <- allocation(tree, goal, plan),
+         :ok <- valid_targets(draft, plan),
+         {:ok, input} <- Calculations.prepare_saved(ws, :current, "1"),
+         report = Calculations.evaluate(input),
+         :ok <- usable(ws, report),
+         {:ok, skill_warnings} <- skill_constraints(ctx, setup, report),
+         {:ok, proof} <- prove(setup.direction.mechanic, tree, input, report),
+         {:ok, additional} <- prove(setup.additional, tree, input, report),
+         warnings = skill_warnings ++ restrictions(setup.skills, input, report.totals, additional),
+         plan = %{plan | "gear" => Loadout.adjust(plan["gear"], report, ctx.picker)},
+         plan = Map.put(plan, "notes", notes(setup.direction, proof, warnings)),
+         {:ok, _} <- Plan.validate(tree, plan) do
+      {:ok,
+       %__MODULE__{
+         draft: draft,
+         inventory_version: if(draft.use_owned, do: ctx.inventory.version),
+         direction: setup.direction,
+         goal: goal,
+         plan: plan,
+         warnings: warnings,
+         equipment: equipment,
+         budget: budget,
+         proof: proof,
+         optional: draft.availability.mode == :ssf and equipment.drops != []
+       }}
+    end
+  end
+
+  # A legal link or a weighted bonus alone cannot prove that the primary
+  # skill still works. Reject only contradictions the report can verify.
+  defp skill_constraints(ctx, setup, report) do
+    ids = Enum.flat_map(setup.skills, &[&1["id"] | &1["supports"]])
+    gems = Enum.map(ids, &ctx.gems[&1])
+    uses_spirit = Enum.any?(gems, &(&1["kind"] == "spirit" or not is_nil(&1["spirit"]) or "Companion" in &1["tags"]))
+
+    personal =
+      Enum.any?(
+        gems,
+        &(&1["kind"] == "skill" and "Minion" not in &1["tags"] and
+            ("Attack" in &1["tags"] or "Spell" in &1["tags"]))
+      )
+
+    poison = Enum.any?(ids, &(&1 in ~w(SkillGemViperStrike SkillGemPoisonBurstArrow SkillGemVipersBite)))
+
+    cond do
+      uses_spirit and Map.get(report.totals, :no_spirit, 0) > 0 ->
+        {:error, :no_spirit}
+
+      personal && report.blockers[:generic_damage] ->
+        {:error, {:blocked, hd(report.blockers.generic_damage)}}
+
+      poison && report.blockers[:poison] ->
+        {:error, {:blocked, hd(report.blockers.poison)}}
+
+      Map.get(report.totals, :no_damage_over_time, 0) > 0 ->
+        check_damage_over_time(Enum.map(setup.skills, &ctx.gems[&1["id"]]))
+
+      true ->
+        {:ok, []}
+    end
+  end
+
+  # A mixed spell can still hit, and a secondary skill can supply
+  # utility. Only reject a dedicated damage-over-time spell on its own.
+  defp check_damage_over_time(skills) do
+    names =
+      for skill <- skills,
+          "Minion" not in skill["tags"],
+          Enum.any?(skill["parts"], &("DamageOverTime" in &1["types"])),
+          do: skill["name"]
+
+    message = "Withering Disintegration prevents damage over time from #{Enum.join(names, ", ")}."
+
+    case {skills, names} do
+      {_, []} ->
+        {:ok, []}
+
+      {[%{"parts" => parts}], _} ->
+        if Enum.all?(parts, &("DegenOnlySpellDamage" in &1["types"] and "GeneratesCharges" not in &1["types"])) do
+          {:error, {:blocked, message}}
+        else
+          {:ok, [message]}
+        end
+
+      _ ->
+        {:ok, [message]}
+    end
+  end
+
+  defp restrictions(skills, input, totals, additional) do
+    main = input.equipment.items["main1"]
+
+    flags =
+      for {flag, note} <- [
+            hollow_palm: "Leave both hands empty to use Hollow Palm Technique.",
+            normal_body_only: "Smith’s Masterwork requires normal body armour without affixes.",
+            no_item_spirit: "This tree cannot gain Spirit from equipment.",
+            no_spirit: "This setup removes Spirit."
+          ],
+          Map.get(totals, flag, 0) > 0,
+          do: note
+
+    companions =
+      if additional do
+        "Companions enabled by #{Enum.join(additional.names, ", ")}. Check the Spirit needed for each type."
+      end
+
+    mount =
+      if Enum.any?(skills, &(&1["id"] == "SkillGemRhoaMount")) and
+           not match?(%{type: type} when type in ~w(Spear Bow), main) do
+        "Your Rhoa fights unmounted. Riding requires a bow or spear."
+      end
+
+    Enum.reject([companions, mount | flags], &is_nil/1) ++ elemental_warnings(input, totals)
+  end
+
+  defp elemental_warnings(input, %{no_elemental_damage: n} = totals) when n > 0 do
+    notes =
+      for skill <- input.skills,
+          source = Directions.elemental_spell(input.scaling, skill.id, totals) do
+        case source do
+          :converted ->
+            "Your weapon prevents elemental damage. Blackflame Covenant converts #{skill.name}’s fire damage to chaos."
+
+          :elemental ->
+            "Your weapon prevents #{skill.name}’s base elemental damage. Check for a non-elemental damage source."
+        end
+      end
+
+    case notes do
+      [] -> ["Your weapon prevents elemental damage. Check any skills that convert damage to an element."]
+      _ -> Enum.uniq(notes)
+    end
+  end
+
+  defp elemental_warnings(_, _), do: []
+
+  defp allocation(tree, goal, plan) do
+    nodes = plan["allocated"]
+    budget = Allocation.budget(%{tree | limits: Objective.allowance(tree, goal)}, nodes)
+
+    missing =
+      Enum.any?(goal.pins, fn {key, choice} ->
+        not is_map_key(nodes, key) or (choice != true and nodes[key] != choice)
+      end)
+
+    cond do
+      goal.ascendancy != plan["ascendancy"] or missing -> {:error, :conflict}
+      Enum.any?(goal.excluded, &is_map_key(nodes, &1)) -> {:error, :conflict}
+      budget.passive > budget.limit or budget.ascendancy > budget.ascendancy_limit -> {:error, :allowance}
+      true -> {:ok, budget}
+    end
+  end
+
+  defp valid_targets(draft, plan) do
+    excluded = draft.availability.excluded
+
+    forbidden =
+      Enum.any?(plan["gear"], fn {_, target} ->
+        target["item"] in excluded or target["interim"]["item"] in excluded
+      end)
+
+    if forbidden, do: {:error, :excluded_item}, else: :ok
+  end
+
+  defp usable(ws, report) do
+    cond do
+      report.hand_conflict != nil ->
+        {:error, :hands}
+
+      report.blocked != %{} ->
+        {:error, :equipment}
+
+      Enum.any?(report.coverage.items, fn {_, item} -> item.transformed or item.unknown_requirements end) ->
+        {:error, :equipment}
+
+      Enum.any?(report.skills, &(&1.weapon not in [:matched, :unrestricted])) ->
+        {:error, :weapon}
+
+      report.coverage.missing != [] ->
+        {:error, :skill_data}
+
+      true ->
+        Availability.check(ws, ws.slots, "1", report)
+    end
+  end
+
+  defp prove(nil, _, _, _), do: {:ok, nil}
+
+  defp prove(key, tree, input, report) do
+    result = Mechanics.evaluate(key, Sources.load(tree, input), input, report)
+
+    if Mechanics.permits?(result) do
+      {:ok, Map.take(result, [:status, :names, :notes, :resources, :active])}
+    else
+      {:error, {:mechanic, key, result.blockers}}
+    end
+  end
+
+  defp notes(direction, proof, warnings) do
+    caution =
+      case direction.mechanic do
+        key when key in [:two, :three] ->
+          "Companion type permission is separate from Spirit. Check reservation after capturing the beast."
+
+        _ ->
+          nil
+      end
+
+    limits = "Set I target. Check gem tiers, sockets, reservation and actual item rolls before switching."
+
+    [direction.play, direction.switch, caution, limits | warnings ++ ((proof && proof.notes) || [])]
+    |> Enum.reject(&is_nil/1)
+    |> Enum.uniq()
+    |> Enum.join("\n\n")
+  end
+
+  def save(scope, draft, %__MODULE__{draft: draft, optional: false} = preview, name) when is_binary(name) do
+    with true <- Plan.valid_name?(name) or {:error, :name},
+         {:ok, ctx} <- context(scope, draft) do
+      Repo.transact(fn ->
+        inventory = Draft.inventory(scope, draft, lock: true)
+        ctx = with_inventory(ctx, inventory)
+
+        with true <- not draft.use_owned or preview.inventory_version == inventory.version or {:error, :stale},
+             {:ok, checked} <- recheck(ctx, preview),
+             {:ok, id} <- persist(scope, ctx, checked, String.trim(name)) do
+          {:ok, id}
+        end
+      end)
+    end
+  end
+
+  def save(_, _, %__MODULE__{optional: true}, _), do: {:error, :drop_only}
+  def save(_, _, _, _), do: {:error, :stale}
+
+  defp recheck(ctx, preview) do
+    dir = preview.direction
+
+    with true <- Enum.any?(Directions.candidates(ctx), &(dir in Directions.variants(ctx, &1))),
+         {:ok, setup} <- Directions.setup(ctx, dir),
+         {:ok, options} <- Loadout.options(ctx, setup),
+         true <- preview.equipment in options,
+         %{"id" => id, "allocated" => nodes} <- preview.plan,
+         plan = Map.merge(template(ctx, setup, preview.equipment), %{"id" => id, "allocated" => nodes}),
+         {:ok, ^preview} <- verify(ctx, setup, preview.equipment, plan) do
+      {:ok, preview}
+    else
+      _ -> {:error, :stale}
+    end
+  end
+
+  defp persist(scope, ctx, checked, name) do
+    plan = Map.put(checked.plan, "name", name)
+    id = plan["id"]
+    inventory = ctx.inventory
+    actual = %{"slots" => checked.equipment.copies, "level" => ctx.draft.level, "sequence" => 1}
+    loadouts = Map.put(inventory.loadouts, id, actual)
+    ws = %Explore{plan: plan, level: ctx.draft.level}
+
+    with {:ok, data} <- Goals.change(ws, ctx.tree, plan, {:edit, checked.goal, :targets}),
+         data = Availability.store(data, ctx.draft.gear_revision, ctx.draft.availability),
+         {:ok, 1} <- Builds.save(scope, plan),
+         {:ok, _} <- Goals.store(scope, %{plan | "sequence" => 1}, %Goals{}, data),
+         {:ok, _} <- Collection.store(scope, %{inventory | loadouts: loadouts}) do
+      {:ok, id}
+    end
+  end
+end

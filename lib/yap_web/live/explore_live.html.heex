@@ -53,9 +53,21 @@
       </div>
     </header>
     <div :if={@stale} role="alert" class="warning" id="explore-stale">
-      The build, equipment or Explore goals changed in another tab.
+      The build, equipment, goals or item rules changed in another tab.
       <.link href={~p"/builds/#{@plan["id"]}/explore"}>Reload the latest version</.link>
     </div>
+    <.live_component
+      :if={!@stale}
+      module={ItemRules}
+      id="item-rules"
+      current_scope={@current_scope}
+      version={@plan["version"]}
+      revision={@workspace.revision}
+      rules={@workspace.availability}
+      owned={@owned}
+      worn={@excluded_worn}
+      error={@rules_error}
+    />
     <div :if={@undo && !@stale} id="route-saved" role="status" class="saved">
       <p id={"route-change-#{@plan["sequence"]}"} tabindex="-1" phx-mounted={JS.focus()}>
         <%= if Map.has_key?(@undo, :inserted) do %>

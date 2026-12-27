@@ -5,6 +5,7 @@ defmodule Yap.Explore.Routing do
   """
   alias Yap.{Calculations, Explore, Gear, Trees}
   alias Yap.Builds.Plan
+  alias Yap.Explore.{Availability, Trial}
 
   alias Yap.Calculations.{
     Ascendancy,
@@ -33,6 +34,7 @@ defmodule Yap.Explore.Routing do
     :delta,
     :changes,
     :target,
+    :focus_set,
     :level,
     :insights,
     :saved_changes,
@@ -46,7 +48,22 @@ defmodule Yap.Explore.Routing do
   # Use one search on this server with at most two supervised workers.
   # A second tab gets a retryable result instead of an unbounded queue.
   def run(ws, at, goal, set \\ "1") do
-    exclusive(fn -> search(ws, at, goal, :routes, set) end)
+    exclusive(fn ->
+      with :ok <- Availability.fixed(ws, set),
+           {:ok, results} <- search(ws, at, goal, :routes, set) do
+        routes =
+          for route <- results.routes,
+              proposal = %{route | focus_set: set},
+              Availability.preview(ws, proposal) == :ok,
+              do: proposal
+
+        if routes == [] do
+          {:error, :required_item}
+        else
+          {:ok, %{results | routes: routes}}
+        end
+      end
+    end)
   end
 
   @doc false
@@ -250,7 +267,7 @@ defmodule Yap.Explore.Routing do
   defp explain(_, %{target: nil}, insights), do: insights
 
   defp explain(ws, %{target: {key, set}} = route, insights) do
-    plan = project(ws.plan, route, :copy)
+    plan = project(ws, route, :copy)
     current = %{ws | plan: plan, level: route.level || ws.level}
     {:ok, input} = Calculations.prepare_saved(current, :current, set)
     contributions = Target.contributions(input, Calculations.evaluate(input), key, route.tree["allocated"])
@@ -561,7 +578,7 @@ defmodule Yap.Explore.Routing do
         Map.merge(route, %{source: source(ws), at: at, level: request.goal.level, target: request.target})
       )
 
-    projected = project(ws.plan, proposal, :copy)
+    projected = project(ws, proposal, :copy)
 
     with {:ok, {nodes, travel, needs}} <- fit(ws, projected, request) do
       fitted = %{
@@ -582,7 +599,7 @@ defmodule Yap.Explore.Routing do
   end
 
   defp recheck(ws, request, route, nodes) do
-    plan = project(ws.plan, route, :copy)
+    plan = project(ws, route, :copy)
 
     case fit(ws, %{plan | "allocated" => nodes}, request) do
       {:ok, {_, _, needs}} -> needs
@@ -615,7 +632,7 @@ defmodule Yap.Explore.Routing do
 
   @doc "Rebase a trial's deltas on the actual snapshot, including the swap itself."
   def trial(ws, equipped, tree, %__MODULE__{} = proposal) do
-    compare(ws, proposal.at, tree, proposal, project(ws.plan, proposal, :copy), equipped)
+    compare(ws, proposal.at, tree, proposal, project(ws, proposal, :copy), equipped)
   end
 
   defp compare(ws, at, tree, proposal, plan, equipped \\ nil) do
@@ -720,7 +737,7 @@ defmodule Yap.Explore.Routing do
 
   # Positions are zero-based. The Gear comparison points to a specific
   # milestone (one-based), with zero reserved for no previous snapshot.
-  def insert(plan, proposal, title, index) do
+  def insert(plan, proposal, title, index, excluded) do
     entries = plan["milestones"] || []
     count = length(entries)
 
@@ -733,7 +750,13 @@ defmodule Yap.Explore.Routing do
 
       true ->
         source = if proposal.at == :current, do: plan, else: Enum.fetch!(entries, proposal.at)
-        entry = Map.merge(Map.take(source, ~w(skills gear)), current_tree(proposal.tree))
+
+        entry =
+          source
+          |> Map.take(~w(skills gear))
+          |> Trial.remove_excluded(excluded)
+          |> Map.merge(current_tree(proposal.tree))
+
         entries = List.insert_at(entries, index, Map.put(entry, "title", title))
         {:ok, plan |> Map.put("milestones", entries) |> shift_baseline(index, 1)}
     end
@@ -753,6 +776,14 @@ defmodule Yap.Explore.Routing do
     do: %{plan | "gear_baseline" => n + offset}
 
   defp shift_baseline(plan, _, _), do: plan
+
+  # Validate the same guide we will save. Removing an excluded target
+  # can promote its interim or remove the last use of a third set.
+  def project(%{plan: plan, availability: rules}, proposal, :copy) do
+    plan |> project(proposal, :copy) |> Trial.remove_excluded(rules.excluded)
+  end
+
+  def project(%{plan: plan}, proposal, :replace), do: project(plan, proposal, :replace)
 
   def project(plan, %{at: at} = proposal, :copy) when is_integer(at) do
     source = Enum.fetch!(plan["milestones"], at)

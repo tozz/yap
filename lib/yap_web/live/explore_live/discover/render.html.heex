@@ -1,4 +1,4 @@
-<div id={@id}>
+<div id={@id} class="build-discovery">
   <div :if={!@comparison} class="mechanic-discovery">
     <p :if={@error} class="warning" role="alert">{@error}</p>
     <div :if={@discovery} id="discover-view" class="workspace">
@@ -58,6 +58,16 @@
           </details>
         </header>
 
+        <p :for={item <- @discovery.excluded} class="hint" id={"excluded-#{item.role}"}>
+          {item.name} is excluded from suggestions.
+          <button
+            type="button"
+            class="btn sm link"
+            phx-click="item-rule"
+            phx-value-action="allow"
+            phx-value-item={item.key}
+          >Allow item</button>
+        </p>
         <section :if={@discovery.items != []} aria-labelledby="item-sources">
           <h3 id="item-sources">Equipment</h3>
           <article :for={item <- @discovery.items} class="item" id={"source-#{item.role}"}>
@@ -70,6 +80,9 @@
                 </span>
               </div>
               <p>{effect(item.role)}</p>
+              <p :if={@workspace.availability.mode == :ssf && is_nil(item.selected.instance)} class="hint">
+                Optional drop · Preview only until you own it.
+              </p>
               <p class="hint">
                 <span :if={length(item.options) == 1}>{slot_name(item.selected.slot)} · </span>{requirements(
                   item.trial.requirements
@@ -138,18 +151,29 @@
                   >Cancel</button>
                 </div>
               <% else %>
-                <button
-                  type="button"
-                  class="btn soft sm"
-                  id={"compare-#{item.role}"}
-                  aria-label={"Compare trees for #{item.name}"}
-                  phx-click="compare"
-                  phx-value-source={item.role}
-                  phx-target={@myself}
-                  disabled={!is_nil(@job)}
-                >
-                  Compare trees <span class="icon fa-light-chevron-right" aria-hidden="true" />
-                </button>
+                <div class="rule-actions">
+                  <button
+                    type="button"
+                    class="btn soft sm"
+                    id={"compare-#{item.role}"}
+                    aria-label={"Compare trees for #{item.name}"}
+                    phx-click="compare"
+                    phx-value-source={item.role}
+                    phx-target={@myself}
+                    disabled={!is_nil(@job)}
+                  >
+                    Compare trees <span class="icon fa-light-chevron-right" aria-hidden="true" />
+                  </button>
+                  <button
+                    type="button"
+                    class="btn link sm"
+                    id={"exclude-#{item.role}"}
+                    phx-click="item-rule"
+                    phx-value-action="exclude"
+                    phx-value-item={item.key}
+                    disabled={!is_nil(@job) or item.key in @workspace.availability.required}
+                  >{if item.key in @workspace.availability.required, do: "Required", else: "Exclude item"}</button>
+                </div>
               <% end %>
             </div>
           </article>
@@ -228,6 +252,7 @@
   <%= if @comparison do %>
     <.comparison
       comparison={@comparison}
+      required={@workspace.availability.required}
       shown={@shown}
       scenario={@scenario}
       indices={@indices}

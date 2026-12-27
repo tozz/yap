@@ -24,6 +24,57 @@ defmodule Yap.Explore.ComparisonTest do
 
   defp best(row), do: hd(row.options)
 
+  test "an omitted guide source warns when its interim cannot pair with the other hand", %{scope: scope} do
+    bow = %{"item" => "base:Metadata/Items/Weapons/TwoHandWeapons/Bows/FourBow1", "stats" => []}
+    shield = %{"item" => "type:CrestShield", "stats" => []}
+    target = %{"item" => "unique:443", "importance" => "essential", "interim" => bow}
+    gear = %{"main1" => target, "off1" => shield}
+    plan = Map.merge(spirit_walker(), %{"gear_revision" => Gear.latest()["1.0.1"], "gear" => gear})
+    ws = walker(scope, plan)
+    {:ok, ws} = Explore.change(scope, ws, {:spare, nil, item("unique:283"), "body", :current, "1"})
+    rows = compare(scope, ws, :two, :effigy, "1-main1")
+    assert Enum.any?(rows.without_item.options, &(&1.verdict.active == [:kinship]))
+    assert Enum.any?(rows.without_item.options, &(&1.verdict.active == [:fostering]))
+
+    for option <- rows.without_item.options do
+      assert option.route.trial.guide_warning =~ "both hands"
+    end
+
+    refute best(rows.with_item).route.trial.guide_warning
+    {:ok, id} = Explore.apply_route(scope, ws, best(rows.without_item).route, {:copy, "Alternative"})
+    saved = Builds.load(scope, id)["gear"]
+    assert saved["main1"] == bow
+    assert saved["off1"] == shield
+  end
+
+  test "an excluded primary that promotes the trial item is moved only once", %{scope: scope} do
+    interim = %{"item" => "unique:443"}
+    target = %{"item" => dagger(), "stats" => [], "interim" => interim}
+    plan = Map.merge(spirit_walker(), %{"gear_revision" => Gear.latest()["1.0.1"], "gear" => %{"main1" => target}})
+    ws = walker(scope, plan)
+    {:ok, ws} = Explore.availability(scope, ws, {:exclude, dagger()})
+    trial = best(compare(scope, ws, :two, :effigy, "1-off1").with_item).route
+    assert {:ok, id} = Explore.apply_route(scope, ws, trial, {:copy, "One sceptre"})
+    assert Builds.load(scope, id)["gear"] == %{"off1" => %{"item" => "unique:443", "importance" => "essential"}}
+    assert trial.trial.move_from.slot == "main1"
+    assert Builds.load(scope, plan["id"])["gear"] == plan["gear"]
+  end
+
+  test "Discover warns about the surviving hand after an excluded primary is removed", %{scope: scope} do
+    bow = "base:Metadata/Items/Weapons/TwoHandWeapons/Bows/FourBow1"
+
+    for {excluded, kept, conflict} <- [{dagger(), bow, true}, {bow, dagger(), false}] do
+      target = %{"item" => excluded, "stats" => [], "interim" => %{"item" => kept, "stats" => []}}
+      plan = Map.merge(spirit_walker(), %{"gear_revision" => Gear.latest()["1.0.1"], "gear" => %{"main1" => target}})
+      ws = walker(scope, plan)
+      {:ok, ws} = Explore.availability(scope, ws, {:exclude, excluded})
+      proposal = best(compare(scope, ws, :two, :effigy, "1-off1").with_item).route
+      assert is_binary(proposal.trial.guide_warning) == conflict
+      assert {:ok, id} = Explore.apply_route(scope, ws, proposal, {:copy, "Review gear"})
+      assert Builds.load(scope, id)["gear"]["main1"]["item"] == kept
+    end
+  end
+
   test "only Complete tree applies its saved Ascendancy cap, even with no weights", %{scope: scope} do
     for weights <- [%{}, %{life_percent: 5}] do
       ws = walker(scope, spirit_walker(), %{kind: :tree, ascendancy_points: 0, weights: weights})

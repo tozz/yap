@@ -8,6 +8,12 @@
     }
 
     @layer elements {
+      .rule-actions {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 0.5rem;
+        align-items: center;
+      }
       .workspace {
         display: grid;
         grid-template-columns: minmax(15rem, 1fr) minmax(0, 2.4fr);

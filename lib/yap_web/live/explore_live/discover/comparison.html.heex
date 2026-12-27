@@ -10,9 +10,20 @@
         {ownership(item)} · {choice(item)} · Set {numeral(@set)}
       </p>
     </div>
-    <button type="button" id="back-to-discovery" class="btn sm" phx-click="back" phx-target={@myself}>
-      <span class="icon fa-light-chevron-left" aria-hidden="true" /> Back to Discover
-    </button>
+    <div class="cluster">
+      <button
+        :if={item.item not in @required}
+        type="button"
+        class="btn link sm"
+        id={"exclude-#{item.role}"}
+        phx-click="item-rule"
+        phx-value-action="exclude"
+        phx-value-item={item.item}
+      >Exclude item</button>
+      <button type="button" id="back-to-discovery" class="btn sm" phx-click="back" phx-target={@myself}>
+        <span class="icon fa-light-chevron-left" aria-hidden="true" /> Back to Discover
+      </button>
+    </div>
   </div>
   <div class="context">
     <strong>{Mechanics.label(@comparison.outcome)}</strong>

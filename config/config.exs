@@ -65,7 +65,7 @@ config :logger, :default_formatter,
 
 # Use standard library for JSON parsing in Phoenix
 config :phoenix, :json_library, JSON
-config :phoenix, :filter_parameters, ["password", "token", "notes", "equipment", "rolls", "name", "route"]
+config :phoenix, :filter_parameters, ~w(password token notes equipment rolls name route item list action query)
 
 # Import environment specific config. This must remain at the bottom
 # of this file so it overrides the configuration defined above.

@@ -191,7 +191,13 @@ Only a measured gain over the unchanged snapshot qualifies. Inspect the individu
 
 To try the [Poison Assassin example](test/yap/explore/upgrades_test.exs), equip a dagger with 30–60 physical damage and save Plaguefinger and a dagger with 20–40 physical and 30–60 fire damage as spares. Set Viper Strike’s level in Equipment, select **Viper Strike · opening poison** and run **Try owned items** with zero refunds. The comparison shows how a weaker physical hit benefits from the gloves. Raise the refund limit to compare nearby paths with the pair equipped. The same tests check a Spirit Walker who needs Intelligence from another item or a travel change to equip Sylvan’s Effigy.
 
-The [new-character proposal](docs/explore-new-character.md) describes a future workflow for planning from a class, excluding unavailable items and progressing before key drops.
+### Plan a character
+
+Sign in and choose **My builds → Plan a character**, or select a class and tree version in the class picker. Start from a class alone or set an Ascendancy, mechanic, required skills, passives and priorities. Compare set I trees, links and Gear targets. Save a direction as a new private build. Automatic milestone generation is future work.
+
+Use **Item rules** in the [character planner](docs/explore-new-character.md) or an existing build’s Explore workspace to exclude unavailable items, require specific pieces and reuse private exclusion lists. **Solo self-found** keeps unowned uniques in optional previews. An exclusion applies even if the collection includes a copy.
+
+The [skill synergy investigation](docs/explore-skill-synergies.md) walks through Whirling Slash, Twister and fire, tests support compatibility and proposes the next combinations to review across classes.
 
 ### Discover mechanics
 

@@ -8,7 +8,7 @@ defmodule Yap.Explore.Discovery do
   alias Yap.{Calculations, Explore, Trees}
   alias Yap.Calculations.{Equipment, Mechanics, Objective, Report, Requirements}
   alias Yap.Calculations.Mechanics.Sources
-  alias Yap.Explore.{Goals, Trial}
+  alias Yap.Explore.{Availability, Goals, Trial}
   alias Yap.Gear.Picker
 
   def find(ws, at, set, outcome, selections) do
@@ -41,6 +41,8 @@ defmodule Yap.Explore.Discovery do
 
       items =
         for %{kind: :item} = provider <- providers,
+            provider.key not in ws.availability.excluded,
+            ws.availability.unresolved == [],
             %{summary: summary} = item <- [Equipment.catalogue_item(picker, provider.key)],
             options = choices(ws, state, set, provider, item.slots),
             options != [] do
@@ -74,6 +76,7 @@ defmodule Yap.Explore.Discovery do
          existing: %{blocked: report.blocked, weapons: Enum.filter(report.skills, &(&1.weapon in [:missing, :unknown]))},
          objective: objective,
          conflict: conflict,
+         excluded: for(%{kind: :item} = source <- providers, source.key in ws.availability.excluded, do: source),
          passives: passives,
          items: Enum.sort_by(items, &{not &1.selected.equipped, is_nil(&1.selected.instance)}),
          skills: Enum.filter(providers, &(&1.kind in [:skill, :support])),
@@ -96,6 +99,9 @@ defmodule Yap.Explore.Discovery do
         is_nil(required) or required <= level
       end)
       |> Enum.uniq_by(& &1.slot)
+
+    compatible = Enum.filter(available, &(Availability.fixed(Trial.swap(ws, &1), input.weapon_set) == :ok))
+    available = if compatible == [], do: available, else: compatible
 
     case available do
       [] ->

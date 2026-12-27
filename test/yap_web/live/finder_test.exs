@@ -995,6 +995,8 @@ defmodule YapWeb.FinderTest do
     assert has_element?(view, "#goal-sets .warning", "weapon set")
     assert has_element?(view, "#apply-goal-set", "Load and rebuild from class start")
     apply_set(view)
+    view |> element("#toggle-item-rules") |> render_click()
+    view |> element("#item-mode-ssf") |> render_click()
     assert has_element?(view, "#starting-point[checked]")
     refute has_element?(view, "#weapon-target-conflict")
     generate(view)
@@ -1039,6 +1041,7 @@ defmodule YapWeb.FinderTest do
       })
 
     ws = workspace(scope, plan)
+    {:ok, ws} = Explore.availability(scope, ws, {:exclude, "unique:97"})
     {:ok, view, _} = live(log_in_user(conn, scope.user), ~p"/builds/#{ws.plan["id"]}/explore?view=routes&set=3")
     view |> element("#plan-tree") |> render_click()
     view |> form("#route-origin", fresh: true) |> render_change()

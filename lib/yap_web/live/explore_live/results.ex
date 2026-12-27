@@ -177,6 +177,10 @@ defmodule YapWeb.ExploreLive.Results do
   def slot_name("off" <> _), do: "Off hand"
   def slot_name(slot), do: Map.fetch!(@names, slot)
 
+  def full_slot_name("main" <> set = slot), do: "Set #{numeral(set)} · #{slot_name(slot)}"
+  def full_slot_name("off" <> set = slot), do: "Set #{numeral(set)} · #{slot_name(slot)}"
+  def full_slot_name(slot), do: slot_name(slot)
+
   def item_details(item, entry) do
     rolls =
       entry["rolls"]

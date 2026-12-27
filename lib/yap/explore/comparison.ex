@@ -9,7 +9,7 @@ defmodule Yap.Explore.Comparison do
   alias Yap.Builds.Allocation
   alias Yap.Calculations.{Difference, Mechanics, Objective, Target, Viper}
   alias Yap.Calculations.Mechanics.{Plans, Sources}
-  alias Yap.Explore.{Discovery, Routing, Trial}
+  alias Yap.Explore.{Availability, Discovery, Routing, Trial}
 
   def run(ws, at, set, outcome, role, selections) do
     Routing.exclusive(fn ->
@@ -24,7 +24,7 @@ defmodule Yap.Explore.Comparison do
           ws: ws,
           class: context.input.class,
           at: at,
-          state: context.state,
+          state: Trial.remove_excluded(context.state, ws.availability.excluded),
           tree: context.tree,
           set: set,
           outcome: data.current.outcome,
@@ -67,12 +67,12 @@ defmodule Yap.Explore.Comparison do
   @doc "Check what will really be equipped after copying or replacing at the saved level."
   def confirm(ws, proposal, action) do
     trial = proposal.trial
-    plan = Routing.project(ws.plan, proposal, action)
+    plan = Routing.project(ws, proposal, action)
 
     preview =
       case action do
         :replace -> ws
-        :copy -> %{ws | slots: Trial.copy_equipment(%{"slots" => ws.slots}, trial)["slots"]}
+        :copy -> Trial.saved(ws, trial)
       end
 
     with {:ok, tree} <- Trees.fetch(plan["revision"]),
@@ -102,7 +102,7 @@ defmodule Yap.Explore.Comparison do
   defp recheck(tree, ws, proposal, :copy, preview), do: Routing.trial(ws, preview, tree, proposal)
 
   defp compare(ctx, item, items) do
-    with_item = Trial.with_item(ctx.state, item)
+    with_item = Trial.with_item(item)
     without = Trial.without_item(ctx.ws, ctx.state, ctx.set, item)
 
     # In addition to the controlled comparison, try a spare source the
@@ -112,7 +112,7 @@ defmodule Yap.Explore.Comparison do
           other.key != item.key and not other.selected.equipped,
           other.selected.instance,
           other.trial.requirements.level <= ctx.goal.level,
-          do: Trial.alternative(without, ctx.state, other)
+          do: Trial.alternative(without, other)
 
     with {:ok, current} <- fixed(ctx, Trial.current()),
          ctx = Map.put(ctx, :baseline, current.sets),
@@ -159,7 +159,12 @@ defmodule Yap.Explore.Comparison do
       for trial <- trials,
           equipped = Trial.preview(ctx.ws, trial),
           goal <- constraints do
-        case Routing.search(equipped, ctx.at, goal, ctx.purpose, ctx.set) do
+        outcome =
+          with :ok <- Availability.fixed(equipped, ctx.set) do
+            Routing.search(equipped, ctx.at, goal, ctx.purpose, ctx.set)
+          end
+
+        case outcome do
           {:ok, %{routes: routes}} -> {:ok, trial, routes}
           error -> error
         end
@@ -203,6 +208,7 @@ defmodule Yap.Explore.Comparison do
     with true <- is_nil(current) or current.route.tree != tree,
          %Trial{} = trial <- selected_trial(current, trials),
          equipped = Trial.preview(ctx.ws, trial),
+         :ok <- Availability.fixed(equipped, ctx.set),
          {:ok, route} <- Routing.refit_comparison(equipped, ctx.at, ctx.tree, ctx.goal, ctx.set, tree["allocated"]),
          {:ok, candidate} <- evaluate(ctx, equipped, trial, route),
          [_ | _] = options <- shortlist(row.options ++ [candidate]) do
@@ -238,7 +244,7 @@ defmodule Yap.Explore.Comparison do
 
   defp evaluate(ctx, equipped, trial, route) do
     with {:ok, route} <- Routing.trial(ctx.ws, equipped, ctx.tree, route) do
-      plan = Routing.project(equipped.plan, route, :copy)
+      plan = Routing.project(equipped, route, :copy)
       proposed = %{equipped | plan: plan, level: route.level}
 
       sets =
@@ -275,7 +281,8 @@ defmodule Yap.Explore.Comparison do
         selected ->
           trial = Trial.check_guide(trial, ctx.state, ctx.picker, selected.report)
           summaries = Map.new(sets, fn {set, data} -> {set, %{data | report: Difference.snapshot(data.report)}} end)
-          {:ok, summarize(ctx, route, trial, summaries, selected)}
+          rules = Availability.check(equipped, equipped.slots, ctx.set, selected.report)
+          {:ok, summarize(ctx, route, trial, summaries, selected, rules)}
       end
     end
   end
@@ -294,28 +301,41 @@ defmodule Yap.Explore.Comparison do
     end
   end
 
-  defp summarize(ctx, route, trial, sets, selected) do
+  defp summarize(ctx, route, trial, sets, selected, rules) do
     budget = route.budget
 
     over =
       budget.passive > budget.limit or budget.ascendancy > budget.ascendancy_limit or
         Enum.any?(route.sets, fn {_, points} -> points > budget.set_limit end)
 
-    works = Mechanics.permits?(selected.verdict) and selected.source in [:none, :active] and not over
-    replace = trial.scenario in [:with_item, :without_item] and route.tree != Routing.current_tree(ctx.ws.plan)
+    works = rules == :ok and Mechanics.permits?(selected.verdict) and selected.source in [:none, :active] and not over
+    drop_only = ctx.ws.availability.mode == :ssf and match?(%{instance: nil}, trial.equip)
+    save = works and not drop_only and trial.scenario != :current
+    replace = save and trial.scenario in [:with_item, :without_item] and route.tree != Routing.current_tree(ctx.ws.plan)
 
     trial = %{
       trial
       | set: ctx.set,
         outcome: ctx.outcome,
-        copy?: works and trial.scenario != :current,
-        replace?: works and replace
+        copy?: save,
+        replace?: replace
+    }
+
+    route = %{route | trial: trial}
+    copy_check = if save, do: Availability.validate(ctx.ws, route, :copy), else: :ok
+
+    trial = %{
+      trial
+      | copy?: save and copy_check == :ok,
+        replace?: replace and Availability.validate(ctx.ws, route, :replace) == :ok
     }
 
     Map.merge(Map.drop(selected, [:report, :companions, :possible_companions]), %{
       route: %{route | trial: trial},
       goal: ctx.goal,
       sets: sets,
+      availability: if(copy_check == :ok, do: rules, else: copy_check),
+      drop_only: drop_only,
       losses: losses(ctx[:baseline] || sets, sets),
       over?: over,
       issues: Routing.issues(route),

@@ -1,32 +1,6 @@
 <div id={@id} class="route-finder">
   <section class="atlas" aria-label="Passive route preview">
-    <div
-      id="route-map"
-      phx-hook="RouteMap"
-      phx-update="ignore"
-      class="map"
-      data-revision={@revision}
-      data-class={@class}
-      data-preview={@preview}
-    >
-      <canvas aria-label="Passive tree. Choose a node to inspect it." />
-      <p class="loading" role="status">Loading the passive tree…</p>
-      <div class="tools">
-        <button type="button" class="btn icon-only" aria-label="Zoom in" data-action="in">
-          <span class="icon fa-light-plus" aria-hidden="true" />
-        </button>
-        <button type="button" class="btn icon-only" aria-label="Zoom out" data-action="out">
-          <span class="icon fa-light-minus" aria-hidden="true" />
-        </button>
-        <button type="button" class="btn" aria-label="Fit route" data-action="fit">
-          <span class="icon fa-light-crosshairs" aria-hidden="true" /><span class="caption">Fit route</span>
-        </button>
-        <button type="button" class="btn" aria-label="Show Ascendancy start" data-action="ascendancy" hidden>
-          Ascendancy
-        </button>
-      </div>
-      <output hidden />
-    </div>
+    <RouteMap.canvas class={@class} revision={@revision} preview={@preview} />
     <div class="legend">
       <span class="required">Required</span>
       <span :if={@excluded != []} class="avoided">
@@ -135,6 +109,9 @@
         <p class="hint">
           Level {@goal.level} · {points(@goal.campaign, "campaign point")}
           <br />Gear checked at this level on every weapon set.
+        </p>
+        <p :if={MapSet.size(@workspace.availability.required) > 0} class="hint">
+          Required items checked on set {Results.numeral(@selected.focus_set)}.
         </p>
         <p :if={@selected.changes[@set] == :removed} class="hint">
           Set {Results.numeral(@set)} is removed. The map shows set I.
@@ -735,6 +712,12 @@
     <div class="route-confirmation">
       <% route = @confirm.route %>
       <p :if={@error} class="warning" role="alert">{@error}</p>
+      <p :if={route.focus_set && MapSet.size(@workspace.availability.required) > 0} class="hint">
+        Required items checked on set {Results.numeral(route.focus_set)}.
+      </p>
+      <p :if={@confirm.action == :copy and MapSet.size(@workspace.availability.excluded) > 0} class="hint">
+        The copy omits excluded Gear targets and interim items, including those in milestones.
+      </p>
       <%= case @confirm.action do %>
         <% :copy -> %>
           <p :if={route.trial}>
@@ -749,6 +732,7 @@
         <% :milestone -> %>
           <p>
             Save this tree with the skills and Gear from {source_name(@at, @state)}.
+            <span :if={MapSet.size(@workspace.availability.excluded) > 0}>The new milestone omits excluded Gear targets and interim items.</span>
             Your current build and existing milestones stay unchanged.
           </p>
         <% :replace -> %>

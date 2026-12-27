@@ -95,7 +95,9 @@
       <%= if @selected do %>
         <p :if={hd(@result.options).kind == :upgrade} class="hint">No verified gain found with your current items.</p>
         <div :for={{upgrade, group} <- groups(@result.options)}>
-          <h3 :if={upgrade}>Requires a new unique</h3>
+          <h3 :if={upgrade}>
+            {if @workspace.availability.mode == :ssf, do: "Optional drop · Preview only", else: "Requires a new unique"}
+          </h3>
           <div class="options" role="group" aria-label={if upgrade, do: "One new unique", else: "Compare improvements"}>
             <button
               :for={{option, index} <- group}
@@ -113,7 +115,11 @@
             </button>
           </div>
         </div>
-        <Experiment.substitutions :if={@selected.route.trial.swaps != []} swaps={@selected.route.trial.swaps} />
+        <Experiment.substitutions
+          :if={@selected.route.trial.swaps != []}
+          swaps={@selected.route.trial.swaps}
+          rules={@workspace.availability}
+        />
         <dl :if={@selected.comparison != []} id="improve-breakdown">
           <div :for={{name, value} <- @selected.comparison}>
             <dt>{part(name, @selected)}</dt>
@@ -135,7 +141,12 @@
           <strong>No improvement met the life minimum on every set.</strong>
           Starting values · {Enum.join(@below, " · ")}.
         </p>
-        <p :if={@below == []} id="keep-build" role="status">
+        <% current = Explore.Availability.check(@workspace, @workspace.slots, @set, @report) %>
+        <p :if={match?({:error, _}, current)} id="unmet-items" class="warning" role="status">
+          <strong>No improvement met your item rules.</strong>
+          {YapWeb.ExploreLive.ItemRules.message(elem(current, 1))}
+        </p>
+        <p :if={@below == [] && current == :ok} id="keep-build" role="status">
           <strong>Keep this setup.</strong>
           <%= cond do %>
             <% @form[:refunds].value == "0" && @form[:equipment].value == "passives" -> %>

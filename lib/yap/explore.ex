@@ -7,12 +7,24 @@ defmodule Yap.Explore do
   alias Yap.{Builds, Calculations, Gear, Repo, Trees}
   alias Yap.Builds.{Build, Plan}
   alias Yap.Calculations.Equipment
-  alias Yap.Explore.{Collection, Comparison, Discovery, Goals, Improvement, Routing, Trial}
+  alias Yap.Explore.{Availability, Collection, Comparison, Discovery, Goals, Improvement, Routing, Trial}
   alias Yap.Gear.Picker
   alias Yap.Users.Scope
 
   @derive {Inspect, only: [:version, :revision]}
-  defstruct [:owner, :plan, :version, :revision, :items, :slots, :level, :viper_level, :uses, goals: %Goals{}]
+  defstruct [
+    :owner,
+    :plan,
+    :version,
+    :revision,
+    :items,
+    :slots,
+    :level,
+    :viper_level,
+    :uses,
+    goals: %Goals{},
+    availability: %Availability{}
+  ]
 
   def open(%Scope{user: %{id: owner}} = scope, id) when is_binary(owner) do
     with {plan, data, version} <- Builds.load_for_explore(scope, id),
@@ -32,6 +44,7 @@ defmodule Yap.Explore do
   defp workspace(plan, collection, goals) do
     loadout = collection.loadouts[plan["id"]] || %{}
     uses = for {_, profile} <- collection.loadouts, id <- Enum.uniq(Map.values(profile["slots"])), do: id
+    {:ok, picker} = Picker.fetch(plan["version"], collection.gear_revision)
 
     %__MODULE__{
       owner: collection.user_id,
@@ -39,6 +52,7 @@ defmodule Yap.Explore do
       version: collection.version,
       plan: Plan.without_notes(plan),
       goals: goals,
+      availability: Availability.restore(picker, goals.data["availability"]),
       items: collection.items,
       uses: Enum.frequencies(uses),
       slots: loadout["slots"] || %{},
@@ -131,6 +145,17 @@ defmodule Yap.Explore do
 
   def change_goals(_, _, _, _), do: {:error, :unavailable}
 
+  def availability(scope, expected, action) do
+    transact(scope, expected, fn plan, _, ws ->
+      with {:ok, picker} <- Picker.fetch(plan["version"], ws.revision),
+           {:ok, rules} <- Availability.change(scope, picker, ws.availability, action),
+           data = Availability.store(ws.goals.data, ws.revision, rules),
+           {:ok, goals} <- store_goals(scope, plan, ws.goals, data) do
+        {:ok, %{ws | goals: goals, availability: rules}}
+      end
+    end)
+  end
+
   @doc "Check the owner and all revisions around the search, without holding database locks during it."
   def routes(scope, expected, at, goal, set \\ "1") do
     checked_search(scope, expected, &Routing.run(&1, at, goal, set))
@@ -148,6 +173,7 @@ defmodule Yap.Explore do
 
   defp checked_search(scope, expected, search) do
     with {:ok, ws} <- transact(scope, expected, fn _, _, ws -> {:ok, ws} end),
+         :ok <- Availability.ready(ws.availability),
          {:ok, results} <- search.(ws) do
       transact(scope, ws, fn _, _, _ -> {:ok, results} end)
     end
@@ -157,10 +183,12 @@ defmodule Yap.Explore do
     confirm_route(scope, expected, proposal, :replace)
   end
 
-  def confirm_route(scope, expected, %Routing{} = proposal, action) when action in [:copy, :replace] do
-    with {:ok, ws} <- transact(scope, expected, fn _, _, ws -> {:ok, ws} end) do
+  def confirm_route(scope, expected, %Routing{} = proposal, action) when action in [:copy, :replace, :milestone] do
+    with {:ok, ws} <- transact(scope, expected, fn _, _, ws -> {:ok, ws} end),
+         true <- proposal.source == Routing.source(ws) or {:error, :stale},
+         :ok <- Availability.validate(ws, proposal, action) do
       cond do
-        proposal.source != Routing.source(ws) -> {:error, :stale}
+        action == :milestone and not is_nil(proposal.trial) -> {:error, :invalid}
         match?(%Trial{scenario: :improve}, proposal.trial) -> confirm_improvement(proposal, action)
         proposal.trial -> Comparison.confirm(ws, proposal, action)
         action == :replace -> Routing.replacement(ws, proposal)
@@ -176,17 +204,17 @@ defmodule Yap.Explore do
   @doc "Save only a server-held proposal. Private equipment is referenced separately from the copy."
   def apply_route(scope, expected, %Routing{} = proposal, action) do
     transact(scope, expected, fn plan, collection, ws ->
-      cond do
-        proposal.source != Routing.source(ws) -> {:error, :stale}
-        not Trial.allowed?(proposal.trial, action) -> {:error, :invalid}
-        true -> save_route(scope, plan, collection, ws.goals, proposal, action)
+      with true <- proposal.source == Routing.source(ws) or {:error, :stale},
+           true <- Trial.allowed?(proposal.trial, action) or {:error, :invalid},
+           :ok <- Availability.validate(ws, proposal, action) do
+        save_route(scope, plan, collection, ws, proposal, action)
       end
     end)
   end
 
-  defp save_route(scope, plan, collection, goals, proposal, {:copy, name}) when is_binary(name) do
+  defp save_route(scope, plan, collection, ws, proposal, {:copy, name}) when is_binary(name) do
     copy =
-      plan
+      %{ws | plan: plan}
       |> Routing.project(proposal, :copy)
       |> Trial.copy_gear(proposal.trial, collection.gear_revision)
       |> Map.merge(%{"name" => name, "id" => Ecto.UUID.generate(), "sequence" => 0})
@@ -200,13 +228,14 @@ defmodule Yap.Explore do
     cloned = Map.put(collection.loadouts, copy["id"], profile)
 
     with {:ok, 1} <- Builds.save(scope, copy),
-         {:ok, _} <- store_goals(scope, %{copy | "sequence" => 1}, %Goals{}, route_goals(goals, copy, proposal)),
+         {:ok, _} <- store_goals(scope, %{copy | "sequence" => 1}, %Goals{}, route_goals(ws.goals, copy, proposal)),
          {:ok, _} <- Collection.store(scope, %{collection | loadouts: cloned}) do
       {:ok, copy["id"]}
     end
   end
 
-  defp save_route(scope, plan, collection, goals, proposal, action) when action in [:replace, :clear_weights] do
+  defp save_route(scope, plan, collection, %{goals: goals}, proposal, action)
+       when action in [:replace, :clear_weights] do
     next = Routing.project(plan, proposal, :replace)
 
     if next == plan do
@@ -223,8 +252,8 @@ defmodule Yap.Explore do
     end
   end
 
-  defp save_route(scope, plan, collection, goals, proposal, {:milestone, title, index}) do
-    with {:ok, next} <- Routing.insert(plan, proposal, title, index),
+  defp save_route(scope, plan, collection, %{goals: goals} = ws, proposal, {:milestone, title, index}) do
+    with {:ok, next} <- Routing.insert(plan, proposal, title, index, ws.availability.excluded),
          {:ok, saved} <- store_goals(scope, plan, goals, Goals.for_tree(goals, next, index)),
          {:ok, ws} <- save_plan(scope, next, collection, saved) do
       applied(ws, goals, %{inserted: index, empty: not Map.has_key?(plan, "milestones")})

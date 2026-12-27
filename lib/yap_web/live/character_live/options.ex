@@ -1,0 +1,206 @@
+defmodule YapWeb.CharacterLive.Options do
+  @moduledoc false
+
+  alias Yap.Calculations.Objective
+  alias Yap.Explore.CharacterPlan.Draft
+  alias YapWeb.ExploreLive.{ItemRules, Passives, Results}
+
+  @limit 6
+  @slots ~w(main1 off1 helmet body gloves boots amulet ring1 ring2 belt)
+  @external_resource Path.expand("../../../../assets/js/hooks/goal_synonyms.json", __DIR__)
+  @synonyms @external_resource |> File.read!() |> JSON.decode!()
+
+  def passive_context(%{tree: tree, draft: d}) do
+    Passives.context(tree, d.class, %{"allocated" => %{}}, Draft.objective(d))
+  end
+
+  def matches(ctx, "passive", query, page) do
+    {nodes, more} = Passives.find(passive_context(ctx), query, @limit, @limit * page)
+    {Enum.map(nodes, &passive/1), more}
+  end
+
+  def matches(ctx, "skill", query, page) do
+    query = String.downcase(String.trim(query))
+
+    for {id, gem} <- ctx.gems,
+        query != "",
+        Draft.skill?(ctx.gems, id),
+        String.contains?(String.downcase(gem["name"]), query) do
+      skill(gem, id)
+    end
+    |> Enum.sort_by(&{not String.starts_with?(String.downcase(&1.label), query), &1.label, &1.id})
+    |> limit(page)
+  end
+
+  def matches(ctx, "goal", query, page) do
+    query = String.downcase(String.trim(query))
+    words = words(query)
+
+    for {key, label, _} <- Objective.available_priorities(ctx.draft.ascendancy),
+        key != :refunds,
+        query == "" or matches_goal?(String.downcase(label), words) do
+      %{label: label, id: to_string(key), detail: nil, options: []}
+    end
+    |> limit(page)
+  end
+
+  defp words(label), do: String.split(label, ~r/[^a-z0-9]+/, trim: true)
+
+  defp matches_goal?(_, []), do: false
+
+  defp matches_goal?(label, parts) do
+    terms =
+      if label in ["fire resistance", "cold resistance", "lightning resistance"] and
+           Enum.any?(parts, &String.starts_with?(&1, "res")) do
+        ["elemental" | words(label)]
+      else
+        words(label)
+      end
+
+    Enum.all?(parts, fn part ->
+      Enum.any?(terms, &String.starts_with?(&1, part)) or
+        (Map.has_key?(@synonyms, part) and String.contains?(label, @synonyms[part]))
+    end)
+  end
+
+  defp limit(entries, page), do: {Enum.slice(entries, page * @limit, @limit), length(entries) > (page + 1) * @limit}
+
+  defp passive(node) do
+    detail = node.choice || Enum.join(node.stats, " · ")
+    %{id: node.key, label: node.name, detail: "#{detail} · ##{node.key}", options: node.options}
+  end
+
+  defp skill(gem, id) do
+    %{id: id, label: gem["name"], detail: Enum.join(gem["tags"], " · "), options: []}
+  end
+
+  def selections(%{draft: draft} = ctx) do
+    passives = passive_context(ctx)
+    skills = for key <- draft.skills, do: skill(ctx.gems[key], key)
+    pins = for {id, choice} <- Enum.sort(draft.pins), do: passive(Passives.describe(passives, id, choice))
+    {skills, pins}
+  end
+
+  def weights(weights) do
+    for {key, value} <- Enum.sort_by(weights, fn {key, value} -> {-value, key} end) do
+      %{id: to_string(key), label: Objective.priority_label(key), value: value}
+    end
+  end
+
+  def branch(branches, id), do: Map.get(branches, id, "No Ascendancy")
+
+  def directions(ctx, choices) do
+    for {choice, index} <- Enum.with_index(choices) do
+      dir = choice.direction
+      uniques = for {_, "unique:" <> _ = key} <- Enum.sort(choice.equipment.ids), do: ctx.picker.items[key].summary.name
+      %{index: index, title: dir.title, branch: dir.branch, optional: choice.optional, uniques: uniques}
+    end
+  end
+
+  def skills(ctx, choice) do
+    for row <- choice.plan["skills"] do
+      %{skill: skill(ctx.gems[row["id"]], row["id"]), supports: for(id <- row["supports"], do: skill(ctx.gems[id], id))}
+    end
+  end
+
+  def targets(%{picker: picker, draft: draft}, choice) do
+    for slot <- @slots, target = choice.plan["gear"][slot] do
+      item = picker.items[target["item"]]
+      interim = target["interim"]
+
+      %{
+        slot: slot,
+        label: Results.slot_name(slot),
+        item: item.summary,
+        unique: String.starts_with?(target["item"], "unique:"),
+        exact: Map.has_key?(choice.equipment.ids, slot),
+        owned: Map.has_key?(choice.equipment.copies, slot),
+        required: target["item"] in draft.availability.required,
+        stats: for(key <- target["stats"] || [], do: item.stats[key]),
+        interim: interim && picker.items[interim["item"]].summary.name
+      }
+    end
+  end
+
+  def allocated(ctx, choice) do
+    passives = Passives.context(ctx.tree, ctx.draft.class, choice.plan, choice.goal)
+
+    choice.plan["allocated"]
+    |> Enum.map(fn {key, value} -> Passives.describe(passives, key, value) end)
+    |> Enum.sort_by(&{&1.type, &1.name, &1.key})
+  end
+
+  def counts(skills, pins, weights) do
+    [{skills, "skill", "skills"}, {pins, "passive", "passives"}, {weights, "priority", "priorities"}]
+    |> Enum.reject(fn {entries, _, _} -> entries == [] end)
+    |> Enum.map_join(" · ", fn {entries, one, many} ->
+      "#{length(entries)} #{if length(entries) == 1, do: one, else: many}"
+    end)
+  end
+
+  def preview(choice, inspected, index, focus) do
+    JSON.encode!(%{
+      plan: Map.take(choice.plan, ~w(allocated sets ascendancy)),
+      set: "1",
+      added: [],
+      removed: [],
+      previous: [],
+      required: Map.keys(choice.goal.pins),
+      excluded: MapSet.to_list(choice.goal.excluded),
+      selected: inspected && inspected.key,
+      focus: focus,
+      route: index
+    })
+  end
+
+  def message({:excluded, name}), do: "#{name} is excluded. Allow it in Item rules or change your mechanic."
+  def message({:level, name, level}), do: "#{name} needs level #{level}. Raise the target level or choose another item."
+  def message({:passive_limit, cost}), do: "Path needs #{cost.passive} shared points. You have #{cost.limit}."
+
+  def message({:ascendancy_limit, cost}),
+    do: "Path needs #{cost.ascendancy} Ascendancy points. You have #{cost.ascendancy_limit}."
+
+  def message(:database), do: "Couldn’t reach your account. Please try saving again."
+  def message(:inventory), do: "Couldn’t load your collection. Try planning again or turn off matching items."
+  def message({:mechanic, _, [reason | _]}), do: reason
+
+  def message({:mechanic, key, []}),
+    do: "No verified source for #{Yap.Calculations.Mechanics.label(key)}. Change the mechanic."
+
+  def message({:unreachable, _}), do: "Couldn’t connect the required passives. Remove one and try again."
+  def message(:third_companion), do: "This adds a third companion type. Choose three types or remove a companion."
+  def message({:payload, name}), do: "#{name} needs a socketed skill. This planner currently links supports only."
+  def message({:blocked, reason}), do: reason
+  def message(:no_spirit), do: "This setup removes Spirit. Check required passives and items."
+
+  def message(:poison_conflict),
+    do: "Lethal Venom prevents ordinary poison stacking. Remove the pin or change the mechanic."
+
+  def message(:allowance), do: "Check the target level, campaign points and Ascendancy points."
+  def message(:class), do: "Choose a class in this tree."
+  def message(:ascendancy), do: "Choose an Ascendancy for this class."
+  def message(:socket), do: "A required passive isn’t available. Check the Ascendancy or remove the passive."
+  def message(:choice), do: "Choose a valid effect for this passive."
+  def message(:limit), do: "There’s no room for all the required passives and mechanic sources. Remove a pin."
+  def message(:priority), do: "Check that the goal fits this Ascendancy and its weight is between 1 and 10."
+  def message(:skills), do: "Choose up to three compatible skills and check their support restrictions."
+  def message(:skill_data), do: "Weapon requirements are missing for this skill in this export. Try a different skill."
+  def message(:source), do: "A mechanic source is missing in this export. Change the mechanic."
+
+  def message(reason) when reason in [:weapon, :hands],
+    do: "Couldn’t fit the skills and required items on set I. Check weapon types and occupied slots."
+
+  def message(:equipment), do: "Couldn’t meet the equipment requirements. Adjust the target level or item rules."
+  def message(:unverified_item), do: "This item has unverified requirements. Remove it from required items."
+  def message(:busy), do: "Another search is running. Please try again in a moment."
+  def message(:timeout), do: "The search reached its time limit. Try fewer pins."
+  def message(:stale), do: "The preview or your equipment changed. Generate fresh directions before saving."
+  def message(:name), do: "Enter a build name between 1 and 60 characters."
+  def message(:catalogue), do: "The selected game data is unavailable. Try a different tree version."
+  def message(:interrupted), do: "The search was interrupted. Try generating again."
+
+  def message(reason) when reason in [:unmatched, :excluded_item, :required_item, :drop_only],
+    do: ItemRules.message(reason)
+
+  def message(_), do: "Couldn’t find a valid tree. Check required skills, passives and item rules."
+end

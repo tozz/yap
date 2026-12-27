@@ -76,6 +76,35 @@ defmodule YapWeb.ImproveTest do
     assert copy.items[copy.slots["gloves"]]["item"] == "unique:97"
   end
 
+  test "excluding a suggested item clears the preview and suppresses owned and hypothetical copies", %{
+    conn: conn,
+    scope: scope
+  } do
+    ws = with_mixed_spare(scope, poison_assassin())
+    {:ok, ws} = Explore.change(scope, ws, {:spare, nil, item("unique:97"), "gloves", :current, "1"})
+    {:ok, view, _} = live(conn, ~p"/builds/#{ws.plan["id"]}/explore?view=improve")
+    search(view, %{refunds: 0, equipment: "upgrades"})
+    assert has_element?(view, "#route-map")
+    view |> element("#improve-result [aria-label='Exclude Plaguefinger']") |> render_click()
+    refute has_element?(view, "#route-map")
+    refute has_element?(view, "#route-copy")
+    refute has_element?(view, "#improve-result")
+    search(view, %{refunds: 0, equipment: "upgrades"})
+    refute has_element?(view, "#improve-result .item-substitutions", "Plaguefinger")
+    assert {:ok, current} = Explore.open(scope, ws.plan["id"])
+    assert current.items == ws.items
+    assert "unique:97" in current.availability.excluded
+  end
+
+  test "does not recommend keeping an excluded loadout", %{conn: conn, scope: scope} do
+    ws = equipped(scope)
+    {:ok, ws} = Explore.availability(scope, ws, {:exclude, "unique:97"})
+    {:ok, view, _} = live(conn, ~p"/builds/#{ws.plan["id"]}/explore?view=improve")
+    search(view, %{refunds: 0, equipment: "passives"})
+    assert has_element?(view, "#unmet-items", "No improvement met your item rules")
+    refute has_element?(view, "#keep-build")
+  end
+
   test "the one-new-unique experiment stays separate from a real respec and clears its save actions", %{
     conn: conn,
     scope: scope

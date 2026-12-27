@@ -27,13 +27,12 @@ defmodule Yap.Explore.Trial do
 
   def current, do: %__MODULE__{scenario: :current}
 
-  def with_item(state, item) do
+  def with_item(item) do
     option = Map.merge(item.selected, %{name: item.name, role: item.role})
 
     %__MODULE__{
       scenario: :with_item,
       equip: option,
-      target: state["gear"][option.slot],
       displaced: item.trial.displaced
     }
   end
@@ -41,40 +40,37 @@ defmodule Yap.Explore.Trial do
   # When moving a sceptre, promote a compatible interim in its old hand.
   # A second sceptre must stay an alternative. Keep unrelated targets
   # intact and disclose any pairing the copied guide would still need.
-  def check_guide(%{equip: nil} = trial, _, _, _), do: trial
-
-  def check_guide(%{equip: %{slot: slot, item: id}} = trial, state, picker, report) do
+  def check_guide(trial, state, picker, report) do
     hands = ["main" <> report.set, "off" <> report.set]
+    slots = omit(state["gear"] || %{}, trial.omit)
+    target = trial.equip && slots[trial.equip.slot]
+    trial = %{trial | target: target, move_from: move_from(trial.equip, slots, hands)}
+    planned = place(slots, trial)
+    warning = guide_pairing(planned, hands, picker, report)
 
-    with true <- slot in hands,
-         [other] = hands -- [slot],
-         %{} = target <- state["gear"][other] do
-      move = target["item"] == id
-      remaining = if move, do: target["interim"], else: target
-      opposite = picker.items[remaining["item"]]
-      warning = guide_pairing(picker.items[id], slot, opposite, other, report)
-
-      cond do
-        not move ->
-          %{trial | guide_warning: warning}
-
-        warning && slot in opposite.slots && is_nil(state["gear"][slot]["interim"]) ->
-          %{trial | move_from: %{slot: other, interim: :move}}
-
-        true ->
-          interim = if remaining, do: :promote
-          %{trial | move_from: %{slot: other, interim: interim}, guide_warning: warning}
-      end
+    with %{slot: other, interim: :promote} <- trial.move_from,
+         true <- not is_nil(warning) and is_nil(target["interim"]),
+         true <- trial.equip.slot in picker.items[planned[other]["item"]].slots do
+      %{trial | move_from: %{slot: other, interim: :move}}
     else
-      _ -> trial
+      _ -> %{trial | guide_warning: warning}
     end
   end
 
-  defp guide_pairing(_, _, nil, _, _), do: nil
+  defp move_from(nil, _, _), do: nil
 
-  defp guide_pairing(item, slot, opposite, other, report) do
+  defp move_from(%{slot: slot, item: id}, slots, hands) do
+    with [other] <- hands -- [slot],
+         %{"item" => ^id} = previous <- slots[other] do
+      %{slot: other, interim: if(previous["interim"], do: :promote)}
+    else
+      _ -> nil
+    end
+  end
+
+  defp guide_pairing(slots, hands, picker, report) do
     weapons =
-      for {hand, target} <- [{slot, item}, {other, opposite}], into: %{} do
+      for hand <- hands, target = picker.items[slots[hand]["item"]], into: %{} do
         {hand, %{type: target.class, tags: [], unique: String.starts_with?(target.summary.id, "unique:")}}
       end
 
@@ -96,8 +92,8 @@ defmodule Yap.Explore.Trial do
     %__MODULE__{scenario: :without_item, empty: empty, omit: {item.key, targets}}
   end
 
-  def alternative(trial, state, item) do
-    %{with_item(state, item) | scenario: :without_item, empty: trial.empty, omit: trial.omit}
+  def alternative(trial, item) do
+    %{with_item(item) | scenario: :without_item, empty: trial.empty, omit: trial.omit}
   end
 
   @doc "Materialize an already resolved choice in memory only."
@@ -124,11 +120,7 @@ defmodule Yap.Explore.Trial do
   def copy_gear(plan, %{scenario: :improve}, _), do: plan
 
   def copy_gear(plan, trial, revision) do
-    slots =
-      (plan["gear"] || %{})
-      |> omit(trial.omit)
-      |> move_target(trial.move_from, trial.equip)
-      |> target(trial.equip)
+    slots = (plan["gear"] || %{}) |> omit(trial.omit) |> place(trial)
 
     cond do
       slots != %{} ->
@@ -140,6 +132,10 @@ defmodule Yap.Explore.Trial do
       true ->
         Map.drop(plan, ~w(gear gear_revision))
     end
+  end
+
+  defp place(slots, trial) do
+    slots |> move_target(trial.move_from, trial.equip) |> target(trial.equip)
   end
 
   defp move_target(slots, nil, _), do: slots
@@ -194,6 +190,45 @@ defmodule Yap.Explore.Trial do
         end
     end
   end
+
+  # Apply exclusions only to the new guide. An existing interim can
+  # replace the excluded target unless it too was excluded.
+  def remove_excluded(plan, excluded) do
+    if MapSet.size(excluded) == 0 do
+      plan
+    else
+      plan = remove_targets(plan, excluded)
+
+      plan =
+        if Map.has_key?(plan, "milestones") do
+          Map.update!(plan, "milestones", &Enum.map(&1, fn snapshot -> remove_targets(snapshot, excluded) end))
+        else
+          plan
+        end
+
+      if Enum.any?([plan | plan["milestones"] || []], &Map.has_key?(&1, "gear")) do
+        plan
+      else
+        Map.delete(plan, "gear_revision")
+      end
+    end
+  end
+
+  defp remove_targets(%{"gear" => gear} = state, excluded) do
+    cleaned =
+      Enum.reduce(gear, gear, fn {slot, target}, acc ->
+        interim = target["interim"]["item"]
+        acc = if interim in excluded, do: omit(acc, {interim, [slot]}), else: acc
+        if target["item"] in excluded, do: omit(acc, {target["item"], [slot]}), else: acc
+      end)
+
+    if cleaned == %{}, do: Map.delete(state, "gear"), else: Map.put(state, "gear", cleaned)
+  end
+
+  defp remove_targets(state, _), do: state
+
+  def saved(ws, nil), do: ws
+  def saved(ws, trial), do: %{ws | slots: copy_equipment(%{"slots" => ws.slots}, trial)["slots"]}
 
   def copy_equipment(profile, nil), do: profile
 

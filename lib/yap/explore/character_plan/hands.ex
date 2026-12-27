@@ -1,0 +1,136 @@
+defmodule Yap.Explore.CharacterPlan.Hands do
+  @moduledoc """
+  Construct compatible set I pairs before routing. Pinned passive effects
+  can enable a pairing. The final equipped report rechecks the full tree.
+  """
+  alias Yap.Calculations.{Equipment, Requirements}
+  alias Yap.Explore.CharacterPlan.Draft
+  alias Yap.Gems.Scaling
+
+  def prepare(ctx, setup) do
+    ids = Enum.map(setup.skills, &ctx.gems[&1["id"]]["id"])
+    scaling = Scaling.fetch(ctx.draft.gem_revision, ids)
+
+    # Match the manually cast effect used in Report. A secondary effect
+    # supplied by a support cannot establish compatibility for its host.
+    skills =
+      for id <- ids do
+        effects = scaling[id]["effects"] || []
+        effect = Enum.find(effects, &(&1["active_skill"]["is_manually_casted"] == true)) || List.first(effects)
+        effect["active_skill"]
+      end
+
+    if Enum.all?(skills, &is_list(&1["weapon_restrictions"])) do
+      restrictions = Enum.flat_map(skills, & &1["weapon_restrictions"]) |> Enum.uniq()
+      caster = if "Minion" in ctx.gems[hd(setup.skills)["id"]]["tags"], do: "Sceptre", else: "Wand"
+
+      types =
+        cond do
+          restrictions == [] and Enum.any?(setup.skills, &(&1["id"] == "SkillGemRhoaMount")) -> ~w(Spear Bow)
+          restrictions == [] -> [caster]
+          Enum.any?(restrictions, &main?(&1)) -> Enum.filter(restrictions, &main?(&1))
+          true -> ["One Hand Mace"]
+        end
+
+      off = if setup.direction.mechanic == :two, do: ["Sceptre" | restrictions], else: restrictions
+      passives = Draft.pin_effects(ctx, setup.goal)
+      main = bases(ctx, types, "main1")
+      offhand = bases(ctx, Enum.uniq(off), "off1")
+
+      {:ok,
+       %{main: main, offhand: offhand, skills: skills, passives: passives, companion: setup.direction.mechanic == :two}}
+    else
+      {:error, :skill_data}
+    end
+  end
+
+  defp main?(type), do: Yap.Gear.Equipment.slot(Yap.Gear.Equipment.family(type)) == "weapon"
+
+  def complete(slots, ctx, %{passives: %{hollow_palm: 1}} = weapons) do
+    if not Map.has_key?(slots, "main1") and not Map.has_key?(slots, "off1") and fits?(slots, ctx, weapons) do
+      [slots]
+    else
+      []
+    end
+  end
+
+  def complete(slots, ctx, weapons) do
+    primary = if slots["main1"], do: [slots["main1"]], else: weapons.main
+
+    # Interleave alternatives so a dozen possible shields for an
+    # unusable main hand cannot exhaust the search limit by themselves.
+    primary
+    |> Enum.flat_map(fn id ->
+      slots
+      |> Map.put("main1", id)
+      |> complete_offhand(ctx, weapons)
+      |> Enum.filter(&fits?(&1, ctx, weapons))
+      |> Enum.with_index()
+    end)
+    |> Enum.sort_by(&elem(&1, 1))
+    |> Enum.map(&elem(&1, 0))
+  end
+
+  defp complete_offhand(%{"off1" => _} = slots, _, _), do: [slots]
+
+  defp complete_offhand(slots, ctx, weapons) do
+    cond do
+      weapons.companion and fits?(slots, ctx, weapons) ->
+        sceptres = Enum.filter(weapons.offhand, &(ctx.picker.items[&1].class == "Sceptre"))
+        Enum.map(sceptres, &Map.put(slots, "off1", &1)) ++ [slots]
+
+      fits?(slots, ctx, weapons) ->
+        [slots]
+
+      true ->
+        Enum.map(weapons.offhand, &Map.put(slots, "off1", &1))
+    end
+  end
+
+  # Consider an owned base, a mid-progression one and a low-attribute
+  # alternative per type. Search only bases available by the target level.
+  defp bases(ctx, types, slot) do
+    d = ctx.draft
+    target = max(1, div(d.level, 2))
+
+    by_type =
+      for {key, %{"item_class" => type, "requirements" => %{"level" => level}} = base} <- ctx.gear["bases"],
+          type in types,
+          id = "base:" <> key,
+          id not in d.availability.excluded,
+          not String.starts_with?(base["name"], "Runeforged "),
+          level <= d.level and base["drop_level"] <= d.level,
+          entry = Equipment.catalogue_item(ctx.picker, id),
+          slot in entry.slots do
+        {type, id, level}
+      end
+      |> Enum.group_by(&elem(&1, 0))
+
+    Enum.flat_map(types, fn type ->
+      case by_type[type] do
+        nil ->
+          []
+
+        entries ->
+          {_, regular, _} = Enum.min_by(entries, fn {_, id, level} -> {abs(target - level), level, id} end)
+          {_, simple, _} = Enum.min_by(entries, fn {_, id, level} -> {level, id} end)
+          owned = for {_, id, _} <- Enum.sort(entries), Map.has_key?(ctx.owned, id), do: id
+          Enum.uniq(Enum.take(owned, 1) ++ [regular, simple])
+      end
+    end)
+  end
+
+  defp fits?(slots, ctx, weapons) do
+    hands =
+      for {slot, id} <- Map.take(slots, ["main1", "off1"]), into: %{} do
+        {:ok, item} = Equipment.describe(ctx.gear, id)
+        {slot, item}
+      end
+
+    is_nil(Requirements.hand_conflict(hands, "1", weapons.passives)) and
+      Enum.all?(weapons.skills, fn skill ->
+        {status, _} = Requirements.weapon(skill, hands, "1", weapons.passives)
+        status in [:matched, :unrestricted]
+      end)
+  end
+end
