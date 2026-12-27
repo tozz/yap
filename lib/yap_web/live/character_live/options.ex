@@ -99,7 +99,11 @@ defmodule YapWeb.CharacterLive.Options do
 
   def skills(ctx, choice) do
     for row <- choice.plan["skills"] do
-      %{skill: skill(ctx.gems[row["id"]], row["id"]), supports: for(id <- row["supports"], do: skill(ctx.gems[id], id))}
+      %{
+        skill: skill(ctx.gems[row["id"]], row["id"]),
+        required: row["id"] in ctx.draft.skills,
+        supports: for(id <- row["supports"], do: skill(ctx.gems[id], id))
+      }
     end
   end
 
@@ -186,6 +190,7 @@ defmodule YapWeb.CharacterLive.Options do
   def message(:skills), do: "Choose up to three compatible skills and check their support restrictions."
   def message(:skill_data), do: "Weapon requirements are missing for this skill in this export. Try a different skill."
   def message(:source), do: "A mechanic source is missing in this export. Change the mechanic."
+  def message(:synergy), do: "Choose an available skill sequence and encounter."
 
   def message(reason) when reason in [:weapon, :hands],
     do: "Couldn’t fit the skills and required items on set I. Check weapon types and occupied slots."

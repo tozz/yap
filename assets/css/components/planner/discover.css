@@ -51,7 +51,7 @@
         min-height: 2.875rem;
         padding: 0.625rem 0.75rem;
         text-align: start;
-        border: 1px solid transparent;
+        border: 1px solid var(--color-clear);
         border-radius: var(--control-radius);
         corner-shape: var(--control-corner-shape);
         transition:
@@ -63,6 +63,10 @@
           flex: none;
           color: var(--color-text-muted);
         }
+      }
+
+      #discover-skills {
+        margin-top: 0.875rem;
       }
 
       .line {
@@ -264,7 +268,7 @@
         align-content: start;
         padding: 0.75rem 1rem;
         text-align: start;
-        border-bottom: 2px solid transparent;
+        border-bottom: 2px solid var(--color-clear);
         transition:
           background-color var(--duration-feedback) ease-out,
           border-color var(--duration-feedback) ease-out;

@@ -8,7 +8,7 @@ defmodule Yap.Calculations.Rules do
   alias Yap.Calculations.Mechanics.Passive
   alias Yap.Calculations.PassiveText
 
-  @version 7
+  @version 8
   @stats %{
     "base_strength" => [:str],
     "base_dexterity" => [:dex],

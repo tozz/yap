@@ -644,8 +644,11 @@ defmodule Yap.Explore.CharacterPlanTest do
   test "class-only and custom skill directions are pinned independently on each export", %{scope: scope} do
     for version <- Trees.versions() do
       assert {:ok, draft} = Draft.open(scope, "Sorceress", version.revision)
-      assert %{choices: [first, second], issues: []} = run(scope, draft)
-      refute first.direction.branch == second.direction.branch
+      assert %{choices: [first, spark, fireball], issues: []} = run(scope, draft)
+      assert first.sequence.id == :frostbolt
+      assert spark.direction.title == "Spark"
+      assert fireball.direction.title == "Fireball"
+      refute first.direction.branch == fireball.direction.branch
       assert first.plan["revision"] == version.revision
       assert first.plan["gear_revision"] == draft.gear_revision
       assert first.plan["gem_revision"] == draft.gem_revision

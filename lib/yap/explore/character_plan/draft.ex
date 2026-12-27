@@ -4,7 +4,8 @@ defmodule Yap.Explore.CharacterPlan.Draft do
   never a whole catalogue or a copy of the account inventory in a LiveView.
   """
   alias Yap.{GameData, Gear, Gems, Trees}
-  alias Yap.Calculations.{Mechanics, Objective, Passives, Rules}
+  alias Yap.Calculations.{Equipment, Mechanics, Objective, Passives, Rules}
+  alias Yap.Calculations.Synergies.{Hit, Recipes}
   alias Yap.Explore.{Availability, Collection}
   alias Yap.Gear.Picker
   alias Yap.Users.Scope
@@ -19,10 +20,12 @@ defmodule Yap.Explore.CharacterPlan.Draft do
     :gear_revision,
     :gem_revision,
     :mechanic,
+    :synergy,
     :level,
     :campaign,
     :ascendancy_points,
     availability: %Availability{},
+    scenario: :packs,
     use_owned: false,
     skills: [],
     pins: %{},
@@ -92,16 +95,41 @@ defmodule Yap.Explore.CharacterPlan.Draft do
     supported = Enum.map(Objective.available_priorities(d.ascendancy), &elem(&1, 0)) -- [:refunds]
 
     cond do
-      not Map.has_key?(tree.classes, d.class) -> {:error, :class}
-      d.mechanic != nil and not List.keymember?(Mechanics.outcomes(), d.mechanic, 0) -> {:error, :mechanic}
-      not (is_integer(d.level) and is_integer(d.campaign) and is_integer(d.ascendancy_points)) -> {:error, :allowance}
-      not is_boolean(d.use_owned) or d.availability.mode not in [:ssf, :trade] -> {:error, :invalid}
-      not MapSet.disjoint?(d.availability.excluded, d.availability.required) -> {:error, :item_conflict}
-      Enum.any?(d.availability.required, &(Availability.requirement(picker, &1) != :ok)) -> {:error, :unverified_item}
-      not is_list(d.skills) or length(d.skills) > 3 or d.skills != Enum.uniq(d.skills) -> {:error, :skills}
-      not Enum.all?(d.skills, &skill?(gems, &1)) -> {:error, :skills}
-      not Objective.valid_weights?(d.weights) or Map.keys(d.weights) -- supported != [] -> {:error, :priority}
-      true -> Objective.validate(tree, d.class, %{"allocated" => %{}}, goal)
+      not Map.has_key?(tree.classes, d.class) ->
+        {:error, :class}
+
+      d.synergy != nil and (d.mechanic != nil or not List.keymember?(Recipes.topics(), d.synergy, 0)) ->
+        {:error, :synergy}
+
+      not List.keymember?(Recipes.scenarios(), d.scenario, 0) ->
+        {:error, :synergy}
+
+      d.mechanic != nil and not List.keymember?(Mechanics.outcomes(), d.mechanic, 0) ->
+        {:error, :mechanic}
+
+      not (is_integer(d.level) and is_integer(d.campaign) and is_integer(d.ascendancy_points)) ->
+        {:error, :allowance}
+
+      not is_boolean(d.use_owned) or d.availability.mode not in [:ssf, :trade] ->
+        {:error, :invalid}
+
+      not MapSet.disjoint?(d.availability.excluded, d.availability.required) ->
+        {:error, :item_conflict}
+
+      Enum.any?(d.availability.required, &(Availability.requirement(picker, &1) != :ok)) ->
+        {:error, :unverified_item}
+
+      not is_list(d.skills) or length(d.skills) > 3 or d.skills != Enum.uniq(d.skills) ->
+        {:error, :skills}
+
+      not Enum.all?(d.skills, &skill?(gems, &1)) ->
+        {:error, :skills}
+
+      not Objective.valid_weights?(d.weights) or Map.keys(d.weights) -- supported != [] ->
+        {:error, :priority}
+
+      true ->
+        Objective.validate(tree, d.class, %{"allocated" => %{}}, goal)
     end
   end
 
@@ -119,11 +147,45 @@ defmodule Yap.Explore.CharacterPlan.Draft do
 
   def skill?(gems, key), do: is_binary(key) and gems[key]["kind"] in ["skill", "spirit"]
 
-  def pin_effects(ctx, goal) do
+  def target(%{synergy: nil, mechanic: mechanic}), do: to_string(mechanic)
+  def target(%{synergy: topic}), do: "skill:" <> to_string(topic)
+
+  defp parse("skill:" <> key) do
+    case Recipes.parse(key) do
+      nil -> :error
+      topic -> {:ok, nil, topic}
+    end
+  end
+
+  defp parse(""), do: {:ok, nil, nil}
+
+  defp parse(key) do
+    case Mechanics.parse(key) do
+      nil -> :error
+      mechanic -> {:ok, mechanic, nil}
+    end
+  end
+
+  defp pinned(ctx, goal) do
     character = ctx.tree.classes[ctx.draft.class]
     {entries, _} = Passives.resolve(ctx.tree, ctx.gear, character, goal.ascendancy, goal.pins)
     {totals, _, _} = Rules.passives(%{passives: entries, gear: ctx.gear, class: ctx.draft.class})
+    {totals, entries}
+  end
+
+  def pin_effects(ctx, goal) do
+    {totals, _} = pinned(ctx, goal)
     totals
+  end
+
+  def effects(ctx, goal) do
+    {totals, entries} = pinned(ctx, goal)
+
+    for id <- ctx.draft.availability.required,
+        {:ok, item} <- [Equipment.describe(ctx.gear, id)],
+        flag <- item.flags,
+        into: Map.put(totals, :storm_lord, Hit.storm_lord?(entries)),
+        do: {flag, 1}
   end
 
   defp edit(scope, %{draft: draft, picker: picker}, {:rule, action}) do
@@ -135,23 +197,28 @@ defmodule Yap.Explore.CharacterPlan.Draft do
   defp edit(_, %{draft: draft}, {:settings, fields}) when is_map(fields) do
     class = Map.get(fields, "class", draft.class)
     branch = if class == draft.class, do: Map.get(fields, "ascendancy", draft.ascendancy)
-    mechanic = Map.get(fields, "mechanic", to_string(draft.mechanic))
+    target = Map.get(fields, "mechanic", target(draft))
+    scenario = Map.get(fields, "scenario", to_string(draft.scenario))
     owned = Map.get(fields, "use_owned", to_string(draft.use_owned))
 
-    if owned in ["true", "false"] and (mechanic == "" or not is_nil(Mechanics.parse(mechanic))) do
+    with true <- owned in ["true", "false"],
+         {:ok, mechanic, synergy} <- parse(target),
+         {encounter, _} <- Enum.find(Recipes.scenarios(), fn {id, _} -> to_string(id) == scenario end) do
       {:ok,
        %{
          draft
          | class: class,
            ascendancy: if(branch == "", do: nil, else: branch),
-           mechanic: Mechanics.parse(mechanic),
+           mechanic: mechanic,
+           synergy: synergy,
+           scenario: encounter,
            use_owned: owned == "true",
            level: number(fields, "level", draft.level),
            campaign: number(fields, "campaign", draft.campaign),
            ascendancy_points: number(fields, "ascendancy_points", draft.ascendancy_points)
        }}
     else
-      {:error, :invalid}
+      _ -> {:error, :invalid}
     end
   end
 

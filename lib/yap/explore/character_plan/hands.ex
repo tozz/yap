@@ -4,6 +4,7 @@ defmodule Yap.Explore.CharacterPlan.Hands do
   can enable a pairing. The final equipped report rechecks the full tree.
   """
   alias Yap.Calculations.{Equipment, Requirements}
+  alias Yap.Calculations.Synergies.{Evidence, Hit}
   alias Yap.Explore.CharacterPlan.Draft
   alias Yap.Gems.Scaling
 
@@ -32,17 +33,46 @@ defmodule Yap.Explore.CharacterPlan.Hands do
           true -> ["One Hand Mace"]
         end
 
-      off = if setup.direction.mechanic == :two, do: ["Sceptre" | restrictions], else: restrictions
+      parry = setup.direction[:sequence] == {:twister, :riposte}
+
+      off =
+        cond do
+          parry -> Evidence.parry_shields()
+          setup.direction.mechanic == :two -> ["Sceptre" | restrictions]
+          true -> restrictions
+        end
+
       passives = Draft.pin_effects(ctx, setup.goal)
-      main = bases(ctx, types, "main1")
-      offhand = bases(ctx, Enum.uniq(off), "off1")
+      sources = sources(setup.direction, setup.effects)
+      ammo = Enum.any?(skills, &("CrossbowAmmoSkill" in (&1["types"] || [])))
+      main = bases(ctx, types, "main1", sources, ammo)
+      offhand = bases(ctx, Enum.uniq(off), "off1", [], false)
 
       {:ok,
-       %{main: main, offhand: offhand, skills: skills, passives: passives, companion: setup.direction.mechanic == :two}}
+       %{
+         main: main,
+         offhand: offhand,
+         skills: skills,
+         sources: sources,
+         passives: passives,
+         parry: parry,
+         companion: setup.direction.mechanic == :two
+       }}
     else
       {:error, :skill_data}
     end
   end
+
+  defp sources(%{sequence: {:viper, _}} = direction, effects) do
+    if direction.mechanic == :all_hits or effects[:all_hit_damage] == 1 do
+      ~w(fire cold lightning)
+    else
+      ~w(physical chaos)
+    end
+  end
+
+  defp sources(%{sequence: {_, id}}, effects), do: Hit.preferred(id, effects)
+  defp sources(_, _), do: []
 
   defp main?(type), do: Yap.Gear.Equipment.slot(Yap.Gear.Equipment.family(type)) == "weapon"
 
@@ -89,13 +119,14 @@ defmodule Yap.Explore.CharacterPlan.Hands do
 
   # Consider an owned base, a mid-progression one and a low-attribute
   # alternative per type. Search only bases available by the target level.
-  defp bases(ctx, types, slot) do
+  defp bases(ctx, types, slot, sources, ammo) do
     d = ctx.draft
     target = max(1, div(d.level, 2))
 
     by_type =
       for {key, %{"item_class" => type, "requirements" => %{"level" => level}} = base} <- ctx.gear["bases"],
           type in types,
+          not ammo or Evidence.allows_ammo?(base["implicits"] || []),
           id = "base:" <> key,
           id not in d.availability.excluded,
           not String.starts_with?(base["name"], "Runeforged "),
@@ -114,7 +145,15 @@ defmodule Yap.Explore.CharacterPlan.Hands do
         entries ->
           {_, regular, _} = Enum.min_by(entries, fn {_, id, level} -> {abs(target - level), level, id} end)
           {_, simple, _} = Enum.min_by(entries, fn {_, id, level} -> {level, id} end)
-          owned = for {_, id, _} <- Enum.sort(entries), Map.has_key?(ctx.owned, id), do: id
+
+          owned =
+            for {_, id, _} <- entries, copies = ctx.owned[id] do
+              rank = Enum.max(for {_, item} <- copies, do: Hit.rank(item["damage"] || %{}, sources))
+              {-rank, id}
+            end
+            |> Enum.sort()
+            |> Enum.map(&elem(&1, 1))
+
           Enum.uniq(Enum.take(owned, 1) ++ [regular, simple])
       end
     end)
@@ -127,7 +166,8 @@ defmodule Yap.Explore.CharacterPlan.Hands do
         {slot, item}
       end
 
-    is_nil(Requirements.hand_conflict(hands, "1", weapons.passives)) and
+    (not weapons.parry or Evidence.grants_parry?(hands["off1"])) and
+      is_nil(Requirements.hand_conflict(hands, "1", weapons.passives)) and
       Enum.all?(weapons.skills, fn skill ->
         {status, _} = Requirements.weapon(skill, hands, "1", weapons.passives)
         status in [:matched, :unrestricted]

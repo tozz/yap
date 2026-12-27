@@ -50,6 +50,7 @@ defmodule YapWeb.ImproveTest do
     assert has_element?(view, "#keep-build")
     search(view, %{refunds: 0, equipment: "owned"})
     assert has_element?(view, "#improve-option-0", "1745.36/s")
+    refute has_element?(view, "#improve-skills")
     assert has_element?(view, "#improve-result .item-substitutions", "Ember Edge")
     assert has_element?(view, "#improve-result .item-substitutions", "30–60 fire")
     assert has_element?(view, "#improve-result .warning", "With Plaguefinger, you cannot inflict elemental ailments.")

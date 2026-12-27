@@ -39,6 +39,23 @@ defmodule Yap.Explore.Goals do
     end
   end
 
+  # A skills-only copy preserves the chosen tree. When promoting a
+  # milestone, transfer its pin visibility to the new current snapshot.
+  def for_snapshot(%__MODULE__{data: data}, _, :current), do: data
+
+  def for_snapshot(%__MODULE__{data: data}, copy, at) do
+    milestone = Enum.fetch!(copy["milestones"], at)
+    saved = data["deferred_on"] || []
+    milestones = MapSet.new(copy["milestones"], &snapshot_key/1)
+    retained = Enum.filter(saved, &MapSet.member?(milestones, &1))
+    deferred = if snapshot_key(milestone) in saved, do: [snapshot_key(copy) | retained], else: retained
+
+    case deferred do
+      [] -> Map.delete(data, "deferred_on")
+      keys -> Map.put(data, "deferred_on", keys)
+    end
+  end
+
   # Milestones can be moved and renamed. Keep this identity private to
   # Explore, independent of the guide's text, equipment and skills.
   defp snapshot_key(state) do

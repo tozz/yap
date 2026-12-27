@@ -165,4 +165,23 @@ defmodule Yap.Explore.GoalsTest do
     assert length(Goals.list(last.goals)) == Goals.limit()
     assert Goals.named(last.goals)[key]["settings"]["weights"] == %{"poison" => 2}
   end
+
+  test "promoting a milestone transfers its deferred pins without changing other snapshots", %{tree: tree} do
+    plan = shadow([])
+    state = Map.take(plan, ~w(allocated ascendancy))
+    milestone = Map.put(state, "title", "Start")
+    copy = Map.put(plan, "milestones", [milestone])
+    active = %Goals{data: %{"ascendancy" => "Shadow2", "pins" => %{"10364" => true}}}
+
+    for {at, expected} <- [{0, true}, {:current, false}] do
+      goals = %Goals{data: Goals.for_tree(active, copy, at)}
+      assert {_, ^expected} = Goals.restore(tree, "Shadow", milestone, goals)
+      assert Goals.for_snapshot(goals, copy, :current) == goals.data
+
+      promoted = %Goals{data: Goals.for_snapshot(goals, copy, 0)}
+      assert {_, ^expected} = Goals.restore(tree, "Shadow", copy, promoted)
+      assert {_, ^expected} = Goals.restore(tree, "Shadow", milestone, promoted)
+      assert Map.drop(promoted.data, ["deferred_on"]) == active.data
+    end
+  end
 end

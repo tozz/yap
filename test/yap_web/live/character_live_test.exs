@@ -377,4 +377,64 @@ defmodule YapWeb.CharacterLiveTest do
     click(view, "#plan-requirements [phx-value-key='22050']")
     refute has_element?(view, "#plan-requirements", "Lethal Venom")
   end
+
+  test "choose a Twister encounter, recover the draft and save the complete rotation", ctx do
+    {:ok, view, _} = live(ctx.conn, ~p"/builds/plan?class=Huntress")
+    assert has_element?(view, "#mechanic optgroup[label='Skill sequences'] option", "Twister")
+    assert has_element?(view, "#mechanic optgroup[label='Mechanics'] option[value='all_hits']")
+    choose(view, mechanic: "skill:twister", scenario: "boss")
+    token = attribute(view, "#draft-token", "value")
+    {:ok, restored, _} = live(ctx.conn, ~p"/builds/plan?class=Huntress")
+    render_change(restored, "recover-draft", %{"token" => token})
+    assert has_element?(restored, "#mechanic option[selected]", "Twister")
+    assert has_element?(restored, "#scenario option[selected]", "Boss without adds")
+    run(restored, [])
+    assert has_element?(restored, "#direction-2", "Ignited Ground")
+    click(restored, "#direction-2")
+    assert has_element?(restored, "#character-sequence", "Boss without adds")
+    assert has_element?(restored, "#character-sequence li:first-child", "Combat Frenzy")
+    assert has_element?(restored, "#character-sequence li:last-child", "Prolonged Duration")
+    assert has_element?(restored, "#character-sequence", "30 Spirit")
+    assert has_element?(restored, "#character-sequence", "Pin needs")
+    assert has_element?(restored, "#suggested-skills", "Catalysing Elements")
+    refute has_element?(restored, "#route-controls", "interactions are unverified")
+    restored |> form("#save-character") |> render_submit()
+    {"/builds/" <> id, _} = assert_redirect(restored)
+    plan = Builds.load(ctx.scope, id)
+    assert length(plan["skills"]) == 4
+    assert plan["notes"] =~ "4. Twister"
+    assert plan["notes"] =~ "Boss without adds"
+  end
+
+  test "a boss plan omits on-kill variants and still offers both rod and arrow", ctx do
+    {:ok, view, _} = live(ctx.conn, ~p"/builds/plan?class=Ranger")
+    run(view, mechanic: "skill:lightning_arrow", scenario: "boss")
+    assert has_element?(view, "#direction-0", "Chain to a rod")
+    assert has_element?(view, "#direction-1", "Arrow alone")
+    refute has_element?(view, "#direction-2")
+    assert has_element?(view, "#character-sequence li:first-child", "Lightning Rod")
+    click(view, "#direction-1")
+    refute has_element?(view, "#suggested-skills", "Lightning Rod")
+    assert has_element?(view, "#character-sequence", "Elemental Armament")
+  end
+
+  test "recovery applies current defaults to an in-flight draft without the encounter fields", ctx do
+    {:ok, draft} = Yap.Explore.CharacterPlan.Draft.open(ctx.scope, "Shadow")
+    saved = Map.drop(%{draft | level: 71, mechanic: :stack}, [:synergy, :scenario])
+    token = Phoenix.Token.encrypt(YapWeb.Endpoint, "character-draft", saved)
+    {:ok, view, _} = live(ctx.conn, ~p"/builds/plan")
+    render_change(view, "recover-draft", %{"token" => token})
+    assert has_element?(view, "#level[value='71']")
+    assert has_element?(view, "#mechanic option[selected][value='stack']")
+    assert has_element?(view, "#scenario option[selected]", "Packs")
+  end
+
+  test "a generated sequence distinguishes requested skills from suggested skills", ctx do
+    {:ok, view, _} = live(ctx.conn, ~p"/builds/plan?class=Huntress")
+    render_click(view, "add", %{"kind" => "skill", "key" => "SkillGemExplosiveSpear"})
+    run(view, mechanic: "skill:twister")
+    assert has_element?(view, "#character-sequence", "Combat Frenzy")
+    assert has_element?(view, "#suggested-skills li > div:first-child", "Explosive Spear · Required")
+    refute has_element?(view, "#suggested-skills li > div:first-child", "Combat Frenzy · Required")
+  end
 end

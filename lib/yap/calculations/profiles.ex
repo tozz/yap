@@ -109,6 +109,44 @@ defmodule Yap.Calculations.Profiles do
   # profiles. In particular, a line granting extra poison capacity on a
   # weapon with Avatar of Fire is not a reason to recommend that weapon.
   @restrictions %{
+    "Call of the Brotherhood" =>
+      {"FourUniqueRing15", "Rings/FourRing5", "100% of Lightning Damage Converted to Cold Damage", :lightning_to_cold},
+    "Whisper of the Brotherhood" =>
+      {"FourUniqueRing12", "Rings/FourRing4", "100% of Cold Damage Converted to Lightning Damage", :cold_to_lightning},
+    "Original Sin" =>
+      {"FourUniqueRing18", "Rings/FourRing6", "100% of Elemental Damage Converted to Chaos Damage", :elemental_to_chaos},
+    "The Prisoner's Manacles" =>
+      {"FourUniqueGlovesStrInt4", "Armours/Gloves/FourGlovesStrInt4",
+       ["Cannot Immobilise enemies", "100% increased Attribute Requirements"], :no_immobilise},
+    "Tyranny's Grip" =>
+      {"FourUniqueSpear2", "Weapons/OneHandWeapons/OneHandSpears/FourSpear2", "Cannot use Projectile Attacks",
+       :no_projectile_attacks},
+    "Chainsting" =>
+      {"FourUniqueSpear3", "Weapons/OneHandWeapons/OneHandSpears/FourSpear3",
+       "All Damage from Hits with this Weapon Contributes to Pin Buildup", :all_hits_pin},
+    "Skysliver" =>
+      {"FourUniqueSpear4_", "Weapons/OneHandWeapons/OneHandSpears/FourSpear4",
+       ["No Physical Damage", "Adds 1 to (80-120) Lightning Damage"], :skysliver},
+    "The Sentry" =>
+      {"FourUniqueQuarterstaff3", "Weapons/TwoHandWeapons/Staves/FourQuarterstaff3",
+       ["No Physical Damage", "Adds (25-32) to (40-50) Fire Damage"], :sentry},
+    "Periphery" =>
+      {"FourUniqueBow14", "Weapons/TwoHandWeapons/Bows/FourBowUnique1",
+       "Elemental Damage from Hits Contributes to Flammability, Ignite, and Chill Magnitudes, Freeze Buildup, and Shock Chance",
+       :elemental_shock},
+    "Voltaxic Rift" =>
+      {"FourUniqueBow7", "Weapons/TwoHandWeapons/Bows/FourBow7Endgame",
+       [
+         "100% of Lightning Damage Converted to Chaos Damage",
+         "Chaos Damage from Hits also Contributes to Shock Chance"
+       ], :voltaxic},
+    "The Three Dragons" =>
+      {"FourUniqueHelmetDexInt6", "Armours/Helmets/FourHelmetDexInt6",
+       [
+         "Fire Damage from Hits Contributes to Shock Chance instead of Flammability and Ignite Magnitudes",
+         "Cold Damage from Hits Contributes to Flammability and Ignite Magnitudes instead of Chill Magnitude or Freeze Buildup",
+         "Lightning Damage from Hits Contributes to Freeze Buildup instead of Shock Chance"
+       ], :three_dragons},
     "Ghostwrithe" =>
       {"FourUniqueBodyInt1_", "Armours/BodyArmours/FourBodyInt1", "35% of Maximum Life Converted to Energy Shield",
        :ghostwrithe},
@@ -176,6 +214,24 @@ defmodule Yap.Calculations.Profiles do
   end
 
   def restriction(_, _), do: nil
+
+  # This is evidence for damage types only. It cannot verify the other
+  # modifiers or prove that the weapon is usable in a particular hand.
+  def cold_dagger?(
+        %{
+          "game_id" => "Winter's Bite",
+          "visual_id" => "FourUniqueDagger1",
+          "status" => "matched",
+          "base" => "Metadata/Items/Weapons/OneHandWeapons/Daggers/FourDagger1",
+          "effects" => effects
+        },
+        %{"patch" => patch}
+      )
+      when patch in ["1.0.0", "1.0.1"] and is_list(effects) do
+    "No Physical Damage" in effects and "Adds (8-10) to (15-18) Cold Damage" in effects
+  end
+
+  def cold_dagger?(_, _), do: false
 
   @doc "Compute the review queue from any immutable snapshot, including removed identities."
   def pending(%{"uniques" => uniques} = gear) do

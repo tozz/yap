@@ -1,0 +1,176 @@
+@layer components {
+  @scope (.skill-synergies) {
+    @layer defaults {
+      :scope {
+        display: grid;
+        grid-template-columns: minmax(0, 1fr);
+        gap: 0.875rem;
+        container-type: inline-size;
+        font-variant-numeric: tabular-nums;
+      }
+    }
+
+    @layer elements {
+      .selectors,
+      .review,
+      .cost {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 0.5rem 1rem;
+        align-items: center;
+      }
+
+      .selectors {
+        align-items: end;
+        form {
+          flex: 1 1 13rem;
+          min-width: 0;
+        }
+      }
+
+      .paths {
+        display: grid;
+        grid-template-columns: repeat(auto-fit, minmax(min(100%, 9.5rem), 1fr));
+        margin-top: 0.25rem;
+        border-block: 1px solid var(--color-border);
+      }
+
+      .path {
+        display: grid;
+        gap: 0.125rem;
+        align-content: space-between;
+        padding: 0.75rem;
+        text-align: start;
+        border-bottom: 2px solid var(--color-clear);
+        transition:
+          background-color var(--duration-feedback) ease-out,
+          border-color var(--duration-feedback) ease-out;
+      }
+
+      .path span {
+        font-size: 0.9375rem;
+        color: var(--color-text-muted);
+      }
+
+      .cost {
+        gap: 0.125rem 1rem;
+        margin-bottom: 0.5rem;
+        color: var(--color-stat-value);
+      }
+
+      .steps {
+        padding: 0;
+        list-style: none;
+      }
+
+      .steps > li {
+        display: grid;
+        grid-template-columns: auto minmax(0, 1fr);
+        gap: 0.875rem;
+        padding-block: 0.875rem;
+        border-bottom: 1px solid var(--color-border);
+      }
+
+      .gem {
+        display: grid;
+        align-content: start;
+        justify-items: center;
+      }
+
+      .instruction {
+        display: grid;
+        gap: 0.25rem;
+        p {
+          max-width: 68ch;
+        }
+      }
+
+      .line strong {
+        font-size: 1.125rem;
+        color: var(--color-primary);
+      }
+
+      .linkage {
+        display: flex;
+        gap: 0.5rem;
+        align-items: start;
+        margin-top: 0.25rem;
+        font-size: 0.9375rem;
+        color: var(--color-text-muted);
+        img {
+          flex: none;
+        }
+        strong {
+          color: var(--color-stat-value);
+        }
+      }
+
+      .checks {
+        display: grid;
+        gap: 0.25rem;
+        margin-top: 0.75rem;
+        font-size: 0.9375rem;
+      }
+
+      .preview {
+        display: grid;
+        gap: 0.625rem;
+        h3 {
+          margin-block: 0.5rem 0;
+        }
+        ul {
+          padding: 0;
+          list-style: none;
+        }
+        span {
+          color: var(--color-stat-value);
+        }
+        form {
+          width: min(100%, 28rem);
+        }
+      }
+
+      @container (width < 38rem) {
+        .paths {
+          grid-template-columns: repeat(2, minmax(0, 1fr));
+        }
+      }
+
+      @container (width < 24rem) {
+        .steps > li {
+          gap: 0.5rem;
+        }
+
+        .gem img {
+          width: 2.125rem;
+          height: 2.125rem;
+        }
+      }
+    }
+
+    @layer states {
+      .path:is(:hover, :focus-visible) {
+        background: var(--color-control-hover);
+        border-color: var(--color-focus-border);
+      }
+
+      .path[aria-pressed="true"] {
+        color: var(--color-primary);
+        background: var(--color-primary-soft);
+        border-color: var(--color-primary);
+      }
+
+      [data-state="blocked"] {
+        color: var(--color-danger-text);
+      }
+
+      [data-state="compatible"] {
+        color: var(--color-stat-value);
+      }
+
+      [data-state="note"] {
+        color: var(--color-text-muted);
+      }
+    }
+  }
+}

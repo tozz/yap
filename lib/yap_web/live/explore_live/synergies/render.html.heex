@@ -1,0 +1,158 @@
+<section class="skill-synergies" id="skill-synergies" aria-labelledby="synergy-title">
+  <div class="line">
+    <h2 id="synergy-title">Skill synergies</h2>
+    <span class="hint">Set {numeral(@set)} · Level {@workspace.level}</span>
+  </div>
+  <p :if={@error && !@ticket} role="alert" class="warning">{@error}</p>
+  <button :if={@retry} type="button" class="btn sm" phx-click="retry" phx-target={@myself}>Try again</button>
+  <%= if @selected do %>
+    <div class="selectors">
+      <.form
+        for={@topic_form}
+        id="synergy-skill"
+        phx-change="topic"
+        phx-auto-recover="recover-topic"
+        phx-target={@myself}
+      >
+        <.input type="hidden" id="synergy-encounter" field={@topic_form[:scenario]} />
+        <.input type="hidden" id="synergy-selected" field={@topic_form[:selected]} />
+        <.input
+          type="select"
+          field={@topic_form[:topic]}
+          id="synergy-topic"
+          label="Main skill"
+          options={for {key, label, _} <- Recipes.topics(), do: {label, key}}
+        />
+      </.form>
+      <div class="btn-group" role="group" aria-label="Encounter">
+        <button
+          :for={{key, label} <- Recipes.scenarios()}
+          type="button"
+          class="btn"
+          id={"synergy-#{key}"}
+          phx-click="situation"
+          phx-target={@myself}
+          phx-value-scenario={key}
+          aria-pressed={to_string(key == @scenario)}
+        >{label}</button>
+      </div>
+    </div>
+    <p :if={@topic == :twister} class="hint">
+      Twister is the spear attack. Tornado is a spell and Tornado Shot uses a bow.
+    </p>
+
+    <div class="paths" role="group" aria-label="Skill sequences">
+      <button
+        :for={choice <- @choices}
+        type="button"
+        class="path"
+        id={"sequence-#{choice.id}"}
+        phx-click="sequence"
+        phx-value-id={choice.id}
+        phx-target={@myself}
+        aria-pressed={to_string(choice.id == @selected.id)}
+      >
+        <strong>{choice.title}</strong>
+        <span data-state={choice.status}>{label(choice.status)}</span>
+      </button>
+    </div>
+
+    <div id="sequence-detail" aria-live="polite">
+      <div :if={@selected.cost} class="cost">
+        <strong>{buttons(@selected.buttons)}</strong>
+        <span>{length(@selected.preview)} skill {if length(@selected.preview) == 1, do: "row", else: "rows"}</span>
+        <span>{@selected.cost.base}{if @selected.cost.unknown != [], do: "+", else: ""} base Spirit across this set</span>
+      </div>
+      <p :for={{:blocked, text} <- @selected.issues} class="warning">{text}</p>
+      <ol :if={@selected.preview != []} class="steps">
+        <li :for={{step, index} <- Enum.with_index(@selected.preview, 1)} id={"step-#{step.id}"}>
+          <div class="gem">
+            <img src={~p"/gems/#{@selected.revision}/icons/#{step.id <> ".webp"}"} width="46" height="46" alt="" />
+          </div>
+          <div class="instruction">
+            <div class="line">
+              <strong>{index}. {step.name}</strong>
+              <span class="hint">Gem tier {step.tier}</span>
+            </div>
+            <p>{step.instruction}</p>
+            <div :for={support <- step.supports} class="linkage">
+              <img src={~p"/gems/#{@selected.revision}/icons/#{support.id <> ".webp"}"} width="25" height="25" alt="" />
+              <p>
+                <strong>{if support.added?, do: "Add ", else: "Keep "}{support.name}</strong>
+                <span :if={support.reason}> · {support.reason}</span>
+              </p>
+            </div>
+          </div>
+        </li>
+      </ol>
+      <div :if={@selected.preview != []} class="checks">
+        <p :for={{kind, text} <- @selected.issues} :if={kind != :blocked} data-state={kind}>{text}</p>
+        <p class="hint">
+          Check gem tiers, attributes and available sockets in game. These are interaction checks, with no damage ranking.
+        </p>
+      </div>
+      <button
+        :if={@fallback}
+        class="btn link sm"
+        type="button"
+        id="sequence-fallback"
+        phx-click="sequence"
+        phx-target={@myself}
+        phx-value-id={@fallback.id}
+      >
+        Try {@fallback.title}
+      </button>
+    </div>
+
+    <%= if copyable?(@selected) do %>
+      <%= if @ticket do %>
+        <section id="synergy-preview" class="preview" aria-labelledby="skill-changes">
+          <h3 id="skill-changes">Changes in the copy</h3>
+          <ul>
+            <li :for={step <- @selected.preview} :if={step.changed?}>
+              <strong>{step.name}</strong> · {change(step)}
+              <span :for={support <- step.supports} :if={support.added?}> + {support.name}</span>
+            </li>
+          </ul>
+          <p>Links apply to every set listed for a skill. Your original build and equipment stay unchanged.</p>
+          <p :if={@at != :current}>
+            The copy starts from “{Explore.snapshot(@workspace, @at)["title"]}” and keeps the milestone list.
+          </p>
+          <p :if={@selected.gear_changed?} class="warning">
+            The copy also drops excluded Gear targets, including those in milestones.
+          </p>
+          <.form for={@copy_form} id="copy-skills" phx-submit="copy" phx-target={@myself}>
+            <.input type="hidden" field={@copy_form[:ticket]} id="copy-skills-ticket" />
+            <.input
+              type="text"
+              field={@copy_form[:name]}
+              id="copy-skills-name"
+              label="Build name"
+              maxlength="60"
+              required
+            />
+            <p :if={@error} role="alert" class="warning">{@error}</p>
+            <div class="form-actions">
+              <button type="submit" class="btn primary" phx-disable-with="Saving…">Save private copy</button>
+              <button type="button" class="btn" phx-click="cancel" phx-target={@myself}>Cancel</button>
+            </div>
+          </.form>
+        </section>
+      <% else %>
+        <div class="review">
+          <button
+            type="button"
+            class="btn primary"
+            id="preview-skills"
+            phx-click="preview"
+            phx-value-id={@selected.id}
+            phx-target={@myself}
+          >Preview changes</button>
+          <span class="hint">{changes(@selected)}</span>
+        </div>
+      <% end %>
+    <% else %>
+      <p :if={@selected.status != :blocked} class="hint">These skills and supports are already linked on this set.</p>
+    <% end %>
+  <% end %>
+</section>

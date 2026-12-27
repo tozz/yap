@@ -2,6 +2,7 @@ defmodule YapWeb.CharacterLive do
   use YapWeb, :live_view
 
   alias Yap.Calculations.Mechanics
+  alias Yap.Calculations.Synergies.Recipes
   alias Yap.Explore.CharacterPlan
   alias Yap.Explore.CharacterPlan.Draft
   alias YapWeb.CharacterLive.Options
@@ -19,6 +20,7 @@ defmodule YapWeb.CharacterLive do
     with {:ok, draft} <- Draft.open(scope, class, params["revision"]),
          {:ok, ctx} <- Draft.load(scope, draft) do
       mechanics = for {key, label, _} <- Mechanics.outcomes(), do: {label, to_string(key)}
+      skills = for {key, label, _} <- Recipes.topics(), do: {label, "skill:#{key}"}
 
       {:ok,
        socket
@@ -26,7 +28,8 @@ defmodule YapWeb.CharacterLive do
          page_title: "Plan a character",
          classes: Enum.sort(Map.keys(ctx.tree.classes)),
          limits: ctx.tree.limits,
-         mechanics: [{"Suggest a direction", ""} | mechanics],
+         mechanics: [{"Suggest a direction", ""}, {"Skill sequences", skills}, {"Mechanics", mechanics}],
+         encounters: for({key, label} <- Recipes.scenarios(), do: {label, to_string(key)}),
          job: nil,
          kind: "skill",
          query: "",
@@ -54,8 +57,9 @@ defmodule YapWeb.CharacterLive do
     scope = socket.assigns.current_scope
     revision = socket.assigns.draft.revision
 
-    with {:ok, %Draft{revision: ^revision} = draft} <-
+    with {:ok, %Draft{revision: ^revision} = saved} <-
            Phoenix.Token.decrypt(socket, @recovery_salt, token, max_age: 86_400),
+         draft = struct(Draft, Map.from_struct(saved)),
          {:ok, ctx} <- Draft.load(scope, draft),
          :ok <- Draft.validate(ctx) do
       {:noreply, socket |> reset_results() |> configure(ctx)}
@@ -243,6 +247,22 @@ defmodule YapWeb.CharacterLive do
     _ in [DBConnection.ConnectionError, Postgrex.Error] -> {:unavailable, %{}}
   end
 
+  defp settings_form(draft) do
+    to_form(
+      %{
+        "class" => draft.class,
+        "ascendancy" => draft.ascendancy || "",
+        "mechanic" => Draft.target(draft),
+        "scenario" => to_string(draft.scenario),
+        "level" => draft.level,
+        "campaign" => draft.campaign,
+        "ascendancy_points" => draft.ascendancy_points,
+        "use_owned" => draft.use_owned
+      },
+      as: nil
+    )
+  end
+
   defp configure(socket, %{draft: d} = ctx) do
     branches = ctx.tree.classes[d.class]["ascendancies"]
     {skills, pins} = Options.selections(ctx)
@@ -254,6 +274,7 @@ defmodule YapWeb.CharacterLive do
     socket
     |> assign(
       draft: d,
+      settings_form: settings_form(d),
       recovery: Phoenix.Token.encrypt(socket, @recovery_salt, d),
       page: if(changed, do: 0, else: socket.assigns.page),
       branches: [{"Suggest one", ""} | Enum.map(branches, &{&1["name"], &1["id"]})],

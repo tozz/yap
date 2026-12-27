@@ -7,7 +7,7 @@ defmodule Yap.Explore do
   alias Yap.{Builds, Calculations, Gear, Repo, Trees}
   alias Yap.Builds.{Build, Plan}
   alias Yap.Calculations.Equipment
-  alias Yap.Explore.{Availability, Collection, Comparison, Discovery, Goals, Improvement, Routing, Trial}
+  alias Yap.Explore.{Availability, Collection, Comparison, Discovery, Goals, Improvement, Routing, Synergies, Trial}
   alias Yap.Gear.Picker
   alias Yap.Users.Scope
 
@@ -166,6 +166,34 @@ defmodule Yap.Explore do
     checked_search(scope, expected, &Improvement.run(&1, at, set, options))
   end
 
+  @doc "Check each way of playing a skill against the selected equipment and sockets."
+  def synergies(scope, expected, at, set, topic, scenario) do
+    checked_search(scope, expected, &Synergies.run(&1, at, set, topic, scenario))
+  end
+
+  # Try the active skills in order under one pair of revision checks.
+  def skill_suggestion(scope, expected, at, set, scenario) do
+    case checked_search(scope, expected, &Synergies.suggestion(&1, at, set, scenario)) do
+      {:ok, suggestion} -> suggestion
+      {:error, :stale} -> :stale
+      _ -> nil
+    end
+  rescue
+    _ in [DBConnection.ConnectionError, Postgrex.Error] -> nil
+  end
+
+  @doc "Recheck the proposed skill loadout under lock and save it only on a private copy."
+  def copy_skills(scope, expected, %Synergies{} = proposal, name) when is_binary(name) do
+    transact(scope, expected, fn plan, collection, ws ->
+      with true <- Plan.valid_name?(name) or {:error, :invalid},
+           {:ok, copy} <- Synergies.confirm(ws, proposal, plan) do
+        persist_copy(scope, collection, ws, copy, name, nil, Goals.for_snapshot(ws.goals, copy, proposal.at))
+      end
+    end)
+  end
+
+  def copy_skills(_, _, _, _), do: {:error, :invalid}
+
   @doc "Compare a reviewed source on both sides of a replan. No inventory or build writes."
   def compare_item(scope, expected, at, set, outcome, role, choice, selections \\ %{}) do
     checked_search(scope, expected, &Comparison.run(&1, at, set, outcome, role, Map.put(selections, role, choice)))
@@ -217,21 +245,8 @@ defmodule Yap.Explore do
       %{ws | plan: plan}
       |> Routing.project(proposal, :copy)
       |> Trial.copy_gear(proposal.trial, collection.gear_revision)
-      |> Map.merge(%{"name" => name, "id" => Ecto.UUID.generate(), "sequence" => 0})
 
-    profile =
-      collection.loadouts
-      |> Map.get(plan["id"], %{"slots" => %{}})
-      |> Trial.copy_equipment(proposal.trial)
-      |> Map.put("sequence", 1)
-
-    cloned = Map.put(collection.loadouts, copy["id"], profile)
-
-    with {:ok, 1} <- Builds.save(scope, copy),
-         {:ok, _} <- store_goals(scope, %{copy | "sequence" => 1}, %Goals{}, route_goals(ws.goals, copy, proposal)),
-         {:ok, _} <- Collection.store(scope, %{collection | loadouts: cloned}) do
-      {:ok, copy["id"]}
-    end
+    persist_copy(scope, collection, ws, copy, name, proposal.trial, route_goals(ws.goals, copy, proposal))
   end
 
   defp save_route(scope, plan, collection, %{goals: goals}, proposal, action)
@@ -261,6 +276,24 @@ defmodule Yap.Explore do
   end
 
   defp save_route(_, _, _, _, _, _), do: {:error, :invalid}
+
+  defp persist_copy(scope, collection, ws, draft, name, trial, goals) do
+    copy = Map.merge(draft, %{"name" => name, "id" => Ecto.UUID.generate(), "sequence" => 0})
+
+    profile =
+      collection.loadouts
+      |> Map.get(ws.plan["id"], %{"slots" => %{}})
+      |> Trial.copy_equipment(trial)
+      |> Map.put("sequence", 1)
+
+    cloned = Map.put(collection.loadouts, copy["id"], profile)
+
+    with {:ok, 1} <- Builds.save(scope, copy),
+         {:ok, _} <- store_goals(scope, %{copy | "sequence" => 1}, %Goals{}, goals),
+         {:ok, _} <- Collection.store(scope, %{collection | loadouts: cloned}) do
+      {:ok, copy["id"]}
+    end
+  end
 
   # Improve keeps the player's Ascendancy and validates existing pins.
   # A separate, still selectable Routes Ascendancy must stay selectable.

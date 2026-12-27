@@ -8,11 +8,24 @@ defmodule Yap.Explore.CharacterPlan do
   alias Yap.Builds.{Allocation, Plan}
   alias Yap.Calculations.{Mechanics, Objective}
   alias Yap.Calculations.Mechanics.Sources
+  alias Yap.Calculations.Synergies.{Checks, Links}
   alias Yap.Explore.{Availability, Collection, Goals, Routing}
-  alias Yap.Explore.CharacterPlan.{Directions, Draft, Loadout}
+  alias Yap.Explore.CharacterPlan.{Directions, Draft, Loadout, Sequences}
 
   @derive {Inspect, only: [:budget]}
-  defstruct [:draft, :inventory_version, :direction, :goal, :plan, :equipment, :budget, :proof, :optional, :warnings]
+  defstruct [
+    :draft,
+    :inventory_version,
+    :direction,
+    :goal,
+    :plan,
+    :equipment,
+    :budget,
+    :proof,
+    :sequence,
+    :optional,
+    :warnings
+  ]
 
   def generate(scope, draft) do
     with {:ok, ctx} <- context(scope, draft) do
@@ -113,9 +126,17 @@ defmodule Yap.Explore.CharacterPlan do
   defp first_working(items, check) do
     Enum.reduce_while(items, {:error, :no_route}, fn item, _ ->
       case check.(item) do
-        {:ok, _} = success -> {:halt, success}
-        {:error, reason} = error when reason in [:equipment, :hands, :weapon] -> {:cont, error}
-        error -> {:halt, error}
+        {:ok, _} = success ->
+          {:halt, success}
+
+        {:error, reason} = error when reason in [:equipment, :hands, :weapon] ->
+          {:cont, error}
+
+        {:error, {:blocked, _}} = error when is_map_key(item, :sequence) or is_map_key(item.copies, "main1") ->
+          {:cont, error}
+
+        error ->
+          {:halt, error}
       end
     end)
   end
@@ -146,13 +167,15 @@ defmodule Yap.Explore.CharacterPlan do
          :ok <- valid_targets(draft, plan),
          {:ok, input} <- Calculations.prepare_saved(ws, :current, "1"),
          report = Calculations.evaluate(input),
-         :ok <- usable(ws, report),
-         {:ok, skill_warnings} <- skill_constraints(ctx, setup, report),
+         :ok <- usable(ws, input, report),
+         cost = Links.cost(setup.skills, ctx.gems, input),
+         {:ok, skill_warnings} <- skill_constraints(ctx, setup, report, cost),
          {:ok, proof} <- prove(setup.direction.mechanic, tree, input, report),
          {:ok, additional} <- prove(setup.additional, tree, input, report),
+         {:ok, sequence} <- Sequences.verify(ctx, setup, input, report, cost),
          warnings = skill_warnings ++ restrictions(setup.skills, input, report.totals, additional),
          plan = %{plan | "gear" => Loadout.adjust(plan["gear"], report, ctx.picker)},
-         plan = Map.put(plan, "notes", notes(setup.direction, proof, warnings)),
+         plan = Map.put(plan, "notes", notes(setup.direction, proof, warnings, sequence)),
          {:ok, _} <- Plan.validate(tree, plan) do
       {:ok,
        %__MODULE__{
@@ -165,6 +188,7 @@ defmodule Yap.Explore.CharacterPlan do
          equipment: equipment,
          budget: budget,
          proof: proof,
+         sequence: sequence,
          optional: draft.availability.mode == :ssf and equipment.drops != []
        }}
     end
@@ -172,10 +196,10 @@ defmodule Yap.Explore.CharacterPlan do
 
   # A legal link or a weighted bonus alone cannot prove that the primary
   # skill still works. Reject only contradictions the report can verify.
-  defp skill_constraints(ctx, setup, report) do
+  defp skill_constraints(ctx, setup, report, cost) do
     ids = Enum.flat_map(setup.skills, &[&1["id"] | &1["supports"]])
     gems = Enum.map(ids, &ctx.gems[&1])
-    uses_spirit = Enum.any?(gems, &(&1["kind"] == "spirit" or not is_nil(&1["spirit"]) or "Companion" in &1["tags"]))
+    uses_spirit = cost.base > 0 or cost.unknown != []
 
     personal =
       Enum.any?(
@@ -184,7 +208,8 @@ defmodule Yap.Explore.CharacterPlan do
             ("Attack" in &1["tags"] or "Spell" in &1["tags"]))
       )
 
-    poison = Enum.any?(ids, &(&1 in ~w(SkillGemViperStrike SkillGemPoisonBurstArrow SkillGemVipersBite)))
+    poison =
+      Enum.any?(ids, &(&1 in ~w(SkillGemViperStrike SkillGemPoisonBurstArrow SkillGemVipersBite SkillGemPlagueBearer)))
 
     cond do
       uses_spirit and Map.get(report.totals, :no_spirit, 0) > 0 ->
@@ -307,7 +332,7 @@ defmodule Yap.Explore.CharacterPlan do
     if forbidden, do: {:error, :excluded_item}, else: :ok
   end
 
-  defp usable(ws, report) do
+  defp usable(ws, input, report) do
     cond do
       report.hand_conflict != nil ->
         {:error, :hands}
@@ -325,7 +350,12 @@ defmodule Yap.Explore.CharacterPlan do
         {:error, :skill_data}
 
       true ->
-        Availability.check(ws, ws.slots, "1", report)
+        restrictions = Checks.weapon_restrictions(input, report, report.skills)
+
+        case List.keyfind(restrictions, :blocked, 0) do
+          {:blocked, reason} -> {:error, {:blocked, reason}}
+          nil -> Availability.check(ws, ws.slots, "1", report)
+        end
     end
   end
 
@@ -341,11 +371,15 @@ defmodule Yap.Explore.CharacterPlan do
     end
   end
 
-  defp notes(direction, proof, warnings) do
+  defp notes(direction, proof, warnings, sequence) do
     caution =
       case direction.mechanic do
         key when key in [:two, :three] ->
-          "Companion type permission is separate from Spirit. Check reservation after capturing the beast."
+          if "SkillGemTameBeast" in direction.skills do
+            "Companion type permission is separate from Spirit. Check reservation after capturing the beast."
+          else
+            "Check that you have enough Spirit for both companion types."
+          end
 
         _ ->
           nil
@@ -353,7 +387,8 @@ defmodule Yap.Explore.CharacterPlan do
 
     limits = "Set I target. Check gem tiers, sockets, reservation and actual item rolls before switching."
 
-    [direction.play, direction.switch, caution, limits | warnings ++ ((proof && proof.notes) || [])]
+    ([direction.play, direction.switch] ++
+       Sequences.notes(sequence) ++ [caution, limits | warnings ++ ((proof && proof.notes) || [])])
     |> Enum.reject(&is_nil/1)
     |> Enum.uniq()
     |> Enum.join("\n\n")

@@ -4,7 +4,7 @@ A player can start with one class and an empty collection. **Plan a character** 
 
 ## From idea to private build
 
-1. Choose a class. A fixed Ascendancy, a mechanic and item rules are optional. The target defaults to level 90 with all campaign and Ascendancy points. Set smaller allowances to explore an earlier point in the game.
+1. Choose a class. Optionally select an Ascendancy and use **Build around** to choose a mechanic or a skill sequence. For sequences choose **Packs** or **Boss without adds**. The target defaults to level 90 with all campaign and Ascendancy points. Set smaller allowances to explore an earlier point in the game.
 2. Require skills or passives, or weight a priority from 1 to 10. A weight overrides the suggested value for that goal. The planner can suggest additional skills and links.
 3. **Find build directions** searches for a few complete trees. Inspect a node on the map or in the allocated list. Look for an essential unique, its level, the interim target and any missing inputs. Compare proposals by switching directions.
 4. **Exclude and replan** applies a private item rule. A required mechanic stays required until the player changes it. If an exclusion makes a request impossible, the planner explains why and can offer a different mechanic.
@@ -35,7 +35,8 @@ Owned copies must meet the target level. When three companion types or all hit d
 - **Poison Assassin** can stack ordinary poison, plan around Plaguefinger and elemental hits, or convert to Necrotic Poison. Conversion is conditional. Plaguefinger changes damage eligibility. It does not add elemental damage to a weapon.
 - **Spirit Walker** can plan two types with Trusted Kinship or three with Sylvan’s Effigy. Type permission is distinct from reservation and from the number of creatures summoned. Tame Beast can have an unknown cost. An optional Ascendancy purchase must give way to a requested path.
 - **Screamcatcher** blocks elemental damage. The planner suggests physical spells in place of its default elemental spells. Pinning Blackflame Covenant keeps the fire spell options that convert fire damage to chaos. If you request an elemental spell directly, the preview explains the restriction and keeps your choice.
-- Other starting directions use skill tags, catalogue recommendations and verified weapon and support compatibility. These checks do not prove a rotation, uptime, damage or access to every gem tier. Skills needing another active skill socketed inside them are outside the editor's skill model. The [skill investigation](explore-skill-synergies.md) shows how a short sequence could explain what makes a combination work.
+- [Reviewed skill sequences](explore-skill-synergies.md) work across classes. Choosing **Twister** offers close, ranged, fire and parry setups. Each includes the skills that produce the required effects. Open **How to play** for the order, cost and conditions. The instructions are saved in Notes.
+- Other starting directions use skill tags, catalogue recommendations and verified weapon and support compatibility. They do not prove a rotation, uptime, damage or access to every gem tier. Skills needing another active skill socketed inside them are outside the editor's skill model.
 - The target uses weapon set I. The server checks supported hand rules, attributes and level requirements. Some Ascendancy points can remain available when no reviewed bonuses justify spending them. Generic slot priorities are guidance and provide no assumed numerical bonuses.
 - Saving rechecks the proposal against its pinned data and any selected private inventory. The private equipment loadout, goals and rules are written in the same transaction. Source builds and real equipment records are unchanged.
 

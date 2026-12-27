@@ -1,0 +1,407 @@
+defmodule Yap.Explore.CharacterPlan.Sequences do
+  @moduledoc """
+  Turn a reviewed interaction into a target. The order of play comes
+  from effect dependencies. The main skill decides the build priorities
+  even if a different gem comes first in the player's required list.
+  """
+
+  alias Yap.Calculations.Synergies.{Checks, Combinations, Evidence, Links, Recipes, Sequence}
+
+  def suggested(:twister, "Huntress"), do: "Huntress1"
+  def suggested(:companions, "Huntress"), do: "Huntress2"
+  def suggested(:viper, "Shadow"), do: "Shadow1"
+
+  def suggested(topic, class) do
+    case Combinations.suggested(class) do
+      {^topic, asc} -> asc
+      _ -> nil
+    end
+  end
+
+  def options(draft, topic) do
+    Recipes.list(topic, draft.scenario)
+    |> Enum.reject(&(:kill in &1.checks and draft.scenario == :boss))
+    |> Enum.filter(&matches?(topic, &1, draft.skills))
+    |> Enum.sort_by(fn recipe ->
+      -Enum.count(recipe.steps, &(&1.skill in draft.skills))
+    end)
+  end
+
+  defp matches?(:companions, recipe, skills) do
+    companions = Enum.filter(skills, &(&1 in ~w(SkillGemTameBeast SkillGemRhoaMount)))
+    Enum.all?(companions, fn key -> Enum.any?(recipe.steps, &(&1.skill == key)) end)
+  end
+
+  defp matches?(_, _, _), do: true
+
+  # A requested dependency alone doesn't mean the user wants its
+  # consumer. Recognise an explicit Twister or a full requested group.
+  def requested(draft) do
+    candidates =
+      for {topic, _, main} <- Recipes.topics(),
+          main in draft.skills,
+          recipe <- options(draft, topic),
+          ids = Enum.map(recipe.steps, & &1.skill),
+          requested?(topic, ids, draft.skills),
+          do: {length(ids -- draft.skills), -length(ids), {:skill, topic, recipe.id}}
+
+    case Enum.sort(candidates) do
+      [] -> nil
+      [{_, _, request} | _] -> request
+    end
+  end
+
+  defp requested?(:twister, ids, skills) do
+    required =
+      Enum.filter(
+        skills,
+        &(&1 in ~w(SkillGemWhirlingSlash SkillGemWhirlwindLance SkillGemExplosiveSpear SkillGemCombatFrenzy))
+      )
+
+    Enum.all?(required, &(&1 in ids))
+  end
+
+  defp requested?(:companions, _, _), do: false
+  defp requested?(:viper, [_], _), do: false
+  defp requested?(_, [main], [main]), do: true
+  defp requested?(_, ids, skills), do: length(ids) >= 2 and ids -- skills == []
+
+  def mechanic(:viper, :opening), do: :all_hits
+  def mechanic(:viper, :stack), do: :stack
+  def mechanic(:viper, :bite), do: :necrotic
+  def mechanic(:companions, :pair), do: :two
+  def mechanic(:companions, :rhoa), do: :two
+  def mechanic(:companions, :trio), do: :three
+  def mechanic(_, _), do: nil
+
+  def enrich(_, %{sequence: _} = dir), do: dir
+
+  def enrich(d, dir) do
+    case dir.mechanic do
+      :stack ->
+        attach(d, dir, :viper, :stack)
+
+      :all_hits ->
+        attach(d, dir, :viper, :opening)
+
+      :necrotic ->
+        id = if "SkillGemVipersBite" in dir.skills, do: :bite, else: :opening
+        attach(d, dir, :viper, id)
+
+      :three ->
+        attach(d, dir, :companions, :trio)
+
+      :two ->
+        cond do
+          "SkillGemWolfPack" not in dir.skills -> dir
+          "SkillGemTameBeast" in dir.skills -> attach(d, dir, :companions, :pair)
+          "SkillGemRhoaMount" in dir.skills -> attach(d, dir, :companions, :rhoa)
+          true -> dir
+        end
+
+      _ ->
+        dir
+    end
+  end
+
+  def attach(draft, dir, topic, id) do
+    recipe = Recipes.get(topic, draft.scenario, id)
+    steps = Enum.map(recipe.steps, & &1.skill)
+    direction = %{dir | skills: Enum.uniq(dir.skills ++ steps)}
+    direction = Map.put(direction, :sequence, {topic, id})
+
+    if dir.mechanic do
+      case id do
+        :bite -> %{direction | switch: "Use Viper’s Bite on the same enemy before the poison expires."}
+        :rhoa -> %{direction | title: "Wolves and a Rhoa"}
+        :pair when draft.synergy == :companions -> %{direction | title: "Wolves and a captured Beast"}
+        _ -> direction
+      end
+    else
+      {play, switch, priorities} = guidance(topic, id)
+      title = "#{Recipes.label(topic)} · #{recipe.title}"
+      %{direction | title: title, play: play, switch: switch, weights: priorities}
+    end
+  end
+
+  defp guidance(:twister, :fire) do
+    {"Build Pin with Whirling Slash, then spend the Frenzy Charge to set up Ignited Ground.",
+     "While you lack a charge or Spirit, use Whirling Slash directly into Twister.",
+     %{
+       projectile_damage: 8,
+       physical_damage: 7,
+       fire_damage: 7,
+       elemental_damage: 5,
+       skill_speed: 5,
+       accuracy_percent: 4,
+       skill_duration: 4,
+       life_percent: 3,
+       evasion_percent: 3
+     }}
+  end
+
+  defp guidance(:twister, :riposte) do
+    {"Use a spear and a buckler or targe that grants Parry to prime Moonbeams.",
+     "If you miss the parry, use the Whirlwind on its own.",
+     %{
+       projectile_damage: 9,
+       attack_damage: 7,
+       attack_speed: 6,
+       accuracy_percent: 5,
+       skill_speed: 4,
+       life_percent: 4,
+       evasion_percent: 3
+     }}
+  end
+
+  defp guidance(:twister, :ranged) do
+    {"Place the Whirlwind at range and send Twister through it.",
+     "Use Whirling Slash at close range until you can cut Whirlwind Lance.",
+     %{
+       projectile_damage: 10,
+       attack_damage: 7,
+       skill_duration: 7,
+       area_of_effect: 4,
+       skill_speed: 4,
+       accuracy_percent: 4,
+       life_percent: 3,
+       evasion_percent: 3
+     }}
+  end
+
+  defp guidance(:twister, :close) do
+    {"Build a Whirlwind around you, then consume it with Twister.",
+     "Start with a spear. Stay inside the storm until Twister makes contact.",
+     %{
+       projectile_damage: 9,
+       attack_damage: 8,
+       attack_speed: 6,
+       physical_damage: 5,
+       skill_speed: 4,
+       accuracy_percent: 4,
+       life_percent: 3,
+       evasion_percent: 3
+     }}
+  end
+
+  defp guidance(:viper, :spread) do
+    {"Use Herald of Plague to carry poison from one enemy to the next.",
+     "Use Viper Strike on its own until you have the Spirit to add the Herald.",
+     %{poison: 10, duration: 7, physical_damage: 5, evasion_percent: 3}}
+  end
+
+  defp guidance(:companions, :wolves) do
+    {"Start with Wolf Pack as your only companion type.",
+     "Add a second type after unlocking permission and enough Spirit.",
+     %{companion_damage: 10, companion_life: 7, companion_efficiency: 7, reservation: 4, life_percent: 3}}
+  end
+
+  defp guidance(:lightning_arrow, :thunder) do
+    {"Use a bow and Lightning Rod to set up a Herald of Thunder chain through a pack.",
+     "Skip the Herald against an isolated boss or until you can reserve its Spirit.",
+     %{
+       lightning_damage: 10,
+       elemental_attack: 8,
+       projectile_damage: 6,
+       herald_efficiency: 5,
+       attack_speed: 5,
+       skill_speed: 4,
+       life_percent: 3
+     }}
+  end
+
+  defp guidance(:lightning_arrow, id) do
+    play =
+      if id == :rod,
+        do: "Use Lightning Arrow to trigger bursts from nearby rods.",
+        else: "Use Lightning Arrow to reach nearby targets."
+
+    {play, "Start with a bow. You can use this sequence without Shock.",
+     %{
+       lightning_damage: 10,
+       elemental_attack: 8,
+       projectile_damage: 6,
+       attack_speed: 5,
+       skill_speed: 4,
+       life_percent: 3
+     }}
+  end
+
+  defp guidance(:fragmentation, :shatter) do
+    {"Use a crossbow to Freeze a target and consume that Freeze for shrapnel.",
+     "If the target resists Freeze, keep firing direct bolts.",
+     %{
+       cold_damage: 10,
+       projectile_damage: 8,
+       attack_damage: 6,
+       elemental_attack: 5,
+       life_percent: 4,
+       armour_percent: 3,
+       evasion_percent: 3
+     }}
+  end
+
+  defp guidance(:fragmentation, :shot) do
+    {"Use Fragmentation Rounds for direct crossbow hits.",
+     "Load the rounds before firing. Direct hits work even when you cannot Freeze the target.",
+     %{
+       physical_damage: 9,
+       projectile_damage: 8,
+       attack_damage: 6,
+       attack_speed: 5,
+       life_percent: 4,
+       armour_percent: 3,
+       evasion_percent: 3
+     }}
+  end
+
+  defp guidance(:essence_drain, id) do
+    play =
+      if id == :contagion,
+        do: "Spread both chaos debuffs through a pack.",
+        else: "Keep Essence Drain active on one target."
+
+    {play, "Use Essence Drain alone if no nearby enemies can carry the debuffs.",
+     %{chaos_damage: 10, spell_damage: 8, skill_duration: 6, cast_speed: 4, shield_percent: 4}}
+  end
+
+  defp guidance(:ice_nova, id) do
+    play =
+      if id == :frostbolt,
+        do: "Use Frostbolt to centre Ice Nova away from you.",
+        else: "Use Ice Nova when enemies close in."
+
+    {play, "Start with Ice Nova on its own. Add Frostbolt to reach distant targets.",
+     %{cold_damage: 10, spell_damage: 8, area_of_effect: 6, cast_speed: 5, shield_percent: 4, mana_regen: 3}}
+  end
+
+  defp guidance(:shockwave_totem, id) do
+    play =
+      if id == :eruption,
+        do: "Time Shockwave Totem’s slams to erupt Jagged Ground.",
+        else: "Use the totem for sustained slams."
+
+    {play, "Place the totem within slam range. Adding Earthquake requires a mace.",
+     %{totem_damage: 10, physical_damage: 8, area_of_effect: 7, life_percent: 5, armour_percent: 4}}
+  end
+
+  defp guidance(:volcano, :magma) do
+    {"Use a Wyvern attack to get more eruptions from your volcano.",
+     "Channel Volcano alone until you have a talisman and enough room for a bounce.",
+     %{fire_damage: 10, elemental_damage: 8, projectile_damage: 7, skill_duration: 6, spell_damage: 5, life_percent: 4}}
+  end
+
+  defp guidance(:volcano, :channel) do
+    {"Stay in human form and focus on Volcano’s initial eruption.",
+     "Increase cast speed to spend less time channelling.",
+     %{fire_damage: 10, spell_damage: 8, area_of_effect: 7, cast_speed: 5, life_percent: 4}}
+  end
+
+  defp guidance(:falling_thunder, id) do
+    play =
+      if id == :power,
+        do: "Turn Shock into a Power Charge for Falling Thunder.",
+        else: "Use Falling Thunder for its melee slam."
+
+    {play, "The melee slam works without Shock or a Power Charge.",
+     %{lightning_damage: 10, elemental_attack: 8, attack_damage: 7, attack_speed: 6, evasion_percent: 4}}
+  end
+
+  defp guidance(:charged_slash, id) do
+    play =
+      if id == :ready,
+        do: "Use Bloodied Blade to set up a spinning Charged Slash.",
+        else: "Fight with a sword using the frontal slash."
+
+    {play, "Start with frontal slashes. Check your stance before switching to projectiles.",
+     %{
+       lightning_damage: 10,
+       elemental_attack: 8,
+       attack_damage: 7,
+       attack_speed: 6,
+       life_percent: 4,
+       armour_percent: 3,
+       evasion_percent: 3
+     }}
+  end
+
+  # Only redirect starter weights. Explicit priorities are merged afterwards.
+  def priorities(%{weights: weights}, %{only_fire: n}) when n > 0 do
+    non_fire = [:physical_damage, :lightning_damage, :cold_damage, :chaos_damage]
+
+    case Map.values(Map.take(weights, non_fire)) do
+      [] ->
+        weights
+
+      removed ->
+        fire = max(Map.get(weights, :fire_damage, 0), Enum.max(removed))
+        weights |> Map.drop(non_fire) |> Map.put(:fire_damage, fire)
+    end
+  end
+
+  def priorities(%{sequence: {:lightning_arrow, _}, weights: weights}, %{voltaxic: 1}) do
+    weights |> Map.drop([:lightning_damage, :elemental_attack]) |> Map.merge(%{chaos_damage: 10, attack_damage: 8})
+  end
+
+  def priorities(direction, _), do: direction.weights
+
+  def link(ctx, %{sequence: {topic, id}}, rows) do
+    recipe = Recipes.get(topic, ctx.draft.scenario, id)
+    keys = Sequence.keys(recipe)
+    verified = Evidence.verified(ctx.gems, ctx.draft.gem_revision, keys)
+    snapshot = %{"skills" => rows, "allocated" => %{}}
+
+    steps = Links.adapt(recipe.steps, ctx.effects)
+
+    case Links.preview(ctx.tree, ctx.gems, verified, snapshot, "1", steps) do
+      {:ok, result} -> {:ok, result.rows}
+      {:error, reason} -> {:error, {:blocked, reason}}
+    end
+  end
+
+  def link(_, _, rows), do: {:ok, rows}
+
+  def verify(ctx, %{direction: %{sequence: {topic, id}}, skills: rows}, input, report, cost) do
+    scenario = ctx.draft.scenario
+    recipe = Recipes.get(topic, scenario, id)
+    {steps, issues} = Checks.evaluate(recipe, scenario, input, report, cost)
+
+    case List.keyfind(issues, :blocked, 0) do
+      nil ->
+        instructions = for step <- steps, do: instruction(step, rows, ctx.gems)
+        {:ok, %{topic: topic, id: id, scenario: scenario, cost: cost, steps: instructions, issues: issues}}
+
+      {:blocked, reason} ->
+        {:error, {:blocked, reason}}
+    end
+  end
+
+  def verify(_, _, _, _, _), do: {:ok, nil}
+
+  defp instruction(step, rows, gems) do
+    row = Enum.find(rows, &(&1["id"] == step.skill))
+
+    links =
+      for {key, reason} <- step.links ++ step.suggestions,
+          key in row["supports"],
+          do: %{name: gems[key]["name"], reason: reason}
+
+    %{skill: step.skill, name: gems[step.skill]["name"], instruction: step.instruction, links: links}
+  end
+
+  def notes(nil), do: []
+
+  def notes(sequence) do
+    encounter = Keyword.fetch!(Recipes.scenarios(), sequence.scenario)
+
+    lines =
+      for {step, i} <- Enum.with_index(sequence.steps, 1) do
+        links = Enum.map(step.links, &"   #{&1.name} · #{&1.reason}")
+        Enum.join(["#{i}. #{step.name} · #{step.instruction}" | links], "\n")
+      end
+
+    reservation = if sequence.cost.base > 0, do: ["#{sequence.cost.base} base Spirit across this set."], else: []
+    conditions = for {_, text} <- sequence.issues, do: text
+    [Enum.join([encounter | lines], "\n") | reservation ++ conditions]
+  end
+end

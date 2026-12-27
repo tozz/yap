@@ -8,6 +8,22 @@ defmodule Yap.Calculations.WeaponDamage do
   @bounds ~w(min max)
   @range ~r/^(\d{1,5})\s*[-–—]\s*(\d{1,5})(?:\s*\(augmented\))?$/u
 
+  # Extra damage is based on the original ranges. Apply the destination
+  # type's modifiers once, without recursion through other gains.
+  @gains %{
+    "physical" => [all: :extra_physical],
+    "chaos" => [all: :extra_chaos, all: :attack_as_chaos, physical: :physical_as_chaos],
+    "fire" => [all: :extra_fire, elements: :elemental_as_fire, physical: :physical_as_fire],
+    "cold" => [all: :extra_cold, elements: :elemental_as_cold, lightning: :lightning_as_cold],
+    "lightning" => [
+      all: :extra_lightning,
+      elements: :elemental_as_lightning,
+      physical: :physical_as_lightning,
+      cold: :cold_as_lightning
+    ]
+  }
+
+  def gains, do: @gains
   def types, do: @types
   def bounds, do: @bounds
 

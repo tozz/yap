@@ -102,12 +102,14 @@
       at={@at}
       set={@set}
       outcome={@outcome}
+      synergy_settings={@synergy_settings}
     />
     <.live_component
       :if={@view == :improve and not @stale}
       module={Improve}
       id={"improve-#{@plan["id"]}-#{@at}-#{@set}"}
       saved_settings={@improve_settings[{@at, @set}]}
+      skill_option={@skill_option}
       workspace={@workspace}
       current_scope={@current_scope}
       at={@at}

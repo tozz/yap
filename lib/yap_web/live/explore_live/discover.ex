@@ -3,7 +3,7 @@ defmodule YapWeb.ExploreLive.Discover do
   alias Yap.Explore
   alias Yap.Calculations.{Mechanics, Objective, Target}
   alias Yap.Explore.Comparison
-  alias YapWeb.ExploreLive.{Estimates, Experiment, Finder, Results}
+  alias YapWeb.ExploreLive.{Estimates, Experiment, Finder, Results, Synergies}
   import YapWeb.ExploreLive.Results, only: [numeral: 1, slot_name: 1]
   embed_templates "discover/*"
 
@@ -18,12 +18,20 @@ defmodule YapWeb.ExploreLive.Discover do
     end
   end
 
+  defp refresh(%{assigns: %{outcome: :skills}} = socket), do: assign(socket, goal: :skills)
+
   defp refresh(socket) do
     s = socket.assigns
 
     case Explore.discover(s.current_scope, s.workspace, s.at, s.set, s.outcome, s.selections) do
-      {:ok, data} -> assign(socket, discovery: data, current: data.current, goal: data.current.outcome, error: nil)
-      _ -> assign(socket, error: "This snapshot could not be checked. Try another snapshot or reload the build.")
+      {:ok, data} ->
+        assign(socket, discovery: data, current: data.current, goal: data.current.outcome, error: nil)
+
+      _ ->
+        assign(socket,
+          goal: nil,
+          error: "This snapshot could not be checked. Try another snapshot or reload the build."
+        )
     end
   end
 
@@ -381,7 +389,7 @@ defmodule YapWeb.ExploreLive.Discover do
 
   defp groups do
     {companions, poison} = Enum.split(Mechanics.outcomes(), 2)
-    [{"Companions", companions}, {"Poison", poison}]
+    [{nil, [{:skills, "Skill synergies", []}]}, {"Companions", companions}, {"Poison", poison}]
   end
 
   defp verdict(%{outcome: :all_hits} = verdict), do: Experiment.status(verdict)

@@ -34,6 +34,10 @@ Players can share a read-only snapshot pinned to its saved revision, game tree, 
 
 Discover starts with the mechanic a player wants on a snapshot and weapon set. Show the sources and trade-offs, what the build already permits and which requirements are blocked or unverified. Keep hypothetical trials separate from owned equipment and pins separate from allocated passives.
 
+In Discover, Skill synergies shows how to play a combination against packs or a boss without adds. Show the sequence, how each support helps, what might stop it and a simpler fallback. Preview additive socket changes and save them in a private copy without editing the original. Improve can point to a relevant skill option for that snapshot and weapon set. Keep these options separate from measured gains.
+
+In Plan a character, let players build around a skill sequence on any compatible class. Keep personally required skills separate from suggested skills. Include the order of play, conditions and linked supports in the preview and the guide.
+
 Let players compare their current tree, a direct swap and replans with and without the chosen item under the same goals and allowances. Show what an owned alternative could achieve. A private copy may include a Gear target and references to existing items. Replacing the current tree requires confirmation, preserves the equipment and guide, and supports Undo.
 
 ## Accessibility

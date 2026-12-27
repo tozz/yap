@@ -64,6 +64,14 @@
       <span :if={@form[:equipment].value == "upgrades"}>Suggestions that need a new unique stay separate.</span>
     </p>
     <p :if={@job} role="status" id="improve-progress">Checking alternatives across weapon sets…</p>
+    <div :if={@skill_option && !@job && !@selected} class="line" id="improve-skills">
+      <p class="hint">
+        Starting equipment · Set {Results.numeral(@set)} · {Keyword.fetch!(Recipes.scenarios(), @skill_option.scenario)}
+        <br />
+        {@skill_option.title} · Try {Enum.join(@skill_option.additions, ", ")}.
+      </p>
+      <button type="button" class="btn sm link" phx-click="improve-skills">Review skill sequence</button>
+    </div>
     <p :if={@error} class="warning" id="improve-error" role="alert">
       {failure(@error)}
       <button :if={@error == :saved_goals} type="button" class="btn sm link" phx-click="routes">Routes</button>

@@ -82,6 +82,7 @@ defmodule Yap.Calculations.Equipment do
            name: base["name"],
            type: base["item_class"],
            tags: base["tags"],
+           implicits: base["implicits"] || [],
            defences: defences(base),
            weapon: weapon?(base),
            requirements: requirements(base, nil),
@@ -109,14 +110,16 @@ defmodule Yap.Calculations.Equipment do
            name: item["name"],
            type: base["item_class"] || item["item_class"],
            tags: base["tags"] || [],
+           implicits: base["implicits"] || [],
            defences: defences(base),
            weapon: weapon?(base),
-           requirements: requirements(base, item["required_level"]),
+           requirements: unique_requirements(base, item, flags),
            bonuses: bonuses,
            grants: if(reviewed, do: Yap.Calculations.Profiles.grants(item), else: []),
            effects: item["effects"] || [],
            outside: outside,
            flags: flags,
+           cold_dagger: Yap.Calculations.Profiles.cold_dagger?(item, gear),
            reviewed: reviewed,
            unique: true
          }}
@@ -132,6 +135,17 @@ defmodule Yap.Calculations.Equipment do
   defp weapon?(base), do: is_integer(base["properties"]["attack_time"])
 
   def fields(item), do: item.bonuses ++ item.defences
+
+  defp unique_requirements(base, item, flags) do
+    requirements = requirements(base, item["required_level"])
+
+    # The Prisoner's Manacles double their base attribute requirements.
+    if item["game_id"] == "The Prisoner's Manacles" and :no_immobilise in flags and is_map_key(requirements, :str) do
+      %{requirements | str: requirements.str * 2, dex: requirements.dex * 2, int: requirements.int * 2}
+    else
+      requirements
+    end
+  end
 
   defp requirements(base, level) do
     case base["requirements"] do

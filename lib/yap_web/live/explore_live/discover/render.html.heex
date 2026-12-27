@@ -1,7 +1,7 @@
 <div id={@id} class="build-discovery">
   <div :if={!@comparison} class="mechanic-discovery">
     <p :if={@error} class="warning" role="alert">{@error}</p>
-    <div :if={@discovery} id="discover-view" class="workspace">
+    <div :if={@goal} id="discover-view" class="workspace">
       <nav aria-label="Mechanic goals">
         <h2>Discover</h2>
         <.form for={%{}} id="choose-mechanic" phx-change="mechanic">
@@ -11,11 +11,11 @@
             id="mechanic-goal"
             label="Discover"
             value={@goal}
-            options={Enum.map(Mechanics.outcomes(), fn {key, label, _} -> {label, key} end)}
+            options={for {_, group} <- groups(), {key, label, _} <- group, do: {label, key}}
           />
         </.form>
         <div :for={{group, outcomes} <- groups()} class="group">
-          <h3>{group}</h3>
+          <h3 :if={group}>{group}</h3>
           <button
             :for={{key, label, _} <- outcomes}
             id={"discover-#{key}"}
@@ -30,7 +30,17 @@
           </button>
         </div>
       </nav>
-      <section aria-labelledby="outcome-title">
+      <.live_component
+        :if={@goal == :skills}
+        module={Synergies}
+        id={@id <> "-skills"}
+        workspace={@workspace}
+        current_scope={@current_scope}
+        at={@at}
+        set={@set}
+        settings={@synergy_settings}
+      />
+      <section :if={@discovery} aria-labelledby="outcome-title">
         <header id="current-mechanic">
           <div class="line">
             <h2 id="outcome-title">{Mechanics.label(@goal)}</h2>

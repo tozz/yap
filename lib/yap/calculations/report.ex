@@ -24,8 +24,8 @@ defmodule Yap.Calculations.Report do
     totals = spirit(totals)
     verified = Map.drop(active, provisional)
 
-    uncertain_flags =
-      for {flag, _} <- totals, Rules.restriction?(flag), not is_map_key(reliable, flag), do: flag
+    flags = for {flag, _} <- totals, Rules.restriction?(flag), do: flag
+    {confirmed, uncertain_flags} = Enum.split_with(flags, &is_map_key(reliable, &1))
 
     item_limits = Map.merge(passives, Map.take(reliable, [:no_spirit]))
     skills = Enum.map(input.skills, &skill(&1, input, active, totals, verified))
@@ -64,6 +64,7 @@ defmodule Yap.Calculations.Report do
       metrics: metrics,
       blocked: blocked,
       hand_conflict: Requirements.hand_conflict(input.equipment.items, input.weapon_set, passives),
+      confirmed_restrictions: confirmed,
       blockers: limits.blocked,
       goal_warnings: goal_warnings(limits),
       requirements: Requirements.snapshot(input, passives),
@@ -264,6 +265,8 @@ defmodule Yap.Calculations.Report do
   end
 
   defp spirit(totals), do: totals
+
+  def provisional?(report, flag), do: report.metrics[flag][:status] == :provisional
 
   def unverified_slots(report) do
     for({slot, %{unknown_requirements: true, transformed: false}} <- report.coverage.items, do: slot)

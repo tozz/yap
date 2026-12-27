@@ -90,7 +90,23 @@
               ", "
             )}
           </p>
-          <p :if={!@selected.proof} class="hint">
+          <details :if={@selected.sequence} class="sequence" id="character-sequence">
+            <summary>
+              How to play · {Keyword.fetch!(Recipes.scenarios(), @selected.sequence.scenario)}
+            </summary>
+            <ol>
+              <li :for={step <- @selected.sequence.steps}>
+                <strong>{step.name}</strong>
+                · {step.instruction}
+                <p :for={link <- step.links} class="hint">{link.name} · {link.reason}</p>
+              </li>
+            </ol>
+            <p :if={@selected.sequence.cost.base > 0} class="evidence">
+              Known base reservation · {@selected.sequence.cost.base} Spirit
+            </p>
+            <p :for={{_, text} <- @selected.sequence.issues} class="hint">{text}</p>
+          </details>
+          <p :if={!@selected.proof && !@selected.sequence} class="hint">
             This direction uses the skill’s tags and compatible links. Its damage and interactions are unverified.
           </p>
           <p :for={warning <- @selected.warnings} class="hint">{warning}</p>
@@ -168,7 +184,7 @@
             <li :for={row <- @links}>
               <div :for={gem <- [row.skill | row.supports]}>
                 <img src={~p"/gems/#{@draft.gem_revision}/icons/#{gem.id <> ".webp"}"} width="30" height="30" alt="" />
-                <span>{gem.label}</span>
+                <span>{gem.label}<small :if={row.required and gem.id == row.skill.id}> · Required</small></span>
               </div>
             </li>
           </ul>
@@ -177,7 +193,7 @@
             <p :for={gem <- @selected.proof.resources.sockets}>
               {gem.name} · {if is_integer(gem.spirit), do: "#{gem.spirit} base Spirit", else: "Cost unknown"}
             </p>
-            <small>Permission to summon doesn’t guarantee enough Spirit. Check actual costs after capture.</small>
+            <small>Check the actual Spirit costs in game before reserving these skills.</small>
           </div>
           <details :if={@selected.proof && @selected.proof.notes != []}>
             <summary>Mechanic details</summary>
@@ -225,68 +241,75 @@
           <p class="intro">
             Choose a class to preview trees, skills and gear. You can compare directions before saving a build.
           </p>
-          <.form for={%{}} id="character-settings" phx-change="settings" phx-submit="generate" phx-auto-recover="ignore">
+          <.form
+            for={@settings_form}
+            id="character-settings"
+            phx-change="settings"
+            phx-submit="generate"
+            phx-auto-recover="ignore"
+          >
             <fieldset disabled={@job != nil}>
               <div class="pair">
                 <.input
                   type="select"
-                  name="class"
+                  field={@settings_form[:class]}
                   id={"class" <> @identity_suffix}
                   label="Class"
                   options={@classes}
-                  value={@draft.class}
                 />
                 <.input
                   type="select"
-                  name="ascendancy"
+                  field={@settings_form[:ascendancy]}
                   id={"ascendancy" <> @identity_suffix}
                   label="Ascendancy"
                   options={@branches}
-                  value={@draft.ascendancy || ""}
                 />
               </div>
               <p :if={@settings_error} role="alert" id="settings-error" class="warning">{@settings_error}</p>
-              <.input
-                type="select"
-                name="mechanic"
-                label="Mechanic (optional)"
-                options={@mechanics}
-                value={to_string(@draft.mechanic)}
-              />
+              <div class="pair">
+                <.input
+                  type="select"
+                  field={@settings_form[:mechanic]}
+                  label="Build around"
+                  options={@mechanics}
+                />
+                <.input
+                  type="select"
+                  field={@settings_form[:scenario]}
+                  label="Encounter"
+                  options={@encounters}
+                />
+              </div>
               <div class="allowance">
                 <.input
                   type="number"
                   label="Target level"
-                  name="level"
+                  field={@settings_form[:level]}
                   min="1"
                   max={@limits["level"]}
-                  value={@draft.level}
                   required
                 />
                 <.input
                   type="number"
                   label="Campaign pts"
-                  name="campaign"
+                  field={@settings_form[:campaign]}
                   min="0"
                   max={@limits["quests"]}
-                  value={@draft.campaign}
                   required
                 />
                 <.input
                   type="number"
                   label="Ascendancy pts"
-                  name="ascendancy_points"
+                  field={@settings_form[:ascendancy_points]}
                   min="0"
                   max={@limits["ascendancy"]}
-                  value={@draft.ascendancy_points}
                   required
                 />
               </div>
               <.input
                 type="checkbox"
-                name="use_owned"
+                field={@settings_form[:use_owned]}
                 label="Use matching items from my collection"
-                checked={@draft.use_owned}
               />
             </fieldset>
           </.form>

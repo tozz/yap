@@ -2,6 +2,7 @@ defmodule YapWeb.ExploreLive.Improve do
   use YapWeb, :live_component
   alias Yap.Explore
   alias Yap.Calculations.{Character, Mechanics, Objective, Respec, Safeguards, Target}
+  alias Yap.Calculations.Synergies.Recipes
   alias Yap.Explore.{Improvement, Routing}
   alias YapWeb.ExploreLive.{Estimates, Experiment, Finder, Results}
   embed_templates "improve/*"

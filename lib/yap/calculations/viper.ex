@@ -247,9 +247,19 @@ defmodule Yap.Calculations.Viper do
     end
   end
 
+  # Stacking also depends on the time between uses. The same duration
+  # applies when the weapon ranges or gem level have not been entered.
+  def duration(supports, stats) when is_list(supports) do
+    duration(apply_ratio(1, product(supports, :duration)), stats)
+  end
+
+  def duration(multiplier, stats) do
+    4 * factor(stats, :duration) * factor(stats, :final_poison_duration) * multiplier * 100 / percent(stats, :faster)
+  end
+
   def evaluate(model, stats) do
     faster = percent(stats, :faster)
-    duration = 4 * factor(stats, :duration) * factor(stats, :final_poison_duration) * model.duration * 100 / faster
+    duration = duration(model.duration, stats)
     poison = 100 + Map.get(stats, :poison, 0)
     opening = faster * max(0, poison + Map.get(stats, :opening, 0))
     repeat = faster * max(0, poison)
@@ -343,20 +353,7 @@ defmodule Yap.Calculations.Viper do
     {hit, eligible}
   end
 
-  # Extra damage is based on the original ranges. Apply the destination
-  # type's modifiers once, without recursion through other gains.
-  @gains %{
-    "physical" => [all: :extra_physical],
-    "chaos" => [all: :extra_chaos, all: :attack_as_chaos, physical: :physical_as_chaos],
-    "fire" => [all: :extra_fire, elements: :elemental_as_fire, physical: :physical_as_fire],
-    "cold" => [all: :extra_cold, elements: :elemental_as_cold, lightning: :lightning_as_cold],
-    "lightning" => [
-      all: :extra_lightning,
-      elements: :elemental_as_lightning,
-      physical: :physical_as_lightning,
-      cold: :cold_as_lightning
-    ]
-  }
+  @gains WeaponDamage.gains()
 
   @gain_stats @gains |> Map.values() |> Enum.flat_map(&Keyword.values/1)
   def gains_damage?(effects), do: Enum.any?(@gain_stats, &(Map.get(effects, &1, 0) > 0))

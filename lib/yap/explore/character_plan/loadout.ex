@@ -5,6 +5,7 @@ defmodule Yap.Explore.CharacterPlan.Loadout do
   never numerical bonuses used to solve requirements.
   """
   alias Yap.Calculations.{Equipment, Requirements}
+  alias Yap.Calculations.Synergies.Hit
   alias Yap.Explore.CharacterPlan.Hands
 
   @limit 8
@@ -16,6 +17,7 @@ defmodule Yap.Explore.CharacterPlan.Loadout do
     with :ok <- allowed(ctx, required),
          {:ok, weapons} <- Hands.prepare(ctx, setup) do
       slots = Equipment.slots("1")
+      setup = Map.put(setup, :sources, weapons.sources)
 
       placements =
         for id <- required do
@@ -30,7 +32,7 @@ defmodule Yap.Explore.CharacterPlan.Loadout do
         |> Enum.uniq()
         |> Enum.take(@limit)
         |> alternatives(fn slots ->
-          for copies <- copies(ctx, slots, weapons.passives), do: equipment(ctx, slots, copies, setup)
+          for copies <- copies(ctx, slots, weapons), do: equipment(ctx, slots, copies, setup)
         end)
 
       if layouts == [], do: {:error, :hands}, else: {:ok, layouts}
@@ -66,16 +68,18 @@ defmodule Yap.Explore.CharacterPlan.Loadout do
     |> Enum.map(&elem(&1, 0))
   end
 
-  defp copies(ctx, slots, passives) do
+  defp copies(ctx, slots, weapons) do
     for {slot, id} <- Enum.sort(slots), options = ctx.owned[id], reduce: [%{}] do
       choices ->
         alternatives(choices, fn copies ->
           used = Map.values(copies)
+          sources = if slot in ["main1", "off1"], do: weapons.sources, else: []
+          source_rank = fn {_, item} -> Hit.rank(item["damage"] || %{}, sources) end
 
           available =
             options
             |> Enum.reject(fn {instance, _} -> instance in used end)
-            |> Enum.uniq_by(&attributes/1)
+            |> Enum.uniq_by(fn {_, item} = copy -> {Hit.present(item["damage"] || %{}), attributes(copy)} end)
 
           case available do
             [] ->
@@ -85,8 +89,8 @@ defmodule Yap.Explore.CharacterPlan.Loadout do
               [Map.put(copies, slot, instance)]
 
             _ ->
-              needs = shortfalls(ctx, slots, copies, slot, passives)
-              ranked = Enum.sort_by(available, &rank(&1, needs), :desc)
+              needs = shortfalls(ctx, slots, copies, slot, weapons.passives)
+              ranked = Enum.sort_by(available, &{source_rank.(&1), rank(&1, needs)}, :desc)
               for {instance, _} <- Enum.take(ranked, @limit), do: Map.put(copies, slot, instance)
           end
         end)
@@ -234,20 +238,59 @@ defmodule Yap.Explore.CharacterPlan.Loadout do
 
   defp ordinary(ctx, setup, slot, id) do
     entry = ctx.picker.items[id]
-    preferences = stats(slot, entry.class, setup.direction.mechanic)
+
+    key =
+      if is_map_key(setup.effects, :only_fire) and entry.class not in ["Wand", "Sceptre"] do
+        :only_fire
+      else
+        setup.direction.mechanic || setup.direction[:sequence]
+      end
+
+    preferences = Enum.uniq(source_stats(slot, setup.sources) ++ stats(slot, entry.class, key))
     stats = preferences |> Enum.filter(&Map.has_key?(entry.stats, &1)) |> Enum.take(4)
     %{"item" => id, "stats" => stats}
   end
 
+  # With The Three Dragons the usual physical conversion no longer
+  # supplies the ailment. Ask for the missing element on the weapon.
+  defp source_stats("main1", ["fire" | _]), do: ["LocalFireDamage"]
+  defp source_stats("main1", ["lightning" | _]), do: ["LocalLightningDamage"]
+  defp source_stats(_, _), do: []
+
   defp stats(_, "Sceptre", _),
     do:
       ~w(LocalIncreasedSpiritPercent AlliesInPresenceAllDamage GlobalIncreaseMinionSpellSkillGemLevelWeapon MinionLife)
+
+  defp stats("main1", "Wand", {:essence_drain, _}),
+    do: ~w(WandMoreSpellDamage GlobalIncreaseChaosSpellSkillGemLevelWeapon IncreasedCastSpeed WeaponSpellDamage)
+
+  defp stats("main1", "Wand", {:ice_nova, _}),
+    do: ~w(WandMoreSpellDamage GlobalIncreaseColdSpellSkillGemLevelWeapon IncreasedCastSpeed SpellCriticalStrikeChance)
+
+  defp stats("main1", "Wand", {:volcano, _}),
+    do: ~w(WandMoreSpellDamage GlobalIncreaseFireSpellSkillGemLevelWeapon IncreasedCastSpeed SpellCriticalStrikeChance)
 
   defp stats(_, "Wand", _),
     do: ~w(WandMoreSpellDamage GlobalIncreaseSpellSkillGemLevelWeapon IncreasedCastSpeed SpellCriticalStrikeChance)
 
   defp stats("main1", _, :all_hits),
     do: ~w(LocalFireDamage LocalLightningDamage LocalColdDamage LocalIncreasedAttackSpeed)
+
+  defp stats("main1", _, :only_fire),
+    do: ~w(LocalFireDamage LocalPhysicalDamage LocalIncreasedAttackSpeed IncreasedWeaponElementalDamagePercent)
+
+  defp stats("main1", "Spear", {:twister, :fire}),
+    do:
+      ~w(LocalPhysicalDamage LocalPhysicalDamagePercent LocalIncreasedAttackSpeed IncreasedWeaponElementalDamagePercent)
+
+  defp stats("main1", "Crossbow", {:fragmentation, :shatter}),
+    do: ~w(LocalColdDamage LocalPhysicalDamage IncreasedWeaponElementalDamagePercent LocalIncreasedAttackSpeed)
+
+  defp stats("main1", _, {topic, _}) when topic in [:lightning_arrow, :falling_thunder, :charged_slash],
+    do: ~w(LocalLightningDamage LocalPhysicalDamage LocalIncreasedAttackSpeed IncreasedWeaponElementalDamagePercent)
+
+  defp stats("main1", "Talisman", {:volcano, :magma}),
+    do: ~w(LocalFireDamage LocalPhysicalDamage LocalIncreasedAttackSpeed IncreasedWeaponElementalDamagePercent)
 
   defp stats("main1", "Spear", key) when key in [:two, :three],
     do: ~w(LocalLightningDamage LocalPhysicalDamage LocalIncreasedAttackSpeed IncreasedWeaponElementalDamagePercent)

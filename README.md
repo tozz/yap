@@ -173,7 +173,7 @@ The [reviewed profiles](lib/yap/calculations/profiles.ex) match exact game ident
 
 Open **Explore → Improve** on a saved build or milestone. Choose maximum life, armour, evasion, energy shield, or either Viper Strike poison estimate. Set a limit of 0–10 refunds and, optionally, a minimum life for every weapon set. Changing an existing travel attribute counts as one refund in this search. Set the actual character level in **Equipment**. Complete the relevant item values first, entering zero for a known absent bonus and leaving unknown rolls blank.
 
-You can switch to **Equipment** to fill in missing rolls and return to **Improve** with your search settings intact. These settings are kept separately for each snapshot and weapon set until you reload or visit Routes or Discover.
+You can switch to **Equipment** to fill in missing rolls or review a skill sequence in **Discover** and return to **Improve** with your search settings intact. Settings are separate for each snapshot and weapon set. They reset when you reload, visit Routes or open another Discover topic.
 
 The [local search](lib/yap/calculations/respec.ex) checks nearby branch exchanges at the same shared point spend. It can change travel attributes or take a nearby passive to meet item requirements. It keeps existing Ascendancy purchases, weapon branches, keystones, jewel sockets, special choices and pinned travel attributes. The selected snapshot must already satisfy the saved pins and exclusions in Routes. Weights can break ties. The server checks the resulting equipment, skill weapons, skills granted by passives and equipment, and reviewed mechanics on every set. Companion permissions alone do not verify final Spirit costs.
 
@@ -197,7 +197,9 @@ Sign in and choose **My builds → Plan a character**, or select a class and tre
 
 Use **Item rules** in the [character planner](docs/explore-new-character.md) or an existing build’s Explore workspace to exclude unavailable items, require specific pieces and reuse private exclusion lists. **Solo self-found** keeps unowned uniques in optional previews. An exclusion applies even if the collection includes a copy.
 
-The [skill synergy investigation](docs/explore-skill-synergies.md) walks through Whirling Slash, Twister and fire, tests support compatibility and proposes the next combinations to review across classes.
+For a complete example choose **Huntress → Build around → Twister**. Pick **Packs** or **Boss without adds**, find directions, then select **Ignited Ground**. Expand **How to play** to inspect the four skills, their links and the conditions for the first charge. The planner supplies these skills in addition to your required picks. The numbered instructions are saved to Notes.
+
+The [skill guide](docs/explore-skill-synergies.md) covers eleven skill groups across the ten starting classes. You can try any group with a different class. The encounter affects reviewed sequences and support suggestions. Other directions still use gem tags and catalogue recommendations.
 
 ### Discover mechanics
 
@@ -208,6 +210,16 @@ The default choice favors a worn copy that meets the comparison level and a comp
 For a Spirit Walker, compare **Two different companions** with **Three different companions**. Trusted Kinship and Yriel’s Fostering grant the same limit. Sylvan’s Effigy allows one of each type. The Natural Order still limits unique tamed beasts to one. The [server checks](lib/yap/calculations/mechanics.ex) distinguish permission, known Spirit and base gem reservations. Final costs and which companions are actually summoned remain unverified.
 
 For a poison Assassin, compare ordinary stacking, all hit damage contributing to poison, and conversion to Necrotic Poison. Lethal Venom blocks ordinary stacking and has a chance to reapply a poison on expiry. Splinter of Lorrata affects the spear’s poisons. Viper Strike needs daggers. Extra capacity on a support is scoped to the supported hit. The first verified case is Escalating Poison linked to Viper Strike. Skills applying Necrotic Poison directly are listed separately.
+
+### Skill synergies
+
+Open **Explore → Discover → Skill synergies** on a saved build. Select a main skill and choose **Packs** or **Boss without adds**. On a Huntress with a spear, try **Twister → Ignited Ground**. The steps show how Combat Frenzy and Pin can supply the charge for Explosive Spear and where to send Twister. **Close range** works without the charge. Viper Strike and Wolf Pack exercise poison and companion rules on the same screen.
+
+The [server](lib/yap/explore/synergies.ex) checks the selected snapshot, weapon set, owned equipment and item rules against [reviewed effects](lib/yap/calculations/synergies/evidence.ex). Compare inputs, socket changes and base reservation. A conditional result still needs a check in game. A blocked setup explains the missing event or conflict. These are play sequences without a sustained damage estimate.
+
+**Preview changes** lists additions and any weapon sets that will share links. **Save private copy** starts from that snapshot and retains the guide and milestones. It omits excluded Gear targets. The original, owned items and saved milestones stay untouched.
+
+On **Improve**, a matching skill on the current weapon set can reveal an extra skill or support to try. **Review skill sequence** opens the exact option in Discover with the same snapshot and weapon set. This suggestion is separate from calculated improvements.
 
 ### Compare an item
 

@@ -18,6 +18,7 @@ defmodule YapWeb.ExploreLive do
            at: :current,
            rules_error: nil,
            improve_settings: %{},
+           synergy_settings: %{},
            undo: nil,
            slot: nil,
            stale: false
@@ -48,9 +49,14 @@ defmodule YapWeb.ExploreLive do
           _ -> :equipment
         end
 
-      outcome = Mechanics.parse(params["outcome"])
+      outcome = parse_outcome(params["outcome"])
 
-      settings = if view in [:equipment, :improve], do: socket.assigns.improve_settings, else: %{}
+      settings =
+        if view in [:equipment, :improve] or (view == :discover and outcome == :skills) do
+          socket.assigns.improve_settings
+        else
+          %{}
+        end
 
       {:noreply,
        socket
@@ -108,8 +114,14 @@ defmodule YapWeb.ExploreLive do
     {:noreply, select(socket, socket.assigns.view, socket.assigns.at, set)}
   end
 
+  def handle_event("improve-skills", _, %{assigns: %{view: :improve, skill_option: %{} = option}} = socket) do
+    settings = Map.take(option, [:topic, :selected, :scenario])
+    socket = assign(socket, outcome: :skills, synergy_settings: settings)
+    {:noreply, select(socket, :discover, socket.assigns.at, socket.assigns.set)}
+  end
+
   def handle_event("mechanic", %{"goal" => goal}, %{assigns: %{view: :discover}} = socket) do
-    case Mechanics.parse(goal) do
+    case parse_outcome(goal) do
       nil -> {:noreply, socket}
       outcome -> {:noreply, select(assign(socket, outcome: outcome), :discover, socket.assigns.at, socket.assigns.set)}
     end
@@ -156,6 +168,10 @@ defmodule YapWeb.ExploreLive do
     {:noreply, update(socket, :improve_settings, &Map.put(&1, {at, set}, fields))}
   end
 
+  def handle_info({:synergy_settings, settings}, socket) do
+    {:noreply, assign(socket, synergy_settings: settings)}
+  end
+
   def handle_info({:discovery_pin, goals}, socket) do
     {:noreply, updated} = handle_info({:goals_saved, goals, :targets}, socket)
     {:noreply, select(updated, :routes, updated.assigns.at, updated.assigns.set)}
@@ -193,6 +209,9 @@ defmodule YapWeb.ExploreLive do
     |> assign(workspace: ws, undo: undo)
     |> select(socket.assigns.view, :current, socket.assigns.set)
   end
+
+  defp parse_outcome("skills"), do: :skills
+  defp parse_outcome(value), do: Mechanics.parse(value)
 
   defp select(socket, view, at, requested) do
     ws = socket.assigns.workspace
@@ -266,7 +285,15 @@ defmodule YapWeb.ExploreLive do
 
       metrics = Results.metrics(report)
 
+      skill_option =
+        if socket.assigns.view == :improve and not socket.assigns.stale do
+          scenario = socket.assigns.synergy_settings[:scenario] || :packs
+          Explore.skill_suggestion(socket.assigns.current_scope, workspace, at, set, scenario)
+        end
+
       assign(socket,
+        stale: socket.assigns.stale or skill_option == :stale,
+        skill_option: if(is_map(skill_option), do: skill_option),
         plan: plan,
         owned: Explore.Availability.owned(workspace.items),
         excluded_worn:

@@ -1,0 +1,272 @@
+defmodule Yap.Calculations.Synergies.Hit do
+  @moduledoc """
+  Identify possible sources of damage on the hit that must trigger an
+  effect. These are presence checks. They don't estimate hit size or
+  assume an ailment reaches its threshold.
+  """
+  alias Yap.Calculations.{Report, WeaponDamage}
+
+  @elements ~w(fire cold lightning)
+  @goals %{"fire" => :fire_damage, "cold" => :cold_damage, "lightning" => :lightning_damage}
+  @conversions [
+    {:lightning_to_cold, ["lightning"], "cold"},
+    {:cold_to_lightning, ["cold"], "lightning"},
+    {:elemental_to_chaos, @elements, "chaos"},
+    {:voltaxic, ["lightning"], "chaos"}
+  ]
+
+  def sources(:fire, _), do: ~w(physical)
+  def sources(:shatter, true), do: ~w(lightning)
+  def sources(:shatter, false), do: ~w(cold physical)
+  def sources(id, true) when id in [:power, :thunder], do: ~w(fire)
+  def sources(id, false) when id in [:power, :thunder], do: ~w(lightning physical)
+  def sources(_, _), do: []
+
+  # Consider a pinned gain while ranking real weapons, before routing
+  # has the opportunity to add any other sources. Keep the primary
+  # element first for the Gear target.
+  def preferred(id, %{only_fire: n}) when n > 0 and id in [:power, :thunder] do
+    ["fire" | WeaponDamage.types() -- ["fire"]]
+  end
+
+  def preferred(id, effects) when id in [:power, :thunder, :shatter] do
+    [type | _] = direct = sources(id, effects[:three_dragons] == 1)
+    skill = if id == :shatter, do: "SkillGemPermafrostBolts", else: "SkillGemLightningArrow"
+
+    extra =
+      for input <- WeaponDamage.types() -- direct,
+          type in gains(intrinsic(skill, [input]), effects, %{}),
+          do: input
+
+    direct ++ extra
+  end
+
+  def preferred(:fire, %{all_hits_pin: 1}), do: []
+  def preferred(:fire, _), do: ["physical"]
+  def preferred(_, _), do: []
+
+  # A weapon with unentered ranges is still a usable target. Prioritise
+  # confirmed sources, then unknown ranges, then known missing sources.
+  def rank(_, []), do: 1
+  def rank(ranges, _) when map_size(ranges) == 0, do: 1
+  def rank(ranges, types), do: if(Enum.any?(types, &positive?(ranges, &1)), do: 2, else: 0)
+
+  def ranges(nil), do: %{}
+  def ranges(%{cold_dagger: true} = item), do: elemental(item, "cold")
+
+  def ranges(item) do
+    cond do
+      :sentry in item.flags -> elemental(item, "fire")
+      :skysliver in item.flags -> elemental(item, "lightning")
+      true -> item.damage
+    end
+  end
+
+  defp elemental(item, type), do: item.damage |> Map.delete("physical") |> Map.put(type, :present)
+  def positive?(damage, key), do: damage[key] == :present or match?(%{"max" => n} when n > 0, damage[key])
+
+  def storm_lord?(passives) do
+    Enum.any?(passives, fn {_, node} ->
+      stats = node.source["stats"]
+      stats["lightning_damage_cannot_shock"] == 1 and stats["enemies_are_shocked_when_electrocuted"] == 1
+    end)
+  end
+
+  defp passive?(ctx, stat) do
+    Enum.any?(ctx.input.passives, fn {_, node} -> node.source["stats"][stat] == 1 end)
+  end
+
+  def damage_goal(type), do: Map.fetch!(@goals, type)
+  def missing?(ctx, key, type), do: type not in types(ctx, key, ctx.report.totals)
+  def fire_only?(report), do: :only_fire in report.confirmed_restrictions
+
+  # Compare the same hit before and after jewellery whose activation
+  # cannot be verified. A provisional item can neither certify a source
+  # nor rule it out. Never chain equipment conversions through each other.
+  def conversion(ctx, key, type, name) do
+    provisional =
+      for slot <- Report.unverified_slots(ctx.report),
+          item = ctx.input.equipment.items[slot],
+          flag <- item.flags,
+          Map.get(ctx.report.totals, flag, 0) > 0,
+          affects?(flag, type, ctx.report),
+          uniq: true,
+          do: {flag, item.name}
+
+    case provisional do
+      [] ->
+        nil
+
+      entries ->
+        without = Map.drop(ctx.report.totals, Enum.map(entries, &elem(&1, 0)))
+        plain = type in types(ctx, key, without)
+        converted = type in types(ctx, key, ctx.report.totals)
+        names = Enum.map_join(entries, " and ", &elem(&1, 1))
+
+        cond do
+          length(entries) > 1 and (plain or converted) ->
+            "Check how #{names} split the hit. Verify that #{type} damage remains for #{name}."
+
+          plain and not converted ->
+            "If active, #{names} removes the #{type} damage needed for #{name}. Check for another source."
+
+          converted and not plain ->
+            "#{names} supplies the #{type} damage needed for #{name} only while it is active."
+
+          true ->
+            nil
+        end
+    end
+  end
+
+  defp affects?(:only_fire, "fire", report), do: not fire_only?(report)
+
+  defp affects?(flag, type, _) do
+    Enum.any?(@conversions, fn {key, from, to} -> key == flag and (type in from or type == to) end)
+  end
+
+  # An alternative source can change which damage type must be present.
+  # It cannot override a prohibition on inflicting the ailment itself.
+  def alternative(ctx, key, :shock) do
+    skill = ctx.skills[key]
+    totals = ctx.report.totals
+    damage = types(ctx, key, totals)
+
+    cond do
+      passive?(ctx, "all_damage_can_shock") and damage != [] ->
+        {:conditional, "Shaper of Storms lets all hit damage contribute to Shock chance."}
+
+      totals[:elemental_shock] == 1 and Enum.any?(damage, &(&1 in @elements)) ->
+        {:conditional, "Periphery lets all elemental hit damage contribute to Shock chance."}
+
+      totals[:voltaxic] == 1 and "chaos" in damage ->
+        {:conditional,
+         "Voltaxic Rift lets chaos damage contribute to Shock chance. Check the damage remaining after conversion."}
+
+      skill.stats["chaos_damage_can_shock"] == 1 and "chaos" in damage ->
+        {:conditional,
+         "Chaos damage from #{skill.name} can also contribute to Shock. Check how much chaos damage the hit deals."}
+
+      storm_lord?(ctx.input.passives) ->
+        storm_lord(ctx, key, damage)
+
+      true ->
+        nil
+    end
+  end
+
+  def alternative(ctx, key, :freeze) do
+    skill = ctx.skills[key]
+    damage = types(ctx, key, ctx.report.totals)
+
+    cond do
+      skill.stats["chaos_damage_can_freeze"] == 1 and "chaos" in damage ->
+        {:conditional,
+         "Chaos damage from #{skill.name} can also build Freeze. Check how much chaos damage the hit deals."}
+
+      skill.stats["physical_damage_can_freeze"] == 1 and "physical" in damage ->
+        {:conditional,
+         "Physical damage can also build Freeze. Check that you can pay the Runic Ward cost for #{skill.name}."}
+
+      true ->
+        nil
+    end
+  end
+
+  defp storm_lord(ctx, key, damage) do
+    totals = ctx.report.totals
+    change = conversion(ctx, key, "lightning", "Electrocution")
+
+    cond do
+      "lightning" not in damage and is_nil(change) ->
+        nil
+
+      totals[:no_immobilise] == 1 and totals[:three_dragons] == 1 and "fire" in damage ->
+        nil
+
+      totals[:no_immobilise] == 1 and not Report.provisional?(ctx.report, :no_immobilise) ->
+        {:blocked,
+         "The Prisoner’s Manacles prevent Electrocution. The Storm Lord prevents direct Shock from lightning."}
+
+      true ->
+        warning = if totals[:no_immobilise] == 1, do: "Check that The Prisoner’s Manacles are inactive."
+
+        instruction =
+          "The Storm Lord prevents lightning damage from causing Shock directly. Electrocute the target to Shock it."
+
+        {:conditional, [instruction, change, warning] |> Enum.reject(&is_nil/1) |> Enum.join(" ")}
+    end
+  end
+
+  defp types(ctx, key, totals) do
+    weapon = ctx.input.equipment.items["main" <> ctx.input.weapon_set]
+    measured = ranges(weapon)
+    skill = ctx.skills[key]
+    base = if measured == %{}, do: WeaponDamage.types(), else: present(measured)
+
+    added =
+      for type <- ~w(physical cold), Map.get(skill.stats, "added_#{type}_damage_%_ward_cost", 0) > 0, do: type
+
+    base = intrinsic(key, Enum.uniq(base ++ added))
+    gained = gains(base, totals, skill.stats)
+
+    (convert(base, totals) ++ gained)
+    |> Enum.uniq()
+    |> Enum.reject(fn
+      "chaos" ->
+        skill.no_chaos or not is_nil(ctx.report.blockers[:chaos_damage])
+
+      "physical" ->
+        not is_nil(ctx.report.blockers[:physical_damage])
+
+      type ->
+        skill.stats["deal_no_elemental_damage"] == 1 or not is_nil(ctx.report.blockers[@goals[type]])
+    end)
+  end
+
+  def present(ranges), do: Enum.filter(WeaponDamage.types(), &positive?(ranges, &1))
+
+  # Lightning Arrow and Permafrost Bolts convert 80%. Tempest Flurry's
+  # first three hits retain physical damage even though its finisher
+  # converts 100%. Any of the four hits may be the source of Shock.
+  defp intrinsic(key, base) do
+    if "physical" in base do
+      case key do
+        "SkillGemPermafrostBolts" -> Enum.uniq(["cold" | base])
+        id when id in ~w(SkillGemLightningArrow SkillGemTempestFlurry) -> Enum.uniq(["lightning" | base])
+        _ -> base
+      end
+    else
+      base
+    end
+  end
+
+  defp convert(types, totals) do
+    # Avatar of Fire converts part of the original hit alongside other
+    # conversions. Its separate prohibition is applied only when confirmed.
+    fire = if types != [] and Map.has_key?(totals, :only_fire), do: ["fire"], else: []
+
+    fire ++
+      Enum.flat_map(types, fn type ->
+        case for({flag, from, to} <- @conversions, Map.get(totals, flag, 0) > 0, type in from, do: to) do
+          [] -> [type]
+          destinations -> destinations
+        end
+      end)
+  end
+
+  defp gains(base, totals, stats) do
+    for {type, rules} <- WeaponDamage.gains(),
+        base != [],
+        Enum.any?(rules, fn {from, stat} -> source?(base, from) and Map.get(totals, stat, 0) > 0 end) or
+          Enum.any?(["all" | base], fn from ->
+            Map.get(stats, "non_skill_base_#{from}_damage_%_to_gain_as_#{type}", 0) > 0
+          end) do
+      if stats["all_damage_gained_as_cold_instead"] == 1, do: "cold", else: type
+    end
+  end
+
+  defp source?(_, :all), do: true
+  defp source?(base, :elements), do: Enum.any?(base, &(&1 in @elements))
+  defp source?(base, type), do: Atom.to_string(type) in base
+end
