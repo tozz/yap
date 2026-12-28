@@ -162,6 +162,8 @@ A partial estimate includes only known contributions. If a blank attribute roll 
 
 Open **Explore → Combat** to test a 30-second rotation or compare two equipped weapon sets. Choose **Compare combat** on a Weapon sets proposal, a route, an Improve result or a generated character to try it before saving. The [comparison guide](docs/explore-combat.md) starts with Whirling Blades and Dreamer’s Wrath, then covers Blazing Vortex, poison, companions and survival under repeated hits. Missing damage stays unmeasured.
 
+Choose **Find rotations** under **Attack and rotation** to compare timings against a lone boss and fresh packs. **Use timing** opens the sequence in the full comparison. **Save assumptions** remembers your values privately for the equipped setup, stage and weapon set. Changing the character or equipment can invalidate measurements. Resetting the form leaves saved values in place until you save again or choose **Forget**.
+
 Open **Combat check** on a supported plan or in **Explore → Equipment**. Compare **First action**, **Packs** and **Boss without adds**. Use **Adjust assumptions** to try a different attack rate, delay a pickup or remove critical hits. The [combat guide](docs/explore-interactions.md) walks through Whirling Blades, Viper Strike, the Knight and Squire, curses and the Ritualist. Examples use the selected set and stay private. Changing an assumption leaves the build, equipment and route goals untouched.
 
 ### Check character and poison estimates
@@ -179,6 +181,8 @@ These are non-critical, pre-mitigation estimates from the entered weapon, pinned
 The [reviewed profiles](lib/yap/calculations/profiles.ex) match exact game identities, bases and effects for specific patches. Sync logs changed profiles and leaves them unverified. Run `Yap.Calculations.Profiles.pending(catalogue)` on any stored revision to see what requires review. Keep earlier contracts when reviewing a new revision. Unreviewed item text never becomes executable rules.
 
 ### Improve the selected build
+
+For a [combat comparison](docs/explore-combat.md#use-a-fight-to-compare-upgrades), save the encounter in Combat and choose **Saved combat goal** as your primary goal in Improve or Routes. Explore checks different rotations on each shortlisted setup. Improve can also try one compatible support in a free socket. Save socket and owned item changes on a private copy. Suggestions involving a new unique remain previews.
 
 Open **Explore → Improve** on a saved build or milestone. Choose maximum life, armour, evasion, energy shield, or either Viper Strike poison estimate. Set a limit of 0–10 refunds and, optionally, a minimum life for every weapon set. Changing an existing travel attribute counts as one refund in this search. Set the actual character level in **Equipment**. Complete the relevant item values first, entering zero for a known absent bonus and leaving unknown rolls blank.
 

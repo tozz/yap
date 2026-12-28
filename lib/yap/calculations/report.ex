@@ -475,7 +475,7 @@ defmodule Yap.Calculations.Report do
       for key <- row.supports,
           viper,
           [effect] <- [input.scaling[key]["effects"]],
-          support = Viper.support(effect["id"], constants(effect)),
+          support = verified_support(effect),
           do: support
 
     %{
@@ -517,6 +517,9 @@ defmodule Yap.Calculations.Report do
       effect["id"] == "SupportBrutalityPlayerThree" and constants(effect)["base_deal_no_chaos_damage"] == 1
     end)
   end
+
+  @doc false
+  def verified_support(%{"id" => id} = effect), do: Viper.support(id, constants(effect))
 
   defp constants(%{"id" => id, "stat_sets" => sets}) do
     for %{"id" => ^id, "static" => %{"stats" => stats}} <- sets,

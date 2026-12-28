@@ -77,6 +77,7 @@ defmodule Yap.Calculations.Travel do
     {input, totals, mode(request, input.weapon_set)}
   end
 
+  defp mode(%{target: {:combat, _}}, _), do: :verify
   defp mode(%{target: {key, set}}, set), do: key
   defp mode(%{goal: %{primary: :weighted}, comparison: false}, _), do: :weighted
   defp mode(_, _), do: :verify

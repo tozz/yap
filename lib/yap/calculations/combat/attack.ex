@@ -4,11 +4,13 @@ defmodule Yap.Calculations.Combat.Attack do
   separate socket in Mirage Deadeye is an experiment, never a player row.
   """
   alias Yap.Calculations.{Chains, Grants, Mechanics, SkillRole}
-  alias Yap.Calculations.Chains.{Mirage, Validation}
+  alias Yap.Calculations.Chains.{Mirage, Orbit, Validation}
   alias Yap.Calculations.Interactions.{Context, Resources, Timing}
 
   # Retain an unsupported proposal in the selector. A different attack
   # is a separate experiment that needs an explicit choice.
+  def options(ctx, "idle"), do: [{"No player attack", "idle"} | options(ctx, nil)]
+
   def options(ctx, preferred) do
     ctx
     |> Context.ordered_skills()
@@ -67,16 +69,28 @@ defmodule Yap.Calculations.Combat.Attack do
     mirage = if row, do: Mirage.target(ctx, key)
     {allies, missing} = allies(ctx)
 
+    {blades, reason} =
+      if mode == :decay and key == Orbit.producer() and is_map(ctx.skills["BladeVortexPlayer"]) do
+        case Orbit.check(ctx) do
+          {:ok, proof} -> {proof, nil}
+          {:error, reason} -> {nil, reason}
+        end
+      else
+        {nil, nil}
+      end
+
     %{
       ctx: ctx,
       row: row,
       mechanic: mode,
+      blades: blades,
+      blade_issue: reason,
       repeat?: not is_nil(row) and Chains.repeated?(row.main),
       condition: chain && chain.condition,
       mirage: mirage,
       allies: allies,
       missing: missing,
-      unavailable: if(is_nil(row), do: reason(ctx, selected))
+      unavailable: if(is_nil(row) and key != "idle", do: reason(ctx, selected))
     }
   end
 
@@ -103,6 +117,7 @@ defmodule Yap.Calculations.Combat.Attack do
         types = row.main["active_skill"]["types"]
 
         cond do
+          row.key == Orbit.consumer() -> "Use Whirling Blades to supply Impales before channelling Blade Vortex."
           "CrossbowAmmoSkill" in types -> "#{row.name} uses ammunition. Combat excludes attacks with reload timing."
           "DetonatesAfterTime" in types -> "#{row.name} has a fuse. Delayed hits are excluded."
           true -> nil

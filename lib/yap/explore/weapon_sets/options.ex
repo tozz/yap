@@ -4,7 +4,7 @@ defmodule Yap.Explore.WeaponSets.Options do
   attacks that can provide it and only then choose how to equip them.
   """
   alias Yap.Calculations.{Chains, Progression, Requirements}
-  alias Yap.Calculations.Chains.{Mirage, Validation}
+  alias Yap.Calculations.Chains.{Mirage, Orbit, Validation}
   alias Yap.Calculations.Synergies.{Evidence, Links}
   alias Yap.Explore.Availability
   alias Yap.Explore.WeaponSets.{Specialize, Supply}
@@ -42,8 +42,27 @@ defmodule Yap.Explore.WeaponSets.Options do
         }
       end
 
+    paths = Enum.flat_map(paths, &with_blades(ctx, &1))
     paths ++ mirages ++ repairs(ctx) ++ shared
   end
+
+  defp with_blades(ctx, %{action: {:chain, :decay, "SkillGemWhirlingBlades", set, set}} = path) do
+    if ctx.gems[Orbit.consumer()] && Progression.required(ctx.gems[Orbit.consumer()]) <= ctx.ws.level do
+      [
+        path,
+        %{
+          path
+          | action: {:orbit, set},
+            title: "Impale → Blade Vortex → Dreamer's Wrath",
+            detail: "Throw knives and extract their Impales to build Decay on a living enemy."
+        }
+      ]
+    else
+      [path]
+    end
+  end
+
+  defp with_blades(_, path), do: [path]
 
   # Reserve a shortlist for same-set attacks. Socketed ammunition and
   # thrown spears are additional swap experiments, never bow replacements.
@@ -289,6 +308,12 @@ defmodule Yap.Explore.WeaponSets.Options do
 
   def edit(ctx, %{action: {:enable, set, key}}), do: assign(ctx, empty(ctx), key, set)
 
+  def edit(ctx, %{action: {:orbit, set}} = option) do
+    with {:ok, change} <- edit(ctx, %{option | action: {:chain, :decay, Orbit.producer(), set, set}}) do
+      sockets(ctx, change, Links.assign(change.rows, Orbit.consumer(), ctx.gems, set, "3" in ctx.ids))
+    end
+  end
+
   def edit(ctx, %{action: {:spread, scope}}) do
     key = "SkillGemHeraldOfPlague"
     rows = ctx.state["skills"] || []
@@ -355,6 +380,17 @@ defmodule Yap.Explore.WeaponSets.Options do
     else
       {:error, {:skill_level, name, level}} -> {:error, "#{name} needs level #{level}."}
       error -> error
+    end
+  end
+
+  def verify(%{action: {:orbit, set}}, edit, combat) do
+    with {:ok, steps, notes} <- verify(%{action: {:chain, :decay, Orbit.producer(), set, set}}, edit, combat),
+         {:ok, proof} <- Orbit.check(combat[set]) do
+      {:ok, Orbit.steps(steps),
+       notes ++
+         [
+           "Each extracted blade lasts up to #{proof.max_hits} hits against a boss at rank #{proof.rank}. Check your channel time and blade contacts in Combat."
+         ]}
     end
   end
 

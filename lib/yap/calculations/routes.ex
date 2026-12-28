@@ -10,12 +10,12 @@ defmodule Yap.Calculations.Routes do
   alias Yap.Calculations.{Objective, Paths, Travel}
   alias Yap.Trees.Graph
 
-  def prepare(tree, class, original, goal, purpose \\ :routes) do
+  def prepare(tree, class, original, goal, purpose \\ :routes, providers \\ %{}) do
     with :ok <- Objective.validate(tree, class, original, goal, purpose),
          :ok <- ready(goal, purpose),
          state = starting_state(tree, class, original, goal),
          :ok <- compatible_sets(state, goal),
-         {:ok, required} <- dependencies(tree, state, goal) do
+         {:ok, required} <- dependencies(tree, state, %{goal | pins: Map.merge(providers, goal.pins)}) do
       character = tree.classes[class]
       branch = Objective.branch(character, goal.ascendancy)
       pool = branch["base"] || branch["id"]

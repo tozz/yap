@@ -5,12 +5,12 @@ defmodule Yap.Calculations.Combat do
   Only the resulting measurements and editable assumptions leave it.
   """
   alias Yap.Calculations.{Character, Loadout}
-  alias Yap.Calculations.Combat.{Attack, Damage, Defence, Findings, Output, Pool, Settings, Timeline}
+  alias Yap.Calculations.Combat.{Attack, Damage, Defence, Findings, Output, Pool, Rotations, Settings, Timeline}
   alias Yap.Calculations.Interactions.{Context, Resources}
 
-  def compare(before, proposed, mode, params, preferred \\ nil)
+  def compare(before, proposed, mode, params, preferred \\ nil, replay? \\ false)
 
-  def compare(before, proposed, mode, params, preferred)
+  def compare(before, proposed, mode, params, preferred, replay?)
       when mode in [:rotation, :sets, :change] and is_map(params) and map_size(params) <= 64 do
     shared = mode == :rotation
     left = if shared, do: proposed, else: before
@@ -21,11 +21,10 @@ defmodule Yap.Calculations.Combat do
          first = Attack.select(left, primary.value),
          second = if(shared, do: first, else: Attack.select(proposed, alternate.value)),
          :ok <- reservation([first, second]),
-         fields = Settings.fields(first, second, shared),
+         fields = Settings.fields(first, second, shared, replay?),
          {:ok, values} <- Settings.parse(fields, params) do
-      {simple, label, other} = titles(mode, first, second)
-      a = run(first, simple, label, values)
-      b = run(second, :full, other, Settings.right(values, shared))
+      {a, b} = pair(mode, first, second, values)
+
       choices = for option <- [primary, alternate], option && option.value, do: option
 
       {:ok,
@@ -35,6 +34,7 @@ defmodule Yap.Calculations.Combat do
          left: Map.put(a, :items, changed_items(left, proposed)),
          right: Map.put(b, :items, changed_items(proposed, left)),
          choices: choices,
+         recommendations: if(shared and params["recommend"] == "true", do: Rotations.find(first, values)),
          fields: Enum.map(fields, &%{&1 | value: values[&1.key]}),
          summary: Findings.summary(a, b, values, choices),
          notes: Findings.notes(a, b, values, shared),
@@ -47,7 +47,7 @@ defmodule Yap.Calculations.Combat do
     end
   end
 
-  def compare(_, _, _, _, _), do: {:error, :invalid}
+  def compare(_, _, _, _, _, _), do: {:error, :invalid}
 
   defp supported?(ctx), do: Character.supported?(ctx.input) and is_map(ctx.report.ratings)
 
@@ -99,6 +99,20 @@ defmodule Yap.Calculations.Combat do
     end
   end
 
+  defp pair(:rotation, first, %{mechanic: :viper} = second, values)
+       when values.pause_ms > 0 or values.rhythm == "expiry" do
+    # A chosen cadence always occupies the right column, including on a
+    # character with allies. Compare it to continuous attacks on the left.
+    direct = Map.merge(values, %{pause_ms: 0, rhythm: "manual"})
+    title = if values[:rhythm] == "expiry", do: "Refresh on expiry", else: "Paced stabs"
+    {simulate(first, :full, "Continuous stabs", direct), simulate(second, :full, title, values)}
+  end
+
+  defp pair(mode, first, second, values) do
+    {simple, label, other} = titles(mode, first, second)
+    {simulate(first, simple, label, values), simulate(second, :full, other, Settings.right(values, mode == :rotation))}
+  end
+
   defp titles(:sets, left, right), do: {:full, set(left), set(right)}
   defp titles(:change, _, _), do: {:full, "Current", "Proposed"}
   defp titles(:rotation, _, %{mechanic: :decay}), do: {:plain, "Attacks only", "With Dreamer’s Wrath"}
@@ -106,13 +120,8 @@ defmodule Yap.Calculations.Combat do
   defp titles(:rotation, _, %{allies: [_ | _]}), do: {:plain, "Player only", "With companions"}
   defp titles(:rotation, _, %{mirage: %{}}), do: {:plain, "Player only", "With Mirage"}
 
-  defp titles(
-         :rotation,
-         _,
-         %{mechanic: :viper, ctx: %{report: %{viper: %{status: :calculated, limit: 1} = viper}}} = attack
-       ) do
-    if not viper.provisional and not Damage.missing_rolls?(attack) and not Damage.uncertain?(attack.ctx) and
-         viper.duration > 0 and Enum.any?(viper.hands, &(&1.stab.eligible > 0)) do
+  defp titles(:rotation, _, %{mechanic: :viper} = attack) do
+    if Settings.refreshable?(attack) do
       {:refresh, "Refresh poison", "Continuous stabs"}
     else
       {:once, "One attack", "Repeated attacks"}
@@ -124,26 +133,50 @@ defmodule Yap.Calculations.Combat do
 
   defp set(%{ctx: %{input: %{weapon_set: id}}}), do: "Set " <> %{"1" => "I", "2" => "II", "3" => "III"}[id]
 
-  defp run(selected, mode, title, values) do
+  @doc false
+  def simulate(selected, mode, title, values) do
+    mode = if mode == :full and values[:strategy] == "direct", do: :plain, else: mode
+    mode = if mode == :full and values[:rhythm] == "expiry", do: :refresh, else: mode
     attack = Attack.configure(selected, values, mode)
-    ctx = attack.ctx
     damage = Damage.prepare(attack, values)
+    resolve(attack, damage, title, values, nil)
+  end
+
+  # Vary only the number of attacks before Wrath. At a fixed channel
+  # length the weapon, support effects and costs do not change. With
+  # limited spending each schedule still needs its own defence replay.
+  @doc false
+  def wrath_cycles(%{mechanic: :decay} = selected, values, baseline) do
+    attack = Attack.configure(selected, values, :full)
+    damage = Damage.prepare(attack, values)
+    shared = if values.resources == "open", do: baseline.defence
+
+    fn cycle, title ->
+      resolve(attack, damage, title, %{values | cycle: cycle}, shared)
+    end
+  end
+
+  defp resolve(attack, damage, title, values, shared) do
+    ctx = attack.ctx
     verified = supported_effect?(attack, damage)
     timeline = Timeline.run(attack, damage, values)
     output = Output.evaluate(attack, damage, timeline, values)
-    defence = Defence.evaluate(ctx, timeline, values)
+    defence = shared || Defence.evaluate(ctx, timeline, values)
+    warning = rank_warning(attack, values)
 
     unverified =
-      Damage.uncertain?(ctx) || Damage.missing_rolls?(attack) ||
-        (damage.model == :weapon && attack.row.links != []) ||
+      ((output.blade_contacts > 0 and is_nil(output.blade_damage)) or output.blade_limit or
+         Damage.uncertain?(ctx)) || Damage.missing_rolls?(attack) ||
+        damage.unsupported_links ||
         (damage.viper && damage.viper.unverified > 0)
 
     %{
       title: title,
-      mode: mode,
+      mode: attack.mode,
       set: set(attack),
       weapon: weapon(ctx),
       skill: attack.row && attack.row.name,
+      links: if(attack.row, do: Enum.map(attack.row.checked.links, &ctx.gems[&1]["name"]), else: []),
       level: if(attack.row && attack.row.main["id"] == "ViperStrikePlayer", do: ctx.viper_rank, else: attack.rank),
       contacts: damage.contacts,
       ceiling: damage.ceiling,
@@ -158,7 +191,8 @@ defmodule Yap.Calculations.Combat do
       timeline: Map.drop(timeline, [:actions]),
       output: output,
       defence: defence,
-      issues: issues(attack, damage, timeline, values),
+      rank_warning: warning,
+      issues: issues(attack, damage, timeline, values, output, warning),
       accountable: verified and not is_nil(damage.hit) and is_nil(timeline.stopped) and !unverified
     }
   end
@@ -180,12 +214,26 @@ defmodule Yap.Calculations.Combat do
 
   defp instruction(%{use?: true, mechanic: :decay}, damage, values) do
     cycle = if values.cycle == 1, do: "one attack", else: "#{values.cycle} attacks"
-    "After #{cycle}, spend the Decay with Dreamer’s Wrath. Each hit adds #{damage.decay.per_hit} Decay."
+
+    case damage.blades do
+      nil ->
+        "After #{cycle}, spend the Decay with Dreamer’s Wrath. Each hit adds #{damage.decay.per_hit} Decay."
+
+      b ->
+        channel = if b.count == 1, do: "one extraction", else: "up to #{b.count} extractions"
+
+        "Channel after the first throw for #{channel}. Cast Wrath after #{cycle} with Whirling Blades. Each hit adds #{damage.decay.per_hit} Decay."
+    end
   end
 
-  defp instruction(%{use?: true}, %{vortex: %{cap: cap, copies: copies}}, _) do
-    "Place a vortex, then aim up to three shots into it. #{copies} of up to #{cap} copies connect per interception."
+  defp instruction(%{use?: true}, %{vortex: %{cap: cap, copies: copies}}, values) do
+    next = if values[:placement_mode] == "once", do: "Then fire directly.", else: "Replace it when ready."
+
+    "Place a vortex, then aim up to three shots into it. #{copies} of up to #{cap} copies connect per interception. #{next}"
   end
+
+  defp instruction(%{mode: :full, mechanic: :viper}, _, %{pause_ms: ms}) when ms > 0,
+    do: "Wait #{Context.number(ms / 1000)} s after each stab or until a new target arrives."
 
   defp instruction(%{ms: delay}, damage, _) do
     hits =
@@ -198,16 +246,48 @@ defmodule Yap.Calculations.Combat do
     "Attack every #{Context.number(delay / 1000)} s#{hits}."
   end
 
-  defp issues(a, d, t, values) do
+  # An explicit effective rank can include bonuses. Keep the entered
+  # value and flag it when simulating an earlier character level.
+  defp rank_warning(%{mechanic: :decay, use?: true, ctx: ctx}, values),
+    do: rank_warning(ctx, "Herald of Chayula", values.herald)
+
+  defp rank_warning(%{mechanic: :viper, ctx: ctx}, _),
+    do: rank_warning(ctx, "Viper Strike", ctx.viper_rank)
+
+  defp rank_warning(_, _), do: nil
+
+  defp rank_warning(ctx, name, rank) when is_integer(rank) and rank > ctx.rank do
+    "#{name} rank #{rank} assumes bonuses at level #{ctx.level}. The usual rank is #{ctx.rank}."
+  end
+
+  defp rank_warning(_, _, _), do: nil
+
+  defp issues(a, d, t, values, output, warning) do
     ctx = a.ctx
     affected = for {slot, item} <- ctx.input.equipment.items, not is_map_key(ctx.items, slot), do: item.name
     over = a.repeat? and values.contacts > d.ceiling
 
     [
       d.reason,
+      warning,
       a.missing,
       a.condition,
+      if(a.use?, do: a.blade_issue),
+      if(d.blades && d.blades.proof.cooldown,
+        do:
+          "Channel only when Blade Vortex is ready. Allow #{Context.number(d.blades.proof.cooldown.seconds)} s of recovery after use."
+      ),
       t.stopped,
+      if(output.blade_contacts > 0 and is_nil(output.blade_damage) and values[:blade_source] == "weapon",
+        do: "Check the dagger ranges and Blade Vortex supports, or enter an observed average."
+      ),
+      if(output.blade_contacts > 0 and is_nil(output.blade_damage) and values[:blade_source] != "weapon",
+        do: "Blade Vortex hits add Decay. Enter their observed damage to include their direct hits."
+      ),
+      if(output.blade_limit, do: "Only the first 50 active blades contribute orbit hits. Check remaining durability."),
+      if(d.blades && (d.blades.hits < values.blade_hits || d.blades.count < values.extract),
+        do: "Capped by landed Impales and #{d.blades.proof.max_hits} hits per blade at rank #{d.blades.proof.rank}."
+      ),
       if(ctx[:estimated_rank] && a.row && a.row.main["id"] == "ViperStrikePlayer",
         do: "Assumed Viper Strike rank #{a.rank} for this character level."
       ),
@@ -222,7 +302,7 @@ defmodule Yap.Calculations.Combat do
         do: "Check the vortex range and timing on this export."
       ),
       if(a.use? and a.mechanic == :vortex and values.distance > 6, do: "The target is beyond the 6 m copy range."),
-      if(a.row && a.row.links != [] && d.model == :weapon,
+      if(d.unsupported_links,
         do: "Check linked damage modifiers separately. Timing and cost use the supported attack."
       ),
       if(d.viper && d.viper.unverified > 0, do: "Some support modifiers are outside the Viper Strike estimate."),

@@ -1,0 +1,240 @@
+defmodule Yap.Explore.CombatGoal do
+  @moduledoc """
+  A private, set-specific benchmark for fitted builds. Compare a freshly
+  optimised rotation on each setup. Observed damage belongs to the original
+  loadout and cannot price a different weapon, socket or passive tree.
+  """
+  alias Yap.{Calculations, Explore, Gems}
+  alias Yap.Calculations.{Chains, Passives}
+  alias Yap.Calculations.Combat.{Attack, Mitigation, Pool, Rotations, Settings}
+  alias Yap.Calculations.Interactions.Context
+  alias Yap.Explore.{Combat, CombatProfile}
+
+  def prepare(ws, at, set, level \\ nil) do
+    with {:ok, inputs} <- CombatProfile.fetch(ws, at, set),
+         {:ok, ctx} <- Combat.load(%{ws | level: level || ws.level}, at, set) do
+      attack = Attack.select(ctx, inputs["attack"])
+
+      spec = %{
+        inputs: model_inputs(inputs),
+        goal: inputs["goal"],
+        scenario: inputs["scenario"],
+        skill: inputs["attack"],
+        mechanic: attack.mechanic,
+        providers: providers(attack),
+        speed: speed(ctx),
+        squire: ws.squire_skill,
+        rows: Explore.snapshot(ws, at)["skills"] || [],
+        set: set
+      }
+
+      case play(spec, attack) do
+        %{status: :known} = baseline -> {:ok, Map.put(spec, :baseline, baseline)}
+        %{status: reason} -> {:error, reason}
+      end
+    else
+      :none -> {:error, :combat_missing}
+      :changed -> {:error, :combat_changed}
+      {:error, _} = error -> error
+    end
+  end
+
+  # A fresh start frees optional Ascendancy purchases, but the verified
+  # source of the chosen encounter must still be paid for on the new tree.
+  defp providers(%{mechanic: :decay, ctx: ctx}) do
+    for {id, entry} <- ctx.input.passives,
+        Chains.provider(:decay) in Passives.granted_skills(%{id => entry}),
+        into: %{},
+        do: {id, true}
+  end
+
+  defp providers(_), do: %{}
+
+  defp model_inputs(inputs) do
+    inputs
+    |> Map.merge(%{"hit_left" => "0", "blade_hit" => "0", "blade_source" => "weapon", "ally" => "0", "clone" => "0"})
+    |> Map.delete("against")
+  end
+
+  def measure(spec, input, report, stage \\ :replay)
+
+  def measure(%{set: set} = spec, %{weapon_set: set} = input, report, stage) do
+    with {:ok, %{"gems" => gems}} <- Gems.fetch(input.scaling_revision),
+         %{} <- report.ratings do
+      ctx = Context.build(input, report, spec.rows, gems, squire: spec.squire)
+      play(Map.put(spec, :stage, stage), Attack.select(ctx, spec.skill))
+    else
+      _ -> unavailable(:combat_changed)
+    end
+  end
+
+  def measure(_, _, _, _), do: unavailable(:combat_changed)
+
+  def rebase(spec, current) do
+    starting = measure_build(spec, current)
+    labels = Map.take(spec.baseline, [:inputs, :skill])
+    %{spec | baseline: Map.merge(labels, starting)}
+  end
+
+  defp measure_build(spec, ws) do
+    case Calculations.prepare_saved(ws, :current, spec.set) do
+      {:ok, input} ->
+        spec = %{spec | rows: ws.plan["skills"] || []}
+        measure(spec, input, Calculations.evaluate(input))
+
+      _ ->
+        unavailable(:combat_attack)
+    end
+  end
+
+  def compare(changes, %{set: set} = spec, next) do
+    if is_map(changes[set]) do
+      target = %{key: :combat, set: set, before: spec.baseline, after: measure_build(spec, next)}
+      {:ok, put_in(changes[set].target, target)}
+    else
+      {:error, :combat_attack}
+    end
+  end
+
+  def eligible?(%{goal: "simple"} = first, %{status: :known} = second) do
+    second.sustain >= first.sustain * 0.95
+  end
+
+  def eligible?(_, result), do: result.status == :known
+
+  def tie(%{goal: "simple", sustain: rate}), do: rate
+  def tie(%{goal: "survival", survived: hits}), do: hits
+  def tie(_), do: 0
+
+  defp speed(ctx) do
+    rolled =
+      for {slot, item} <- ctx.items,
+          {key, _, _} <- item.bonuses,
+          key in [:attack_speed, :skill_speed],
+          into: %{},
+          do: {{slot, key}, item.values[key]}
+
+    %{total: 100 + Map.get(ctx.totals, :attack_speed, 0) + Map.get(ctx.totals, :skill_speed, 0), rolled: rolled}
+  end
+
+  # A missing roll is not zero. Omit the same part of both loadouts so
+  # changing copies cannot claim a speed difference we haven't measured.
+  defp comparable_speed(current, other) do
+    unknown = for {key, nil} <- other.rolled, do: key
+    current.total - Enum.sum_by(unknown, &(current.rolled[&1] || 0))
+  end
+
+  # Hold the underlying attack interval fixed. Only supported additive speed
+  # changes are known. Item ranges do not include a weapon's base attack time.
+  defp adjust(%{inputs: %{"attack_ms" => ms}} = spec, ctx) do
+    proposed = speed(ctx)
+
+    interval =
+      round(
+        String.to_integer(ms) * comparable_speed(spec.speed, proposed) / max(1, comparable_speed(proposed, spec.speed))
+      )
+
+    Map.put(spec.inputs, "attack_ms", to_string(interval))
+  end
+
+  defp adjust(spec, _), do: spec.inputs
+
+  defp play(%{goal: goal, skill: skill}, %{row: nil}) when goal != "survival" or not is_nil(skill),
+    do: unavailable(:combat_attack)
+
+  defp play(%{goal: goal}, %{mechanic: :viper, ctx: %{viper_rank: nil}}) when goal != "survival",
+    do: unavailable(:combat_viper_level)
+
+  defp play(spec, attack) do
+    inputs = adjust(spec, attack.ctx)
+    fields = Settings.fields(attack, attack, true, true)
+
+    with true <- spec.mechanic == attack.mechanic,
+         true <- Pool.available_life(attack.ctx) > 0,
+         :ok <- interval(inputs),
+         {:ok, values} <- Settings.parse(fields, inputs) do
+      evaluate(spec, attack, inputs, values)
+    else
+      false -> unavailable(:combat_attack)
+      :outside -> unavailable(:combat_interval)
+      {:error, _} -> unavailable(:combat_changed)
+    end
+  end
+
+  defp interval(%{"attack_ms" => ms}) do
+    if String.to_integer(ms) in Settings.replay_interval(), do: :ok, else: :outside
+  end
+
+  defp interval(_), do: :ok
+
+  # Screen swaps on one schedule, then search the full set of possible
+  # rotations for each finalist. A screen is never returned as a result.
+  defp evaluate(%{stage: :nominate, baseline: base}, attack, inputs, values) do
+    params = Map.take(base.inputs, ~w(pause_ms rhythm extract placement_mode cycle))
+
+    timing =
+      for key <- Map.keys(values), value = params[to_string(key)], into: %{} do
+        {key, if(is_integer(values[key]), do: String.to_integer(value), else: value)}
+      end
+
+    mode = if base.kind == :direct and attack.mechanic in [:decay, :vortex], do: :plain, else: :full
+    side = Yap.Calculations.Combat.simulate(attack, mode, base.title, Map.merge(values, timing))
+
+    if (side.accountable or base.goal == "survival") and is_nil(side.timeline.stopped) do
+      score(%{side: side, kind: base.kind, params: params}, inputs)
+    else
+      unavailable(:combat_damage)
+    end
+  end
+
+  defp evaluate(spec, attack, inputs, values) do
+    result = Rotations.search(attack, values)
+    selected = result.winner || if(is_nil(attack.row), do: result.baseline)
+
+    cond do
+      selected -> score(selected, inputs)
+      result.baseline.side.timeline.stopped -> unavailable(:combat_resources)
+      spec.goal == "survival" -> unavailable(:combat_defence)
+      true -> unavailable(:combat_damage)
+    end
+  end
+
+  defp score(%{side: side} = candidate, inputs) do
+    x = side.output
+    defence = side.defence
+
+    value =
+      case inputs["goal"] do
+        "opening" -> x.opening
+        "sustain" -> x.sustain
+        "simple" -> -x.actions
+        "survival" -> if is_nil(defence.provisional), do: Mitigation.order(defence.max_hit)
+      end
+
+    if is_number(value) do
+      %{
+        status: :known,
+        value: value,
+        goal: inputs["goal"],
+        scenario: inputs["scenario"],
+        skill: side.skill,
+        kind: candidate.kind,
+        title: side.title,
+        rank_warning: side.rank_warning,
+        peak: x.peak_decay,
+        first_burst: x.first_burst,
+        sustain: if(side.accountable, do: x.sustain),
+        opening: if(side.accountable, do: x.opening),
+        actions: x.actions,
+        wait: side.timeline.cost_wait,
+        max_hit: if(is_nil(defence.provisional), do: defence.max_hit),
+        survived: defence.survived,
+        inputs: Map.merge(inputs, candidate.params)
+      }
+    else
+      unavailable(:combat_defence)
+    end
+  end
+
+  defp unavailable(reason), do: %{status: reason, value: nil}
+end

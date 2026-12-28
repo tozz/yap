@@ -200,7 +200,13 @@ defmodule YapWeb.ExploreLive.Discover do
   defp failure({:ascendancy_limit, cost}),
     do: "Needs #{cost.ascendancy} Ascendancy points. #{cost.ascendancy_limit} available."
 
-  defp failure(_), do: "No valid path found. Check the saved goals and point allowances in Routes."
+  defp failure(reason) do
+    if Estimates.combat_error?(reason) do
+      Estimates.target_error(:combat, reason)
+    else
+      "No valid path found. Check the saved goals and point allowances in Routes."
+    end
+  end
 
   defp variant(option) do
     label = Experiment.sources(option.verdict) || "No active source"

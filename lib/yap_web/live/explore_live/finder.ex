@@ -931,7 +931,14 @@ defmodule YapWeb.ExploreLive.Finder do
   defp message(:incompatible_goal, _), do: "This goal set needs a different Ascendancy. Choose a compatible snapshot."
   defp message(:unchanged, _), do: "This is already the current tree."
   defp message(:calculation_failed, _), do: "The search was interrupted. Try again."
-  defp message(_, _), do: "No valid route found within this search. Try fewer pins or relax an exclusion."
+
+  defp message(reason, _) do
+    if Estimates.combat_error?(reason) do
+      Estimates.target_error(:combat, reason)
+    else
+      "No valid route found within this search. Try fewer pins or relax an exclusion."
+    end
+  end
 
   # Several workers can contribute to one result. A failed trial doesn't
   # mean that the entire option was skipped.

@@ -9,7 +9,7 @@ defmodule Yap.Explore.Comparison do
   alias Yap.Builds.Allocation
   alias Yap.Calculations.{Difference, Mechanics, Objective, Target, Viper}
   alias Yap.Calculations.Mechanics.{Plans, Sources}
-  alias Yap.Explore.{Availability, Discovery, Routing, Trial}
+  alias Yap.Explore.{Availability, CombatGoal, CombatSearch, Discovery, Routing, Trial}
 
   def run(ws, at, set, outcome, role, selections) do
     Routing.exclusive(fn ->
@@ -37,8 +37,24 @@ defmodule Yap.Explore.Comparison do
 
         compare(ctx, item, data.items)
       else
-        true -> {:error, :saved_goals}
-        _ -> {:error, :invalid}
+        true ->
+          {:error, :saved_goals}
+
+        {:error, reason}
+        when reason in [
+               :combat_changed,
+               :combat_missing,
+               :combat_attack,
+               :combat_viper_level,
+               :combat_interval,
+               :combat_resources,
+               :combat_defence,
+               :combat_damage
+             ] ->
+          {:error, reason}
+
+        _ ->
+          {:error, :invalid}
       end
     end)
   end
@@ -161,7 +177,8 @@ defmodule Yap.Explore.Comparison do
           goal <- constraints do
         outcome =
           with :ok <- Availability.fixed(equipped, ctx.set) do
-            Routing.search(equipped, ctx.at, goal, ctx.purpose, ctx.set)
+            scenario = if goal.primary == :combat, do: {:reference, ctx.ws}, else: :general
+            Routing.search(equipped, ctx.at, goal, ctx.purpose, ctx.set, scenario)
           end
 
         case outcome do
@@ -225,10 +242,26 @@ defmodule Yap.Explore.Comparison do
 
   defp shortlist(options) do
     options
+    |> Enum.filter(&eligible?/1)
     |> Enum.sort_by(&rank/1)
     |> Enum.reject(&(&1.route.trial.scenario == :without_item and &1.source not in [:none, :active]))
     |> Enum.uniq_by(&{&1.route.trial.equip, &1.verdict.active, &1.kinship})
     |> Enum.take(4)
+  end
+
+  # Only replans are shortlisted. Keep direct swaps visible even when
+  # they cannot meet the player's constraints.
+  defp eligible?(%{route: %{target: {:combat, _}} = route}) do
+    case Target.result(route) do
+      %{before: original, after: measured} -> CombatGoal.eligible?(original, measured)
+      nil -> false
+    end
+  end
+
+  defp eligible?(_), do: true
+
+  defp rank(%{route: %{target: {:combat, _}} = route} = option) do
+    {not option.works?, CombatSearch.order(route, option.goal)}
   end
 
   defp rank(option) do

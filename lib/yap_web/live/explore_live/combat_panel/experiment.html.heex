@@ -6,7 +6,7 @@
       else: "Fresh pack targets"}</span>
   </div>
   <p :if={@error} role="alert" class="problem">{@error}</p>
-  <p :if={@job} role="status">Rechecking the proposed equipment, skills and tree…</p>
+  <p :if={@job} role="status">Checking combat timings and costs…</p>
   <button :if={@job} class="btn sm" type="button" phx-click="cancel" phx-target={@myself}>Cancel</button>
   <button :if={!@report && !@job} type="button" class="btn" phx-click="reset" phx-target={@myself}>Try again</button>
   <div :if={@report} class="comparison">
@@ -46,17 +46,73 @@
         </fieldset>
       </details>
       <div class="form-actions">
-        <button type="submit" class="btn primary" disabled={@job != nil} phx-disable-with="Comparing…">Compare</button>
+        <button type="submit" class="btn soft" disabled={@job != nil} phx-disable-with="Comparing…">Compare</button>
+        <button
+          :if={(@pending["against"] || @report.against) == "rotation"}
+          type="submit"
+          class="btn primary"
+          id={"#{@id}-recommend"}
+          name="action"
+          value="recommend"
+          disabled={@job != nil}
+        >
+          Find rotations
+        </button>
         <button type="button" class="btn" phx-click="reset" phx-target={@myself} disabled={@job != nil}>Reset</button>
+      </div>
+      <div :if={@inline && @report.mode == :rotation} class="profile" id={"#{@id}-profile"}>
+        <p class="muted">{profile_label(@profile, @report)}</p>
+        <div class="form-actions">
+          <button
+            type="button"
+            class="btn sm"
+            id={"#{@id}-save"}
+            phx-click="save"
+            phx-target={@myself}
+            phx-value-nonce={@nonce}
+            disabled={@job != nil || @dirty}
+          >Save assumptions</button>
+          <button
+            :if={@profile != :none}
+            type="button"
+            class="btn sm"
+            id={"#{@id}-forget"}
+            phx-click="forget"
+            phx-target={@myself}
+            phx-value-nonce={@nonce}
+            disabled={@job != nil || @dirty}
+          >Forget</button>
+        </div>
       </div>
     </.form>
     <div class="results" aria-busy={to_string(@job != nil)}>
+      <section
+        :if={@report.recommendations && !@dirty}
+        class="advice"
+        id={"#{@id}-recommendations-#{@nonce}"}
+        tabindex="-1"
+        phx-mounted={@focus && JS.focus()}
+      >
+        <h3>Rotations to try</h3>
+        <div class="pair">
+          <.rotation
+            :for={row <- @report.recommendations}
+            row={row}
+            id={@id}
+            nonce={@nonce}
+            target={@myself}
+            goal={@report.goal}
+            busy={@job != nil}
+          />
+        </div>
+      </section>
+      <h3 :if={@report.recommendations && !@dirty}>Your current timing</h3>
       <p
         class="verdict"
         aria-live="polite"
         id={"#{@id}-summary-#{@nonce}"}
         tabindex="-1"
-        phx-mounted={@focus && JS.focus()}
+        phx-mounted={@focus && !@report.recommendations && JS.focus()}
       >
         {if @dirty, do: "Choose Compare to apply your changes.", else: @report.summary}
       </p>
@@ -66,11 +122,14 @@
         <article :for={s <- @sides}>
           <h3>{s.title}</h3>
           <p :if={s.skill}><strong>{s.skill}</strong>{if s.level, do: " · Rank #{s.level}"}</p>
+          <p :if={s.links != []} class="links">{Enum.join(s.links, " · ")}</p>
           <p class="muted">{s.set} · {s.weapon || "No active weapon"}</p>
           <p :for={item <- s.items} class="muted">{item}</p>
           <p :if={s.rotation}>{s.rotation}</p>
           <p :if={s.model == :observed} class="muted">Uses your observed hit.</p>
-          <p :if={!s.output.measured && s.output.total} class="caution">Explosion damage only</p>
+          <p :if={!s.output.measured && s.output.total} class="caution">
+            {if s.output.blade_damage, do: "Excludes unmeasured attack hits", else: "Explosion damage only"}
+          </p>
           <p :for={line <- s.issues -- @shared_issues} class="caution">{line}</p>
         </article>
       </div>

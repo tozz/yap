@@ -1,7 +1,7 @@
 defmodule YapWeb.ExploreLive.CombatPanel do
   use YapWeb, :live_component
   alias Yap.Explore
-  alias Yap.Explore.{CharacterPlan, Routing, WeaponSets}
+  alias Yap.Explore.{CharacterPlan, Combat, CombatProfile, Routing, WeaponSets}
   alias YapWeb.ExploreLive.Experiment
   import Yap.Calculations.Interactions.Context, only: [number: 1]
   embed_templates "combat_panel/*"
@@ -13,6 +13,7 @@ defmodule YapWeb.ExploreLive.CombatPanel do
 
   @sections [
     play: "Timing and hits",
+    blades: "Blade Vortex",
     enemy: "Enemy defences",
     resources: "Mana and Life costs",
     defence: "Incoming hits and recovery",
@@ -26,6 +27,7 @@ defmodule YapWeb.ExploreLive.CombatPanel do
 
   def update(assigns, socket) do
     inline = match?({_, _, _, :equipped}, assigns.source)
+    {profile, inputs} = profile(assigns.source)
 
     socket =
       socket
@@ -33,6 +35,7 @@ defmodule YapWeb.ExploreLive.CombatPanel do
       |> assign(assigns)
       |> assign(
         inline: inline,
+        profile: profile,
         open: inline,
         report: nil,
         missing_set: nil,
@@ -48,8 +51,17 @@ defmodule YapWeb.ExploreLive.CombatPanel do
         nonce: Ecto.UUID.generate()
       )
 
-    {:ok, if(inline, do: run(socket, %{}), else: socket)}
+    {:ok, if(inline, do: run(socket, inputs), else: socket)}
   end
+
+  defp profile({ws, at, set, :equipped}) do
+    case CombatProfile.fetch(ws, at, set) do
+      {:ok, params} -> {{:saved, params}, params}
+      tag -> {tag, %{}}
+    end
+  end
+
+  defp profile(_), do: {:none, %{}}
 
   defp origin(%CharacterPlan{direction: direction}), do: "Generated direction · #{direction.title}"
   defp origin({_, _, _, %WeaponSets{title: title}}), do: title
@@ -96,23 +108,99 @@ defmodule YapWeb.ExploreLive.CombatPanel do
 
   def handle_event(
         "compare",
-        %{"nonce" => nonce, "combat" => params},
+        %{"nonce" => nonce, "combat" => params} = event,
         %{assigns: %{open: true, job: nil, report: %{} = report, nonce: nonce}} = socket
       )
       when is_map(params) and map_size(params) <= 100 do
     before = current(report)
 
+    # A sole attack has no visible selector. Carry its identity with the
+    # observations when the proposed attack moves between columns.
     params =
-      params
-      |> Map.take(Map.keys(before))
-      |> clear_observations(before, "attack", ~w(hit_left clone contacts copies))
-      |> clear_observations(before, "other", ~w(hit_right other_clone other_contacts other_copies))
+      before
+      |> Map.take(~w(attack other))
+      |> Map.merge(Map.take(params, Map.keys(before)))
+      |> clear_observations(before, "attack", @left_fields -- ~w(attack reserved ally vortex placement placement_mode))
+      |> clear_observations(
+        before,
+        "other",
+        @right_fields -- ~w(other other_reserved other_ally other_ms other_vortex other_placement other_placement_mode)
+      )
       |> change_mode(socket.assigns)
+
+    params =
+      if event["action"] == "recommend" and Map.get(params, "against", report.against) == "rotation" do
+        Map.put(params, "recommend", "true")
+      else
+        params
+      end
 
     {:noreply, run(assign(socket, focus: true), params)}
   end
 
+  def handle_event(
+        "timing",
+        %{"nonce" => nonce, "scenario" => scenario},
+        %{assigns: %{open: true, job: nil, dirty: false, nonce: nonce, report: %{recommendations: rows} = report}} =
+          socket
+      )
+      when is_list(rows) do
+    case Enum.find(rows, &(&1.scenario == scenario)) do
+      %{preview: %{params: changes}} ->
+        {:noreply, run(assign(socket, focus: true), Map.merge(current(report), changes))}
+
+      _ ->
+        {:noreply, socket}
+    end
+  end
+
+  def handle_event(
+        event,
+        %{"nonce" => nonce},
+        %{
+          assigns: %{
+            source: {ws, at, set, :equipped},
+            job: nil,
+            nonce: nonce,
+            dirty: false,
+            report: %{mode: :rotation} = report
+          }
+        } = socket
+      )
+      when event in ["save", "forget"] do
+    params = if event == "forget", do: :forget, else: current(report)
+
+    case Explore.save_combat(socket.assigns.current_scope, ws, at, set, params) do
+      {:ok, updated} ->
+        send(self(), {:goals_saved, updated.goals, :combat})
+        source = {updated, at, set, :equipped}
+        {profile, _} = profile(source)
+
+        {:noreply,
+         assign(socket, source: source, profile: profile, error: nil, nonce: Ecto.UUID.generate(), focus: false)}
+
+      {:error, :stale} ->
+        {:noreply, finish(socket, {:error, :stale})}
+
+      _ ->
+        {:noreply, profile_error(socket)}
+    end
+  rescue
+    _ in [DBConnection.ConnectionError, Postgrex.Error] -> {:noreply, profile_error(socket)}
+  end
+
   def handle_event(_, _, socket), do: {:noreply, socket}
+
+  defp profile_error(socket), do: assign(socket, error: "Could not update your saved assumptions. Try again.")
+
+  defp profile_label(:none, _), do: "Private to this build, stage and weapon set."
+  defp profile_label(:changed, _), do: "This setup changed. Check your measurements before saving again."
+
+  defp profile_label({:saved, inputs}, report) do
+    if current(report) == inputs,
+      do: "Saved for this build, stage and weapon set. Choose Saved combat goal in Improve or Routes.",
+      else: "Saved assumptions differ from this comparison."
+  end
 
   # Discard an old observation when its skill changes, but respect a new
   # measurement supplied in the same submission.
@@ -162,6 +250,19 @@ defmodule YapWeb.ExploreLive.CombatPanel do
           base
       end
 
+    # Rotation compares both strategies itself and has no strategy
+    # selector. Restore the choice only for the same proposed attack.
+    skill = inputs["attack"]
+
+    base =
+      case {next, saved[next]} do
+        {"change", %{"other" => ^skill, "other_strategy" => previous}} ->
+          Map.put(base, "other_strategy", previous)
+
+        _ ->
+          base
+      end
+
     for {shared, right} <- @sides, reduce: base do
       acc ->
         {from, to} = if next == "rotation", do: {right, shared}, else: {shared, right}
@@ -173,11 +274,7 @@ defmodule YapWeb.ExploreLive.CombatPanel do
 
   defp current(nil), do: %{}
 
-  defp current(report) do
-    for field <- report.fields ++ report.choices,
-        into: %{"against" => report.against},
-        do: {to_string(field.key), to_string(field.value)}
-  end
+  defp current(report), do: Combat.inputs(report)
 
   defp cancel(socket) do
     case socket.assigns[:job] do
@@ -191,13 +288,11 @@ defmodule YapWeb.ExploreLive.CombatPanel do
     socket = socket |> cancel() |> assign(error: nil, resetting: params == :reset)
     params = if params == :reset, do: %{}, else: params
 
-    case source do
-      {_, _, _, %WeaponSets{}} ->
-        job = {:combat, make_ref()}
-        socket |> assign(job: job) |> start_async(job, fn -> evaluate(scope, source, params) end)
-
-      _ ->
-        finish(socket, evaluate(scope, source, params))
+    if params["recommend"] == "true" or match?({_, _, _, %WeaponSets{}}, source) do
+      job = {:combat, make_ref()}
+      socket |> assign(job: job) |> start_async(job, fn -> evaluate(scope, source, params) end)
+    else
+      finish(socket, evaluate(scope, source, params))
     end
   rescue
     _ in [DBConnection.ConnectionError, Postgrex.Error] -> finish(socket, {:error, :database})
@@ -283,6 +378,7 @@ defmodule YapWeb.ExploreLive.CombatPanel do
          {:sustain, "Damage/s over 30 s", & &1.output.sustain},
          {:total, "30 s total", & &1.output.total},
          {:direct, "Direct hits", & &1.output.direct},
+         {:blade_damage, "Blade Vortex damage", & &1.output.blade_damage},
          {:burst, "Wrath explosions", &if(&1.mechanic == :decay, do: &1.output.detonated)},
          {:vortex, "Copied hits", &if(&1.output.setup > 0, do: &1.output.copied)},
          {:ordinary, "Ordinary poison", & &1.output.ordinary}
@@ -293,12 +389,15 @@ defmodule YapWeb.ExploreLive.CombatPanel do
          {:attacks, "Attacks", &if(&1.skill, do: &1.output.attacks)},
          {:first, "First attack lands", &time(&1.output.first_attack)},
          {:wrath, "First explosion", &time(&1.output.first_burst)},
+         {:peak_decay, "Peak Decay", & &1.output.peak_decay},
+         {:extractions, "Impales extracted", &if(&1.output.extractions > 0, do: &1.output.extractions)},
+         {:blade_contacts, "Blade Vortex hits", &if(&1.output.extractions > 0, do: &1.output.blade_contacts)},
          {:detonations, "Explosions", &if(&1.mechanic == :decay, do: &1.output.bursts)},
          {:placement, "Vortices placed", &if(&1.output.setup > 0, do: &1.output.setup)},
          {:caught, "Shots intercepted", &if(&1.output.setup > 0, do: &1.output.interceptions)},
          {:copies, "Copies connecting", &if(&1.output.setup > 0, do: &1.output.copies)},
          {:first_copy, "First copied hit", &time(&1.output.first_copy)},
-         {:contacts, "Connected hits", &if(&1.skill, do: &1.output.contacts)},
+         {:contacts, "Main attack hits", &if(&1.skill, do: &1.output.contacts)},
          {:poison, "Peak poisons", &peak(&1.output.poison)},
          {:capped, "Time to poison limit", &time(&1.output.poison[:capped])},
          {:blocked, "Poisons blocked", & &1.output.poison[:blocked]},
@@ -362,6 +461,71 @@ defmodule YapWeb.ExploreLive.CombatPanel do
   defp display(nil), do: "—"
   defp display(value) when is_number(value), do: number(value)
   defp display(value), do: value
+
+  defp metric(x, "survival"), do: "#{x.incoming} hits survived"
+  defp metric(%{measured: false}, _), do: "unmeasured"
+  defp metric(x, "opening"), do: "#{number(x.opening)} damage in 3 s"
+  defp metric(x, "simple"), do: "#{x.actions} actions · #{number(x.sustain)} damage/s"
+  defp metric(x, _), do: "#{number(x.sustain)} damage/s"
+
+  defp speed(%{issue: :late}, _), do: "misses the setup window"
+  defp speed(%{issue: :unavailable}, _), do: "unverified"
+
+  defp speed(%{delta: delta}, goal) do
+    unit = if goal == "opening", do: "damage in 3 s", else: "damage/s"
+    sign = if delta > 0, do: "+", else: ""
+    "#{sign}#{number(delta)} #{unit}"
+  end
+
+  defp rotation(assigns) do
+    ~H"""
+    <article id={"#{@id}-#{@row.scenario}"}>
+      <div class="status">
+        <strong>{if @row.scenario == "boss", do: "Lone boss", else: "Fresh packs"}</strong>
+        <span>{@row.tried} tried</span>
+      </div>
+      <%= if @row.best do %>
+        <p class="choice">{@row.best.title}</p>
+        <p>{metric(@row.best, @goal)}</p>
+        <p :if={@row.best.kind != :direct} class="muted">{@row.baseline.title} · {metric(@row.baseline, @goal)}</p>
+        <p :if={@row.best.wait > 0}>Wait for resources · {time(@row.best.wait)}</p>
+        <p :if={@row.best.interruption} class="caution">Under pressure, interrupted at {time(@row.best.interruption)}.</p>
+      <% else %>
+        <p class="choice">No verified winner</p>
+      <% end %>
+      <p :if={@row.note}>{@row.note}</p>
+      <%= if @row.preview do %>
+        <p :if={!@row.best || @row.best.kind == :direct} class="muted">
+          Alternative · {@row.preview.title}{if @row.preview.measured, do: " · #{metric(@row.preview, @goal)}"}
+        </p>
+        <p :if={@row.preview.burst}>
+          First burst at {time(@row.preview.burst)} · {@row.preview.bursts} explosions
+        </p>
+        <p :if={@row.preview.peak}>Peak Decay · {display(@row.preview.peak)}</p>
+        <p :if={@row.preview.blades > 0}>{@row.preview.blades} Blade Vortex hits</p>
+      <% end %>
+      <p :if={@row.threshold} class="muted">{@row.threshold}</p>
+      <details :if={@row.speed != []} class="speed">
+        <summary>What if my attack speed changes?</summary>
+        <p>Same sequence compared with {@row.baseline.title}.</p>
+        <p :for={trial <- @row.speed}>{trial.ms} ms · {speed(trial, @goal)}</p>
+      </details>
+      <button
+        :if={@row.preview}
+        id={"#{@id}-use-#{@row.scenario}"}
+        class="btn sm soft"
+        type="button"
+        phx-click="timing"
+        phx-value-nonce={@nonce}
+        phx-value-scenario={@row.scenario}
+        phx-target={@target}
+        disabled={@busy}
+      >
+        {if !@row.best || @row.best.kind == :direct, do: "Compare alternative", else: "Use timing"}
+      </button>
+    </article>
+    """
+  end
 
   defp height(amount, sides) do
     largest =

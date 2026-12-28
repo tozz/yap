@@ -19,6 +19,7 @@ defmodule Yap.Calculations.Objective do
 
   @goals [
     weighted: "Weighted goals",
+    combat: "Saved combat goal",
     life: "Maximum life",
     armour: "Armour",
     evasion: "Evasion",

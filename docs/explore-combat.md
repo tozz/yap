@@ -4,26 +4,76 @@
 
 You can also open **Compare combat** on a [weapon-set preview](explore-weapon-sets.md), a route, an Improve result or a generated character. A proposal uses its proposed equipment, skills and tree. Choose **Current and proposed** to compare it to the selected snapshot at the same level. **Attack and rotation** uses only the proposed side. A new character has no existing snapshot. In that case you can test the proposed rotation directly. To check a mechanic that needs a weapon you do not own, open the comparison on the proposal while the target is still present. A Gear target on a saved guide alone supplies no weapon.
 
-The [account service](../lib/yap/explore/combat.ex) checks the selected snapshot, inventory, level and set on the server. Nothing in this experiment writes to a build or item. Closing and reopening the same preview keeps the applied assumptions while it remains loaded. A new preview or a different snapshot starts fresh. If the underlying build changes elsewhere, refresh before comparing again.
+The [account service](../lib/yap/explore/combat.ex) checks the selected snapshot, inventory, level and set on the server. Closing and reopening the same preview keeps the applied assumptions while it remains loaded. If the underlying build changes elsewhere, refresh before comparing again.
+
+On the Combat tab, **Save assumptions** remembers the last applied values for **Attack and rotation** privately. These stay outside the guide, exports, shares and copies. Each set has its own values. Identical milestone trees with the same skills share one measurement, even when renamed or reordered. Changing equipment, level, skills or passives can make the old measurements inapplicable. **Reset** starts a fresh comparison. **Forget** removes the saved values for that selection.
+
+## Find a timing
+
+Choose **Find rotations**. YAP tests both one living boss for 30 seconds and a fresh target every three seconds. Compare the sequence to attacking directly. **Use timing** brings the suggested timing into the table. When direct attacks win or damage is missing, **Compare alternative** lets you inspect another sequence without treating it as an upgrade. Expand the speed check to replay that same sequence at shorter and longer attack intervals. Try changing a single input, like how many projectiles land, and run again.
+
+The [search](../lib/yap/calculations/combat/rotations.ex) compares player damage over 30 seconds or in the first three. **Fewer actions** accepts up to 5% less total damage. **Survive a hit** uses the pressure test to distinguish rotations with different spending on the same gear. The full-resource maximum hit is identical. Offensive totals assume uninterrupted attacks. Check the first lethal hit or missed payment separately. Ally damage remains separate throughout.
 
 Weapon proposals and generated sequences start with the attack they suggest. A poison comparison starts with **Viper Strike** when it’s usable. If Combat cannot time an attack, such as a spear with a fuse or ammunition that requires reloading, it explains why. Select another **Player attack** to test a different rotation. **Find compatible attacks** opens the set that needs one.
 
 Enter the hits that connect, damage per hit and ally rates for each side. Each bow has its own Vortex rank, placement time and copy count. Enemy defences and target distance stay the same. Switching sets restores the measurements you applied to each one. Switching from **Current and proposed** to **Attack and rotation** keeps the proposed attack’s measurements. Changing attacks clears the previous hit measurements unless you supply new ones.
+
+## Use a fight to compare upgrades
+
+1. Equip your actual weapon in **Equipment**. Enter the displayed ranges on each hand. Choose the active set and stage and open **Combat → Attack and rotation**.
+2. Select the attack, encounter and priority. Set the observed timing, target defences, contact counts and any resource limits. Choose **Compare**, then **Save assumptions**. You can try **Find rotations** first. The search can retime each setup.
+3. In **Improve**, choose **Saved combat goal**. Keep equipped items, try owned spares or allow one reviewed new unique. With **Try one support in an open socket**, YAP also checks the attack with one extra compatible link. Select a result and open **Compare combat** to see the schedules behind the gain.
+4. Choose **Saved combat goal** in **Routes** to compare paths or complete trees. Pins, exclusions and point allowances still apply. A rebuild that needs Herald of the Dreamer must pay for its path. This adds no saved pin. Discover uses the Routes goal when comparing an item with and without a replan.
+
+The [route search](../lib/yap/explore/combat_search.ex) tests different priorities to find promising trees. [Improve](../lib/yap/explore/improvement.ex) screens swaps on one schedule, then replays a bounded selection including passive-only, owned, combined and hypothetical candidates. The [benchmark](../lib/yap/explore/combat_goal.ex) measures the starting setup and each finalist at the same level. It holds base attack time fixed and adjusts for verified additive attack and skill speed. A different weapon’s intrinsic speed, changes to observed channel time, positioning and extra contacts still need checking in game. Results describe the best candidates tested.
+
+Damage goals use player damage from weapon ranges. They exclude observed hits, allies and Mirage. **Fewer actions** keeps at least 95% of the starting rotation’s damage when suggesting a replan. A direct swap in Discover still shows what you would lose. **Survive a hit** compares the maximum raw hit at full resources and also shows repeated hits survived. Use it on a companion build without a priced player attack. A changed loadout needs a fresh check and save in Combat.
+
+When checking a result, keep these assumptions in mind.
+
+- Complete trees use the saved encounter when choosing Ascendancy branches. A lone boss gives no kill rewards. Against that boss, [Reaper’s Touch](https://poe2db.tw/us/Reapers_Touch) multiplies the calculated hit by 1.15 before armour. [Poison](https://poe2db.tw/us/Poison) uses the boosted hit once. An observed hit already includes the bonus. Fresh pack targets receive no rare or unique enemy bonus.
+- If either setup has a missing speed roll, YAP omits that roll in the same slot on both sides. A blank Plaguefinger roll cannot earn a gain against a known one.
+- **Improve** skips a spare Flame of Hope because its Blazing Vortex rank can differ. To test that bow, equip it and enter its own rank in Combat.
+- A lower-level tree keeps the explicit Viper Strike or Herald rank and flags ranks above the usual progression. Check your bonuses before relying on them.
+- Rebuilding a tree for set III includes the passive that grants it. A skill or Gear target assigned to that set needs the same passive, even if you are testing set I.
+- Replacing from a milestone tests the current build under that milestone’s fight. The original measurements stay private to their source.
+
+The optional socket search preserves all existing links. On supported knife and arrow attacks it tests Heft and Brutality I or II. Viper Strike can also try Deadly Poison, Escalating Poison and Swift Affliction. Check the uncut gem tier and free socket in game. A result with a new link only applies to a private copy and affects every set using that skill. The item and skill trials leave your original equipment and milestones intact.
 
 ## Try the Acolyte of Chayula first
 
 1. On a Monk who allocated **Herald of the Dreamer**, open **Weapon sets**. Select **Whirling Blades → Dreamer’s Wrath**. The planner can propose a dagger and the attribute path to use it. If you have the weapon, enter the displayed damage ranges under **Equipment**.
 2. Open **Compare combat**. Choose **Boss without adds**. Expand **Timing and hits** and try 500 ms per attack, four contacts, rank 20 Herald and three attacks before Wrath. Choose **Compare**.
 3. Three attacks plus the 600 ms action put the first explosion at 2.1 s. The pinned skill grants 108 [Decay](https://poe2db.tw/us/Decay) per connected hit at rank 20. With these assumptions, the first explosion consumes 1,296 Decay before bonuses. A living target can take the [Herald of Chayula](https://poe2db.tw/us/Herald_of_Chayula) explosion without a kill. The explosion cannot refill the store.
-4. Adjust contacts down to one and then zero. The normal [Whirling Blades](https://poe2db.tw/us/Whirling_Blades) projectile count is a ceiling. It does not establish how many knives connect. Shade hits, Stealth extras, impale, proliferation and secondary targets are outside this comparison. The model assumes Decay stays on that enemy until it is consumed or the target changes.
+4. Adjust contacts down to one and then zero. The normal [Whirling Blades](https://poe2db.tw/us/Whirling_Blades) projectile count is a ceiling. It does not establish how many knives connect. Shade hits, Stealth extras, Impale damage, proliferation and secondary targets are outside this comparison. The model assumes Decay stays on that enemy until it is consumed or the target changes.
 5. Without ranges you can still inspect explosion timing, damage and the break-even point. The break-even value divides total explosion damage by the number of connected hits you give up over 30 s. Enter an observed average direct hit **after** mitigation if you have one. Leave it empty to use weapon ranges. The comparison never silently turns a missing hit into zero damage.
 6. Under **Mana and Life costs**, try **Limit spending**. If the available pool cannot fund an action, the simulation waits for recovery when possible. This can leave too few hits for a planned detonation.
+7. With the Herald at rank 20, four contacts and an illustrative 300 damage per hit, try **Find rotations** at 500 ms per attack. On the four-passive Herald example, a five-second deadline allows eight attacks before Wrath on a boss. Four fit before a fresh pack replaces the target. A lower trial cap can favour attacking directly. The search tries up to 50 attacks per burst. The first burst must fit inside the deadline and, for packs or an opening, three seconds.
+
+### Add Blade Vortex
+
+Choose **Impale → Blade Vortex → Dreamer's Wrath** in Weapon sets, or use both skills on one dagger set. Throw once, channel [Blade Vortex](https://poe2db.tw/us/Blade_Vortex) to extract [Impales](https://poe2db.tw/us/Impale), finish the remaining throws, then cast Wrath. Try one extraction taking 500 ms and two orbit hits. At the three-throw timing above, 12 connected knives, the extraction and two blade contacts supply 1,620 Decay by 2.6 s. The Herald’s rank 20 indicator at 1,076 is a display threshold. The pinned data does not establish a Decay cap. **Assumed Decay cap** lets you test one. Zero leaves storage uncapped in the model.
+
+Only the first throw in each cycle supplies Impales for that channel. The model assumes one extractable Impale per counted knife, up to 20, and one hit per complete orbit on the same target. Lower the extraction limit if fewer knives actually supply Impales. Search can shorten or skip the channel. The pinned skill rank and Durability supports limit blade hits. Cooldown recovery starts at the end of the channel in this example. Impale support blocks extraction. Extra Impale extraction is unverified and disables the channel estimate.
+
+Blade overlap, weapon blades and hits on the next pack are excluded. Enter the observed average of extraction and orbit hits after mitigation or use **Dagger ranges · ordinary blades** for a model of ordinary hits. The latter uses the pinned attack multiplier and excludes enhanced blades and extra Impale damage. With limited spending, enter the measured cost per extraction, charged up front. Timings and contacts are examples to verify in game.
+
+### Reproduce a five-second boss test
+
+On the 1.0.1 Acolyte with only the four passives leading to Herald of the Dreamer, try a level 90 character, one dagger with an illustrative 25–100 physical range, both skills without supports, no other equipment and a rank 20 Herald. Leave target defences at zero and assume costs are paid. Set four hits at 500 ms per throw, one extraction taking 500 ms and up to nine contacts per orbiting blade. Use dagger ranges for both skills and **Sustained damage** with a five-second first-burst limit.
+
+| Encounter | Best sequence in this example | First Wrath | Peak Decay over 30 s |
+| --- | --- | --- | --- |
+| Boss without adds | Throw once, extract once, throw five more times, cast Wrath | 4.1 s | 3,672 |
+| Fresh pack targets | Throw four times, cast Wrath | 2.6 s | 1,728 |
+
+The first boss explosion consumes 3,132 Decay. Six throws supply 24 hits, the extraction adds one, and four full orbits bring the total to 29. Later cycles can still receive hits from earlier blades, which explains the higher peak. Try setting the assumed cap to 100. In this example direct attacks then win. This tests how sensitive the choice is to a hypothetical cap.
 
 ## Other checks
 
 **Flame of Hope Deadeye.** Compare Ice Shot directly against [Blazing Vortex](https://poe2db.tw/us/Blazing_Vortex). Use the rank on the bow. Start at two metres with one copy connecting, try zero and then two. A caught shot replaces the direct hit. One vortex can intercept up to three shots. The example uses its exported 500 ms interval, base 8 s cooldown and 15 s lifetime. Shots between interceptions are aimed directly at the target. Each interception uses the rank’s copy count and damage penalty. Beyond six metres, no copies connect in the example. There is no assumed hit from a returning projectile, ground effect, secondary shard, ignite, other vortex or a weapon swap. A [Mirage](https://poe2db.tw/us/Mirage_Deadeye) needs its own socket. Its possible uptime starts on the first qualifying player shot. Only an observed damage rate after the clone penalty contributes to the separate ally result.
 
-Vortex and Mirage use the tree’s cooldown recovery and skill duration. The planner can renew an expired vortex while a shot is on cooldown. A cross-set Vortex suggestion remains in Weapon sets for testing in game. Combat leaves that rotation unranked until its behavior across a swap is verified.
+Vortex and Mirage use the tree’s cooldown recovery and skill duration. The planner compares direct shots, one placement and repeated placement. It can renew an expired vortex while a shot is on cooldown. A cross-set Vortex suggestion remains in Weapon sets for testing in game. Combat leaves that rotation unranked until its behavior across a swap is verified.
 
 **Poison Assassin.** Enter the [Viper Strike](https://poe2db.tw/us/Viper_Strike) rank and displayed ranges for each dagger. A generated character uses a labelled rank estimate based on level. Compare with and without Plaguefinger in Discover or Improve. Damage eligible for [poison](https://poe2db.tw/us/Poison) uses the hit before enemy mitigation. Elemental resistance on the target changes the hit, while chaos resistance changes the resulting poison. With one ordinary poison allowed and a qualifying hit, try refreshing on expiry versus stabbing continuously. Each confirmed dagger hits separately, main hand first. The model integrates the strongest ordinary poisons between applications and expiries. Lethal Venom can prevent further ordinary applications. Possible [Necrotic Poison](https://poe2db.tw/us/Necrotic_Poison) reapplications affect the chance of a fresh target over their 16 s duration. Their own damage and triggered Nova hits remain unmeasured.
 

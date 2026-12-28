@@ -66,6 +66,10 @@ defmodule Yap.Explore.Upgrades do
         current == item ->
           {:skip, :identical}
 
+        match?(%{mechanic: :vortex}, ctx[:combat]) and slot == "main" <> ctx.set and item.id == current.id ->
+          # The granted skill rank is rolled separately on each bow.
+          {:skip, :vortex_rank}
+
         unreviewed?(item) or unreviewed?(current) or not Requirements.verifiable?(item) ->
           {:skip, :unverified}
 
@@ -180,8 +184,9 @@ defmodule Yap.Explore.Upgrades do
 
   # Keep a wearable dagger per damage type in addition to raw power.
   # An elemental hit can have zero poison until paired with Plaguefinger.
-  defp damage_leaders(key, group) when key in [:viper_opening, :viper_limit] do
-    for %{swaps: [%{resolved: %{type: "Dagger", damage: ranges}}]} = candidate <- group,
+  defp damage_leaders(key, group) when key in [:viper_opening, :viper_limit, :combat] do
+    for %{swaps: [%{resolved: %{type: weapon, damage: ranges}}]} = candidate <- group,
+        weapon == "Dagger" or (key == :combat and weapon == "Bow"),
         not match?({:blocked, {:equipment, _}}, candidate.status),
         {type, %{"min" => low, "max" => high}} <- ranges,
         low + high > 0 do
@@ -205,8 +210,9 @@ defmodule Yap.Explore.Upgrades do
 
   # A nomination only. Actual conversions, prerequisites and gains are
   # always measured on the full loadout before an option can be offered.
-  defp potential(key, candidate) when key in [:viper_opening, :viper_limit] do
-    for %{resolved: %{type: "Dagger", damage: damage}} <- candidate.swaps,
+  defp potential(key, candidate) when key in [:viper_opening, :viper_limit, :combat] do
+    for %{resolved: %{type: weapon, damage: damage}} <- candidate.swaps,
+        weapon == "Dagger" or (key == :combat and weapon == "Bow"),
         {_, range} <- damage,
         reduce: 0 do
       sum -> sum + range["min"] + range["max"]

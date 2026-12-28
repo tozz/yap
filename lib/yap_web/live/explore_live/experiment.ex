@@ -83,6 +83,7 @@ defmodule YapWeb.ExploreLive.Experiment do
       {refunds(@option.cost)} · Same point spend on every set
     </p>
     <p :if={@option.kind == :upgrade} class="hint">Preview only. This setup needs a unique you don’t own.</p>
+    <p :if={@option.kind == :support} class="hint">The new support and any item changes apply to a private copy.</p>
     <p :if={@option.kind in [:combined, :equipment]} class="hint">
       Save a private copy to equip these items. Your current build keeps its equipment.
     </p>
@@ -136,6 +137,10 @@ defmodule YapWeb.ExploreLive.Experiment do
   def confirm(%{trial: %{scenario: :improve}} = assigns) do
     ~H"""
     <p :if={@action == :replace}>Only the passive tree changes. Your equipment, Skills, Gear and notes stay as they are.</p>
+    <p :if={link = @trial.support}>
+      The copy adds <strong>{link.name}</strong> to an open socket on {link.attack} for every set using this skill.
+      All existing links stay in place.
+    </p>
     <%= if @trial.swaps != [] do %>
       <p>The copy equips these items from your collection.</p>
       <.substitutions swaps={@trial.swaps} />

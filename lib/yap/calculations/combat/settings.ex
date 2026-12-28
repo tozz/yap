@@ -3,7 +3,7 @@ defmodule Yap.Calculations.Combat.Settings do
   Only fields meaningful for this comparison are interpreted. Conditions
   are shared between the two runs. Socket choices may differ between sets.
   """
-  alias Yap.Calculations.Combat.Pool
+  alias Yap.Calculations.Combat.{Damage, Pool}
   alias Yap.Calculations.Interactions.Context
 
   @encounters [{"Boss without adds", "boss"}, {"Fresh pack targets", "packs"}]
@@ -17,6 +17,8 @@ defmodule Yap.Calculations.Combat.Settings do
   @modes [{"Assume costs are paid", "open"}, {"Limit spending", "limited"}]
 
   @observations [
+    strategy: :other_strategy,
+    cycle: :other_cycle,
     hit_left: :hit_right,
     contacts: :other_contacts,
     clone: :other_clone,
@@ -24,7 +26,17 @@ defmodule Yap.Calculations.Combat.Settings do
     reserved: :other_reserved,
     vortex: :other_vortex,
     placement: :other_placement,
-    copies: :other_copies
+    copies: :other_copies,
+    placement_mode: :other_placement_mode,
+    pause_ms: :other_pause_ms,
+    rhythm: :other_rhythm,
+    extract: :other_extract,
+    blade_hits: :other_blade_hits,
+    blade_source: :other_blade_source,
+    blade_ms: :other_blade_ms,
+    blade_hit: :other_blade_hit,
+    blade_mana: :other_blade_mana,
+    blade_life: :other_blade_life
   ]
 
   def observations, do: @observations
@@ -49,7 +61,13 @@ defmodule Yap.Calculations.Combat.Settings do
     end
   end
 
-  def fields(left, right, shared?) do
+  # Verified speed changes can put a replay outside the range of
+  # manually entered observations in either direction.
+  @replay_interval 50..30_000
+  def replay_interval, do: @replay_interval
+
+  def fields(left, right, shared?, replay? \\ false) do
+    interval = if replay?, do: @replay_interval, else: 100..5000
     attacks = [left, right]
     roles = Enum.map(attacks, & &1.mechanic)
     attacks? = Enum.any?(attacks, & &1.row)
@@ -87,19 +105,56 @@ defmodule Yap.Calculations.Combat.Settings do
       {ghost, [n(:shrouds, "Starting Ghost Shrouds", 0, 0..3, :defence)]},
       {attacks?,
        [
-         n(:attack_ms, "Milliseconds per attack", 500, 100..5000, :play),
+         n(:attack_ms, "Milliseconds per attack", 500, interval, :play),
          n(:target_armour, "Enemy armour", 0, 0..1_000_000, :enemy),
          n(:target_elemental, "Enemy elemental resistance (%)", 0, -200..90, :enemy),
          n(:target_chaos, "Enemy chaos resistance (%)", 0, -200..90, :enemy)
        ]},
-      {not shared? && left.row && right.row, [n(:other_ms, "Right · ms per attack (0 to match)", 0, 0..5000, :play)]},
+      {not shared? && left.row && right.row,
+       [
+         Map.put(
+           n(:other_ms, "Right · ms per attack (0 to match)", 0, 0..interval.last, :play),
+           :minimum,
+           interval.first
+         )
+       ]},
+      {not shared? and left.mechanic in [:decay, :vortex], [strategy(:strategy, "Left · actions")]},
+      {not shared? and right.mechanic in [:decay, :vortex], [strategy(:other_strategy, "Right · actions")]},
       {left.repeat?, [n(:contacts, contacts, 1, 0..50, :play)]},
       {not shared? and right.repeat?, [n(:other_contacts, "Right · hits per multi-hit attack", 1, 0..50, :play)]},
+      {refreshable?(left), [rhythm(:rhythm, if(shared?, do: "Stab timing", else: "Left · stab timing"))]},
+      {not shared? and refreshable?(right), [rhythm(:other_rhythm, "Right · stab timing")]},
+      {left.mechanic == :viper,
+       [
+         n(
+           :pause_ms,
+           if(shared?, do: "Pause after a stab (ms)", else: "Left · pause after a stab (ms)"),
+           0,
+           0..30000,
+           :play
+         )
+       ]},
+      {not shared? and right.mechanic == :viper,
+       [n(:other_pause_ms, "Right · pause after a stab (ms)", 0, 0..30000, :play)]},
+      {left.mechanic == :decay,
+       [
+         n(
+           :cycle,
+           if(shared?, do: "Attacks before Dreamer’s Wrath", else: "Left · attacks before Wrath"),
+           3,
+           1..50,
+           :play
+         )
+       ]},
+      {not shared? and right.mechanic == :decay, [n(:other_cycle, "Right · attacks before Wrath", 3, 1..50, :play)]},
       {decay,
        [
-         n(:cycle, "Attacks before Dreamer’s Wrath", 3, 1..50, :play),
-         n(:herald, "Herald of Chayula rank", right.ctx.rank, 1..20, :play)
+         n(:herald, "Herald of Chayula rank", right.ctx.rank, 1..20, :play),
+         n(:decay_cap, "Assumed Decay cap", 0, 0..99_999_999, :play),
+         n(:deadline, "First burst within (seconds)", 5, 1..30, :play)
        ]},
+      {left[:blades], blade_fields(if(shared?, do: :rotation, else: :left))},
+      {not shared? and right[:blades], blade_fields(:right)},
       {left.mechanic == :vortex, vortex_fields(if(shared?, do: :rotation, else: :left))},
       {not shared? and right.mechanic == :vortex, vortex_fields(:right)},
       {vortex, [n(:distance, "Metres from vortex to target", 2, 0..30, :play)]},
@@ -116,15 +171,60 @@ defmodule Yap.Calculations.Combat.Settings do
     for {show, fields} <- controls, show, field <- fields, do: Map.put(field, :help, help(field.key, chaos))
   end
 
+  def refreshable?(%{mechanic: :viper, ctx: %{report: %{viper: %{status: :calculated, limit: 1} = viper}}} = attack) do
+    not viper.provisional and not Damage.missing_rolls?(attack) and not Damage.uncertain?(attack.ctx) and
+      viper.duration > 0 and Enum.any?(viper.hands, &(&1.stab.eligible > 0))
+  end
+
+  def refreshable?(_), do: false
+
+  defp strategy(key, label) do
+    menu(key, label, [{"Full rotation", "rotation"}, {"Attack only", "direct"}], "rotation", :play)
+  end
+
+  defp rhythm(key, label) do
+    menu(key, label, [{"Use the pause below", "manual"}, {"Refresh on expiry", "expiry"}], "manual", :play)
+  end
+
+  defp blade_fields(side) do
+    [
+      n(:extract, "Blades to extract per channel", 1, 0..20, :blades),
+      n(:blade_ms, "Milliseconds per extraction", 500, 100..5000, :blades),
+      n(:blade_hits, "Connected hits per orbiting blade", 1, 0..20, :blades),
+      menu(
+        :blade_source,
+        "Blade Vortex damage",
+        [{"Observed average", "observed"}, {"Dagger ranges · ordinary blades", "weapon"}],
+        "observed",
+        :blades
+      ),
+      n(:blade_hit, "Observed Blade Vortex damage per hit", 0, 0..99_999_999, :blades),
+      n(:blade_mana, "Mana per extraction", 0, 0..999_999, :blades),
+      n(:blade_life, "Life per extraction", 0, 0..999_999, :blades)
+    ]
+    |> sided(side)
+  end
+
   # The target distance is a shared condition. Rank and placement belong
   # to the bow, and connected copies are measured on that setup.
   defp vortex_fields(side) do
     fields = [
       n(:vortex, "Blazing Vortex rank on bow", 1, 1..20, :play),
       n(:placement, "Milliseconds to place a vortex", 600, 100..5000, :play),
+      menu(
+        :placement_mode,
+        "Vortex placements",
+        [{"Replace when ready", "repeat"}, {"Opening only", "once"}],
+        "repeat",
+        :play
+      ),
       n(:copies, "Copies hitting per interception", 1, 0..20, :play)
     ]
 
+    sided(fields, side)
+  end
+
+  defp sided(fields, side) do
     for field <- fields do
       case side do
         :rotation -> field
@@ -154,7 +254,25 @@ defmodule Yap.Calculations.Combat.Settings do
     do: "Per projectile caught. Limited by the rank and travel distance."
 
   defp help(:attack_ms, _), do: "Time between attacks after speed modifiers. 500 ms means two per second."
-  defp help(:other_ms, _), do: "Enter 100–5000 ms, or zero to match the left attack."
+  defp help(:deadline, _), do: "Sets how long Find rotations may wait for the first explosion."
+  defp help(:decay_cap, _), do: "No confirmed cap. Zero leaves storage uncapped in this example."
+
+  defp help(key, _) when key in [:extract, :other_extract],
+    do:
+      "Assume one Impale per counted knife on the first throw. Enter a lower limit if fewer can be extracted. Zero skips the channel."
+
+  defp help(key, _) when key in [:blade_ms, :other_blade_ms], do: "Include time to start and stop channelling."
+
+  defp help(key, _) when key in [:blade_hits, :other_blade_hits],
+    do: "One contact per orbit until this many hits or the blade limit."
+
+  defp help(key, _) when key in [:blade_hit, :other_blade_hit],
+    do: "For Observed average only. Include extraction and blade hits after mitigation. Zero leaves them unpriced."
+
+  defp help(key, _) when key in [:blade_mana, :other_blade_mana],
+    do: "Enter measured costs for Limit spending. Both zero means unknown."
+
+  defp help(:other_ms, _), do: "Enter the time in milliseconds, or zero to match the left attack."
   defp help(:resist, _), do: "Include penalties and bonuses outside tracked gear and passives."
   defp help(:chaos, true), do: "Before doubling. Chayula’s Gift moves part of a physical hit to chaos."
   defp help(:mana, _), do: "Used only when limiting spending. Include mana available for incoming hits."
@@ -197,7 +315,7 @@ defmodule Yap.Calculations.Combat.Settings do
   defp parse_field(field, value) when is_binary(value) and byte_size(value) <= 9 do
     case Integer.parse(value) do
       {n, ""} when n >= field.min and n <= field.max ->
-        if field.key != :other_ms or n == 0 or n >= 100, do: n
+        if field.key != :other_ms or n == 0 or n >= field.minimum, do: n
 
       _ ->
         nil

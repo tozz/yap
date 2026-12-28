@@ -83,18 +83,55 @@
         color: var(--color-stat-value);
         scroll-margin-top: calc(var(--bar-height) + 1rem);
       }
-      .form-actions {
+      .advice {
+        display: grid;
+        gap: 0.625rem;
+        padding-block-end: 1.125rem;
+        scroll-margin-top: calc(var(--bar-height) + 1rem);
+        border-block-end: 1px solid var(--color-border);
+
+        .choice {
+          font-size: 1.125rem;
+          font-weight: var(--font-weight-semibold);
+          color: var(--color-stat-value);
+        }
+
+        .btn {
+          justify-self: start;
+          margin-block-start: 0.5rem;
+        }
+      }
+      .profile {
+        padding-block-start: 0.75rem;
+        border-block-start: 1px solid var(--color-border);
+      }
+      .speed {
+        margin-block-start: 0.375rem;
+        p {
+          margin-block-start: 0.375rem;
+        }
+      }
+      form > .form-actions {
         position: sticky;
         bottom: 0;
         z-index: 1;
         padding-block: 0.75rem;
         background: var(--color-background);
+
+        @container (inline-size < 72rem) {
+          display: grid;
+          grid-template-columns: repeat(2, minmax(0, 1fr));
+          button[name="action"] {
+            grid-row: 1;
+            grid-column: 1 / -1;
+          }
+        }
       }
-      .dialog .form-actions {
+      .dialog form > .form-actions {
         background: var(--color-surface-raised);
       }
       fieldset > * {
-        scroll-margin-bottom: 5rem;
+        scroll-margin-bottom: 8rem;
       }
       .pair {
         display: grid;
@@ -121,15 +158,15 @@
         text-align: end;
         border-bottom: 1px solid var(--color-border);
       }
+      tbody th {
+        font-weight: normal;
+      }
       th:first-child {
         width: 35%;
         text-align: start;
       }
       thead {
         color: var(--color-primary);
-      }
-      tbody th {
-        font-weight: normal;
       }
       .intervals {
         display: grid;

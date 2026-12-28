@@ -2,9 +2,10 @@ defmodule Yap.Calculations.Combat.Timeline do
   @moduledoc """
   An action spends at the start and lands at completion. Use integer
   milliseconds. A cast ending exactly on the boundary counts. A fresh
-  target arrives after that impact. Every step consumes at least 100 ms.
+  target arrives after that impact. Even with speed bonuses every step
+  consumes at least 50 ms.
   """
-  alias Yap.Calculations.Combat.Pool
+  alias Yap.Calculations.Combat.{Blades, Pool}
   alias Yap.Calculations.Interactions.{Context, Timing}
 
   @window 30_000
@@ -22,10 +23,13 @@ defmodule Yap.Calculations.Combat.Timeline do
       pool: Pool.new(ctx, values),
       time: Map.get(values, :start, 0) * 1000,
       vortices: [],
+      placed: false,
       expires: 0,
       copy_at: 0,
       remaining: 0,
       count: 0,
+      channelled: false,
+      channels: [],
       target: 0,
       queue: [],
       cooldown_wait: 0,
@@ -88,7 +92,8 @@ defmodule Yap.Calculations.Combat.Timeline do
 
           if last <= @window do
             {:ok, pool} = Pool.pay(paid, cost)
-            hit = %{at: last, start: first, kind: kind, cost: cost, target: target(spec.values, last)}
+            enemy = if kind == :channel, do: state.target, else: target(spec.values, last)
+            hit = %{at: last, start: first, kind: kind, cost: cost, target: enemy}
             clock = %{state | time: last, pool: pool}
             {after_hit, hit} = resolve(clock, spec, hit)
             step(%{after_hit | actions: [hit | state.actions]}, spec)
@@ -112,15 +117,23 @@ defmodule Yap.Calculations.Combat.Timeline do
     # lifetime. Use that idle time, but don't place after the last shot.
     lands = max(ready, place + v.placement) + a.ms
 
-    if (place == state.time or place + v.placement <= ready) and lands <= @window do
+    renew = not state.placed or v[:placement_mode] != "once"
+
+    if renew and (place == state.time or place + v.placement <= ready) and lands <= @window do
       {:vortex, a.setup, v.placement, place}
     else
       {:attack, a.cost, a.ms, ready}
     end
   end
 
-  defp action(state, %{setup: setup, attack: a, values: v}) do
-    if setup == :wrath and state.count >= v.cycle and state.target == target(v, state.time + 1) do
+  defp action(state, %{setup: :wrath} = spec) do
+    Blades.channel(state, spec) || strike(state, spec)
+  end
+
+  defp action(state, spec), do: strike(state, spec)
+
+  defp strike(state, %{setup: setup, attack: a, values: v}) do
+    if setup == :wrath and state.count >= v.cycle and state.target == target(v, state.time + a.proof.cast_ms) do
       {:wrath, a.setup, a.proof.cast_ms, state.time}
     else
       {:attack, a.cost, a.ms, ready_at(a.cooldown, state.queue, state.time)}
@@ -137,16 +150,22 @@ defmodule Yap.Calculations.Combat.Timeline do
     end
   end
 
+  defp refresh(%{actions: [_ | _]} = state, %{attack: %{mode: :full, mechanic: :viper}, values: %{pause_ms: ms} = v})
+       when ms > 0 do
+    wait = state.time + ms
+    if v.scenario == "packs", do: min(wait, (state.target + 1) * @bucket), else: wait
+  end
+
   defp refresh(state, _), do: state.time
 
-  defp ready_at(nil, _, time), do: time
-  defp ready_at(%{stored: n}, _, _) when n < 1, do: @window
+  def ready_at(nil, _, time), do: time
+  def ready_at(%{stored: n}, _, _) when n < 1, do: @window
 
-  defp ready_at(%{stored: n}, q, time) when length(q) >= n do
+  def ready_at(%{stored: n}, q, time) when length(q) >= n do
     max(time, ceil(hd(q) * 1000 - 1.0e-8))
   end
 
-  defp ready_at(_, _, time), do: time
+  def ready_at(_, _, time), do: time
 
   defp resolve(state, spec, %{kind: :vortex} = action) do
     proof = spec.attack.proof
@@ -155,6 +174,7 @@ defmodule Yap.Calculations.Combat.Timeline do
     {%{
        state
        | vortices: remaining,
+         placed: true,
          remaining: proof.limit,
          copy_at: action.at,
          expires: action.at + spec.vortex.lifetime
@@ -162,6 +182,18 @@ defmodule Yap.Calculations.Combat.Timeline do
   end
 
   defp resolve(state, _, %{kind: :wrath} = action), do: {%{state | count: 0}, action}
+
+  defp resolve(state, spec, %{kind: :channel} = action) do
+    # Allow recovery after the channel ends. Keep independent charges
+    # for the channel and the attack supplying its Impales.
+    queue =
+      case spec.damage.blades.proof.cooldown do
+        nil -> []
+        timer -> Timing.consume(timer, state.channels, action.at / 1000)
+      end
+
+    {%{state | channelled: true, channels: queue}, action}
+  end
 
   defp resolve(state, spec, action) do
     queue =
@@ -171,7 +203,7 @@ defmodule Yap.Calculations.Combat.Timeline do
       end
 
     count = if action.target == state.target, do: state.count + 1, else: 1
-    state = %{state | queue: queue, count: count, target: action.target}
+    state = %{state | queue: queue, count: count, target: action.target, channelled: false}
 
     if is_map(spec.damage[:vortex]) and state.remaining > 0 and action.at < state.expires and action.at >= state.copy_at do
       next = %{state | remaining: state.remaining - 1, copy_at: action.at + spec.damage.vortex.interval}

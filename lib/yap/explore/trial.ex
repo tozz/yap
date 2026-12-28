@@ -19,6 +19,7 @@ defmodule Yap.Explore.Trial do
     :outcome,
     :set,
     :applied,
+    :support,
     swaps: [],
     empty: [],
     copy?: false,

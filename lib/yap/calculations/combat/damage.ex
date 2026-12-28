@@ -4,7 +4,8 @@ defmodule Yap.Calculations.Combat.Damage do
   hands separate until after mitigation. Missing ranges are unknown, even
   when a confirmed effect can still be priced independently of the hit.
   """
-  alias Yap.Calculations.{Chains, Requirements, Viper, WeaponDamage}
+  alias Yap.Calculations.{Chains, Report, Requirements, Viper, WeaponDamage}
+  alias Yap.Calculations.Combat.Blades
   alias Yap.Calculations.Chains.Validation
   alias Yap.Calculations.Interactions.Context
 
@@ -49,6 +50,18 @@ defmodule Yap.Calculations.Combat.Damage do
 
   defp separate?(effect), do: Context.constant?(effect, "display_skill_hits_with_both_weapons_when_dual_wielding", 1)
 
+  defp weapon_links(%{links: links, checked: checked}) do
+    effects =
+      for effect <- links,
+          effect["id"] in ~w(SupportBrutalityPlayer SupportBrutalityPlayerTwo SupportHeftPlayer),
+          stats = Report.verified_support(effect),
+          do: Map.take(stats, [:extra_physical, :elemental, :max_phys])
+
+    if length(effects) == length(checked.links) do
+      Enum.reduce(effects, %{}, &Map.merge/2)
+    end
+  end
+
   def prepare(attack, values) do
     ceiling = ceiling(attack)
     contacts = if attack.repeat?, do: min(values.contacts, ceiling), else: ceiling
@@ -59,12 +72,33 @@ defmodule Yap.Calculations.Combat.Damage do
       hit: hit,
       reason: reason,
       model: model,
+      unsupported_links: model == :weapon and is_nil(weapon_links(attack.row)),
       contacts: contacts,
       ceiling: ceiling,
-      viper: if(model == :viper, do: poison),
+      viper: if(model == :viper, do: Map.put(poison, :hit_multiplier, hit_multiplier(attack.ctx, values))),
+      blades: blades(attack, values, contacts),
       decay: decay(attack, values),
       vortex: vortex(attack, values)
     }
+  end
+
+  defp blades(attack, values, contacts) do
+    case Blades.configure(attack, values, contacts) do
+      %{} = blades when values.blade_source == "weapon" ->
+        row = attack.ctx.skills["BladeVortexPlayer"]
+        # Both ordinary extraction and orbit hits use the gem's attack
+        # multiplier. Never price an enhanced or modified blade by analogy.
+        amount =
+          if weapon_links(row) do
+            {hit, _, _} = hit(%{attack | row: row, rank: row.rank}, Map.put(values, :hit_left, 0), nil)
+            hit
+          end
+
+        %{blades | hit: amount}
+
+      other ->
+        other
+    end
   end
 
   defp ceiling(%{row: nil}), do: 0
@@ -158,7 +192,7 @@ defmodule Yap.Calculations.Combat.Damage do
       is_integer(observed) and observed > 0 ->
         {observed, nil, :observed}
 
-      skill not in @arrows and skill not in @blades ->
+      skill not in @arrows and skill not in @blades and skill != "BladeVortexPlayer" ->
         unknown("Use an observed hit for #{row.name}. Its separate attack parts are not priced here.")
 
       is_nil(level) or converted == :changed ->
@@ -171,9 +205,12 @@ defmodule Yap.Calculations.Combat.Damage do
         unknown("Use an observed hit for this additional damage conversion.")
 
       true ->
+        links = weapon_links(row) || %{}
+
         direct =
           Enum.sum_by(hands, fn hand ->
-            WeaponDamage.attack_base(hand.damage, ctx.totals, converted)
+            WeaponDamage.attack_base(hand.damage, ctx.totals, converted, links)
+            |> reduce_elements(links)
             |> scale(ctx, row, values, dual, level)
             |> mitigate(ctx, values)
           end)
@@ -183,6 +220,15 @@ defmodule Yap.Calculations.Combat.Damage do
   end
 
   defp unknown(message), do: {nil, message, :unknown}
+
+  defp reduce_elements(amounts, %{elemental: percent}) do
+    Map.new(amounts, fn
+      {type, amount} when type in @elements -> {type, amount * (100 + percent) / 100}
+      other -> other
+    end)
+  end
+
+  defp reduce_elements(amounts, _), do: amounts
 
   defp conversion(%{"id" => key} = main) when key in @arrows do
     type = if key == "IceShotPlayer", do: "cold", else: "lightning"
@@ -196,10 +242,12 @@ defmodule Yap.Calculations.Combat.Damage do
   defp conversion(_), do: nil
 
   defp scale(amounts, ctx, row, values, dual, level) do
-    knife = row.main["id"] in @blades
+    orbit = row.main["id"] == "BladeVortexPlayer"
+    knife = orbit or row.main["id"] in @blades
     weapon = if knife, do: [:dagger_damage, :one_handed_damage, :one_handed_melee_damage], else: []
     dual = if dual, do: [:dual_attack_damage], else: []
-    common = [:generic_damage, :attack_damage, :projectile_damage] ++ weapon ++ dual ++ target(values)
+    type = if orbit, do: [:area_damage, :attack_area_damage], else: [:projectile_damage]
+    common = [:generic_damage, :attack_damage] ++ type ++ weapon ++ dual ++ target(values)
 
     for {type, value} <- amounts, into: %{} do
       keys = if type in @elements, do: [:elemental_damage, :elemental_attack | common], else: common
@@ -219,15 +267,28 @@ defmodule Yap.Calculations.Combat.Damage do
   defp target(%{scenario: "boss"}), do: [:hit_unique, :hit_rare_unique]
   defp target(_), do: []
 
+  # Reaper's Touch is a separate multiplier on the hit that supplies
+  # poison. The bonus needs no kill. An observed hit already includes it.
+  defp hit_multiplier(ctx, %{scenario: "boss"}) do
+    case Context.stat(ctx, "ascendancy_assassin_damage_vs_rare_and_unique_enemies_+%_final") do
+      15 -> 1.15
+      _ -> 1
+    end
+  end
+
+  defp hit_multiplier(_, _), do: 1
+
   defp factor(ctx, keys), do: max(0, 100 + Enum.sum_by(keys, &Map.get(ctx.totals, &1, 0))) / 100
 
   defp mitigate(amounts, ctx, values) do
+    multiplier = hit_multiplier(ctx, values)
+
     Enum.sum_by(amounts, fn
       {"physical", n} ->
-        after_armour(n, values.target_armour, 0.75)
+        after_armour(n * multiplier, values.target_armour, 0.75)
 
       {"chaos", n} ->
-        n * chaos(values)
+        n * multiplier * chaos(values)
 
       {element, n} ->
         pierce =
@@ -235,7 +296,7 @@ defmodule Yap.Calculations.Combat.Damage do
             Context.stat(ctx, "base_attack_damage_penetrates_elemental_resist_%")
 
         resist = min(values.target_elemental, max(0, values.target_elemental - pierce))
-        n * (100 - resist) / 100
+        n * multiplier * (100 - resist) / 100
     end)
   end
 
@@ -247,7 +308,7 @@ defmodule Yap.Calculations.Combat.Damage do
   defp decay(%{mechanic: :decay, proof: %{per_hit: amount}, ctx: ctx}, values) do
     per_hit = floor(amount * factor(ctx, [:decay]) + 1.0e-8)
     keys = [:generic_damage, :attack_damage, :area_damage, :attack_area_damage, :chaos_damage | target(values)]
-    %{per_hit: per_hit, multiplier: factor(ctx, keys) * chaos(values)}
+    %{per_hit: per_hit, multiplier: factor(ctx, keys) * chaos(values), cap: values[:decay_cap] || 0}
   end
 
   defp decay(_, _), do: nil

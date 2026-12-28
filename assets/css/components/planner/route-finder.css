@@ -466,6 +466,26 @@
         font-size: 1.25rem;
         color: var(--color-stat-value);
       }
+      .weapon {
+        white-space: nowrap;
+      }
+      .timings {
+        display: grid;
+        gap: 0.5rem;
+        margin-block: 0.625rem;
+        > div {
+          display: grid;
+          grid-template-columns: 4.5rem minmax(0, 1fr);
+        }
+        dt {
+          font-weight: 600;
+          color: var(--color-stat-value);
+        }
+        .sequence {
+          display: block;
+          color: var(--color-text);
+        }
+      }
     }
   }
   @scope (.goal-library) {

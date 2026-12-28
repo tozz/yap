@@ -185,6 +185,9 @@ defmodule Yap.Calculations.Target do
   defp rate(viper, :viper_opening), do: viper.average.opening
   defp rate(viper, :viper_limit), do: viper.average.at_limit
 
+  # Combat is measured on the entire projected setup after fitting.
+  def compare({:combat, _}, _, _, _), do: nil
+
   def compare({key, set}, set, previous, proposed) do
     %{key: key, set: set, before: measure(previous, key), after: measure(proposed, key)}
   end
@@ -193,6 +196,7 @@ defmodule Yap.Calculations.Target do
 
   @doc "Read a measured result without changing which goal drives the route search."
   def measure(nil, _), do: %{status: :absent, value: nil}
+  def measure(_, :combat), do: %{status: :combat_missing, value: nil}
 
   def measure(%{viper: viper} = report, key) when key in @poison do
     case viper do
@@ -265,6 +269,7 @@ defmodule Yap.Calculations.Target do
   def score(route) do
     case result(route) do
       %{after: %{value: amount}} when is_number(amount) -> amount
+      %{key: :combat} -> -1_000_000
       _ -> 0
     end
   end

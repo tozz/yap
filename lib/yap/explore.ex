@@ -11,6 +11,7 @@ defmodule Yap.Explore do
   alias Yap.Explore.{
     Availability,
     Collection,
+    CombatProfile,
     Comparison,
     Discovery,
     Goals,
@@ -252,6 +253,16 @@ defmodule Yap.Explore do
     end)
   end
 
+  def save_combat(scope, expected, at, set, params) do
+    transact(scope, expected, fn plan, _, ws ->
+      with :ok <- Availability.ready(ws.availability),
+           {:ok, data} <- CombatProfile.change(ws, at, set, params),
+           {:ok, goals} <- store_goals(scope, plan, ws.goals, data) do
+        {:ok, %{ws | goals: goals}}
+      end
+    end)
+  end
+
   def copy_sets(scope, expected, %WeaponSets{} = proposal, name) when is_binary(name) do
     transact(scope, expected, fn plan, collection, ws ->
       with true <- Plan.valid_name?(name) or {:error, :invalid},
@@ -377,6 +388,7 @@ defmodule Yap.Explore do
 
   defp persist_copy(scope, collection, ws, draft, name, trial, goals) do
     copy = Map.merge(draft, %{"name" => name, "id" => Ecto.UUID.generate(), "sequence" => 0})
+    goals = Map.delete(goals, "combat")
 
     profile =
       collection.loadouts

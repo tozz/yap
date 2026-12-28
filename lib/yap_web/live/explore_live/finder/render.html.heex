@@ -356,7 +356,8 @@
           aria-pressed={to_string(@goal.kind == kind)}
         >{title}</button>
       </div>
-      <% missing = Target.missing(@goal, @requirements, @viper_status, @workspace.viper_level) %>
+      <% profile = if @goal.primary == :combat, do: Estimates.profile(@workspace, @at, @set) %>
+      <% missing = profile[:issue] || Target.missing(@goal, @requirements, @viper_status, @workspace.viper_level) %>
       <.form
         for={@primary_form}
         id="route-objective"
@@ -376,6 +377,9 @@
         <p :if={@goal.primary != :weighted} class="hint" id="goal-scope">
           Set {Results.numeral(@set)} ·
           <%= case @goal.primary do %>
+            <% :combat -> %>
+              {profile.label || "Saved combat goal"}
+              <button :if={!missing} type="button" class="btn sm link" phx-click="combat" disabled={!is_nil(@job)}>Edit in Combat</button>
             <% :viper_opening -> %>
               Maximize one stab’s poison damage per second against an unpoisoned enemy.
             <% :viper_limit -> %>
@@ -391,6 +395,7 @@
           class="warning"
         >
           {Estimates.target_error(@goal.primary, missing)}
+          <button :if={@goal.primary == :combat} type="button" id="route-combat" class="btn sm link" phx-click="combat">Combat</button>
           <button
             :if={missing in [:level, :main, :off, :weapon, :weapon_level, :unverified]}
             class="btn sm link"
@@ -780,6 +785,9 @@
             </p>
           <% end %>
       <% end %>
+      <p :if={match?({:combat, _}, route.target) and @confirm.action == :copy} class="hint">
+        Combat observations stay with the original build. Check the new setup in Combat before saving its assumptions.
+      </p>
       <Experiment.confirm :if={route.trial} trial={route.trial} action={@confirm.action} level={@workspace.level} />
       <%= if route.trial do %>
         <details :if={@confirm.changes != []} id="trial-passives">

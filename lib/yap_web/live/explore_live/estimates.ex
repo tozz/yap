@@ -1,6 +1,8 @@
 defmodule YapWeb.ExploreLive.Estimates do
   use YapWeb, :html
   alias Yap.Calculations.{Objective, Viper, WeaponDamage}
+  alias Yap.Explore
+  alias Yap.Explore.{CombatLinks, CombatProfile}
   alias YapWeb.ExploreLive.Results
 
   @ratings [life: "Maximum life", armour: "Armour", evasion: "Evasion", shield: "Energy shield"]
@@ -149,6 +151,68 @@ defmodule YapWeb.ExploreLive.Estimates do
   def reason(:blocked), do: "This setup prevents poison damage."
   def reason(:scaling), do: "This skill version has no verified damage values."
 
+  @combat_errors %{
+    combat_missing: "Open Combat and choose Save assumptions for this stage and weapon set.",
+    combat_changed: "This setup changed. Check your measurements in Combat and save them again.",
+    combat_attack:
+      "Check the selected attack, its weapon and any required skill grants. You can also choose Survive a hit in Combat.",
+    combat_damage:
+      "Enter displayed weapon damage ranges in My equipment and check your skill and supports. An observed hit can’t price an upgrade.",
+    combat_resources: "No rotation can pay its costs. Check the Mana and Life limits in Combat.",
+    combat_interval: "After speed changes this attack falls outside the supported range of 50–30,000 ms.",
+    combat_viper_level: "Enter the Viper Strike rank in Equipment, then save the fight again in Combat.",
+    combat_defence: "This setup has an unverified defence. Check the incoming hit in Combat.",
+    combat_fit: "No fitted tree could play the saved encounter within these limits."
+  }
+
+  def combat_error?(reason), do: is_map_key(@combat_errors, reason)
+
+  def profile(ws, at, set) do
+    case CombatProfile.fetch(ws, at, set) do
+      {:ok, %{"goal" => goal} = inputs} ->
+        skill = inputs["attack"]
+        rows = Explore.snapshot(ws, at)["skills"] || []
+        room = Enum.any?(rows, &(&1["id"] == skill and length(&1["supports"]) < 5))
+
+        name =
+          with true <- is_binary(skill),
+               {:ok, %{"gems" => gems}} <- Yap.Gems.fetch(ws.plan["gem_revision"]) do
+            gems[skill]["name"]
+          else
+            _ -> nil
+          end
+
+        issue = if is_nil(skill) and goal != "survival", do: :combat_attack
+
+        %{
+          issue: issue,
+          label: combat_label(inputs, name),
+          supports: room and CombatLinks.available?(skill) and goal != "survival"
+        }
+
+      :none ->
+        %{issue: :combat_missing, label: nil, supports: false}
+
+      :changed ->
+        %{issue: :combat_changed, label: nil, supports: false}
+    end
+  end
+
+  defp combat_label(inputs, skill) do
+    encounter = if inputs["scenario"] == "packs", do: "Fresh pack targets", else: "Boss without adds"
+
+    metric =
+      case inputs["goal"] do
+        "sustain" -> "Sustained damage"
+        "opening" -> "First 3 seconds"
+        "simple" -> "Fewer actions"
+        "survival" -> "Survive a hit · " <> inputs["type"]
+      end
+
+    Enum.join(Enum.reject([metric, skill, encounter], &is_nil/1), " · ")
+  end
+
+  def target_error(:combat, reason) when is_map_key(@combat_errors, reason), do: Map.fetch!(@combat_errors, reason)
   def target_error(_, :set), do: "Choose a weapon set that will still be available on the proposed tree."
   def target_error(_, :weapon_level), do: "Raise the target level or equip a lower-level dagger."
   def target_error(_, :ratings), do: "Character ratings are unavailable for this version."
@@ -170,6 +234,12 @@ defmodule YapWeb.ExploreLive.Estimates do
 
   def target_error(_, :invalid), do: "Check this snapshot and its weapon set."
   def target_error(_, status), do: reason(status)
+
+  def target_amount(:combat, %{goal: "simple", actions: n}), do: "#{n} actions"
+  def target_amount(:combat, %{goal: "survival", max_hit: :immune}), do: "Immune"
+  def target_amount(:combat, %{goal: "survival", value: n}), do: "#{amount(n)} max hit"
+  def target_amount(:combat, %{goal: "opening", value: n}), do: "#{amount(n)} in 3 s"
+  def target_amount(:combat, %{goal: "sustain", value: n}), do: "#{amount(n)}/s"
 
   def target_amount(key, %{value: value, status: status} = measurement) do
     unit = if key in [:viper_opening, :viper_limit] and is_number(value), do: "/s", else: ""
@@ -193,7 +263,9 @@ defmodule YapWeb.ExploreLive.Estimates do
     ~H"""
     <div class="goal-result">
       <p>
-        {Objective.primary_label(@key)} · Set {Results.numeral(@result.set)}
+        {if @key == :combat,
+          do: combat_label(@result.before.inputs, @result.before.skill),
+          else: Objective.primary_label(@key)} · <span class="weapon">Set {Results.numeral(@result.set)}</span>
         <span :if={@saved_level}> · Character level {@saved_level}</span>
       </p>
       <strong :if={is_number(@result.before.value) or is_number(@value.value)}>
@@ -203,6 +275,38 @@ defmodule YapWeb.ExploreLive.Estimates do
         Starting tree · {starting_reason(@key, @result.before.status)}
       </p>
       <p :if={@value.status not in [:known, :partial]} class="warning">{target_error(@key, @value.status)}</p>
+      <p :if={notice = @value[:rank_warning] || @result.before[:rank_warning]} class="warning">{notice}</p>
+      <div
+        :if={@key == :combat and @value.status == :known and @result.before.status == :known and is_nil(@saved_level)}
+        class="hint"
+      >
+        <dl class="timings">
+          <div :for={{label, row} <- [{"Starting", @result.before}, {"Proposed", @value}]}>
+            <dt>{label}</dt>
+            <dd>
+              <%= if row.goal == "survival" do %>
+                Survived {row.survived} hits of {row.inputs["hit"]} before mitigation.
+              <% else %>
+                <span class="sequence">{row.title}</span>
+                {row.inputs["attack_ms"]} ms per attack
+                <span :if={row.first_burst}> · Burst at {amount(row.first_burst / 1000)} s</span>
+                <span :if={row.peak && row.peak > 0}> · Peak Decay {row.peak}</span>
+                <span :if={row.wait > 0}> · {amount(row.wait / 1000)} s waiting</span>
+                <span :if={row.goal == "simple"}> · {amount(row.sustain)}/s</span>
+              <% end %>
+            </dd>
+          </div>
+        </dl>
+        <details :if={@value.goal != "survival"}>
+          <summary>How damage is compared</summary>
+          <p>
+            Each setup uses its own weapon ranges and verified speed bonuses. Base attack time stays fixed.
+            Missing speed rolls in a slot leave that slot’s speed unchanged for both setups.
+            Ally damage and observed hits are excluded.
+            <span :if={@value.goal == "simple"}>Replans must retain at least 95% of starting damage.</span>
+          </p>
+        </details>
+      </div>
       <%= if !@saved_level do %>
         <p :if={@value[:limit]} class="hint">
           <%= if @key == :viper_limit do %>

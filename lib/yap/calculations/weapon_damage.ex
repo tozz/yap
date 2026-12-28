@@ -46,7 +46,7 @@ defmodule Yap.Calculations.WeaponDamage do
   end
 
   @doc "Average displayed damage after extra gains, before destination modifiers."
-  def attack_base(ranges, stats, conversion) do
+  def attack_base(ranges, stats, conversion, links \\ %{}) do
     amounts = base(ranges)
     {a, b} = amounts["physical"]
 
@@ -63,14 +63,17 @@ defmodule Yap.Calculations.WeaponDamage do
           amounts
       end
 
-    damage = gained(inherent, stats, 0)
+    damage = gained(inherent, stats, Map.get(links, :extra_physical, 0))
 
     if Map.get(stats, :only_fire, 0) > 0 do
       {low, high} = damage["fire"]
       rest = Enum.sum(for {type, {x, y}} <- inherent, type != "fire", do: x + y)
       %{"fire" => (low + high + rest * 75) / 200}
     else
-      for {type, {low, high}} <- damage, into: %{}, do: {type, (low + high) / 200}
+      for {type, {low, high}} <- damage, into: %{} do
+        maximum = if type == "physical", do: 100 + Map.get(links, :max_phys, 0), else: 100
+        {type, (low * 100 + high * maximum) / 20_000}
+      end
     end
   end
 

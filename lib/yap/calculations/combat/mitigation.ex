@@ -219,6 +219,11 @@ defmodule Yap.Calculations.Combat.Mitigation do
   defp redirect(%{harmony: true}, %{life: life, mana: mana}) when mana > life, do: 100
   defp redirect(profile, _), do: profile.redirect
 
+  # Every finite result is strictly below the search ceiling. Keep the
+  # numeric ordering key separate from the displayed hit or immunity.
+  def order(:immune), do: @upper + 1
+  def order(hit) when is_integer(hit), do: hit
+
   def maximum(profile, state) do
     if survives?(profile, state, @upper) do
       :immune

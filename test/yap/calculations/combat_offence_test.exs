@@ -289,4 +289,54 @@ defmodule Yap.Calculations.CombatOffenceTest do
       end
     end
   end
+
+  test "only verified physical links scale direct knives and their costs, never the independent Herald", ctx do
+    items = %{"main1" => ctx.dagger}
+    base = load(ctx.monk, "SkillGemWhirlingBlades", items) |> compare()
+
+    for {links, ratio} <- [
+          {["SupportGemHeft"], 77.5 / 62.5},
+          {["SupportGemBrutalityTwo"], 1.3},
+          {["SupportGemHeft", "SupportGemBrutalityTwo"], 77.5 * 1.3 / 62.5}
+        ] do
+      result = load(ctx.monk, "SkillGemWhirlingBlades", items, links: links) |> compare()
+      assert result.right.accountable
+      assert_in_delta result.right.output.direct, base.right.output.direct * ratio, 0.001
+      assert result.right.output.detonated == base.right.output.detonated
+      assert result.right.cost != base.right.cost
+    end
+
+    unverified = load(ctx.monk, "SkillGemWhirlingBlades", items, links: ["SupportGemScattershot"]) |> compare()
+    refute unverified.right.accountable
+  end
+
+  test "Reaper's Touch multiplies boss hits before armour and poison exactly once", ctx do
+    items = %{"main1" => ctx.dagger}
+    base = load(shadow(~w(49159 43404)), "SkillGemViperStrike", items)
+    reaper = load(shadow(~w(49159 43404 12799)), "SkillGemViperStrike", items)
+    plain = compare(base).right.output
+    boss = compare(reaper).right.output
+    assert_in_delta boss.direct, plain.direct * 1.15, 0.001
+    assert_in_delta boss.ordinary, plain.ordinary * 1.15, 0.001
+
+    armoured = compare(reaper, %{"target_armour" => "300"}).right.output
+    hit = plain.direct * 1.15 / plain.contacts
+    assert_in_delta armoured.direct, hit * (1 - 300 / (300 + 10 * hit)) * plain.contacts, 0.001
+    assert armoured.ordinary == boss.ordinary
+
+    packs = %{"scenario" => "packs"}
+    assert compare(reaper, packs).right.output == compare(base, packs).right.output
+  end
+
+  test "Reaper's Touch affects modelled knives and never multiplies an observed hit again", ctx do
+    items = %{"main1" => ctx.dagger}
+    base = load(shadow(~w(49159)), "SkillGemWhirlingBlades", items)
+    reaper = load(shadow(~w(49159 12799)), "SkillGemWhirlingBlades", items)
+    plain = compare(base).right.output
+    assert plain.direct > 0
+    assert_in_delta compare(reaper).right.output.direct, plain.direct * 1.15, 0.001
+
+    observed = compare(reaper, %{"hit_left" => "300"}).right.output
+    assert observed.direct == 300 * observed.contacts
+  end
 end

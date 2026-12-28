@@ -19,7 +19,7 @@ defmodule Yap.Calculations.Combat.Poison do
       lethal: model.lethal,
       chance: chance,
       duration: model.duration * 1000,
-      factor: Damage.chaos(values)
+      factor: Map.get(model, :hit_multiplier, 1) * Damage.chaos(values)
     }
 
     initial = %{peak: 0, blocked: 0, expired: 0, periods: [], capped: nil, applications: 0}

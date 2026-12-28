@@ -68,7 +68,7 @@ defmodule YapWeb.ExploreLive do
       outcome = parse_outcome(params["outcome"])
 
       settings =
-        if view in [:equipment, :improve] or (view == :discover and outcome == :skills) do
+        if view in [:equipment, :improve, :combat] or (view == :discover and outcome == :skills) do
           socket.assigns.improve_settings
         else
           %{}
@@ -182,7 +182,7 @@ defmodule YapWeb.ExploreLive do
   def handle_info({:equipped, ws}, socket), do: {:noreply, updated(socket, ws)}
   def handle_info(:stale_equipment, socket), do: {:noreply, assign(socket, slot: nil, stale: true)}
 
-  # A trip to Equipment unmounts Improve. Keep just the form values in
+  # A trip to Equipment or Combat unmounts Improve. Keep just the form values in
   # this LiveView so the return visit uses fresh reports for the same set.
   def handle_info({:improve_settings, at, set, fields}, socket) do
     {:noreply, update(socket, :improve_settings, &Map.put(&1, {at, set}, fields))}

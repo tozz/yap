@@ -52,14 +52,18 @@ defmodule YapWeb.ExploreLive.Improve do
   defp goals, do: List.keydelete(Objective.primary_options(), :weighted, 1)
 
   defp current_goals(starting) do
-    Enum.filter(goals(), fn {_, key} -> Enum.any?(starting, &(&1.stats[key].status != :skill)) end)
+    Enum.filter(goals(), fn {_, key} -> key != :combat and Enum.any?(starting, &(&1.stats[key].status != :skill)) end)
   end
 
   defp settings(socket, fields, %{primary: key, minimum_life: minimum}) do
     baseline = Target.measure(socket.assigns.report, key)
+    s = socket.assigns
+    profile = if key == :combat, do: Estimates.profile(s.workspace, s.at, s.set)
 
     assign(socket,
       form: to_form(fields, as: :improve),
+      profile: profile,
+      missing: if(profile, do: not is_nil(profile.issue), else: not Safeguards.measured?(baseline)),
       below: below_minimum(socket.assigns.starting, minimum),
       primary: key,
       baseline: baseline,
@@ -96,11 +100,12 @@ defmodule YapWeb.ExploreLive.Improve do
   def handle_event(event, %{"improve" => fields}, socket) when event in ["settings", "search"] and is_map(fields) do
     case parse(fields) do
       {:ok, options} ->
-        fields = Map.take(fields, ~w(primary equipment refunds minimum_life))
+        fields = Map.take(fields, ~w(primary equipment refunds minimum_life supports))
+        fields = if options.supports, do: fields, else: Map.delete(fields, "supports")
         send(self(), {:improve_settings, socket.assigns.at, socket.assigns.set, fields})
         socket = settings(socket, fields, options)
 
-        if event == "search" and options.minimum_life != :invalid do
+        if event == "search" and options.minimum_life != :invalid and not socket.assigns.missing do
           %{current_scope: scope, workspace: ws, at: at, set: set} = socket.assigns
           job = {:improve, make_ref()}
 
@@ -129,7 +134,7 @@ defmodule YapWeb.ExploreLive.Improve do
 
   @impl true
   def handle_async(job, {:ok, {:ok, data}}, %{assigns: %{job: job}} = socket) do
-    {:noreply, assign(socket, job: nil, result: data, selected: List.first(data.options))}
+    {:noreply, assign(socket, job: nil, result: data, baseline: data.baseline, selected: List.first(data.options))}
   end
 
   def handle_async(job, {:ok, {:error, :stale}}, %{assigns: %{job: job}} = socket) do
@@ -151,14 +156,17 @@ defmodule YapWeb.ExploreLive.Improve do
 
   # A partially edited number must not stop the selects from updating.
   # Only a valid minimum (or blank) can be submitted to the search.
-  defp parse(%{"primary" => primary, "refunds" => count, "minimum_life" => life, "equipment" => selection})
+  defp parse(%{"primary" => primary, "refunds" => count, "minimum_life" => life, "equipment" => selection} = fields)
        when is_binary(life) and byte_size(life) <= 32 do
     key = Objective.primary(primary)
     refunds = number(count)
     equipment = Enum.find_value(equipment_options(), fn {_, key} -> if to_string(key) == selection, do: key end)
 
     if key not in [nil, :weighted] and refunds in 0..Respec.max_refunds() and not is_nil(equipment) do
-      {:ok, %{primary: key, refunds: refunds, minimum_life: minimum_life(life), equipment: equipment}}
+      supports = key == :combat and fields["supports"] == "true"
+
+      {:ok,
+       %{primary: key, refunds: refunds, minimum_life: minimum_life(life), equipment: equipment, supports: supports}}
     else
       :error
     end
@@ -226,7 +234,12 @@ defmodule YapWeb.ExploreLive.Improve do
 
   defp failure({:target, _, :partial}), do: "Complete your equipment rolls or review unverified supports first."
   defp failure({:target, key, status}), do: Estimates.target_error(key, status)
-  defp failure(_), do: "The search was interrupted. Try again."
+
+  defp failure(reason) do
+    if Estimates.combat_error?(reason),
+      do: Estimates.target_error(:combat, reason),
+      else: "The search was interrupted. Try again."
+  end
 
   defp blocked(:equipment), do: "Item requirements would fail or become uncertain."
 
@@ -242,11 +255,16 @@ defmodule YapWeb.ExploreLive.Improve do
   defp blocked(outcome), do: "Lost mechanic · " <> Mechanics.label(outcome)
 
   defp skipped(:identical), do: "Identical to the item already equipped."
+
+  defp skipped(:vortex_rank),
+    do: "Another Flame of Hope needs its own Blazing Vortex rank. Equip it and save its rank in Combat."
+
   defp skipped(:level), do: "Above your equipment level."
   defp skipped(:unverified), do: "Unverified item requirements or unique effects."
 
   defp title(%{kind: :equipment}, _), do: "Owned items only"
   defp title(%{kind: :combined}, _), do: "Owned items + passives"
+  defp title(%{kind: :support, route: route}, _), do: "With " <> route.trial.support.name
 
   defp title(%{kind: :upgrade, route: route}, _) do
     new = Enum.find(route.trial.swaps, &is_nil(&1.instance))
@@ -273,12 +291,22 @@ defmodule YapWeb.ExploreLive.Improve do
   defp count(1, name), do: "1 #{name}"
   defp count(n, name), do: "#{n} #{name}s"
 
+  defp part(:without_support, _), do: "Without support"
+  defp part(:support_only, _), do: "Support alone"
+  defp part(:gear, %{kind: :support}), do: "Support and items"
+  defp part(:passives, %{kind: :support}), do: "Support and passives"
   defp part(:gear, _), do: "Items on starting tree"
   defp part(:passives, _), do: "New tree with current items"
 
   defp part(slot, option) do
     suffix = if option.cost > 0, do: " on new tree", else: ""
-    Results.slot_name(slot) <> " only" <> suffix
+    name = Results.slot_name(slot)
+
+    if option.kind == :support do
+      "Support and " <> String.downcase(name) <> suffix
+    else
+      name <> " only" <> suffix
+    end
   end
 
   defp part_value(_, {:blocked, {reason, set}}), do: "Set #{Results.numeral(set)} · " <> blocked(reason)
@@ -317,11 +345,19 @@ defmodule YapWeb.ExploreLive.Improve do
     result = Target.result(option.route)
     delta = result.after.value - result.before.value
 
-    if result.before.value > 0 do
-      percent = 100 * delta / result.before.value
-      if percent < 0.1, do: "Under 0.1% gain", else: "+#{Float.round(percent, 1)}%"
-    else
-      "+#{Estimates.amount(delta)}"
+    cond do
+      result.after[:goal] == "survival" and result.after.max_hit == :immune ->
+        "Ignores this hit"
+
+      result.before[:goal] == "simple" ->
+        "#{delta} fewer"
+
+      result.before.value > 0 ->
+        percent = 100 * delta / result.before.value
+        if percent < 0.1, do: "Under 0.1% gain", else: "+#{Float.round(percent, 1)}%"
+
+      true ->
+        "+#{Estimates.amount(delta)}"
     end
   end
 

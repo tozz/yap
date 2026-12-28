@@ -25,6 +25,8 @@ Choose **Herald of the Dreamer** or start from an existing Acolyte. **Whirling B
 
 Try changing the attack. **Ethereal Knives** needs its normal form outside Stealth. **Shadow Assault** and **Shadow Extraction** distinguish player hits from Shade hits. **Oil Barrage** uses a talisman. Carrying Decay between sets remains unverified.
 
+**Impale → Blade Vortex → Dreamer's Wrath** adds Whirling Blades and Blade Vortex on one set. Try [a short channel after the first throw](explore-combat.md#add-blade-vortex) and compare the extra contacts with the time they cost.
+
 ### The Flame of Hope
 
 Require **The Flame of Hope** and **Ice Shot** on a Ranger. The bow grants [Blazing Vortex](https://poe2db.tw/us/Blazing_Vortex) and restricts damage to fire. Shoot into the vortex and check which projectiles actually connect. The first three interceptions can produce copies. Returning projectiles cannot be copied. An arrow, thrown spear or loaded bolt in another set is an experiment only. YAP leaves vortex persistence across that swap unverified.

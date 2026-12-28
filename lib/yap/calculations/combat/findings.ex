@@ -17,17 +17,23 @@ defmodule Yap.Calculations.Combat.Findings do
   end
 
   def summary(a, b, %{goal: "simple"}, _) do
-    if a.skill && b.skill && !a.timeline.stopped && !b.timeline.stopped do
-      compare(
-        a,
-        b,
-        -a.output.actions,
-        -b.output.actions,
-        "fewer actions over 30 s",
-        "Same number of actions over 30 s."
-      )
-    else
-      "Check the missing inputs before choosing by action count."
+    cond do
+      not a.accountable or not b.accountable ->
+        "Check the missing inputs before choosing by action count."
+
+      min(a.output.total, b.output.total) < max(a.output.total, b.output.total) * 0.95 ->
+        better = if a.output.total > b.output.total, do: a, else: b
+        "#{better.title} keeps more damage. The other timing gives up over 5%."
+
+      true ->
+        compare(
+          a,
+          b,
+          -a.output.actions,
+          -b.output.actions,
+          "fewer actions over 30 s",
+          "Same number of actions over 30 s."
+        )
     end
   end
 
@@ -94,7 +100,7 @@ defmodule Yap.Calculations.Combat.Findings do
     pressure = Enum.any?(sides, &(&1.skill && (&1.defence.warning || &1.defence.lethal)))
 
     ([
-       if(shared, do: threshold(a, b)),
+       if(shared && (v[:distance] || 0) <= 6, do: threshold(a, b)),
        if(pressure,
          do:
            "Damage assumes uninterrupted play. Check when a lethal hit or missed payment interrupts it under pressure."
@@ -103,9 +109,21 @@ defmodule Yap.Calculations.Combat.Findings do
          do:
            "Each 3 s group starts on a fresh enemy. Remaining poison and Decay are lost. No extra damage from nearby kills."
        ),
-       if(v[:cycle],
+       if(v[:cycle] || v[:other_cycle],
          do:
            "Wrath takes 0.6 s with no listed cost. No kill, spread, passive Decay loss or extra impale damage is assumed."
+       ),
+       if(v[:cycle] || v[:other_cycle],
+         do:
+           "The Herald indicator marks a threshold. A Decay cap is unconfirmed. Set a trial cap to test how early to detonate."
+       ),
+       if(v[:extract] || v[:other_extract],
+         do:
+           "Only the first throw feeds each channel. Count one hit per extraction and up to one per completed orbit on that target. Enter average damage after mitigation and costs per extraction. Other blades and Impale releases are excluded."
+       ),
+       if(v[:blade_source] == "weapon" or v[:other_blade_source] == "weapon",
+         do:
+           "Ordinary Blade Vortex hits use the gem’s attack multiplier with the dagger ranges. No enhanced blades, additional Impales or weapon blades."
        ),
        if(v[:vortex] || v[:other_vortex],
          do:
@@ -137,7 +155,7 @@ defmodule Yap.Calculations.Combat.Findings do
     |> Enum.uniq()
   end
 
-  defp threshold(a, %{copies: %{multiplier: factor, cap: cap}} = b) when b.output.interceptions > 0 and factor > 0 do
+  def threshold(a, %{copies: %{multiplier: factor, cap: cap}} = b) when b.output.interceptions > 0 and factor > 0 do
     missed = a.output.attacks - (b.output.attacks - b.output.interceptions)
     required = missed / (b.output.interceptions * factor)
 
@@ -148,16 +166,18 @@ defmodule Yap.Calculations.Combat.Findings do
     end
   end
 
-  defp threshold(%{mode: :refresh} = a, b) do
+  def threshold(%{mode: :refresh} = a, b) do
     saved = b.output.attacks - a.output.attacks
     if saved > 0, do: "Refreshing saves #{saved} stabs. Compare the direct damage lost with the Mana and time saved."
   end
 
-  defp threshold(a, b) do
+  def threshold(a, b) do
     missed = a.output.contacts - b.output.contacts
+    gained = b.output.detonated + (b.output.blade_damage || 0)
 
-    if missed > 0 and b.output.detonated > 0 and is_nil(b.output.poison) do
-      "Over 30 s, Wrath trades #{missed} direct hits for #{Context.number(b.output.detonated)} chaos damage. The break-even point is #{Context.number(b.output.detonated / missed)} damage per connected hit."
+    if missed > 0 and b.output.detonated > 0 and is_nil(b.output.poison) and
+         (b.output.blade_contacts == 0 or is_number(b.output.blade_damage)) do
+      "Over 30 s, the rotation trades #{missed} direct hits for #{Context.number(gained)} extra damage. The break-even point is #{Context.number(gained / missed)} damage per connected hit."
     end
   end
 end

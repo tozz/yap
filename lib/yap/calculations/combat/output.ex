@@ -4,7 +4,7 @@ defmodule Yap.Calculations.Combat.Output do
   Preserve missing damage as unknown. Report a subtotal when only an
   explosion, a hit or an observed ally is available.
   """
-  alias Yap.Calculations.Combat.{Poison, Timeline}
+  alias Yap.Calculations.Combat.{Blades, Poison, Timeline}
   alias Yap.Calculations.Interactions.Timing
 
   @window Timeline.window()
@@ -14,7 +14,15 @@ defmodule Yap.Calculations.Combat.Output do
     actions = timeline.actions
     strikes = Enum.filter(actions, &(&1.kind in [:attack, :copy]))
     poison = Poison.run(damage.viper, strikes, values)
-    bursts = wrath(actions, damage)
+    {blades, extractions, limited} = Blades.contacts(actions, damage[:blades], values)
+    {bursts, peak} = wrath(actions, damage, blades)
+
+    blade_hits =
+      case damage[:blades] do
+        %{hit: cost} when is_number(cost) -> Enum.map(blades, fn {at, _} -> {at, cost} end)
+        _ -> []
+      end
+
     intercepted = Enum.count(strikes, &(&1.kind == :copy))
     copies = if damage.vortex, do: intercepted * damage.vortex.copies, else: 0
 
@@ -24,9 +32,10 @@ defmodule Yap.Calculations.Combat.Output do
     detonations = for {at, amount} <- bursts, amount > 0, do: {at, amount}
 
     dots = if poison, do: poison.periods, else: []
-    player = hits ++ copied ++ detonations
+    player = hits ++ copied ++ detonations ++ blade_hits
     priced = measured or (attack.use? and not is_nil(damage.decay))
     buckets = if priced, do: buckets(player, dots)
+    total = if priced, do: Enum.sum(buckets)
     allies = allies(attack, values, strikes)
     attacks = length(strikes)
 
@@ -36,6 +45,11 @@ defmodule Yap.Calculations.Combat.Output do
       poison: poison && Map.delete(poison, :periods),
       bursts: length(detonations),
       detonated: sum(detonations),
+      peak_decay: peak,
+      extractions: extractions,
+      blade_contacts: length(blades),
+      blade_limit: limited,
+      blade_damage: if(blade_hits != [], do: sum(blade_hits)),
       first_burst: first(detonations),
       interceptions: intercepted,
       copies: copies,
@@ -47,9 +61,9 @@ defmodule Yap.Calculations.Combat.Output do
       attacks: attacks,
       contacts: (attacks - intercepted) * damage.contacts + copies,
       buckets: buckets,
-      total: if(priced, do: Enum.sum(buckets)),
+      total: total,
       opening: if(priced, do: hd(buckets)),
-      sustain: if(priced, do: Enum.sum(buckets) * 1000 / @window),
+      sustain: if(priced, do: total * 1000 / @window),
       measured: measured,
       allies: allies
     }
@@ -72,27 +86,52 @@ defmodule Yap.Calculations.Combat.Output do
   defp first([{at, _} | _]), do: at
   defp sum(hits), do: Enum.sum_by(hits, &elem(&1, 1))
 
-  defp wrath(_, %{decay: nil}), do: []
+  defp wrath(_, %{decay: nil}, _), do: {[], nil}
 
-  defp wrath(actions, damage) do
-    {bursts, _, _} =
-      Enum.reduce(actions, {[], 0, 0}, fn action, {bursts, held, target} ->
-        carried = if target == action.target, do: held, else: 0
+  defp wrath(actions, damage, blades) do
+    decay = damage.decay
+    contacts = for {at, target} <- blades, do: {at, target, 1}
 
-        case action.kind do
-          :attack -> {bursts, carried + damage.contacts * damage.decay.per_hit, action.target}
-          :wrath -> {[{action.at, carried * damage.decay.multiplier} | bursts], 0, action.target}
+    primary =
+      for a <- actions,
+          a.kind in [:attack, :wrath],
+          do: {a.at, a.target, if(a.kind == :attack, do: damage.contacts, else: :burst)}
+
+    # For simultaneous contacts, an explosion consumes the hits that
+    # just landed. Decay never transfers to the next enemy.
+    events = if contacts == [], do: primary, else: Enum.sort(primary ++ contacts)
+
+    {bursts, _, _, peak} =
+      Enum.reduce(events, {[], 0, 0, 0}, fn {at, enemy, count}, {bursts, held, target, peak} ->
+        carried = if target == enemy, do: held, else: 0
+
+        case count do
+          :burst ->
+            {[{at, carried * decay.multiplier} | bursts], 0, enemy, peak}
+
+          n ->
+            total = carried + n * decay.per_hit
+            stored = if decay[:cap] in [nil, 0], do: total, else: min(total, decay.cap)
+            {bursts, stored, enemy, max(peak, stored)}
         end
       end)
 
-    Enum.reverse(bursts)
+    {Enum.reverse(bursts), peak}
   end
 
   defp buckets(hits, periods) do
-    for finish <- @bucket..@window//@bucket do
-      start = finish - @bucket
-      instant = Enum.sum(for {at, n} <- hits, at > start and at <= finish, do: n)
-      instant + integral(periods, start, finish)
+    # A hit at the exact boundary belongs to the interval just completed.
+    # Accumulate once, preserving the original order of floating point adds.
+    damage =
+      for {at, n} <- hits, at > 0 and at <= @window, reduce: :erlang.make_tuple(div(@window, @bucket), 0) do
+        totals ->
+          index = div(at - 1, @bucket)
+          put_elem(totals, index, elem(totals, index) + n)
+      end
+
+    for {amount, index} <- Enum.with_index(Tuple.to_list(damage)) do
+      start = index * @bucket
+      amount + integral(periods, start, start + @bucket)
     end
   end
 
@@ -103,7 +142,7 @@ defmodule Yap.Calculations.Combat.Output do
     )
   end
 
-  defp allies(%{mode: mode}, _, _) when mode != :full, do: []
+  defp allies(%{mode: mode}, _, _) when mode not in [:full, :refresh], do: []
 
   defp allies(attack, values, strikes) do
     companions =

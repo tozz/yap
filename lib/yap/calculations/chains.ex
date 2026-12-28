@@ -175,7 +175,8 @@ defmodule Yap.Calculations.Chains do
   def attack(_, _, _, _), do: nil
 
   def player_hit?(%{"active_skill" => %{"types" => types}, "id" => id}) when is_list(types) do
-    "Attack" in types and "Hit" in types and id != "DuplicityPlayer" and not Enum.any?(@non_player, &(&1 in types))
+    "Attack" in types and "Hit" in types and id not in ["DuplicityPlayer", "BladeVortexPlayer"] and
+      not Enum.any?(@non_player, &(&1 in types))
   end
 
   def player_hit?(_), do: false

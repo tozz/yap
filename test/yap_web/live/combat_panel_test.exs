@@ -128,7 +128,7 @@ defmodule YapWeb.CombatPanelTest do
 
     for params <- [
           %{against: "change"},
-          %{attack_ms: "900", hit_right: "125"},
+          %{attack_ms: "900", hit_right: "125", other_strategy: "direct"},
           %{against: "rotation"},
           %{attack_ms: "700"},
           %{against: "change"}
@@ -138,6 +138,8 @@ defmodule YapWeb.CombatPanelTest do
     end
 
     assert has_element?(view, "#combat-sets-hit_right[value='125']")
+    assert has_element?(view, "#combat-sets-other_strategy option[selected][value=direct]")
+    assert has_element?(view, "#combat-sets-other_cycle[value='2']")
     assert has_element?(view, "#combat-sets-attack_ms[value='700']")
     assert has_element?(view, "#copy-sets")
     assert {:ok, ws} = Explore.open(ctx.scope, plan["id"])
@@ -224,14 +226,14 @@ defmodule YapWeb.CombatPanelTest do
 
     for params <- [
           %{against: "1"},
-          %{attack_ms: "950", other_contacts: "4", hit_right: "200", cycle: "2"},
+          %{attack_ms: "950", other_contacts: "4", hit_right: "200", other_cycle: "2"},
           %{against: "rotation"},
           %{against: "1"}
         ] do
       view |> form("#combat-main-form", combat: params) |> render_submit()
     end
 
-    for {field, value} <- [attack_ms: 950, other_contacts: 4, hit_right: 200, cycle: 2] do
+    for {field, value} <- [attack_ms: 950, other_contacts: 4, hit_right: 200, other_cycle: 2] do
       assert has_element?(view, "#combat-main-#{field}[value='#{value}']")
     end
   end

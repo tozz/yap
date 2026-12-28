@@ -7,6 +7,8 @@ defmodule Yap.Explore.Combat do
   alias Yap.{Calculations, Explore, Gems}
   alias Yap.Calculations.Interactions.Context
   alias Yap.Calculations.Progression
+  alias Yap.Calculations.Target
+  alias Yap.Calculations.Combat.Settings
   alias Yap.Explore.{CharacterPlan, Routing, Trial, WeaponSets}
 
   @sets %{"1" => "Set I", "2" => "Set II", "3" => "Set III"}
@@ -16,11 +18,15 @@ defmodule Yap.Explore.Combat do
   def run(ws, at, set, source, params) when is_map(params) and map_size(params) <= 64 do
     ids = Explore.sets(ws, at)
     menu = comparisons(source, ids, set)
+    params = benchmark(source, set, menu, params)
     value = Map.get(params, "against", elem(hd(menu), 1))
 
     with true <- set in ids and List.keymember?(menu, value, 1),
          {:ok, first, second} <- pair(ws, at, set, source, value),
-         {:ok, result} <- Calculations.Combat.compare(first, second, mode(value), params, preferred(source)) do
+         params = sequence_inputs(source, value, params),
+         replay? = match?(%Routing{target: {:combat, ^set}}, source),
+         run = fn -> Calculations.Combat.compare(first, second, mode(value), params, preferred(source), replay?) end,
+         {:ok, result} <- if(params["recommend"] == "true", do: Routing.exclusive(run), else: run.()) do
       {:ok, Map.merge(result, %{against: value, menu: menu})}
     else
       false -> {:error, :invalid}
@@ -30,10 +36,63 @@ defmodule Yap.Explore.Combat do
 
   def run(_, _, _, _, _), do: {:error, :invalid}
 
+  # Initially show the very same two rotations that established the
+  # ranking. Subsequent comparisons use only the edited form fields.
+  defp benchmark(%Routing{target: {:combat, set}} = route, set, menu, params) when map_size(params) == 0 do
+    case Target.result(route) do
+      %{before: %{status: :known} = a, after: b} ->
+        if List.keymember?(menu, "change", 1) do
+          left = strategy(a)
+          # A direct swap can disable a required attack. Keep the saved
+          # encounter on the left and show that same attack as unavailable.
+          right = if b.status == :known, do: strategy(b), else: left
+
+          for {original, other} <- [attack: :other, attack_ms: :other_ms] ++ Settings.observations(),
+              value = right[to_string(original)],
+              into: left,
+              do: {to_string(other), value}
+        else
+          Map.get(b, :inputs, a.inputs)
+        end
+
+      _ ->
+        params
+    end
+  end
+
+  defp benchmark(_, _, _, params), do: params
+
+  defp strategy(%{kind: :direct, inputs: inputs}), do: Map.put(inputs, "strategy", "direct")
+  defp strategy(result), do: result.inputs
+
+  # A separate Blade Vortex socket does not add a channel to the
+  # three-step proposal. The player can still opt into it explicitly.
+  defp sequence_inputs(%WeaponSets{action: {:chain, :decay, "SkillGemWhirlingBlades", _, _}}, against, params) do
+    key = if against == "rotation", do: "extract", else: "other_extract"
+    Map.put_new(params, key, "0")
+  end
+
+  defp sequence_inputs(_, _, params), do: params
+
+  def inputs(report) do
+    for field <- report.fields ++ report.choices,
+        into: %{"against" => report.against},
+        do: {to_string(field.key), to_string(field.value)}
+  end
+
   defp preferred(%CharacterPlan{direction: %{chain: _, skills: [key]}}), do: key
   defp preferred(%WeaponSets{action: {:chain, _, key, _, _}}), do: key
+  defp preferred(%WeaponSets{action: {:orbit, _}}), do: "SkillGemWhirlingBlades"
   defp preferred(%WeaponSets{action: {:mirage, key, _}}), do: key
   defp preferred(%WeaponSets{action: {:enable, _, key}}), do: key
+
+  defp preferred(%Routing{target: {:combat, _}} = route) do
+    case Target.result(route) do
+      %{before: %{inputs: inputs}} -> inputs["attack"] || "idle"
+      _ -> nil
+    end
+  end
+
   defp preferred(%Routing{target: {key, _}}) when key in [:viper_opening, :viper_limit], do: "SkillGemViperStrike"
   defp preferred(%Routing{trial: %{outcome: key}}) when key in [:stack, :all_hits, :necrotic], do: "SkillGemViperStrike"
   defp preferred(_), do: nil
@@ -45,6 +104,7 @@ defmodule Yap.Explore.Combat do
   defp comparisons(%CharacterPlan{}, _, _), do: [@rotation]
   defp comparisons(%Routing{trial: %{scenario: :current}}, _, _), do: [@rotation]
   defp comparisons(%WeaponSets{action: {:chain, _, _, _, _}}, _, _), do: [@rotation, @change]
+  defp comparisons(%WeaponSets{action: {:orbit, _}}, _, _), do: [@rotation, @change]
   defp comparisons(_, _, _), do: [@change, @rotation]
 
   defp mode("rotation"), do: :rotation
@@ -91,7 +151,8 @@ defmodule Yap.Explore.Combat do
 
   defp pair(_, _, _, _, _), do: {:error, :invalid}
 
-  defp load(ws, at, set) do
+  @doc false
+  def load(ws, at, set) do
     with {:ok, input} <- Calculations.prepare_saved(ws, at, set),
          {:ok, %{"gems" => gems}} <- Gems.fetch(input.scaling_revision) do
       rows = Explore.snapshot(ws, at)["skills"] || []

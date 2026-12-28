@@ -5,7 +5,7 @@ defmodule Yap.Explore.Routing do
   """
   alias Yap.{Calculations, Explore, Gear, Trees}
   alias Yap.Builds.Plan
-  alias Yap.Explore.{Availability, Trial}
+  alias Yap.Explore.{Availability, CombatGoal, CombatLinks, CombatSearch, Trial}
   alias Yap.Calculations.Ascendancy.Selection
 
   alias Yap.Calculations.{
@@ -78,7 +78,26 @@ defmodule Yap.Explore.Routing do
   end
 
   @doc false
-  def search(ws, at, goal, purpose, set \\ nil, scenario \\ :general) do
+  def search(ws, at, goal, purpose, set \\ nil, scenario \\ :general)
+
+  def search(ws, at, %{primary: :combat} = goal, purpose, set, scenario) do
+    reference =
+      case scenario do
+        {:reference, original} -> original
+        _ -> ws
+      end
+
+    CombatSearch.routes(ws, at, goal, purpose, set || "1", reference)
+  end
+
+  def search(ws, at, goal, purpose, set, scenario) do
+    {scenario, providers} =
+      case scenario do
+        {:combat, "boss", grants} -> {:boss, grants}
+        {:combat, "packs", grants} -> {:packs, grants}
+        other -> {other, %{}}
+      end
+
     goal =
       case goal do
         %{level: nil} -> %{goal | level: ws.level}
@@ -87,7 +106,7 @@ defmodule Yap.Explore.Routing do
 
     with %{} = state <- Explore.snapshot(ws, at),
          {:ok, tree} <- Trees.fetch(ws.plan["revision"]),
-         {:ok, request} <- Routes.prepare(tree, ws.plan["class"], state, goal, purpose),
+         {:ok, request} <- Routes.prepare(tree, ws.plan["class"], state, goal, purpose, providers),
          request = choose_branches(ws, at, tree, request, set || "1", scenario),
          request = Map.put(request, :target, Target.selection(goal.primary, set || "1")),
          {:ok, profile} <- profile(ws, at, tree, request, purpose, set) do
@@ -280,14 +299,29 @@ defmodule Yap.Explore.Routing do
   # contribution breakdown with this side's actual items.
   @doc false
   def refit_comparison(ws, at, tree, %{kind: :tree} = goal, set, nodes) do
+    # Preserve the real goal for validation. A combat score can only be
+    # computed later when the trial supplies the original saved encounter.
+    target = Target.selection(goal.primary, set)
+    fitting = if goal.primary == :combat, do: nil, else: target
+
     with %{} = state <- Explore.snapshot(ws, at),
          {:ok, request} <- Routes.prepare(tree, ws.plan["class"], state, goal, :equipment),
-         request = Map.put(request, :target, Target.selection(goal.primary, set)),
+         request = Map.put(request, :target, fitting),
          {:ok, route} <- Routes.finish(tree, request, :complete, nodes),
          {:ok, checked} <- check(ws, at, tree, route, request),
-         nil <- Target.issue(checked),
+         true <- is_nil(request.target) or is_nil(Target.issue(checked)),
          {:ok, profile} <- profile(ws, at, tree, request, :equipment, set) do
-      {:ok, describe(ws, at, tree, request, profile, checked, nil)}
+      # CombatSearch charges actual refunds when ordering both finalists.
+      # A refit must not also earn search credit for retaining nodes.
+      profile =
+        if goal.primary == :combat and is_map(profile) do
+          Priorities.without_refunds(profile)
+        else
+          profile
+        end
+
+      result = if profile, do: describe(ws, at, tree, request, profile, checked, nil), else: checked
+      {:ok, %{result | target: target}}
     else
       _ -> :unavailable
     end
@@ -677,17 +711,43 @@ defmodule Yap.Explore.Routing do
     next = Map.put(equipped || ws, :plan, plan)
 
     with {:ok, _} <- Plan.validate(tree, plan),
-         {:ok, changes} <- differences(scenario, at, %{next | level: scenario.level}, proposal.target),
-         {:ok, saved} <- saved_changes(ws, at, next, scenario.level, proposal.target) do
+         {:ok, changes} <- differences(scenario, at, %{next | level: scenario.level}, proposal, ws),
+         {:ok, saved} <- saved_changes(ws, at, next, scenario.level, proposal) do
       delta = delta(tree, Explore.snapshot(ws, at), plan)
       {:ok, %{proposal | delta: delta, changes: changes, saved_changes: saved}}
     else
-      _ -> {:error, :incompatible}
+      {:error, reason}
+      when reason in [
+             :combat_changed,
+             :combat_missing,
+             :combat_attack,
+             :combat_viper_level,
+             :combat_interval,
+             :combat_resources,
+             :combat_defence,
+             :combat_damage
+           ] ->
+        {:error, reason}
+
+      _ ->
+        {:error, :incompatible}
     end
   end
 
   defp saved_changes(%{level: level}, _, _, level, _), do: {:ok, nil}
-  defp saved_changes(ws, at, next, _, target), do: differences(ws, at, %{next | level: ws.level}, target)
+  defp saved_changes(ws, at, next, _, proposal), do: differences(ws, at, %{next | level: ws.level}, proposal, ws)
+
+  defp differences(before, at, next, %{target: {:combat, set}, at: stage}, original) do
+    with {:ok, spec} <- CombatGoal.prepare(original, stage, set, before.level),
+         {:ok, changes} <- differences(before, at, next, nil) do
+      # Replace changes the live build. Recheck that build's own skills
+      # and passives under the fight selected on the source milestone.
+      spec = if at == stage, do: spec, else: CombatGoal.rebase(spec, before)
+      CombatGoal.compare(changes, spec, next)
+    end
+  end
+
+  defp differences(before, at, next, %{target: target}, _), do: differences(before, at, next, target)
 
   defp differences(before, at, next, target) do
     old_sets = Explore.sets(before, at)
@@ -817,7 +877,15 @@ defmodule Yap.Explore.Routing do
   # Validate the same guide we will save. Removing an excluded target
   # can promote its interim or remove the last use of a third set.
   def project(%{plan: plan, availability: rules}, proposal, :copy) do
-    plan |> project(proposal, :copy) |> Trial.remove_excluded(rules.excluded)
+    copy = plan |> project(proposal, :copy) |> Trial.remove_excluded(rules.excluded)
+
+    case proposal do
+      %{trial: %Trial{scenario: :improve, support: %{} = support}} ->
+        Map.update!(copy, "skills", &CombatLinks.add(&1, support))
+
+      _ ->
+        copy
+    end
   end
 
   def project(%{plan: plan}, proposal, :replace), do: project(plan, proposal, :replace)
