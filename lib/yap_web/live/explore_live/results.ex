@@ -182,21 +182,23 @@ defmodule YapWeb.ExploreLive.Results do
   def full_slot_name(slot), do: slot_name(slot)
 
   def item_details(item, entry) do
-    rolls =
-      entry["rolls"]
-      |> Enum.sort()
-      |> Enum.map_join(" · ", fn {key, amount} -> roll(key, amount) end)
-
     damage =
       for type <- Yap.Calculations.WeaponDamage.types(), range = entry["damage"][type] do
         "#{range["min"]}–#{range["max"]} #{type}"
       end
 
-    [item[:variant], entry["label"], rolls | damage]
+    review = if map_size(entry[:excluded] || %{}) > 0, do: "Check saved rolls"
+
+    [item[:variant], entry["label"], roll_summary(entry["rolls"]), review | damage]
     |> Enum.reject(&(&1 in [nil, ""]))
     |> Enum.join(" · ")
   end
 
+  def roll_summary(rolls) do
+    rolls |> Enum.sort() |> Enum.map_join(" · ", fn {key, amount} -> roll(key, amount) end)
+  end
+
+  defp roll("elemental_resistances", amount), do: "#{amount}% to all elemental resistances"
   defp roll(key, amount) when key in ~w(attack_speed poison_chance), do: "#{amount}% #{String.replace(key, "_", " ")}"
   defp roll(key, amount) when key in ~w(fire cold lightning chaos), do: "#{amount}% #{key} resistance"
   defp roll("all", amount), do: "#{amount} to all attributes"

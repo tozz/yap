@@ -150,19 +150,14 @@ defmodule Yap.Trees.Importer do
 
     validate!(nodes, roster)
 
-    used =
-      for c <- classes,
-          branch <- [c | c["ascendancies"]],
-          {_, key} <- branch["overridePairs"] || %{},
-          do: to_string(key)
-
-    skills = Map.merge(grants(real), grants(Map.take(data["skillOverrides"] || %{}, used)))
+    overrides = Choices.overrides(data)
+    skills = Map.merge(grants(real), grants(overrides))
 
     %{
       schema: 2,
       nodes: nodes,
       classes: roster,
-      choices: Choices.extract!(real, roster),
+      choices: Choices.extract!(real, roster, overrides),
       grants: skills,
       limits: %{quests: 24, ascendancy: 8, level: 100}
     }

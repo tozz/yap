@@ -1,7 +1,7 @@
 defmodule YapWeb.CharacterLive.Options do
   @moduledoc false
 
-  alias Yap.Calculations.Objective
+  alias Yap.Calculations.{Grants, Objective}
   alias Yap.Explore.CharacterPlan.Draft
   alias YapWeb.ExploreLive.{ItemRules, Passives, Results}
 
@@ -20,7 +20,15 @@ defmodule YapWeb.CharacterLive.Options do
   end
 
   def matches(ctx, "skill", query, page) do
-    query = String.downcase(String.trim(query))
+    query = query |> String.trim() |> String.downcase() |> String.replace("’", "'")
+
+    direct = Map.get(ctx, :grants, [])
+
+    grants =
+      for grant <- direct ++ Grants.variants(ctx, direct),
+          query != "",
+          match = match_grant(ctx, grant, query),
+          do: match
 
     for {id, gem} <- ctx.gems,
         query != "",
@@ -28,6 +36,7 @@ defmodule YapWeb.CharacterLive.Options do
         String.contains?(String.downcase(gem["name"]), query) do
       skill(gem, id)
     end
+    |> Enum.concat(grants)
     |> Enum.sort_by(&{not String.starts_with?(String.downcase(&1.label), query), &1.label, &1.id})
     |> limit(page)
   end
@@ -42,6 +51,48 @@ defmodule YapWeb.CharacterLive.Options do
       %{label: label, id: to_string(key), detail: nil, options: []}
     end
     |> limit(page)
+  end
+
+  defp match_grant(ctx, grant, query) do
+    label = grant[:label] || grant.name
+    shared = Enum.any?([grant.name, label, grant.provider], &String.contains?(String.downcase(&1), query))
+
+    matches =
+      for {button, skill} <- grant_choices(ctx, grant, label),
+          names = Enum.map(Passives.tabs(ctx.tree, label, skill), & &1.name),
+          shared or Enum.any?(names, &String.contains?(String.downcase(&1), query)),
+          do: {button, names}
+
+    if matches != [] do
+      options = for {button, _} <- matches, button, do: button
+      names = Enum.flat_map(matches, &elem(&1, 1))
+      [_ | related] = Enum.uniq_by([grant.name, label | names], &String.downcase/1)
+      pinned = ctx.draft.pins[grant.key]
+
+      %{
+        label: grant.name,
+        id: Grants.target(grant),
+        detail: Enum.join(["#{grant.ascendancy} · Requires #{grant.provider}" | related], " · "),
+        options: options,
+        other_choice: pinned && options != [] && not List.keymember?(options, pinned, 1)
+      }
+    end
+  end
+
+  defp grant_choices(_, %{choice: choice, skill: skill}, _), do: [{{"Require", choice}, skill}]
+
+  # A shared provider can grant a skill with a different follow-up on
+  # each choice. A search for the follow-up should offer only its choice.
+  defp grant_choices(ctx, grant, label) do
+    case ctx.tree.choices["options"][grant.key] do
+      nil ->
+        [{nil, nil}]
+
+      choices ->
+        passives = passive_context(%{ctx | draft: %{ctx.draft | ascendancy: grant.branch}})
+        buttons = Passives.describe(passives, grant.key).options
+        Enum.zip_with(buttons, choices, fn button, choice -> {button, choice["grants"][label]} end)
+    end
   end
 
   defp words(label), do: String.split(label, ~r/[^a-z0-9]+/, trim: true)
@@ -89,6 +140,41 @@ defmodule YapWeb.CharacterLive.Options do
 
   def branch(branches, id), do: Map.get(branches, id, "No Ascendancy")
 
+  def remaining(budget) do
+    case budget.ascendancy_limit - budget.ascendancy do
+      1 -> "1 Ascendancy point left."
+      count -> "#{count} Ascendancy points left."
+    end
+  end
+
+  def open_points(%{budget: budget}) when budget.ascendancy_limit - budget.ascendancy == 1 do
+    "Keep it for the next branch or choose a nearby passive in the editor."
+  end
+
+  def open_points(%{plan: plan}) do
+    nodes = plan["allocated"]
+
+    case plan["ascendancy"] do
+      "Witch2" when not is_map_key(nodes, "8415") ->
+        "Sanguimancy unlocks this branch for free and adds a base life cost to skills. Pin it to plan with that cost."
+
+      "Duelist1" when not is_map_key(nodes, "635") ->
+        "Choose a Warband skill under Lessons in War before planning its branch."
+
+      "Ranger1" when not is_map_key(nodes, "42416") ->
+        "Choose a Projectile Proximity Specialisation to open the path to Endless Munitions."
+
+      "Duelist2" when not is_map_key(nodes, "52121") ->
+        "Choose a Lead the Crusade variant to specialise your Glory skills."
+
+      "Shadow1" when not is_map_key(nodes, "11312") ->
+        "Into the Shadows needs a Stealth variant. Search for the skill to choose one."
+
+      _ ->
+        "Pin another passive or choose how to spend them in the editor."
+    end
+  end
+
   def directions(ctx, choices) do
     for {choice, index} <- Enum.with_index(choices) do
       dir = choice.direction
@@ -98,7 +184,7 @@ defmodule YapWeb.CharacterLive.Options do
   end
 
   def skills(ctx, choice) do
-    for row <- choice.plan["skills"] do
+    for row <- choice.plan["skills"] || [] do
       %{
         skill: skill(ctx.gems[row["id"]], row["id"]),
         required: row["id"] in ctx.draft.skills,
@@ -171,6 +257,7 @@ defmodule YapWeb.CharacterLive.Options do
   def message({:mechanic, key, []}),
     do: "No verified source for #{Yap.Calculations.Mechanics.label(key)}. Change the mechanic."
 
+  def message({:choice_before, node, target}), do: "Choose an effect for #{node} before requiring #{target}."
   def message({:unreachable, _}), do: "Couldn’t connect the required passives. Remove one and try again."
   def message(:third_companion), do: "This adds a third companion type. Choose three types or remove a companion."
   def message({:payload, name}), do: "#{name} needs a socketed skill. This planner currently links supports only."
@@ -190,6 +277,18 @@ defmodule YapWeb.CharacterLive.Options do
   def message(:skills), do: "Choose up to three compatible skills and check their support restrictions."
   def message(:skill_data), do: "Weapon requirements are missing for this skill in this export. Try a different skill."
   def message(:source), do: "A mechanic source is missing in this export. Change the mechanic."
+  def message(:grant), do: "Choose an available skill for this Ascendancy."
+
+  def message(:ritual),
+    do: "Queen’s Procession requires the endgame Ritual unlock. Confirm the unlock or change the target."
+
+  def message({:skill_level, skill, level}),
+    do: "#{skill} requires level #{level}. Raise the target level or choose an earlier skill."
+
+  def message({:squire_level, skill, level}),
+    do:
+      "Your Squire can use #{skill} when you reach level #{level}. Choose an earlier attack or raise the target level."
+
   def message(:synergy), do: "Choose an available skill sequence and encounter."
 
   def message(reason) when reason in [:weapon, :hands],

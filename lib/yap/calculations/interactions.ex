@@ -1,0 +1,111 @@
+defmodule Yap.Calculations.Interactions do
+  @moduledoc """
+  Short encounter projections for a verified equipment set. These are
+  conditional examples. They never add their output to passive totals or
+  assign a steady-state damage score to an unverified rotation.
+  """
+
+  alias Yap.Calculations.Character
+  alias Yap.Calculations.Interactions.{Assassin, Context, Curses, Knight, Remnants, Resources, Swarm}
+
+  @scenarios [opening: "First action", packs: "Packs", boss: "Boss without adds"]
+  @modules [Assassin, Knight, Remnants, Curses, Resources, Swarm]
+
+  def scenarios, do: @scenarios
+
+  def scenario(value) do
+    Enum.find_value(@scenarios, :packs, fn {id, _} -> if value == Atom.to_string(id), do: id end)
+  end
+
+  def project(input, report, rows, gems, opts \\ []) do
+    if Character.supported?(input) and Keyword.get(opts, :scenario, :packs) in Keyword.keys(@scenarios) do
+      input
+      |> Context.build(report, rows, gems, opts)
+      |> run(Keyword.get(opts, :params, %{}))
+    end
+  end
+
+  defp run(ctx, params) do
+    ctx = Remnants.consider(ctx, params)
+    modules = Enum.filter(@modules, & &1.applies?(ctx))
+
+    if modules != [] do
+      fields =
+        (common(ctx, modules) ++ Enum.flat_map(modules, & &1.fields(ctx)))
+        |> Enum.uniq_by(& &1.key)
+        |> Enum.map(&Map.put(&1, :value, read(&1, params)))
+
+      values = Map.new(fields, &{&1.key, &1.value})
+      ctx = Map.put(ctx, :darkness_pickups, Remnants.darkness(ctx, values))
+      results = Enum.flat_map(modules, & &1.evaluate(ctx, values))
+
+      if results != [] do
+        %{
+          scenario: ctx.scenario,
+          window: if(ctx.scenario == :opening, do: 0, else: 30),
+          rank: ctx.rank,
+          viper_rank: if(Enum.any?(results, &(&1.key == :poison)), do: ctx.viper_rank),
+          fields: fields,
+          results: results,
+          limits: limits(ctx)
+        }
+      end
+    end
+  end
+
+  defp common(ctx, modules) do
+    critical =
+      if ctx.scenario != :opening and not Context.has?(ctx, :no_critical_hits) and
+           (Context.skill(ctx, "GrimBargainPlayer") || Context.skill(ctx, "ManaRemnantsPlayer")) do
+        Context.field(:critical, "Seconds between critical hits (0 for none)", 2, 0..30)
+      end
+
+    kills =
+      if ctx.scenario == :packs and Enum.any?(modules, & &1.kills?(ctx)) do
+        Context.field(:kills, "Kills per second", 2, 0..50)
+      end
+
+    ward =
+      if ctx.offer_ward do
+        Context.field(:ward, "Hypothetical Remnants of Kalguur and Explosive Transmutation", 0, 0..1)
+      end
+
+    Enum.reject([critical, kills, ward], &is_nil/1)
+  end
+
+  defp limits(ctx) do
+    Enum.reject(
+      [
+        spirit(ctx),
+        if(ctx.cost.unknown != [],
+          do: "Additional reservations need checking for #{Enum.join(ctx.cost.unknown, ", ")}."
+        ),
+        if(ctx.cost.life != [], do: "Life reservation on #{Enum.join(ctx.cost.life, ", ")} is excluded."),
+        if(map_size(ctx.report.blocked) > 0, do: "Equipment that fails its requirements cannot supply an effect.")
+      ],
+      &is_nil/1
+    )
+  end
+
+  defp spirit(%{cost: %{base: 0}}), do: nil
+
+  defp spirit(ctx) do
+    if Context.has?(ctx, :no_spirit) do
+      "The build has no Spirit. Skills that still require it are inactive."
+    else
+      "Assumes #{ctx.cost.base} base Spirit can be reserved."
+    end
+  end
+
+  # Inputs are observations, never effect IDs, stats or client-supplied
+  # formulae. Only parse small, whole, in-range values for visible fields.
+  defp read(field, params) do
+    with true <- is_map(params),
+         raw when is_binary(raw) and byte_size(raw) <= 8 <- params[to_string(field.key)],
+         {n, ""} when n >= field.min and n <= field.max <- Integer.parse(raw) do
+      n
+    else
+      _ -> field.default
+    end
+  end
+end

@@ -198,10 +198,47 @@ defmodule Yap.Calculations.Synergies.Hit do
     end
   end
 
+  # The stab can hit once per dagger. Presence is independent of skill
+  # rank and includes links that the numerical damage model may omit.
+  def poison_hands(input, report, skill, verified \\ nil) do
+    verified = verified || reliable_effects(input, report)
+
+    for side <- ["main", "off"],
+        slot = side <> input.weapon_set,
+        %{type: "Dagger"} = weapon <- [input.equipment.items[slot]],
+        not Map.has_key?(report.blocked, slot) do
+      measured = ranges(weapon)
+      known = poison_source?(measured, skill, verified, report.blockers)
+
+      cond do
+        measured == %{} -> :unknown
+        known != poison_source?(measured, skill, report.totals, report.blockers) -> :unknown
+        known -> :eligible
+        true -> :ineligible
+      end
+    end
+  end
+
+  defp reliable_effects(input, report) do
+    provisional =
+      for slot <- Report.unverified_slots(report), item = input.equipment.items[slot], flag <- item.flags, do: flag
+
+    Map.drop(report.totals, provisional)
+  end
+
+  defp poison_source?(measured, skill, totals, blockers) do
+    types = types(measured, "SkillGemViperStrike", skill, totals, blockers)
+
+    Enum.any?(types, &(&1 in ["physical", "chaos"])) or
+      (types != [] and Map.get(totals, :all_hit_damage, 0) > 0)
+  end
+
   defp types(ctx, key, totals) do
     weapon = ctx.input.equipment.items["main" <> ctx.input.weapon_set]
-    measured = ranges(weapon)
-    skill = ctx.skills[key]
+    types(ranges(weapon), key, ctx.skills[key], totals, ctx.report.blockers)
+  end
+
+  defp types(measured, key, skill, totals, blockers) do
     base = if measured == %{}, do: WeaponDamage.types(), else: present(measured)
 
     added =
@@ -214,13 +251,13 @@ defmodule Yap.Calculations.Synergies.Hit do
     |> Enum.uniq()
     |> Enum.reject(fn
       "chaos" ->
-        skill.no_chaos or not is_nil(ctx.report.blockers[:chaos_damage])
+        skill.no_chaos or not is_nil(blockers[:chaos_damage])
 
       "physical" ->
-        not is_nil(ctx.report.blockers[:physical_damage])
+        not is_nil(blockers[:physical_damage])
 
       type ->
-        skill.stats["deal_no_elemental_damage"] == 1 or not is_nil(ctx.report.blockers[@goals[type]])
+        skill.stats["deal_no_elemental_damage"] == 1 or not is_nil(blockers[@goals[type]])
     end)
   end
 

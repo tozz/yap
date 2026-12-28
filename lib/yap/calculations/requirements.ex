@@ -175,7 +175,7 @@ defmodule Yap.Calculations.Requirements do
   @doc "Whether the item itself can be verified independently of level and attribute investment."
   def verifiable?(item) do
     is_map_key(item.requirements, :str) and not is_nil(item.requirements.level) and
-      not (item.unique and item.flags == [])
+      (not item.unique or item.flags != [] or item.reviewed)
   end
 
   defp paired?(%{type: type}), do: type in @paired
@@ -334,6 +334,24 @@ defmodule Yap.Calculations.Requirements do
 
   defp available(:dex, attrs, %{int_for_dex: 1}), do: max(attrs.dex, attrs.int)
   defp available(key, attrs, _), do: Map.fetch!(attrs, key)
+
+  @doc "Check both the equipped set and the subset whose requirements are verified."
+  def checked_weapon(skill, active, verified, set, totals) do
+    {status, restrictions} = weapon(skill, active, set, totals)
+    # A provisional quiver cannot invalidate a verified bow. Only mark a
+    # requirement uncertain when it actually depends on a provisional item.
+    weapon =
+      if map_size(verified) == map_size(active) do
+        status
+      else
+        case weapon(skill, verified, set, totals) do
+          {^status, _} -> status
+          _ -> :unknown
+        end
+      end
+
+    {weapon, restrictions}
+  end
 
   def weapon(%{"weapon_restrictions" => restrictions, "types" => types}, active, set, totals)
       when is_list(restrictions) and is_list(types) do

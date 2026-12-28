@@ -4,7 +4,7 @@ defmodule YapWeb.ExploreLive do
   alias Yap.{Explore, Trees}
   alias Yap.Calculations.{Equipment, Mechanics}
   alias Yap.Gear.Picker
-  alias YapWeb.ExploreLive.{Discover, Estimates, Finder, Improve, Inventory, ItemRules, Results}
+  alias YapWeb.ExploreLive.{Discover, Encounter, Estimates, Finder, Improve, Inventory, ItemRules, Results}
   import YapWeb.ExploreLive.Results, only: [numeral: 1, slot_name: 1]
 
   @impl true
@@ -263,7 +263,7 @@ defmodule YapWeb.ExploreLive do
     sets = Explore.sets(workspace, at)
     set = if requested in sets, do: requested, else: "1"
 
-    with {:ok, report} <- Explore.report(socket.assigns.current_scope, workspace, at, set),
+    with {:ok, report, encounter} <- Explore.character(socket.assigns.current_scope, workspace, at, set),
          {:ok, tree} <- Trees.fetch(plan["revision"]),
          {:ok, picker} <- Picker.fetch(plan["version"], workspace.revision) do
       slots = Equipment.slots(set)
@@ -306,6 +306,7 @@ defmodule YapWeb.ExploreLive do
         set: set,
         equipped: equipped,
         report: report,
+        encounter: encounter,
         provisional: Yap.Calculations.Report.incomplete?(report),
         viper: not is_nil(report.viper),
         viper_form: to_form(%{"level" => workspace.viper_level}, as: nil),

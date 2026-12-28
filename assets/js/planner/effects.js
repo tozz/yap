@@ -17,7 +17,7 @@ export function parseEffect(source) {
   return { parts, skill, text: parts.map((part) => part.label ?? part).join("") };
 }
 
-export function readEffects(node, lines, references, grants, owner = node) {
+export function readEffects(node, lines, references, { grants, choices }, owner = node) {
   node.effects = lines.map(parseEffect);
   node.stats = node.effects.map((effect) => effect.text);
   node.search = [node.name, ...node.stats].join(" ").toLowerCase();
@@ -29,7 +29,13 @@ export function readEffects(node, lines, references, grants, owner = node) {
     if (skill?.description) {
       if (skill.tags) effect.tags = parseEffect(skill.tags);
       effect.description = parseEffect(skill.description);
-      effect.skillText = [effect.tags?.text, effect.description.text].join(" ").toLowerCase();
+      effect.tabs = (skill.tabs ?? choices?.grantTabs?.[effect.skill] ?? []).map(({ name, description }) => ({
+        description: parseEffect(description),
+        name,
+      }));
+      effect.skillText = [effect.tags?.text, effect.description.text, ...effect.tabs.flatMap((tab) => [tab.name, tab.description.text])]
+        .join(" ")
+        .toLowerCase();
       node.search += ` ${effect.skillText}`;
     }
     for (const { id } of referenceParts(effect)) {
@@ -42,7 +48,12 @@ export function readEffects(node, lines, references, grants, owner = node) {
 
 export function referenceParts(effect) {
   if (!effect.description) return effect.parts;
-  return [...effect.parts, ...(effect.tags?.parts ?? []), ...effect.description.parts];
+  return [
+    ...effect.parts,
+    ...(effect.tags?.parts ?? []),
+    ...effect.description.parts,
+    ...effect.tabs.flatMap((tab) => tab.description.parts),
+  ];
 }
 
 function line(tag, effect, tree) {
@@ -76,11 +87,39 @@ function line(tag, effect, tree) {
   return root;
 }
 
-export function effectLine(effect, tree) {
-  if (!tree || !effect.description) return line("p", effect, tree);
+function related(name, description, tree) {
+  const section = document.createElement("div");
+  section.className = "related";
+  const label = document.createElement("b");
+  label.textContent = name;
+  section.append(label);
+  if (description) section.append(line("p", description, tree));
+  return section;
+}
+
+function skillDetails(effect, tree) {
   const disclosure = document.createElement("details");
   disclosure.append(line("summary", effect));
   if (effect.tags) disclosure.append(line("small", effect.tags, tree));
   disclosure.append(line("p", effect.description, tree));
   return disclosure;
+}
+
+export function effectLine(effect, tree) {
+  if (!effect.description) return line("p", effect, tree);
+  const primary = tree ? skillDetails(effect, tree) : line("p", effect);
+  if (tree && !effect.tabs.length) return primary;
+
+  // Keep the extra action visible even with the primary description
+  // folded. The transient hint has no controls and can't scroll.
+  const grant = document.createElement("div");
+  grant.className = "grant";
+  grant.append(primary);
+  if (!tree && effect.tabs.length !== 1) {
+    if (effect.tabs.length) grant.append(related(effect.tabs.map((tab) => tab.name).join(" · ")));
+    grant.append(line("p", effect.description));
+  } else {
+    for (const tab of effect.tabs) grant.append(related(tab.name, tab.description, tree));
+  }
+  return grant;
 }

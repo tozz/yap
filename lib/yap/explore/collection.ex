@@ -7,6 +7,7 @@ defmodule Yap.Explore.Collection do
   use Ecto.Schema
   import Ecto.Query
   alias Yap.{GameData, Gear, Repo}
+  alias Yap.Calculations.Equipment
   alias Yap.Gear.Snapshot
   alias Yap.Users.Scope
 
@@ -35,8 +36,32 @@ defmodule Yap.Explore.Collection do
           query
         end
 
-      Repo.one(query, log: false) || %__MODULE__{user_id: owner, gear_revision: revision}
+      case Repo.one(query, log: false) do
+        nil -> %__MODULE__{user_id: owner, gear_revision: revision}
+        collection -> measurements(collection)
+      end
     end
+  end
+
+  defp measurements(collection) do
+    with {:ok, gear} <- Gear.fetch(collection.gear_revision) do
+      items = Map.new(collection.items, fn {id, item} -> {id, Equipment.measured(gear, item)} end)
+      %{collection | items: items}
+    else
+      _ -> collection
+    end
+  end
+
+  # Only an explicit edit replaces the source measurements. Updating a
+  # different item, a loadout or the level must leave these values intact.
+  defp stored_items(items) do
+    Map.new(items, fn
+      {id, %{measured: original} = entry} ->
+        {id, entry |> Map.drop([:measured, :excluded]) |> Map.put("rolls", original)}
+
+      entry ->
+        entry
+    end)
   end
 
   # A build without guide targets keeps using its own previous pin across
@@ -75,7 +100,7 @@ defmodule Yap.Explore.Collection do
       user_id: scope.user.id,
       gear_revision: collection.gear_revision,
       version: 1,
-      items: collection.items,
+      items: stored_items(collection.items),
       loadouts: collection.loadouts,
       inserted_at: now,
       updated_at: now
@@ -95,7 +120,11 @@ defmodule Yap.Explore.Collection do
             c.gear_revision == ^collection.gear_revision and c.version == ^collection.version
 
     update = [
-      set: [items: collection.items, loadouts: collection.loadouts, updated_at: DateTime.utc_now(:microsecond)],
+      set: [
+        items: stored_items(collection.items),
+        loadouts: collection.loadouts,
+        updated_at: DateTime.utc_now(:microsecond)
+      ],
       inc: [version: 1]
     ]
 

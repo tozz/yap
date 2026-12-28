@@ -6,11 +6,12 @@ defmodule Yap.Explore.CharacterPlan do
   """
   alias Yap.{Builds, Calculations, Explore, Repo}
   alias Yap.Builds.{Allocation, Plan}
-  alias Yap.Calculations.{Mechanics, Objective}
+  alias Yap.Calculations.{Grants, Interactions, Mechanics, Objective, Progression, Routes, Squire}
+  alias Yap.Calculations.Ascendancy.Effects
   alias Yap.Calculations.Mechanics.Sources
   alias Yap.Calculations.Synergies.{Checks, Links}
   alias Yap.Explore.{Availability, Collection, Goals, Routing}
-  alias Yap.Explore.CharacterPlan.{Directions, Draft, Loadout, Sequences}
+  alias Yap.Explore.CharacterPlan.{Directions, Draft, Granted, Loadout, Sequences}
 
   @derive {Inspect, only: [:budget]}
   defstruct [
@@ -23,9 +24,32 @@ defmodule Yap.Explore.CharacterPlan do
     :budget,
     :proof,
     :sequence,
+    :branches,
+    :encounter,
+    :squire,
     :optional,
     :warnings
   ]
+
+  @doc "Re-evaluate a generated preview without applying it or saving encounter settings."
+  def encounter(
+        %Yap.Users.Scope{user: %{id: owner}} = scope,
+        %__MODULE__{draft: %{owner: owner} = draft} = preview,
+        params
+      )
+      when is_binary(owner) do
+    inventory = if draft.use_owned, do: Draft.inventory(scope, draft), else: %{version: nil, items: %{}}
+
+    if inventory.version == preview.inventory_version do
+      ws = Loadout.workspace(%{draft: draft, inventory: inventory}, preview.plan, preview.equipment)
+      ws = %{ws | squire_skill: preview.squire && preview.squire.attack}
+      Explore.encounter(scope, ws, :current, "1", params)
+    else
+      {:error, :stale}
+    end
+  end
+
+  def encounter(_, _, _), do: {:error, :unavailable}
 
   def generate(scope, draft) do
     with {:ok, ctx} <- context(scope, draft) do
@@ -73,7 +97,7 @@ defmodule Yap.Explore.CharacterPlan do
          base = Plan.new(ctx.tree, draft.class, false),
          {:ok, input} <- Calculations.prepare(base, draft.gear_revision) do
       sources = Sources.load(ctx.tree, %{input | scaling_revision: draft.gem_revision, ascendancy: draft.ascendancy})
-      {:ok, Map.put(ctx, :sources, sources)}
+      {:ok, Map.merge(ctx, %{sources: sources, grants: Grants.options(ctx)})}
     end
   end
 
@@ -107,14 +131,28 @@ defmodule Yap.Explore.CharacterPlan do
           if empty_start?(setup.goal) do
             verify(ctx, setup, equipment, plan)
           else
-            with {:ok, results} <- Routing.search(ws, :current, setup.goal, :routes, "1") do
+            with {:ok, results} <- Routing.search(ws, :current, setup.goal, :routes, "1", ctx.draft.scenario) do
               first_working(results.routes, fn route ->
                 verify(ctx, setup, equipment, Routing.project(plan, route, :copy))
               end)
+            else
+              {:error, {:unreachable, key}} -> prerequisite(ctx.tree, plan, setup.goal, key)
+              error -> error
             end
           end
         end
       end)
+    end
+  end
+
+  defp prerequisite(tree, plan, goal, key) do
+    with {:ok, request} <- Routes.prepare(tree, plan["class"], plan, goal),
+         true <- key in request.asc,
+         {:ok, path} <- Routes.review_path(tree, request, %{}, key),
+         needed when is_binary(needed) <- Enum.find(request.asc_choices, &(&1 in path)) do
+      {:error, {:choice_before, tree.nodes[needed]["name"], tree.nodes[key]["name"]}}
+    else
+      _ -> {:error, {:unreachable, key}}
     end
   end
 
@@ -130,6 +168,12 @@ defmodule Yap.Explore.CharacterPlan do
           {:halt, success}
 
         {:error, reason} = error when reason in [:equipment, :hands, :weapon] ->
+          {:cont, error}
+
+        {:error, :no_spirit} = error when is_map_key(item, :grant) ->
+          {:cont, error}
+
+        {:error, {:skill_level, _, _}} = error when is_map_key(item, :sequence) or is_map_key(item, :grant) ->
           {:cont, error}
 
         {:error, {:blocked, _}} = error when is_map_key(item, :sequence) or is_map_key(item.copies, "main1") ->
@@ -150,12 +194,14 @@ defmodule Yap.Explore.CharacterPlan do
     |> Map.merge(%{
       "name" => if(Plan.valid_name?(name), do: name, else: d.class <> " build"),
       "ascendancy" => dir.branch,
-      "skills" => setup.skills,
       "gear" => equipment.targets,
-      "gem_revision" => d.gem_revision,
       "gear_revision" => d.gear_revision
     })
+    |> player_skills(setup.skills, d.gem_revision)
   end
+
+  defp player_skills(plan, [], _), do: plan
+  defp player_skills(plan, rows, revision), do: Map.merge(plan, %{"skills" => rows, "gem_revision" => revision})
 
   defp verify(ctx, setup, equipment, plan) do
     %{tree: tree, draft: draft} = ctx
@@ -168,6 +214,8 @@ defmodule Yap.Explore.CharacterPlan do
          {:ok, input} <- Calculations.prepare_saved(ws, :current, "1"),
          report = Calculations.evaluate(input),
          :ok <- usable(ws, input, report),
+         :ok <- Progression.check(setup.skills, ctx.gems, draft.level),
+         :ok <- Granted.verify(setup, input, report),
          cost = Links.cost(setup.skills, ctx.gems, input),
          {:ok, skill_warnings} <- skill_constraints(ctx, setup, report, cost),
          {:ok, proof} <- prove(setup.direction.mechanic, tree, input, report),
@@ -175,7 +223,8 @@ defmodule Yap.Explore.CharacterPlan do
          {:ok, sequence} <- Sequences.verify(ctx, setup, input, report, cost),
          warnings = skill_warnings ++ restrictions(setup.skills, input, report.totals, additional),
          plan = %{plan | "gear" => Loadout.adjust(plan["gear"], report, ctx.picker)},
-         plan = Map.put(plan, "notes", notes(setup.direction, proof, warnings, sequence)),
+         branches = Effects.allocated(tree, input, draft.scenario),
+         plan = Map.put(plan, "notes", notes(setup, proof, warnings, sequence, branches)),
          {:ok, _} <- Plan.validate(tree, plan) do
       {:ok,
        %__MODULE__{
@@ -189,6 +238,13 @@ defmodule Yap.Explore.CharacterPlan do
          budget: budget,
          proof: proof,
          sequence: sequence,
+         branches: branches,
+         encounter:
+           Interactions.project(input, report, setup.skills, ctx.gems,
+             scenario: draft.scenario,
+             squire: setup.squire && setup.squire.attack
+           ),
+         squire: setup.squire,
          optional: draft.availability.mode == :ssf and equipment.drops != []
        }}
     end
@@ -212,6 +268,10 @@ defmodule Yap.Explore.CharacterPlan do
       Enum.any?(ids, &(&1 in ~w(SkillGemViperStrike SkillGemPoisonBurstArrow SkillGemVipersBite SkillGemPlagueBearer)))
 
     cond do
+      not Mechanics.companions_allowed?(report, cost.companions) ->
+        {:error,
+         {:blocked, "This tree needs permission to use #{length(cost.companions)} different companions together."}}
+
       uses_spirit and Map.get(report.totals, :no_spirit, 0) > 0 ->
         {:error, :no_spirit}
 
@@ -371,7 +431,11 @@ defmodule Yap.Explore.CharacterPlan do
     end
   end
 
-  defp notes(direction, proof, warnings, sequence) do
+  defp notes(setup, proof, warnings, sequence, branches) do
+    direction = setup.direction
+    ally = if setup.squire, do: Squire.note(setup.squire)
+    reasons = for branch <- branches, branch.reason, do: "#{branch.name} · #{branch.reason}"
+
     caution =
       case direction.mechanic do
         key when key in [:two, :three] ->
@@ -387,7 +451,8 @@ defmodule Yap.Explore.CharacterPlan do
 
     limits = "Set I target. Check gem tiers, sockets, reservation and actual item rolls before switching."
 
-    ([direction.play, direction.switch] ++
+    ([direction.play, direction.switch, ally] ++
+       reasons ++
        Sequences.notes(sequence) ++ [caution, limits | warnings ++ ((proof && proof.notes) || [])])
     |> Enum.reject(&is_nil/1)
     |> Enum.uniq()
@@ -434,6 +499,7 @@ defmodule Yap.Explore.CharacterPlan do
     id = plan["id"]
     inventory = ctx.inventory
     actual = %{"slots" => checked.equipment.copies, "level" => ctx.draft.level, "sequence" => 1}
+    actual = if checked.squire, do: Map.put(actual, "squire_skill", checked.squire.attack), else: actual
     loadouts = Map.put(inventory.loadouts, id, actual)
     ws = %Explore{plan: plan, level: ctx.draft.level}
 

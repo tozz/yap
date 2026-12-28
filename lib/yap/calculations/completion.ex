@@ -9,6 +9,7 @@ defmodule Yap.Calculations.Completion do
   alias Yap.Builds.Allocation
   alias Yap.Calculations
   alias Yap.Calculations.{Ascendancy, Branches, Detours, Priorities, Routes, Target}
+  alias Yap.Calculations.Ascendancy.Selection
 
   # Widening a greedy search can change its very first purchase. Keep
   # every ordinary trial and compete with it from the cheapest seed.
@@ -161,6 +162,10 @@ defmodule Yap.Calculations.Completion do
 
   defp seed(tree, request, profile, route) do
     nodes = Ascendancy.allocate(tree, request, profile, route)
+    # Weighted and measured bonuses take precedence. For a calculated
+    # objective, reserve room for gear requirements and new damage sources
+    # until the fitted result has been checked.
+    nodes = if profile.target, do: nodes, else: Selection.extend(tree, request, nodes)
     {nodes, Detours.capacity(route)}
   end
 

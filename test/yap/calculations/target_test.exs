@@ -125,7 +125,17 @@ defmodule Yap.Calculations.TargetTest do
     assert Target.score(crit) == Target.score(alone)
     assert Keyword.fetch!(crit.insights.benefits, :critical_unique) > 0
     assert crit.insights.score > alone.insights.score
-    assert crit.budget.ascendancy > alone.budget.ascendancy
+    assert crit.tree["allocated"]["49159"]
+    assert crit.budget.ascendancy == alone.budget.ascendancy
+
+    # With one point left after Poison Damage, the secondary weight
+    # decides which small bonus to buy at the same measured result.
+    scarce = %{goal | ascendancy_points: 2}
+    {plain, _} = run(equipped, scarce)
+    {weighted, _} = run(equipped, %{scarce | weights: %{critical_unique: 10}})
+    assert Target.score(plain) == Target.score(weighted)
+    refute plain.tree["allocated"]["49159"]
+    assert weighted.tree["allocated"]["49159"]
   end
 
   test "tie-breakers choose between equally good shortest paths when no points remain" do

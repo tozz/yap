@@ -221,7 +221,19 @@ export function details(editor) {
     );
   }
 
-  function showChoices(route) {
+  // A repeated grant can have a different follow-up on each choice.
+  // Show the common effects once, and keep each variant on its own card.
+  function sharedEffects(node) {
+    if (!node.options) return node.effects;
+    const choices = [...node.options.values()];
+    return node.effects.filter(
+      (effect) =>
+        !effect.skill ||
+        !choices.some((opt) => opt.effects.some((other) => other.text === effect.text && other.skillText !== effect.skillText)),
+    );
+  }
+
+  function showChoices(route, subject, shared) {
     const section = $("node-choices");
     // A route may be blocked or show a hypothetical switch to the other
     // child. Inspection always uses the socket and the actual saved choice.
@@ -263,8 +275,9 @@ export function details(editor) {
           content.append(element("small", "Allocated"));
         }
         if (opt.child) content.append(element("strong", opt.name));
-        for (const effect of opt.effects) {
-          if (node !== selected || !node.stats.includes(effect.text)) content.append(effectLine(effect, tree));
+        const effects = node === subject ? chosen(node, opt.key).effects : opt.effects;
+        for (const effect of effects) {
+          if (node !== subject || !shared.some((line) => line.text === effect.text)) content.append(effectLine(effect, tree));
         }
         card.append(content);
         group.append(card);
@@ -292,8 +305,9 @@ export function details(editor) {
     $("node-name").textContent = subject.name;
     const value = map.nodes?.[selected.key];
     const display = subject.isGenericAttribute ? chosen(subject, travel.choice(subject)) : subject;
-    $("node-effects").replaceChildren(...display.effects.map((effect) => effectLine(effect, tree)));
-    showChoices(route);
+    const shared = sharedEffects(display);
+    $("node-effects").replaceChildren(...shared.map((effect) => effectLine(effect, tree)));
+    showChoices(route, subject, shared);
     $("node-state").textContent = describe(route) + (route.unresolved && !route.reason ? " · Choose an effect first." : "");
     action.disabled = !!route.unresolved;
     if (editor.readOnly) {

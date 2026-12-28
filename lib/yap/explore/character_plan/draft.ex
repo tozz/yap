@@ -4,7 +4,7 @@ defmodule Yap.Explore.CharacterPlan.Draft do
   never a whole catalogue or a copy of the account inventory in a LiveView.
   """
   alias Yap.{GameData, Gear, Gems, Trees}
-  alias Yap.Calculations.{Equipment, Mechanics, Objective, Passives, Rules}
+  alias Yap.Calculations.{Equipment, Grants, Mechanics, Objective, Passives, Rules, Squire}
   alias Yap.Calculations.Synergies.{Hit, Recipes}
   alias Yap.Explore.{Availability, Collection}
   alias Yap.Gear.Picker
@@ -21,12 +21,15 @@ defmodule Yap.Explore.CharacterPlan.Draft do
     :gem_revision,
     :mechanic,
     :synergy,
+    :grant,
+    :squire_skill,
     :level,
     :campaign,
     :ascendancy_points,
     availability: %Availability{},
     scenario: :packs,
     use_owned: false,
+    ritual_unlocked: false,
     skills: [],
     pins: %{},
     weights: %{}
@@ -90,13 +93,19 @@ defmodule Yap.Explore.CharacterPlan.Draft do
     end
   end
 
-  def validate(%{draft: d, tree: tree, gems: gems, picker: picker}) do
+  def validate(%{draft: d, tree: tree, gems: gems, picker: picker} = ctx) do
     goal = objective(d)
     supported = Enum.map(Objective.available_priorities(d.ascendancy), &elem(&1, 0)) -- [:refunds]
 
     cond do
       not Map.has_key?(tree.classes, d.class) ->
         {:error, :class}
+
+      not is_boolean(d.ritual_unlocked) or not Squire.valid?(d.squire_skill) ->
+        {:error, :invalid}
+
+      d.grant != nil and (d.synergy != nil or d.mechanic != nil or not valid_grant?(ctx)) ->
+        {:error, :grant}
 
       d.synergy != nil and (d.mechanic != nil or not List.keymember?(Recipes.topics(), d.synergy, 0)) ->
         {:error, :synergy}
@@ -141,14 +150,33 @@ defmodule Yap.Explore.CharacterPlan.Draft do
       campaign: d.campaign,
       ascendancy_points: d.ascendancy_points,
       weights: d.weights,
-      pins: d.pins
+      pins: if(d.grant, do: Map.put_new(d.pins, d.grant, true), else: d.pins)
     }
   end
 
   def skill?(gems, key), do: is_binary(key) and gems[key]["kind"] in ["skill", "spirit"]
 
+  defp valid_grant?(%{draft: d} = ctx) do
+    is_binary(d.ascendancy) and is_binary(d.grant) and
+      Enum.any?(Grants.options(ctx), &(&1.key == d.grant and &1.branch == d.ascendancy))
+  end
+
+  def target(%{grant: key, ascendancy: branch}) when not is_nil(key), do: "grant:#{branch}:#{key}"
   def target(%{synergy: nil, mechanic: mechanic}), do: to_string(mechanic)
   def target(%{synergy: topic}), do: "skill:" <> to_string(topic)
+
+  defp resolve_target("grant:" <> value, branch) do
+    case String.split(value, ":", parts: 2) do
+      [asc, key] when branch in [nil, "", asc] -> {:ok, nil, nil, key, asc}
+      _ -> :error
+    end
+  end
+
+  defp resolve_target(value, branch) do
+    with {:ok, mechanic, synergy} <- parse(value) do
+      {:ok, mechanic, synergy, nil, if(branch == "", do: nil, else: branch)}
+    end
+  end
 
   defp parse("skill:" <> key) do
     case Recipes.parse(key) do
@@ -197,18 +225,25 @@ defmodule Yap.Explore.CharacterPlan.Draft do
   defp edit(_, %{draft: draft}, {:settings, fields}) when is_map(fields) do
     class = Map.get(fields, "class", draft.class)
     branch = if class == draft.class, do: Map.get(fields, "ascendancy", draft.ascendancy)
-    target = Map.get(fields, "mechanic", target(draft))
+    value = Map.get(fields, "mechanic", target(draft))
+    changed = class != draft.class or (branch || "") != (draft.ascendancy || "")
+    value = if changed and draft.grant != nil and value == target(draft), do: "", else: value
+    ritual = Map.get(fields, "ritual_unlocked", to_string(draft.ritual_unlocked))
+    squire = Map.get(fields, "squire_skill", draft.squire_skill)
     scenario = Map.get(fields, "scenario", to_string(draft.scenario))
     owned = Map.get(fields, "use_owned", to_string(draft.use_owned))
 
-    with true <- owned in ["true", "false"],
-         {:ok, mechanic, synergy} <- parse(target),
+    with true <- owned in ["true", "false"] and ritual in ["true", "false"],
+         {:ok, mechanic, synergy, grant, asc} <- resolve_target(value, branch),
          {encounter, _} <- Enum.find(Recipes.scenarios(), fn {id, _} -> to_string(id) == scenario end) do
       {:ok,
        %{
          draft
          | class: class,
-           ascendancy: if(branch == "", do: nil, else: branch),
+           ascendancy: asc,
+           grant: grant,
+           squire_skill: if(asc == "Duelist2" and squire != "", do: squire),
+           ritual_unlocked: asc == "Huntress3" and ritual == "true",
            mechanic: mechanic,
            synergy: synergy,
            scenario: encounter,
@@ -222,10 +257,29 @@ defmodule Yap.Explore.CharacterPlan.Draft do
     end
   end
 
+  defp edit(scope, ctx, {:skill, "grant:" <> _ = target}), do: edit(scope, ctx, {:grant, target, true})
+
+  defp edit(_, %{draft: d} = ctx, {:grant, "grant:" <> _ = target, choice}) do
+    direct = Grants.options(ctx)
+
+    provider =
+      Enum.find(direct, &(Grants.target(&1) == target)) ||
+        Enum.find(Grants.variants(ctx, direct), &(Grants.target(&1) == target and &1.choice == choice))
+
+    case provider do
+      nil -> {:error, :grant}
+      grant -> {:ok, %{d | ascendancy: grant.branch, pins: Map.put_new(d.pins, grant.key, choice)}}
+    end
+  end
+
   defp edit(_, %{draft: d}, {:skill, id}), do: {:ok, %{d | skills: Enum.uniq(d.skills ++ [id])}}
   defp edit(_, %{draft: d}, {:remove_skill, id}), do: {:ok, %{d | skills: List.delete(d.skills, id)}}
   defp edit(_, %{draft: d}, {:pin, id, choice}), do: {:ok, %{d | pins: Map.put(d.pins, id, choice)}}
-  defp edit(_, %{draft: d}, {:unpin, id}), do: {:ok, %{d | pins: Map.delete(d.pins, id)}}
+
+  defp edit(_, %{draft: d}, {:unpin, id}) do
+    grant = if id == d.grant, do: nil, else: d.grant
+    {:ok, %{d | pins: Map.delete(d.pins, id), grant: grant}}
+  end
 
   defp edit(_, %{draft: d}, {:weight, id, n}) do
     key = Enum.find_value(Objective.priorities(), fn {key, _, _} -> if to_string(key) == id, do: key end)

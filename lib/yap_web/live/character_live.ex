@@ -1,12 +1,12 @@
 defmodule YapWeb.CharacterLive do
   use YapWeb, :live_view
 
-  alias Yap.Calculations.Mechanics
+  alias Yap.Calculations.{Grants, Mechanics, Squire}
   alias Yap.Calculations.Synergies.Recipes
   alias Yap.Explore.CharacterPlan
   alias Yap.Explore.CharacterPlan.Draft
   alias YapWeb.CharacterLive.Options
-  alias YapWeb.ExploreLive.{ItemRules, Passives, RouteMap}
+  alias YapWeb.ExploreLive.{Encounter, ItemRules, Passives, RouteMap}
 
   embed_templates "character_live/*"
 
@@ -28,7 +28,7 @@ defmodule YapWeb.CharacterLive do
          page_title: "Plan a character",
          classes: Enum.sort(Map.keys(ctx.tree.classes)),
          limits: ctx.tree.limits,
-         mechanics: [{"Suggest a direction", ""}, {"Skill sequences", skills}, {"Mechanics", mechanics}],
+         directions_menu: [{"Suggest a direction", ""}, {"Skill sequences", skills}, {"Mechanics", mechanics}],
          encounters: for({key, label} <- Recipes.scenarios(), do: {label, to_string(key)}),
          job: nil,
          kind: "skill",
@@ -120,7 +120,10 @@ defmodule YapWeb.CharacterLive do
   def handle_event("add", %{"kind" => kind, "key" => key} = params, socket) do
     case kind do
       "skill" ->
-        edit(socket, {:skill, key})
+        case key do
+          "grant:" <> _ -> edit(socket, {:grant, key, Map.get(params, "option", true)})
+          _ -> edit(socket, {:skill, key})
+        end
 
       "passive" ->
         edit(socket, {:pin, key, Map.get(params, "option", true)})
@@ -254,6 +257,8 @@ defmodule YapWeb.CharacterLive do
         "ascendancy" => draft.ascendancy || "",
         "mechanic" => Draft.target(draft),
         "scenario" => to_string(draft.scenario),
+        "squire_skill" => draft.squire_skill || "",
+        "ritual_unlocked" => draft.ritual_unlocked,
         "level" => draft.level,
         "campaign" => draft.campaign,
         "ascendancy_points" => draft.ascendancy_points,
@@ -271,10 +276,29 @@ defmodule YapWeb.CharacterLive do
     previous = socket.assigns[:draft]
     changed = previous && (previous.class != d.class or previous.ascendancy != d.ascendancy)
 
+    grants =
+      if is_nil(previous) or changed or previous.gem_revision != d.gem_revision or
+           previous.gear_revision != d.gear_revision do
+        Grants.options(ctx)
+      else
+        socket.assigns.grants
+      end
+
+    menu =
+      grants
+      |> Enum.reject(&(is_map_key(ctx.tree.choices["options"], &1.key) and not is_map_key(d.pins, &1.key)))
+      |> Enum.chunk_by(& &1.branch)
+      |> Enum.map(fn [first | _] = group ->
+        {"#{first.ascendancy} skills", Enum.map(group, &{&1.name, Grants.target(&1)})}
+      end)
+
     socket
     |> assign(
       draft: d,
       settings_form: settings_form(d),
+      grants: grants,
+      mechanics: socket.assigns.directions_menu ++ menu,
+      squire_skills: [{"Suggest by level", ""} | Squire.options(ctx.gems)],
       recovery: Phoenix.Token.encrypt(socket, @recovery_salt, d),
       page: if(changed, do: 0, else: socket.assigns.page),
       branches: [{"Suggest one", ""} | Enum.map(branches, &{&1["name"], &1["id"]})],
@@ -295,7 +319,7 @@ defmodule YapWeb.CharacterLive do
 
   defp search(socket, ctx) do
     s = socket.assigns
-    {matches, more} = Options.matches(ctx, s.kind, s.query, s.page)
+    {matches, more} = Options.matches(Map.put(ctx, :grants, s.grants), s.kind, s.query, s.page)
     assign(socket, matches: matches, more: more)
   end
 
@@ -376,6 +400,11 @@ defmodule YapWeb.CharacterLive do
   defp project(socket, inspected, focus \\ nil) do
     s = socket.assigns
     assign(socket, inspected: inspected, preview: Options.preview(s.selected, inspected, s.index, focus))
+  end
+
+  defp added?("skill", "grant:" <> _ = target, d) do
+    key = List.last(String.split(target, ":"))
+    key == d.grant or is_map_key(d.pins, key)
   end
 
   defp added?("skill", id, d), do: id in d.skills

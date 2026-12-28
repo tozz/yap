@@ -284,7 +284,10 @@ defmodule YapWeb.CharacterLiveTest do
     run(view, ascendancy: "Shadow1")
     assert has_element?(view, "#direction-0[aria-pressed=true]", "Stacking poison")
     assert has_element?(view, "#direction-2", "Necrotic poison")
-    assert has_element?(view, "#open-ascendancy")
+    assert has_element?(view, "#direction-3", "Whirling Blades")
+    assert has_element?(view, "#character-ascendancy", "Dark Fortune")
+    assert has_element?(view, "#character-budget", "8 / 8 Ascendancy")
+    refute has_element?(view, "#open-ascendancy")
     physical = preview(view)
     assert Enum.sort(Map.keys(physical["plan"])) -- ~w(allocated ascendancy sets) == []
     old_name = attribute(view, "#character-name", "name")
@@ -429,6 +432,80 @@ defmodule YapWeb.CharacterLiveTest do
     assert has_element?(view, "#scenario option[selected]", "Packs")
   end
 
+  test "grant search pins a provider with its real choice and no player gem", ctx do
+    {:ok, view, _} = live(ctx.conn, ~p"/builds/plan")
+    view |> form("#plan-search", kind: "skill", query: "into the shadows") |> render_change()
+    assert has_element?(view, "#plan-matches .options button", "Deflect")
+    refute has_element?(view, "#mechanic option[value='grant:Shadow1:11312']")
+    click(view, "#plan-matches [phx-value-key='grant:Shadow1:11312'][phx-value-option='176']")
+    assert has_element?(view, "#plan-requirements [phx-value-key='11312']")
+    assert has_element?(view, "#mechanic option[value='grant:Shadow1:11312']")
+    run(view, mechanic: "grant:Shadow1:11312")
+    assert preview(view)["plan"]["allocated"]["11312"] == "176"
+    refute has_element?(view, "#suggested-skills", "Into the Shadows")
+  end
+
+  test "Dreamer's Wrath finds the Herald provider and the preview explains its living target use", ctx do
+    {:ok, view, _} = live(ctx.conn, ~p"/builds/plan?class=Monk")
+    choose(view, ascendancy: "Monk3")
+    view |> form("#plan-search", kind: "passive", query: "Dreamer's Wrath") |> render_change()
+    assert has_element?(view, "#plan-matches [phx-value-key='34817']")
+    assert has_element?(view, "#plan-matches strong", "Herald of the Dreamer")
+
+    view |> form("#plan-search", kind: "skill", query: "dreamer’s wrath") |> render_change()
+    selector = "#plan-matches [phx-value-key='grant:Monk3:34817']"
+    assert has_element?(view, "#plan-matches strong", "Herald of Chayula")
+    assert has_element?(view, "#plan-matches", "Dreamer's Wrath")
+    click(view, selector)
+    assert has_element?(view, "#plan-requirements [phx-value-key='34817']")
+    run(view, mechanic: "grant:Monk3:34817")
+    assert preview(view)["plan"]["allocated"]["34817"]
+    refute has_element?(view, "#suggested-skills", "Dreamer's Wrath")
+    render_click(view, "inspect", %{"key" => "34817"})
+    assert has_element?(view, "#route-socket .grant", "inflict Decay")
+    assert has_element?(view, "#route-socket .related strong", "Dreamer's Wrath")
+    assert has_element?(view, "#route-socket .related p", "on a living target")
+    refute has_element?(view, "#route-socket .related p", "[Decay]")
+    assert Builds.list(ctx.scope) == []
+  end
+
+  test "Knight plans a companion attack without giving its weapon or skill to the player", ctx do
+    {:ok, view, _} = live(ctx.conn, ~p"/builds/plan?class=Duelist")
+    choose(view, mechanic: "grant:Duelist2:52006")
+    assert has_element?(view, "#ascendancy option[selected]", "Knight")
+    assert has_element?(view, "#squire_skill option", "Rolling Slam")
+    run(view, squire_skill: "SkillGemRollingSlam")
+    assert has_element?(view, "#squire-target", "Rolling Slam")
+    assert has_element?(view, "#squire-target", "Mace")
+    assert has_element?(view, "#combat-check", "uses the proposed gear")
+    assert has_element?(view, "#check-squire", "20% more companion damage")
+    click(view, "#combat-boss")
+    assert has_element?(view, "#check-valour", "Ready at")
+    view |> form("#combat-inputs-boss-0", used: "0", strikes: "0") |> render_change()
+    assert has_element?(view, "#check-squire", "0% more companion damage")
+    assert has_element?(view, "#check-valour", "0 waves")
+    assert has_element?(view, "#suggested-skills", "Charged Slash")
+    refute has_element?(view, "#suggested-skills", "Rolling Slam")
+    click(view, "#character-ascendancy [phx-value-key='52006']")
+    assert has_element?(view, "#route-socket", "Esteemed Mentor")
+    click(view, "#edit-character")
+    assert has_element?(view, "#squire_skill option[selected]", "Rolling Slam")
+    choose(view, ascendancy: "Duelist1")
+    refute has_element?(view, "#squire_skill")
+    refute has_element?(view, "#mechanic option[value='grant:Duelist2:52006']")
+  end
+
+  test "the Ritual unlock is explicit and the granted attack needs no fake skill row", ctx do
+    {:ok, view, _} = live(ctx.conn, ~p"/builds/plan?class=Huntress")
+    choose(view, mechanic: "grant:Huntress3:38813")
+    assert has_element?(view, "#ritual_unlocked")
+    run(view, [])
+    assert has_element?(view, "#no-directions", "Ritual unlock")
+    run(view, ritual_unlocked: "true")
+    assert has_element?(view, "#character-ascendancy", "Devotion to the King")
+    refute has_element?(view, "#suggested-skills")
+  end
+
   test "a generated sequence distinguishes requested skills from suggested skills", ctx do
     {:ok, view, _} = live(ctx.conn, ~p"/builds/plan?class=Huntress")
     render_click(view, "add", %{"kind" => "skill", "key" => "SkillGemExplosiveSpear"})
@@ -436,5 +513,61 @@ defmodule YapWeb.CharacterLiveTest do
     assert has_element?(view, "#character-sequence", "Combat Frenzy")
     assert has_element?(view, "#suggested-skills li > div:first-child", "Explosive Spear · Required")
     refute has_element?(view, "#suggested-skills li > div:first-child", "Combat Frenzy · Required")
+  end
+
+  test "a generated draft can change encounter without changing or saving the proposed tree", ctx do
+    {:ok, view, _} = live(ctx.conn, ~p"/builds/plan")
+    choose(view, mechanic: "skill:blades")
+    run(view, [])
+    click(view, "#direction-1")
+    assert has_element?(view, "#check-eclipse", "Ready at")
+    assert has_element?(view, "#combat-packs[aria-pressed=true]")
+    click(view, "#combat-opening")
+    assert has_element?(view, "#check-eclipse", "0 of 100 Glory")
+    refute has_element?(view, "#combat-assumptions")
+    click(view, "#combat-boss")
+    assert has_element?(view, "#check-bloodstalker", "No Prey kills")
+    refute has_element?(view, "#combat-kills")
+    view |> form("#combat-inputs-boss-0", critical: "0", ambush: "0") |> render_change()
+    assert has_element?(view, "#check-eclipse", "no Eclipse")
+    view |> form("#combat-inputs-boss-0", ward: "1") |> render_change()
+    assert has_element?(view, "#check-kalguur", "No verified provider")
+    click(view, "#combat-reset")
+    refute has_element?(view, "#check-kalguur")
+    assert has_element?(view, "#combat-inputs-boss-1 #combat-critical[value='2']")
+    assert has_element?(view, "#character-sequence", "How to play · Packs")
+    click(view, "#direction-0")
+    refute has_element?(view, "#check-eclipse")
+    assert has_element?(view, "#combat-packs[aria-pressed=true]")
+  end
+
+  test "skill search accepts the passive label as well as the scaling name", ctx do
+    {:ok, view, _} = live(ctx.conn, ~p"/builds/plan?class=Warrior")
+
+    for term <- ["Fire Spell on Hit", "Fire Spell on Melee Hit"] do
+      view |> form("#plan-search", kind: "skill", query: term) |> render_change()
+      assert has_element?(view, "#plan-matches [phx-value-key='grant:Warrior3:22541']")
+      assert has_element?(view, "#plan-matches", "Heat of the Forge")
+    end
+  end
+
+  test "a variant grant is searchable by its follow-up and pins only the matching choice", ctx do
+    {:ok, view, _} = live(ctx.conn, ~p"/builds/plan?class=Shadow")
+
+    for term <- ["Fragments of the Past", "Ice Fragments"] do
+      view |> form("#plan-search", kind: "skill", query: term) |> render_change()
+      assert has_element?(view, "#plan-matches", "Ice Fragments")
+      assert has_element?(view, "#plan-matches", "Fragments Of The Past")
+      assert has_element?(view, "#plan-matches [phx-value-option='53928']")
+      refute has_element?(view, "#plan-matches [phx-value-option='53147']")
+    end
+
+    click(view, "#plan-matches [phx-value-option='53928']")
+    assert has_element?(view, "#plan-requirements [phx-value-key='15622']")
+    assert has_element?(view, "#plan-requirements", "Fragments Of The Past")
+    refute has_element?(view, "#mechanic option[value='grant:Shadow2:15622']")
+    refute has_element?(view, "#plan-requirements [phx-value-kind='skill']")
+    view |> form("#plan-search", kind: "skill", query: "Leylines") |> render_change()
+    refute has_element?(view, "#plan-matches", "Added")
   end
 end

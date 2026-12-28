@@ -28,8 +28,8 @@ defmodule Yap.Calculations.SynergiesTest do
             uniq: true,
             do: id
 
-      # The companion starter can also include a supporting spear attack.
-      ids = ids ++ ~w(SkillGemLightningSpear SupportGemLightningInfusion)
+      # Starters can also add a supporting spear attack or an enabling curse.
+      ids = ids ++ ~w(SkillGemLightningSpear SupportGemLightningInfusion SkillGemDespair)
       assert Enum.sort(ids) == Enum.sort(Evidence.keys())
       assert MapSet.new(ids) == Evidence.verified(gems, revision, ids)
 

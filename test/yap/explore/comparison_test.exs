@@ -96,7 +96,11 @@ defmodule Yap.Explore.ComparisonTest do
     rows = compare(scope, ws, :necrotic, :splinter, "1-main1")
     assert best(rows.direct).works?
     assert [%{works?: true, verdict: %{active: [:splinter]}} | _] = rows.with_item.options
-    assert best(rows.with_item).route.tree["allocated"] == %{}
+    # The spear supplies Necrotic Poison, but Viper Strike needs a
+    # dagger. That unavailable attack cannot justify optional branches.
+    item_route = best(rows.with_item).route
+    assert item_route.changes["1"].missing_weapons == ["Viper Strike"]
+    assert item_route.tree["allocated"] == %{}
     assert best(rows.without_item).verdict.active == [:lethal]
     assert best(rows.with_item).route.insights.benefits == best(rows.without_item).route.insights.benefits
   end

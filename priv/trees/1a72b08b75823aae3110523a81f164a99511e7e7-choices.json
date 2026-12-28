@@ -8,6 +8,76 @@
       "key": "32905",
       "radius": 1260
     },
+    "grantTabs": {
+      "Apocalypse": [
+        {
+          "description": "Targets an area or an enemy, causing a series of icy hailstones to rain down in an area over a duration.",
+          "name": "Hailstorm"
+        },
+        {
+          "description": "Targets an area or an enemy, calling down a massive meteor to strike an area, dealing [Fire] damage and contributing to your enemies' extinction.",
+          "name": "Meteor"
+        },
+        {
+          "description": "Targets an area or an enemy, causing a rapid buildup of pulsing [Lightning] damage in an area that culminates in a powerful final [Lightning] strike.",
+          "name": "Crash Lightning"
+        }
+      ],
+      "Archon of Chayula": [
+        {
+          "description": "Conjure a [Chaos] tornado that chases down and [Slow|Slows] enemies.",
+          "name": "Chayula's Will"
+        }
+      ],
+      "Fragments Of The Past": [
+        {
+          "description": "Projectiles which explode to deal [Attack] [Cold] Damage in an area after a short delay.",
+          "name": "Ice Fragments"
+        }
+      ],
+      "Herald of Chayula": [
+        {
+          "description": "Use this skill to make Herald of Chayula [Consume] [Decay] to cause an explosion on a living target. It will then also cause explosions on other [Decay|Decayed] targets [Hit] by the explosions caused this way.",
+          "name": "Dreamer's Wrath"
+        }
+      ],
+      "Kelari, the Tainted Sands": [
+        {
+          "description": "[Command] Kelari to throw a volley of knives at the target location. The knives burrow into the ground, then erupt into the air after a short delay, dealing [Spell] damage.",
+          "name": "Command: Kelari's Brutality"
+        }
+      ],
+      "Navira, the Last Mirage": [
+        {
+          "description": "[Command] Navira to create a bubble shield which absorbs a portion of the damage dealt by enemies standing outside the shield. The maximum amount of damage that can be absorbed is based on your maximum Mana. If the shield is destroyed by damage, it collapses into a patch of [ChilledGround|Chilled Ground].",
+          "name": "Command: Navira's Embrace"
+        }
+      ],
+      "Ruzhan, the Blazing Sword": [
+        {
+          "description": "[Command] Ruzhan to place a fiery brand on an enemy. After a delay or when [Detonator|Detonated], the brand explodes, dealing [Spell] damage to enemies caught in the blast.",
+          "name": "Command: Ruzhan's Brand"
+        }
+      ],
+      "Summon Infernal Hound": [
+        {
+          "description": "Activate to [Command] one of your Infernal Hounds to charge at a target, leap at it and explode, dealing a large amount of [Fire] damage.",
+          "name": "Command: Instability"
+        }
+      ],
+      "Supporting Fire": [
+        {
+          "description": "Fires a flare at a target location, attaching to an enemy if it lands on one, then launches a series of arrow volleys centred around the flare.",
+          "name": "Command: Death From Above"
+        }
+      ],
+      "Temper Weapon": [
+        {
+          "description": "Explode, dealing [Fire] damage in an area.",
+          "name": "Combust"
+        }
+      ]
+    },
     "manifold": "50042",
     "masteries": [
       "13437",

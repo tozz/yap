@@ -1,7 +1,8 @@
 defmodule Yap.Trees.Choices do
   @moduledoc """
-  Additional allocation rules for one export. Some choices are effects of a
-  single socket, others have child sockets. Both cost one point at the parent.
+  Additional allocation rules and skill descriptions for one export. Some
+  choices are effects of a single socket, others have child sockets. Both
+  cost one point at the parent.
   """
   alias Yap.Trees.Graph
 
@@ -19,9 +20,20 @@ defmodule Yap.Trees.Choices do
     "Cost [Efficiency]" => "efficiency"
   }
 
-  def extract!(nodes, roster) do
+  def overrides(data) do
+    used =
+      for c <- data["classes"],
+          branch <- [c | c["ascendancies"]],
+          {_, key} <- branch["overridePairs"] || %{},
+          do: to_string(key)
+
+    Map.take(data["skillOverrides"] || %{}, used)
+  end
+
+  def extract!(nodes, roster, overrides) do
     check_rule_overrides!(nodes, roster)
     links = Graph.links(nodes)
+    tabs = grant_tabs(nodes, overrides)
     starts = Map.new(roster, &{&1.name, &1.start})
     ascendancies = for c <- roster, a <- c.ascendancies, into: MapSet.new(), do: a.id
 
@@ -36,7 +48,7 @@ defmodule Yap.Trees.Choices do
           raise ArgumentError, "Invalid choice variant at #{key}"
         end
 
-        options = Enum.map(node["variantEffects"], &option!/1)
+        options = Enum.map(node["variantEffects"], &option!(&1, tabs))
         check_options!(key, options)
         {key, options}
       end
@@ -118,6 +130,7 @@ defmodule Yap.Trees.Choices do
 
     %{
       "options" => Map.merge(variants, grouped),
+      "grantTabs" => tabs,
       "owners" => owners,
       "conversions" => conversions,
       "manifold" => manifold,
@@ -179,7 +192,7 @@ defmodule Yap.Trees.Choices do
 
   defp same_position?(_, _), do: false
 
-  defp option!(%{"effect" => id, "stats" => stats} = effect) when is_integer(id) and is_list(stats) do
+  defp option!(%{"effect" => id, "stats" => stats} = effect, tabs) when is_integer(id) and is_list(stats) do
     unless stats != [] and Enum.all?(stats, &(is_binary(&1) and String.trim(&1) != "")) do
       raise ArgumentError, "Invalid choice effects"
     end
@@ -187,18 +200,71 @@ defmodule Yap.Trees.Choices do
     option = %{"key" => to_string(id), "stats" => stats}
 
     case effect["grantedSkill"] do
-      nil -> option
-      %{"typeLine" => name} = skill -> Map.put(option, "grants", %{name => grant(skill)})
+      nil ->
+        option
+
+      %{"typeLine" => name} = skill ->
+        actions = actions(skill)
+        info = grant(skill)
+        info = if actions == Map.get(tabs, name, []), do: info, else: Map.put(info, "tabs", actions)
+        Map.put(option, "grants", %{name => info})
     end
   end
 
-  defp option!(_), do: raise(ArgumentError, "Invalid passive choice")
+  defp option!(_, _), do: raise(ArgumentError, "Invalid passive choice")
 
   defp check_options!(key, options) do
     if length(options) < 2 or length(Enum.uniq_by(options, & &1["key"])) != length(options) do
       raise ArgumentError, "Missing or duplicate choices at #{key}"
     end
   end
+
+  # The first tab describes the grant itself. Further named tabs describe
+  # actions, commands or triggered effects, never additional passive stats.
+  # Omit the example gem's level-specific values and anonymous stat pages.
+  defp grant_tabs(nodes, overrides) do
+    effects = Stream.concat(nodes, overrides)
+    variants = Stream.flat_map(effects, fn {_, node} -> node["variantEffects"] || [] end)
+
+    # Keep one shared entry for identical actions. A choice can have
+    # the same display name as another choice or the base grant. Give
+    # the base grant priority and store differing actions on the choice.
+    by_name = fn sources ->
+      for %{"grantedSkill" => %{"typeLine" => name} = skill} <- sources,
+          is_binary(name),
+          reduce: %{} do
+        acc ->
+          tabs = actions(skill)
+          Map.update(acc, name, tabs, fn prior -> if prior == tabs, do: tabs, else: [] end)
+      end
+    end
+
+    primary = by_name.(Stream.map(effects, &elem(&1, 1)))
+    Map.merge(by_name.(variants), primary) |> Map.reject(fn {_, tabs} -> tabs == [] end)
+  end
+
+  defp actions(%{"gemTabs" => [_ | tabs]}), do: Enum.flat_map(tabs, &tab/1)
+  defp actions(_), do: []
+
+  defp tab(%{"name" => name, "pages" => pages}) when is_binary(name) and is_list(pages) do
+    name = String.trim(name)
+
+    descriptions =
+      for %{"description" => text} <- pages,
+          is_binary(text),
+          text = String.trim(text),
+          text != "",
+          uniq: true,
+          do: text
+
+    if name == "" or descriptions == [] do
+      []
+    else
+      [%{"name" => name, "description" => Enum.join(descriptions, "\n")}]
+    end
+  end
+
+  defp tab(_), do: []
 
   def grant(%{"secDescrText" => description} = skill) when is_binary(description) do
     tags = for %{"name" => "[" <> _ = tags, "values" => []} <- skill["properties"] || [], do: tags

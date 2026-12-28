@@ -192,12 +192,13 @@ defmodule YapWeb.ExploreLive.Inventory do
   defp edit(socket, instance, item, data) do
     {:ok, gear} = Gear.fetch(socket.assigns.workspace.revision)
     {:ok, details} = Equipment.describe(gear, item.id)
-    raw = Map.merge(%{"item" => item.id, "label" => "", "rolls" => %{}}, data)
+    raw = Map.merge(%{"item" => item.id, "label" => "", "rolls" => %{}}, Map.drop(data, [:measured, :excluded]))
 
     editing = %{
       id: instance,
       item: item,
       details: details,
+      excluded: data[:excluded] || %{},
       form: to_form(raw, as: :equipment),
       paste_form: to_form(%{"text" => ""}, as: :equipment)
     }
@@ -319,6 +320,11 @@ defmodule YapWeb.ExploreLive.Inventory do
                   <p :if={not is_map_key(details.requirements, :str)}>Requirements incomplete</p>
                 </div>
               </div>
+              <p :if={map_size(@editing.excluded) > 0} class="warning" id="excluded-measurements">
+                These saved values fall outside the verified rolls and are excluded from calculations. {Results.roll_summary(
+                  @editing.excluded
+                )}. Saving this item replaces them with the values below.
+              </p>
               <details :if={details.weapon} class="paste" id="weapon-paste">
                 <summary>Paste weapon damage</summary>
                 <.form for={@editing.paste_form} id="read-weapon" phx-submit="read-damage" phx-target={@myself}>
@@ -344,7 +350,7 @@ defmodule YapWeb.ExploreLive.Inventory do
                 <div class="fields">
                   <ul :if={details.effects != []} class="effects">
                     <li :for={effect <- details.effects}>
-                      {effect}<small :if={effect in details.outside}> · Not calculated</small>
+                      {effect}<small :if={effect in details.outside}> · Not calculated in item totals</small>
                     </li>
                   </ul>
                   <div class="rolls">

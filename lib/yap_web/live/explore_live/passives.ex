@@ -43,7 +43,7 @@ defmodule YapWeb.ExploreLive.Passives do
   end
 
   def find(ctx, query, count, offset \\ 0) do
-    case String.downcase(String.trim(query)) do
+    case query |> String.trim() |> String.downcase() |> String.replace("’", "'") do
       "" ->
         {[], false}
 
@@ -70,14 +70,44 @@ defmodule YapWeb.ExploreLive.Passives do
   # Both inline variants and choice children are purchased at their
   # parent socket. Match the same effect text the player can read.
   defp matches?(ctx, node, key, term) do
-    Enum.any?(node["stats"], fn line ->
-      String.contains?(String.downcase(GameData.plain(line)), term)
-    end) or
+    matches_stats?(ctx, node, term) or
       Enum.any?(ctx.tree.choices["options"][key] || [], fn option ->
-        {label, _} = option(option, ctx)
-        String.contains?(String.downcase(label), term)
+        effect = resolve(option, ctx)
+        contains?(GameData.plain(effect["name"] || ""), term) or matches_stats?(ctx, effect, term)
       end)
   end
+
+  defp matches_stats?(ctx, node, term) do
+    Enum.any?(node["stats"], fn line ->
+      contains?(GameData.plain(line), term) or matches_grant?(grant(ctx.tree, node, line), term)
+    end)
+  end
+
+  defp contains?(text, term), do: String.contains?(String.downcase(text), term)
+
+  defp matches_grant?(nil, _), do: false
+
+  defp matches_grant?(grant, term) do
+    contains?(grant.description, term) or
+      Enum.any?(grant.tabs, &(contains?(&1.name, term) or contains?(&1.description, term)))
+  end
+
+  def tabs(tree, name, skill \\ nil) do
+    for tab <- skill["tabs"] || tree.choices["grantTabs"][name] || [] do
+      %{name: tab["name"], description: GameData.plain(tab["description"])}
+    end
+  end
+
+  defp grant(tree, node, "Grants Skill: <underline>{" <> label) do
+    name = String.trim_trailing(label, "}")
+
+    case (node["grants"] || tree.grants)[name] do
+      %{"description" => text} = skill -> %{description: GameData.plain(text), tabs: tabs(tree, name, skill)}
+      nil -> nil
+    end
+  end
+
+  defp grant(_, _, _), do: nil
 
   defp available?(ctx, key) do
     Objective.available?(ctx.tree, key, ctx.pool, ctx.branch) and
@@ -97,8 +127,29 @@ defmodule YapWeb.ExploreLive.Passives do
       entry = describe(ctx, key, value)
       effect = travel_effect(ctx.tree, value)
       stats = if effect, do: [GameData.plain(effect)], else: entry.stats
-      Map.merge(entry, %{stats: stats, selected: value, targetable: targetable})
+      grants = grant_details(ctx, key, value)
+      Map.merge(entry, %{stats: stats, grants: grants, selected: value, targetable: targetable})
     end
+  end
+
+  # Include only the selected variant's skill. Descriptions stay separate
+  # from the passive bonuses, links and choices used by the route planner.
+  defp grant_details(ctx, key, value) do
+    node = ctx.overrides[key] || ctx.tree.nodes[key]
+    choice = Enum.find(ctx.tree.choices["options"][key] || [], &(&1["key"] == value))
+
+    effects =
+      case choice do
+        nil ->
+          [node]
+
+        option ->
+          variant = resolve(option, ctx)
+          # An option can replace the same grant with a different follow-up.
+          [%{node | "stats" => node["stats"] -- variant["stats"]}, variant]
+      end
+
+    for effect <- effects, line <- effect["stats"], grant = grant(ctx.tree, effect, line), uniq: true, do: grant
   end
 
   defp purchase(plan, set, key), do: plan["allocated"][key] || plan["sets"][set][key]
@@ -130,12 +181,13 @@ defmodule YapWeb.ExploreLive.Passives do
   defp travel(%{"isGenericAttribute" => true}, value) when is_binary(value), do: String.capitalize(value)
   defp travel(_, _), do: nil
 
-  defp option(%{"key" => key, "child" => true}, ctx) do
-    node = ctx.overrides[key] || ctx.tree.nodes[key]
-    {Enum.map_join([node["name"] | node["stats"]], " · ", &GameData.plain/1), key}
-  end
+  defp resolve(%{"key" => key, "child" => true}, ctx), do: ctx.overrides[key] || ctx.tree.nodes[key]
+  defp resolve(option, _), do: option
 
-  defp option(%{"key" => key, "stats" => stats}, _), do: {Enum.map_join(stats, " · ", &GameData.plain/1), key}
+  defp option(option, ctx) do
+    effect = resolve(option, ctx)
+    {Enum.map_join(List.wrap(effect["name"]) ++ effect["stats"], " · ", &GameData.plain/1), option["key"]}
+  end
 
   defp type(%{"ascendancyId" => id}) when not is_nil(id), do: "Ascendancy"
   defp type(%{"isKeystone" => true}), do: "Keystone"

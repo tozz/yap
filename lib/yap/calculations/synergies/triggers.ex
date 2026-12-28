@@ -180,15 +180,51 @@ defmodule Yap.Calculations.Synergies.Triggers do
     ]
   end
 
-  # Both Hourglass and Expanse use the same exported cooldown stat.
-  def cooldown(skill) do
-    case skill.stats["support_hourglass_display_cooldown_time_ms"] do
-      ms when is_integer(ms) and ms > 0 ->
-        name = if "SupportGemExpanse" in skill.links, do: "Expanse", else: "Hourglass"
-        {name, ms / 1_000}
+  # Only the support itself can put its parent skill on cooldown. A
+  # secondary effect may have a separate timer (for example Doom Blast).
+  @timers %{
+    "SupportHourglassPlayer" => "Hourglass",
+    "SupportExpansePlayer" => "Expanse",
+    "SupportNovaProjectilesTwoPlayer" => "Burst Nova",
+    "SupportBreachlordsAmalgam" => "Breachlord’s Amalgam",
+    "SupportZarokhsRevoltPlayer" => "Zarokh’s Revolt",
+    "SupportZarokhPlayer" => "Zarokh’s Refrain",
+    "SupportHayoxisBindingPlayer" => "Hayoxi’s Fulmination"
+  }
 
-      _ ->
-        nil
+  def timer(supports, passives) do
+    Enum.find_value(supports, fn effect ->
+      with %{"cooldown" => ms, "stored_uses" => stock} when ms > 0 and stock > 0 <- effect["static"],
+           true <- "Cooldown" in (effect["support_gem"]["added_types"] || []) do
+        extra =
+          Enum.sum_by(passives, fn {_, node} ->
+            node.source["stats"]["added_cooldown_count_if_not_instant"] || 0
+          end)
+
+        %{name: Map.get(@timers, effect["id"], "Linked support"), seconds: ms / 1_000, uses: stock + extra}
+      else
+        _ -> nil
+      end
+    end)
+  end
+
+  defp cooldown(%{timer: nil}), do: nil
+  defp cooldown(%{timer: timer}), do: {timer.name, timer.seconds}
+
+  def recharge(skill, totals) do
+    if timer = skill.timer do
+      recovery =
+        max(
+          1,
+          100 + Map.get(totals, :cooldown, 0) +
+            Map.get(skill.stats, "support_cooldown_reduction_cooldown_recovery_+%", 0)
+        )
+
+      speed = max(1, 100 + Map.get(skill.stats, "base_cooldown_speed_+%_final", 0))
+      stock = timer.uses + Map.get(skill.stats, "added_cooldown_count_if_not_instant", 0)
+      stored = if skill.stats["support_double_number_of_cooldown_uses"] == 1, do: stock * 2, else: stock
+
+      %{support: timer.name, seconds: timer.seconds * 100 / recovery * 100 / speed, stored: stored}
     end
   end
 

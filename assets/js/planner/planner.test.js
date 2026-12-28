@@ -117,7 +117,7 @@ test("the glossary explains terms in granted skills while preserving their searc
     references: new Map(),
   };
   const passive = { name: "First Blood" };
-  readEffects(passive, ["Grants Skill: <underline>{Bloodstalker}"], tree.references, tree.grants);
+  readEffects(passive, ["Grants Skill: <underline>{Bloodstalker}"], tree.references, tree);
   assert.ok(tree.references.get("Stealth").has(passive));
   assert.ok(tree.references.get("Shade").has(passive));
   const disclosure = effectLine(passive.effects[0], tree);
@@ -460,7 +460,7 @@ async function mountPlanner(
     json: async () =>
       url.endsWith("passives.json")
         ? data
-        : url.endsWith("choices.json?v=2")
+        : url.endsWith("choices.json?v=3")
           ? extra
           : url === `/gems/${gemRevision}`
             ? gemData
@@ -2309,6 +2309,36 @@ test("returning from search to arrow navigation unpins the old passive before sh
   assert.equal(map.hover, "18845");
   canvas.key("Enter");
   assert.equal(map.selected, "18845");
+});
+
+test("the Herald shows Dreamer's Wrath on hover and links Decay outside the collapsed skill details", async (t) => {
+  const { $, click, editor, map, pointer, tree } = await mountPlanner(t, { ascendancy: "Monk3", character: "Monk" });
+  const node = tree.nodes.get("34817");
+  map.visible = [{ node, r: 10, x: 550, y: 390 }];
+  pointer("pointermove");
+  const hover = descendants($("hover"));
+  assert.ok(hover.some((part) => part.textContent === "Herald of Chayula"));
+  assert.ok(hover.some((part) => part.textContent === "Dreamer's Wrath"));
+  assert.ok(hover.some((part) => typeof part === "string" && part.includes("on a living target")));
+  assert.ok(!hover.some((part) => part.dataset?.reference));
+  click(node.key);
+  const grant = $("node-effects").children[0];
+  const [disclosure, related] = grant.children;
+  assert.ok(!disclosure.open);
+  assert.equal(related.children[0].textContent, "Dreamer's Wrath");
+  const decay = descendants(related).find((part) => part.textContent === "Decayed");
+  assert.equal(decay.dataset.reference, "Decay");
+  editor.search.reference(decay.dataset.reference, decay.textContent);
+  assert.ok(map.marks.has(node.key));
+  const search = (value) => {
+    editor.search.input.value = value;
+    editor.search.input.dispatchEvent(new Event("input"));
+    return rowControl($("tree-search"), "result-34817").children[0].textContent;
+  };
+  assert.equal(search("Dreamer’s Wrath"), "Dreamer's Wrath");
+  assert.equal(search("Herald of Chayula"), "Grants Skill: Herald of Chayula");
+  assert.equal(editor.history.past.length, 0);
+  assert.deepEqual(editor.plan.allocated, {});
 });
 
 test("the keyboard opens the socket indicated by the current pointer hint", async (t) => {
@@ -4910,6 +4940,26 @@ test("first-line terms in choices are interactive and a repeated skill grant onl
   const lines = [...descendants($("node-choices")), ...descendants($("node-effects"))];
   assert.equal(lines.filter((part) => part.textContent === "Into The Shadows").length, 1);
   assert.ok(lines.some((part) => part.dataset?.reference === "Stealth"));
+});
+
+test("when a grant changes with the choice each card shows its own action", async (t) => {
+  const { $, editor, tree } = await mountPlanner(t, { ascendancy: "Shadow1", character: "Shadow" });
+  const node = tree.nodes.get("11312");
+  const source = ["Grants Skill: <underline>{Into The Shadows}"];
+  const variant = (entry, name) => {
+    const tabs = [{ description: "Only for this choice.", name }];
+    readEffects(entry, source, new Map(), { grants: { "Into The Shadows": { description: "Enter Stealth.", tabs } } });
+  };
+  variant(node, "Default action");
+  for (const opt of node.options.values()) variant(opt, `Action ${opt.key}`);
+  editor.details.select(node);
+  const names = (part) =>
+    descendants(part)
+      .filter((child) => child.className === "related")
+      .map((child) => child.children[0].textContent);
+  assert.deepEqual(names($("node-effects")), []);
+  const cards = descendants($("node-choices")).filter((part) => part.className === "option");
+  assert.deepEqual(cards.map(names), [["Action 176"], ["Action 7897"]]);
 });
 
 test("Warband sockets use one unlocked option for navigation without allocating the placeholder", async (t) => {

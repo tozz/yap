@@ -157,7 +157,7 @@ defmodule YapWeb.PlannerLiveTest do
     assert original["revision"] == latest.revision
 
     next = String.duplicate("e", 40)
-    on_exit(fn -> :persistent_term.erase({Trees, :planner, 2, next}) end)
+    on_exit(fn -> :persistent_term.erase({Trees, :planner, 3, next}) end)
     {:ok, tree} = Trees.fetch(latest.revision)
     snapshot = Yap.Repo.get!(Trees.Snapshot, latest.revision)
 

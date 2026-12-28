@@ -5,7 +5,7 @@ defmodule Yap.Calculations.Safeguards do
   An already missing weapon on a different set is not a new loss.
   """
 
-  alias Yap.Calculations.{Mechanics, Report, Target}
+  alias Yap.Calculations.{Grants, Mechanics, Report, Requirements, Target}
 
   def baseline(catalogue, input, report) do
     permissions =
@@ -16,7 +16,7 @@ defmodule Yap.Calculations.Safeguards do
     %{
       permissions: permissions,
       grants: grants(input, report),
-      weapons: for(skill <- report.skills, skill.weapon in [:matched, :unrestricted], do: skill.id),
+      weapons: usable(input, report),
       missing_weapons: missing_weapons(report),
       hand_conflict: report.hand_conflict,
       blocked: Map.keys(report.blocked),
@@ -34,7 +34,7 @@ defmodule Yap.Calculations.Safeguards do
   def measured?(_), do: false
 
   def check(baseline, catalogue, input, report, minimum, swaps \\ []) do
-    usable = for skill <- report.skills, skill.weapon in [:matched, :unrestricted], do: skill.id
+    usable = usable(input, report)
 
     cond do
       invalid_pair?(baseline, report, swaps) ->
@@ -104,6 +104,19 @@ defmodule Yap.Calculations.Safeguards do
       life.value < minimum -> :below
       true -> :ok
     end
+  end
+
+  defp usable(input, report) do
+    active = Map.drop(input.equipment.items, Map.keys(report.blocked))
+    gems = for skill <- report.skills, skill.weapon in [:matched, :unrestricted], do: skill.id
+
+    grants =
+      for effect <- Grants.effects(input),
+          {status, _} = Requirements.weapon(effect["active_skill"], active, input.weapon_set, report.totals),
+          status == :matched,
+          do: {:grant, effect["id"]}
+
+    gems ++ grants
   end
 
   defp grants(input, report) do

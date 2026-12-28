@@ -92,6 +92,7 @@ defmodule YapWeb.SynergiesTest do
     view |> form("#synergy-skill", %{"topic" => "viper"}) |> render_change()
     view |> element("#sequence-opening") |> render_click()
     assert has_element?(view, "#skill-synergies", "1 set change")
+    assert has_element?(view, "#sequence-combat", "Viper Strike")
     assert has_element?(view, "#step-SkillGemViperStrike", "Keep Deadly Poison II")
     refute has_element?(view, "#step-SkillGemViperStrike", "is unverified")
     view |> element("#preview-skills") |> render_click()

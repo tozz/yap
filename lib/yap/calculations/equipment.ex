@@ -170,6 +170,49 @@ defmodule Yap.Calculations.Equipment do
     end
   end
 
+  @doc """
+  Interpret stored measurements against the currently reviewed item
+  profile. A newly verified unique can have stricter bounds and grouped
+  values. Keep all other measurements out of calculations and available
+  to the owner until they actually edit this item.
+  """
+  def measured(gear, %{"item" => "unique:" <> _ = id, "rolls" => rolls} = item)
+      when is_map(rolls) and map_size(rolls) > 0 do
+    with {:ok, %{reviewed: true} = profile} <- describe(gear, id),
+         :error <- values(fields(profile), rolls) do
+      limits = Map.new(fields(profile), fn {stat, _, range} -> {Atom.to_string(stat), range} end)
+
+      grouped =
+        rolls
+        |> combine(limits, "all", ~w(str dex int))
+        |> combine(limits, "elemental_resistances", ~w(fire cold lightning))
+
+      {known, ignored} =
+        Map.split_with(grouped, fn {key, amount} ->
+          is_integer(amount) and Map.has_key?(limits, key) and amount in limits[key]
+        end)
+
+      Map.merge(item, %{"rolls" => known, measured: rolls, excluded: ignored})
+    else
+      _ -> item
+    end
+  end
+
+  def measured(_, item), do: item
+
+  defp combine(rolls, limits, target, keys) do
+    ordered = Enum.map(keys, &Map.get(rolls, &1))
+
+    with false <- Map.has_key?(rolls, target),
+         %Range{} = allowed <- limits[target],
+         [n] when is_integer(n) <- Enum.uniq(ordered),
+         true <- n in allowed do
+      rolls |> Map.drop(keys) |> Map.put(target, n)
+    else
+      _ -> rolls
+    end
+  end
+
   def validate(gear, %{"item" => id, "rolls" => rolls} = item) when is_map(rolls) do
     name = Map.get(item, "label", "")
 

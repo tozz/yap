@@ -81,6 +81,14 @@ defmodule Yap.Calculations.Mechanics do
     end
   end
 
+  def companions_allowed?(report, companions) do
+    case companion_limit(report) do
+      :distinct -> true
+      :two -> length(companions) <= 2
+      _ -> length(companions) <= 1
+    end
+  end
+
   defp presence(%{kind: :item, key: id, stat: stat}, _, report) do
     case Enum.find(report.effects, &(&1.stat == stat and &1.source.type == :item and &1.source.id == id)) do
       nil ->

@@ -56,6 +56,13 @@ defmodule Yap.Calculations.Viper do
          "support_swift_affliction_damaging_ailment_effect_+%_final" => {:more, 30},
          "support_swift_affliction_skill_effect_and_damaging_ailment_duration_+%_final" => {:duration, -10}
        }},
+    "SupportSwiftAfflictionPlayerThree" =>
+      {"Swift Affliction III",
+       %{
+         "support_swift_affliction_non_ailment_damage_over_time_+%_final_if_duration_below_1_second" =>
+           {:non_ailment, 50},
+         "support_swift_affliction_skill_effect_and_damaging_ailment_duration_+%_final" => {:duration, -30}
+       }},
     "SupportBrutalityPlayer" =>
       {"Brutality I",
        %{
@@ -257,6 +264,14 @@ defmodule Yap.Calculations.Viper do
     4 * factor(stats, :duration) * factor(stats, :final_poison_duration) * multiplier * 100 / percent(stats, :faster)
   end
 
+  def capacity(stats, support_extra, dual_extra) do
+    count = 1 + support_extra + Map.get(stats, :extra_poison, 0)
+    multiplier = if stats[:double_poison] == 1, do: 2, else: 1
+    capacity = multiplier * (count + dual_extra)
+    limit = if stats[:lethal] == 1, do: 1, else: capacity
+    %{capacity: capacity, limit: limit, burst: multiplier * count}
+  end
+
   def evaluate(model, stats) do
     faster = percent(stats, :faster)
     duration = duration(model.duration, stats)
@@ -264,11 +279,8 @@ defmodule Yap.Calculations.Viper do
     opening = faster * max(0, poison + Map.get(stats, :opening, 0))
     repeat = faster * max(0, poison)
     dual = if model.dual, do: model.stab.dual, else: 0
-    count = 1 + model.extra + Map.get(stats, :extra_poison, 0)
-    multiplier = if stats[:double_poison] == 1, do: 2, else: 1
-    capacity = multiplier * (count + dual)
+    %{capacity: capacity, limit: limit, burst: burst_capacity} = capacity(stats, model.extra, dual)
     lethal = stats[:lethal] == 1
-    limit = if lethal, do: 1, else: capacity
 
     common =
       Enum.sum_by(@shared, &Map.get(stats, &1, 0)) +
@@ -300,7 +312,7 @@ defmodule Yap.Calculations.Viper do
       average: %{opening: average.(opening), at_limit: average.(opening + (limit - 1) * repeat)},
       duration: duration,
       limit: limit,
-      burst_limit: burst_limit(model.burst, lethal, multiplier * count),
+      burst_limit: burst_limit(model.burst, lethal, burst_capacity),
       all_damage: stats[:all_hit_damage] == 1,
       unverified: model.unverified,
       lethal: lethal,

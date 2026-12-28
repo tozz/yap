@@ -19,21 +19,33 @@ defmodule Yap.Trees do
     )
   end
 
-  def asset(revision, :choices) do
+  def asset(revision, field, version \\ "3")
+
+  def asset(revision, :choices, version) do
     case fetch(revision) do
-      {:ok, tree} -> JSON.encode!(%{revision: revision, choices: tree.choices})
-      :error -> nil
+      {:ok, tree} ->
+        # Older immutable URLs predate the extra skill descriptions.
+        choices =
+          case version do
+            "3" -> tree.choices
+            _ -> Map.delete(tree.choices, "grantTabs")
+          end
+
+        JSON.encode!(%{revision: revision, choices: choices})
+
+      :error ->
+        nil
     end
   end
 
-  def asset(revision, field) when field in [:graph, :skills] do
+  def asset(revision, field, _version) when field in [:graph, :skills] do
     Repo.one(from s in Snapshot, where: s.revision == ^revision, select: field(s, ^field))
   end
 
   # One read-only graph per opened revision, shared by LiveViews rather than
   # carrying thousands of nodes in each socket. Unknown keys never enter the cache.
   def fetch(revision) when is_binary(revision) and byte_size(revision) == 40 do
-    key = {__MODULE__, :planner, 2, revision}
+    key = {__MODULE__, :planner, 3, revision}
 
     case :persistent_term.get(key, nil) do
       nil ->
@@ -58,6 +70,7 @@ defmodule Yap.Trees do
     %{
       nodes: nodes,
       choices: choices(graph),
+      grants: graph["grants"] || %{},
       links: Graph.links(nodes),
       classes: Map.new(classes, &{&1["name"], &1}),
       version: graph["version"],

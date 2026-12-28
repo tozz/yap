@@ -68,6 +68,16 @@ defmodule YapWeb.TreeControllerTest do
       assert choices["choices"]["owners"]["20051"] == "635"
       assert choices["choices"]["wisdom"]["effects"]["damage"] == "5% increased Damage"
       assert choices["choices"]["entwined"]["radius"] == %{"1.0.0c" => 966, "1.0.1" => 1260}[v.version]
+      refute Map.has_key?(choices["choices"], "grantTabs")
+
+      current = conn |> get(~p"/trees/#{v.revision}/choices.json?v=3") |> json_response(200)
+      assert current["revision"] == v.revision
+      assert Map.delete(current["choices"], "grantTabs") == choices["choices"]
+      tabs = current["choices"]["grantTabs"]
+      assert [%{"name" => "Dreamer's Wrath", "description" => description}] = tabs["Herald of Chayula"]
+      assert description =~ "on a living target"
+      assert Enum.map(tabs["Apocalypse"], & &1["name"]) == ["Hailstorm", "Meteor", "Crash Lightning"]
+      assert [%{"name" => "Ice Fragments"}] = tabs["Fragments Of The Past"]
 
       assert <<"RIFF", _::32, "WEBP", _::binary>> =
                conn |> get(~p"/trees/#{v.revision}/skills.webp") |> response(200)

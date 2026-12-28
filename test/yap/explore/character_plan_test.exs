@@ -254,7 +254,9 @@ defmodule Yap.Explore.CharacterPlanTest do
     {:ok, result} = Explore.open(scope, id)
     assert result.slots["gloves"] == copy
     {:ok, _} = Explore.change(scope, result, {:spare, nil, item(gloves, %{"dex" => 4}), "gloves", :current, "1"})
-    assert %{choices: [totem]} = run(scope, %{draft | skills: ["SkillGemShockwaveTotem"]})
+    early = %{draft | skills: ["SkillGemShockwaveTotem"]}
+    assert %{choices: [], issues: [%{reason: {:skill_level, "Shockwave Totem", 6}}]} = run(scope, early)
+    assert %{choices: [totem]} = run(scope, %{early | level: 6})
     assert totem.equipment.copies["gloves"] == copy
   end
 
@@ -488,7 +490,10 @@ defmodule Yap.Explore.CharacterPlanTest do
     draft = edit(scope, draft, {:settings, %{"level" => "72", "campaign" => "18", "ascendancy_points" => "4"}})
     draft = edit(scope, draft, {:pin, "10364", true})
     draft = edit(scope, draft, {:weight, "life_percent", 9})
-    assert %{choices: [physical, elemental, necrotic], issues: []} = run(scope, draft)
+    assert %{choices: choices, issues: []} = run(scope, draft)
+    assert [blades] = Enum.filter(choices, &(&1.direction.mechanic == nil))
+    assert blades.direction.sequence == {:blades, :ambush}
+    assert [physical, elemental, necrotic] = choices -- [blades]
 
     assert :escalating in physical.proof.active
     assert :plaguefinger in elemental.proof.active
@@ -534,9 +539,10 @@ defmodule Yap.Explore.CharacterPlanTest do
     draft = edit(scope, draft, {:rule, {:exclude, @gloves}})
     hard = edit(scope, draft, {:settings, %{"mechanic" => "all_hits"}})
     assert %{choices: [], issues: [%{reason: {:excluded, "Plaguefinger"}}]} = run(scope, hard)
-    assert %{choices: [physical, necrotic]} = run(scope, draft)
+    assert %{choices: [physical, necrotic, blades]} = run(scope, draft)
+    assert blades.direction.sequence == {:blades, :ambush}
 
-    for result <- [physical, necrotic] do
+    for result <- [physical, necrotic, blades] do
       refute @gloves in Map.values(result.equipment.ids)
       refute inspect(result.plan) =~ @gloves
     end

@@ -37,6 +37,7 @@
       <small>{status(@inspected, @selected, @goal, @set)}</small>
       <p :for={text <- @inspected.stats}>{text}</p>
       <p :if={@inspected.options != [] && @inspected.choice} id="socket-choice">{@inspected.choice}</p>
+      <RouteMap.grant_details grants={@inspected.grants} />
       <p :if={!@experiment && !@inspected.targetable} class="hint">Only shared passives can be required or excluded.</p>
       <div :if={!@experiment && @inspected.targetable} class="actions">
         <button
@@ -166,6 +167,26 @@
       <p :if={@selected.travel_changes != %{}} id="travel-changes" class="hint">
         Adjusted for equipment · {travel_changes(@selected.travel_changes)}
       </p>
+      <details
+        :if={@selected.insights[:branches] not in [nil, []]}
+        id="route-branches"
+        class="node-list"
+        phx-mounted={JS.ignore_attributes("open")}
+      >
+        <summary>Why these Ascendancy passives?</summary>
+        <button
+          :for={entry <- @selected.insights.branches}
+          type="button"
+          class="node"
+          phx-click="inspect"
+          phx-target={@myself}
+          phx-value-key={entry.key}
+          phx-value-focus="true"
+        >
+          <span>{entry.name}<small>{entry.reason}</small></span>
+          <span class="icon fa-light-crosshairs" aria-hidden="true" />
+        </button>
+      </details>
       <div :if={@goal.kind == :tree && @selected.insights} id="tree-balance">
         <p :for={text <- balance(@selected, @goal)} class="hint">{text}</p>
       </div>

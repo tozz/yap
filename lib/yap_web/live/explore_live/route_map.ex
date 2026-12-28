@@ -2,6 +2,20 @@ defmodule YapWeb.ExploreLive.RouteMap do
   @moduledoc "The shared interactive tree preview and its viewport controls."
   use YapWeb, :html
 
+  attr :grants, :list, required: true
+
+  def grant_details(assigns) do
+    ~H"""
+    <div :for={grant <- @grants} class="grant">
+      <p>{grant.description}</p>
+      <div :for={tab <- grant.tabs} class="related">
+        <strong>{tab.name}</strong>
+        <p>{tab.description}</p>
+      </div>
+    </div>
+    """
+  end
+
   attr :class, :string, required: true
   attr :revision, :string, required: true
   attr :preview, :string, required: true

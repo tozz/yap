@@ -21,13 +21,22 @@ defmodule Yap.Explore.CharacterPlan.Hands do
         effect["active_skill"]
       end
 
+    granted = for grant <- setup.grants, do: %{"weapon_restrictions" => grant.weapons, "types" => grant.types}
+    skills = skills ++ granted
+
     if Enum.all?(skills, &is_list(&1["weapon_restrictions"])) do
       restrictions = Enum.flat_map(skills, & &1["weapon_restrictions"]) |> Enum.uniq()
-      caster = if "Minion" in ctx.gems[hd(setup.skills)["id"]]["tags"], do: "Sceptre", else: "Wand"
+
+      caster =
+        case setup.skills do
+          [first | _] -> if "Minion" in ctx.gems[first["id"]]["tags"], do: "Sceptre", else: "Wand"
+          [] -> if Enum.any?(granted, &("Minion" in &1["types"])), do: "Sceptre", else: "Wand"
+        end
 
       types =
         cond do
           restrictions == [] and Enum.any?(setup.skills, &(&1["id"] == "SkillGemRhoaMount")) -> ~w(Spear Bow)
+          restrictions == [] and Enum.any?(granted, &("Attack" in &1["types"])) -> ["Spear", "Dagger"]
           restrictions == [] -> [caster]
           Enum.any?(restrictions, &main?(&1)) -> Enum.filter(restrictions, &main?(&1))
           true -> ["One Hand Mace"]
@@ -62,6 +71,9 @@ defmodule Yap.Explore.CharacterPlan.Hands do
       {:error, :skill_data}
     end
   end
+
+  defp sources(%{grant: %{effect: "QueensProcessionReservationPlayer"}}, _), do: ["physical"]
+  defp sources(%{sequence: {:blades, _}}, _), do: ["physical"]
 
   defp sources(%{sequence: {:viper, _}} = direction, effects) do
     if direction.mechanic == :all_hits or effects[:all_hit_damage] == 1 do

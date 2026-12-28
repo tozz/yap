@@ -9,6 +9,7 @@ YAP is an independent Path of Exile 2 build planner built with Phoenix LiveView 
 - **Ctrl-click** or **Cmd-click** a passive to allocate its path or refund it immediately. Both shortcuts and the details panel ask for confirmation before removing dependent nodes.
 - Click **STR**, **DEX** or **INT** in the sidebar to choose the attribute for new travel nodes. A gold outline marks your choice. You can also change this default in a path preview. It starts with the class’s highest base attribute and is remembered per build in this browser. Editing an allocated travel node affects only that node.
 - In node details, expand an underlined skill name to read its description. Hover or focus a dotted term to read its definition. Click it to find passives that reference that mechanic, including alternate wordings and references in granted skills. **Other choices at this position** lists passives that share a socket.
+- Search for a related action such as **Dreamer's Wrath** to find **Herald of the Dreamer**. The tooltip explains how to consume Decay on a living enemy. Select the passive to read the linked terms and expand **Herald of Chayula** for the full skill description. The action comes with the passive and takes no extra socket.
 - Some routes cross one or more choice passives. Pick each effect in the preview, then allocate once. Click the socket again to change a choice or refund. For locked passives, follow **Required passives** to inspect what unlocks them.
 - Use **Shared** for the common tree or **I**, **II** and, with Manifold Master, **III** for separate weapon paths. Shared paths stay gold. Set I uses pink-red, II uses bright green and III uses violet. Select a set to see its paths and bonuses alongside Shared. The largest branch reserves points once. Each set can spend up to the campaign and converted point limit, within the remaining budget. Keystones and jewel sockets stay shared. Select a set to add its free Weapon Mastery.
 - Drag to pan, pinch or scroll to zoom, and use the crosshairs to frame the allocation. The inspector’s **Passive points** button jumps to your class start. **Ascendancy points** frames the illustrated branch in the middle of the tree.
@@ -100,7 +101,7 @@ The inventory has `Weapon3` and `Offhand3` for third-set targets. YAP blocks dow
 
 YAP starts with **1.0.0c**, the first non-preview release in the [official export repository](https://github.com/grindinggear/poe2-skilltree-export). A build pins a **commit SHA**. Multiple commits can share a patch name. Each snapshot contains a single graph with the positions, paths, class and ascendancy overrides, effects and granted skills in `passives.json`, along with its matching `skills.webp` icon sheet.
 
-The original two exports have a matching `choices.json` with alternative effects, extra starts, weapon set rules and keystone radii. [The extraction script](scripts/choices.exs) rebuilds them from the corresponding official source files. Newly synced exports contain these fields in the graph.
+The original two exports have a matching `choices.json` with alternative effects, extra starts, weapon set rules, keystone radii and descriptions from named skill tabs. [The extraction script](scripts/choices.exs) rebuilds them from the corresponding official source files. Newly synced exports contain these fields in the graph. The planner uses tab names and descriptions for inspection and search. It leaves out example gem values that depend on skill level.
 
 YAP derives the Oracle radius from the wording in each export. Applying the [tree distance multiplier](https://github.com/PathOfBuildingCommunity/PathOfBuilding-PoE2/blob/dev/src/Data/Misc.lua#L34) to [Path of Building’s base radii](https://github.com/PathOfBuildingCommunity/PathOfBuilding-PoE2/blob/dev/src/Modules/Data.lua#L656-L673) gives 966 tree units for Medium in 1.0.0c and 1,260 for Very Large in 1.0.1. The 1.0.1 `keystonesInRadius` records still stop at Medium and omit overlapping keystones. The wider boundary is calculated and has yet to be verified in the game client.
 
@@ -155,6 +156,10 @@ The server checks item levels, attributes, hand conflicts, weapon restrictions a
 
 A partial estimate includes only known contributions. If a blank attribute roll could activate another item and change a result, Explore flags that result and identifies the missing roll. For example, Dexterity on a dagger can enable an off-hand weapon that changes the poison estimate. Equipment above your character level cannot activate this way.
 
+### Check what happens during combat
+
+Open **Combat check** on a supported plan or in **Explore → Equipment**. Compare **First action**, **Packs** and **Boss without adds**. Use **Adjust assumptions** to try a different attack rate, delay a pickup or remove critical hits. The [combat guide](docs/explore-interactions.md) walks through Whirling Blades, Viper Strike, the Knight and Squire, curses and the Ritualist. Examples use the selected set and stay private. Changing an assumption leaves the build, equipment and route goals untouched.
+
 ### Check character and poison estimates
 
 Set **Character level** under **Equipment**. Enter the armour, evasion and energy shield printed at the top of each item, including local modifiers and quality. **How life adds up** breaks down level, Strength, flat bonuses, conversions and percentage modifiers. [Character ratings](lib/yap/calculations/character.ex) use the reviewed [1.0 character constants](https://github.com/PathOfBuildingCommunity/PathOfBuilding-PoE2/blob/3efe42db984f3975330d878d5995abb6f4bc3daa/src/Data/Misc.lua#L292-L293) and [conversion order](https://github.com/PathOfBuildingCommunity/PathOfBuilding-PoE2/blob/3efe42db984f3975330d878d5995abb6f4bc3daa/src/Modules/CalcDefence.lua#L1334-L1437). Enemy mitigation and effective health are outside these estimates.
@@ -197,9 +202,11 @@ Sign in and choose **My builds → Plan a character**, or select a class and tre
 
 Use **Item rules** in the [character planner](docs/explore-new-character.md) or an existing build’s Explore workspace to exclude unavailable items, require specific pieces and reuse private exclusion lists. **Solo self-found** keeps unowned uniques in optional previews. An exclusion applies even if the collection includes a copy.
 
+For a physical Assassin, try **Shadow → Whirling Blades**. For a companion-led Knight, choose **Duelist → Knight → Summon Squire**. The [character planner](docs/explore-new-character.md) separates player skills from companion targets and checks the level of each proposed gem.
+
 For a complete example choose **Huntress → Build around → Twister**. Pick **Packs** or **Boss without adds**, find directions, then select **Ignited Ground**. Expand **How to play** to inspect the four skills, their links and the conditions for the first charge. The planner supplies these skills in addition to your required picks. The numbered instructions are saved to Notes.
 
-The [skill guide](docs/explore-skill-synergies.md) covers eleven skill groups across the ten starting classes. You can try any group with a different class. The encounter affects reviewed sequences and support suggestions. Other directions still use gem tags and catalogue recommendations.
+The [skill guide](docs/explore-skill-synergies.md) covers twelve skill groups across the ten starting classes. You can try any group with a different class. The encounter affects reviewed sequences and support suggestions. Other directions still use gem tags and catalogue recommendations.
 
 ### Discover mechanics
 
@@ -288,7 +295,7 @@ For calculated goals, Explore also tests up to two rounds of branch exchanges. E
 
 The search can use the full allowance to meet equipment requirements. Results favor trees with fewer blocked items and missing weapons, then fewer unverified requirements, then the selected calculated result and finally weighted bonuses. For example, if a tree can keep Kaom’s Heart equipped, Explore will explain why Spirit reservation efficiency cannot help that character. Preview the changes on each weapon set. A bonus that depends on an item with unknown requirements stays provisional. The search can leave spare points when no reviewed gain fits. It is bounded and can miss better combinations.
 
-Set the Ascendancy allowance independently. **Complete tree** adds reachable small [Ascendancy passives](lib/yap/calculations/ascendancy.ex) with fully reviewed positive effects matching the selected goals. For Assassin, Poison magnitude can add **Poison Damage**. Raise **Crit bonus vs. uniques** to consider **Critical Hits against Unique Targets**. The map’s Ascendancy control zooms in on these choices. Points can stay unspent. **Notables to review** shows affordable paths to matching bonuses that need your decision. For example, **Faster poison** can surface **Lethal Venom**. Inspect the stacking restriction before pinning it, or exclude it for a stacking build.
+Set the Ascendancy allowance independently. **Complete tree** considers [connected Ascendancy branches](lib/yap/calculations/ascendancy/selection.ex) using the skills, weapon set, goals and verified effects of each candidate. Inspect **Why these Ascendancy passives?** to see what enables them. Pins, exclusions, equipment requirements and calculated priorities take precedence. Conditional upgrades can leave points open. **Notables to review** shows choices such as **Lethal Venom**, which changes how ordinary poison stacks. **Connect pins** leaves optional purchases to you.
 
 The preview checks the actual equipment and skills on every set, distinguishes new issues from existing ones and explains skipped strategies. The save confirmation checks equipment at your saved level too, when it differs from the preview.
 

@@ -7,11 +7,23 @@ defmodule Yap.Calculations.Synergies.Checks do
   alias Yap.Calculations.{Mechanics, Report, Viper}
   alias Yap.Calculations.Synergies.{Evidence, Hit, Sequence, Triggers}
 
+  def linked_skill(input, row, skill \\ %{}) do
+    supports =
+      for id <- row.supports,
+          %{"effects" => [%{"is_support" => true} = effect | _]} <- [input.scaling[id]],
+          do: effect
+
+    Map.merge(skill, %{
+      links: Enum.map(row.supports, &Path.basename/1),
+      stats: stats(supports),
+      timer: Triggers.timer(supports, input.passives)
+    })
+  end
+
   def evaluate(recipe, situation, input, report, cost) do
     skills =
       Map.new(Enum.zip(input.skills, report.skills), fn {row, skill} ->
-        {Path.basename(row.id),
-         Map.merge(skill, %{links: Enum.map(row.supports, &Path.basename/1), stats: stats(input, row)})}
+        {Path.basename(row.id), linked_skill(input, row, skill)}
       end)
 
     ctx = %{input: input, report: report, skills: skills, cost: cost, situation: situation, recipe: recipe}
@@ -183,7 +195,7 @@ defmodule Yap.Calculations.Synergies.Checks do
 
     case Mechanics.companion_limit(report) do
       :distinct ->
-        [{:note, "Sylvan’s Effigy allows one of each companion type. Each still reserves Spirit."}]
+        [{:note, "Sylvan’s Effigy allows one of each companion type. Check each skill’s reservation."}]
 
       :two when amount <= 2 ->
         [{:note, "This set allows two different companion types. Two such permissions do not stack."}]
@@ -193,6 +205,35 @@ defmodule Yap.Calculations.Synergies.Checks do
 
       _ ->
         [{:blocked, "Three types need an active Sylvan’s Effigy. Two-type permissions cannot be combined."}]
+    end
+  end
+
+  defp check(:fortune, ctx) do
+    case ctx.input.passives["63282"] do
+      %{source: %{"stats" => %{"base_darkness_regeneration_per_minute" => 180}}} ->
+        [
+          {:conditional,
+           "Dark Fortune regenerates 3 Darkness per second. Eclipse can charge without critical hits or a reservation."}
+        ]
+
+      _ ->
+        [{:blocked, "This alternative needs Dark Fortune on your Assassin."}]
+    end
+  end
+
+  defp check(:darkness, ctx) do
+    cond do
+      ctx.report.totals[:no_critical_hits] == 1 ->
+        [{:blocked, "Grim Bargain needs critical hits to generate Darkness. Remove the restriction or use Shroud."}]
+
+      match?(%{source: %{"stats" => %{"base_darkness_regeneration_per_minute" => 180}}}, ctx.input.passives["63282"]) ->
+        [{:conditional, "Critical hits activate Grim Bargain’s regeneration. Dark Fortune also works between attacks."}]
+
+      true ->
+        [
+          {:conditional,
+           "Keep landing critical hits to sustain Grim Bargain. Check generation against Eclipse’s accelerating drain."}
+        ]
     end
   end
 
@@ -259,13 +300,16 @@ defmodule Yap.Calculations.Synergies.Checks do
     end
   end
 
-  defp check(:stack, %{report: report, skills: skills}) do
+  defp check(:stack, %{input: input, report: report, skills: skills}) do
     skill = skills["SkillGemViperStrike"]
-    cooldown = Triggers.cooldown(skill)
+    cooldown = Triggers.recharge(skill, report.totals)
 
     cond do
       report.poison.repeat_blocked ->
         [{:blocked, "Lethal Venom prevents another ordinary poison until the first expires."}]
+
+      report.poison.dual_daggers and Hit.poison_hands(input, report, skill) == [:eligible, :eligible] ->
+        [{:note, "Both daggers can apply poison on the first stab. Their hits are separate."}]
 
       cooldown ->
         poison_timing(skill, report.totals, cooldown)
@@ -341,16 +385,14 @@ defmodule Yap.Calculations.Synergies.Checks do
     end
   end
 
-  defp poison_timing(skill, totals, {support, delay}) do
-    recovery = max(1, 100 + Map.get(totals, :cooldown, 0))
-    speed = max(1, 100 + Map.get(skill.stats, "base_cooldown_speed_+%_final", 0))
-    seconds = delay * 100 / recovery * 100 / speed
-
+  defp poison_timing(skill, totals, %{support: support, seconds: seconds, stored: stored}) do
     cond do
-      skill.stats["support_double_number_of_cooldown_uses"] == 1 ->
+      stored > 1 ->
+        source = if skill.stats["support_double_number_of_cooldown_uses"] == 1, do: "Second Wind", else: "cooldown"
+
         [
           {:conditional,
-           "Stock both Second Wind uses before attacking. Repeat Viper Strike before the first poison expires."}
+           "Stock #{stored} #{source} uses before attacking. Repeat Viper Strike before the first poison expires."}
         ]
 
       Viper.duration(skill.supports, totals) <= seconds ->
@@ -512,9 +554,8 @@ defmodule Yap.Calculations.Synergies.Checks do
 
   # Only the primary support effect modifies the linked player skill.
   # A separate triggered effect has its own damage restrictions.
-  defp stats(input, row) do
-    for id <- row.supports,
-        %{"effects" => [%{"is_support" => true} = effect | _]} <- [input.scaling[id]],
+  defp stats(supports) do
+    for effect <- supports,
         set <- effect["stat_sets"],
         set["id"] == effect["id"],
         stat <- set["static"]["stats"] || [],

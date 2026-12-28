@@ -383,6 +383,14 @@
         text-decoration: underline;
         text-underline-offset: 0.16em;
       }
+      .related {
+        padding-top: 0.625rem;
+        margin-top: 0.75rem;
+        border-top: 1px solid var(--color-border-strong);
+        b {
+          color: var(--color-primary);
+        }
+      }
       :is(#node-effects, #node-choices) summary {
         color: inherit;
       }
@@ -392,7 +400,7 @@
         font-size: 0.875rem;
         color: var(--color-text-muted);
       }
-      :is(#node-effects, #node-choices) details p {
+      :is(#node-effects, #node-choices) :is(details, .related) p {
         margin-top: 0.5rem;
         color: var(--color-text);
       }
@@ -437,7 +445,7 @@
         .option:has(.pick) {
           padding-inline-start: 2.25rem;
           /* Leave interactive terms and disclosure toggles above the hit area. */
-          :is([data-reference], summary, details[open] p) {
+          :is([data-reference], summary, details[open] p, .related) {
             position: relative;
           }
         }
@@ -496,6 +504,7 @@
       :scope#hover {
         width: max-content;
         max-width: min(20rem, 90%);
+        max-height: calc(100% - 1.5rem);
         font-size: 0.9375rem;
         color: var(--color-stat-value);
         pointer-events: none;
@@ -503,6 +512,17 @@
           display: block;
           font: 600 1.25rem var(--font-serif);
           color: var(--color-text);
+        }
+        .grant {
+          line-height: 1.35;
+          p:not(:first-child) {
+            display: -webkit-box;
+            -webkit-box-orient: vertical;
+            margin-top: 0.375rem;
+            overflow: hidden;
+            -webkit-line-clamp: 7;
+            color: var(--color-text);
+          }
         }
       }
     }
@@ -546,8 +566,13 @@
         bottom: max(0.5rem, env(safe-area-inset-bottom));
         left: 50%;
         width: min(33rem, 100% - 1rem - 2 * max(env(safe-area-inset-left), env(safe-area-inset-right)));
-        max-height: min(55%, 100% - min(8rem, 128px));
+        max-height: min(var(--sheet-limit, 55%), 100% - min(8rem, 128px));
         translate: -50% 0;
+        /* Leave the socket visible while making room for the second
+           skill above the sticky allocation button on short phones. */
+        &:has(#node-effects .related) {
+          --sheet-limit: max(55%, 26rem);
+        }
         @media (height < 30rem) {
           padding: 0.625rem 0.875rem;
           h2 {

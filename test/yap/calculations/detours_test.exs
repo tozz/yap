@@ -186,7 +186,9 @@ defmodule Yap.Calculations.DetoursTest do
 
     [best | _] = search(tree, plan, %{goal | kind: :tree, weights: %{poison: 8}}, items)
     assert best.tree["allocated"]["17248"] == "dex"
-    assert best.delta.added == [] and best.delta.refunded == []
+    assert best.delta.refunded == []
+    assert best.delta.added != []
+    assert Enum.all?(best.delta.added, &(tree.nodes[&1]["ascendancyId"] == "Shadow1"))
     assert [changed] = best.delta.changed
     assert best.tree["allocated"][changed] == "int"
     assert best.changes["1"].unblocked == ["main1"]

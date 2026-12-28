@@ -114,6 +114,43 @@ defmodule Yap.TreesTest do
     def download!(_), do: raise("upstream unavailable")
   end
 
+  test "granted skill tabs keep named explanations without the example gem's stats" do
+    data = import_fixture()
+    [first | rest] = data["classes"]
+    first = Map.put(first, "overridePairs", %{"28975" => 1})
+
+    skill = %{
+      "typeLine" => "Herald of Chayula",
+      "secDescrText" => "Attacks inflict [Decay].",
+      "gemTabs" => [
+        %{"name" => "Herald of Chayula", "pages" => [%{"description" => "Primary"}]},
+        %{
+          "name" => " Dreamer's Wrath ",
+          "pages" => [
+            %{"description" => "[Consume] [Decay].", "stats" => ["10 damage"]},
+            %{"description" => "Also affects nearby targets."}
+          ]
+        },
+        %{"name" => "Empty", "pages" => [%{"description" => " "}]},
+        %{"name" => nil, "pages" => [%{"description" => "Anonymous"}]},
+        %{"name" => "Stats only", "pages" => [%{"stats" => ["More damage"]}]}
+      ]
+    }
+
+    replacement = Map.put(data["nodes"]["28975"], "grantedSkill", %{skill | "typeLine" => "Override"})
+
+    graph =
+      data
+      |> Map.merge(%{"classes" => [first | rest], "skillOverrides" => %{"1" => replacement}})
+      |> put_in(["nodes", "34817", "grantedSkill"], skill)
+      |> put_in(["nodes", "635", "variantEffects", Access.at(0), "grantedSkill"], %{skill | "typeLine" => "Variant"})
+      |> normalize()
+
+    tabs = [%{"name" => "Dreamer's Wrath", "description" => "[Consume] [Decay].\nAlso affects nearby targets."}]
+    assert graph.choices["grantTabs"] == %{"Herald of Chayula" => tabs, "Override" => tabs, "Variant" => tabs}
+    assert graph.nodes["34817"]["stats"] == ["Grants Skill: <underline>{Herald of Chayula}"]
+  end
+
   defmodule Incomplete do
     @broken String.duplicate("b", 40)
 
@@ -538,5 +575,29 @@ defmodule Yap.TreesTest do
         end
       end
     end
+  end
+
+  test "same-named variants keep their own secondary actions" do
+    skill = fn tabs ->
+      %{
+        "typeLine" => "Into The Shadows",
+        "secDescrText" => "Enter Stealth.",
+        "gemTabs" => [%{"name" => "Into The Shadows"} | tabs]
+      }
+    end
+
+    extra = fn name -> [%{"name" => name, "pages" => [%{"description" => "Only #{name}."}]}] end
+
+    graph =
+      import_fixture()
+      |> put_in(["nodes", "11312", "grantedSkill"], skill.([]))
+      |> put_in(["nodes", "11312", "variantEffects", Access.at(0), "grantedSkill"], skill.(extra.("First")))
+      |> put_in(["nodes", "11312", "variantEffects", Access.at(1), "grantedSkill"], skill.(extra.("Second")))
+      |> normalize()
+
+    refute graph.choices["grantTabs"]["Into The Shadows"]
+    [a, b] = graph.choices["options"]["11312"]
+    assert [%{"name" => "First"}] = a["grants"]["Into The Shadows"]["tabs"]
+    assert [%{"name" => "Second"}] = b["grants"]["Into The Shadows"]["tabs"]
   end
 end

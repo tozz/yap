@@ -10,6 +10,7 @@ defmodule Yap.Explore.CharacterPlan.Sequences do
   def suggested(:twister, "Huntress"), do: "Huntress1"
   def suggested(:companions, "Huntress"), do: "Huntress2"
   def suggested(:viper, "Shadow"), do: "Shadow1"
+  def suggested(:blades, "Shadow"), do: "Shadow1"
 
   def suggested(topic, class) do
     case Combinations.suggested(class) do
@@ -62,6 +63,15 @@ defmodule Yap.Explore.CharacterPlan.Sequences do
   end
 
   defp requested?(:companions, _, _), do: false
+
+  defp requested?(:blades, ids, skills) do
+    if "SkillGemEclipse" in skills or "SkillGemGrimBargain" in skills do
+      "SkillGemEclipse" in ids
+    else
+      "SkillGemShroud" in ids
+    end
+  end
+
   defp requested?(:viper, [_], _), do: false
   defp requested?(_, [main], [main]), do: true
   defp requested?(_, ids, skills), do: length(ids) >= 2 and ids -- skills == []
@@ -89,7 +99,11 @@ defmodule Yap.Explore.CharacterPlan.Sequences do
         attach(d, dir, :viper, id)
 
       :three ->
-        attach(d, dir, :companions, :trio)
+        if Enum.all?(~w(SkillGemTameBeast SkillGemWolfPack SkillGemRhoaMount), &(&1 in dir.skills)) do
+          attach(d, dir, :companions, :trio)
+        else
+          dir
+        end
 
       :two ->
         cond do
@@ -122,6 +136,25 @@ defmodule Yap.Explore.CharacterPlan.Sequences do
       title = "#{Recipes.label(topic)} · #{recipe.title}"
       %{direction | title: title, play: play, switch: switch, weights: priorities}
     end
+  end
+
+  defp guidance(:blades, id) do
+    switch =
+      case id do
+        :ambush -> "Use Shroud to enter Stealth. Attack normally while it recovers."
+        :eclipse -> "Start with ordinary attacks. Reserve Spirit for Grim Bargain and build Glory before using Eclipse."
+      end
+
+    {"Use a dagger to throw knives.", switch,
+     %{
+       physical_damage: 10,
+       projectile_damage: 8,
+       attack_damage: 7,
+       critical_damage: 7,
+       attack_speed: 5,
+       evasion_percent: 4,
+       life_percent: 4
+     }}
   end
 
   defp guidance(:twister, :fire) do
@@ -326,6 +359,41 @@ defmodule Yap.Explore.CharacterPlan.Sequences do
   end
 
   # Only redirect starter weights. Explicit priorities are merged afterwards.
+  def adapt(%{sequence: {:blades, id}} = direction, effects, draft) do
+    weights =
+      if Map.get(effects, :no_critical_hits, 0) > 0 do
+        Map.delete(direction.weights, :critical_damage)
+      else
+        direction.weights
+      end
+
+    guidance =
+      if Map.get(effects, :only_fire, 0) > 0 do
+        "Scale fire damage on dagger hits. Avatar of Fire removes the physical hit needed for Impale."
+      else
+        "Scale physical dagger hits. Impale rewards landing further hits."
+      end
+
+    direction = %{direction | play: guidance, weights: weights}
+
+    # The explicitly required skills are merged back after choosing the
+    # source. Grim Bargain can still grant its independent ambush bonus.
+    fortune =
+      Map.has_key?(draft.pins, "63282") or
+        (Recipes.needs_fortune?(effects) and "SkillGemGrimBargain" not in draft.skills)
+
+    if id == :eclipse and direction.branch == "Shadow1" and fortune do
+      Map.merge(direction, %{
+        fortune: true,
+        title: "Whirling Blades · Eclipse with Dark Fortune",
+        switch: "Use Dark Fortune to gain Darkness without critical hits. Activate Eclipse at 100 Glory.",
+        skills: List.delete(direction.skills, "SkillGemGrimBargain")
+      })
+    else
+      direction
+    end
+  end
+
   def priorities(%{weights: weights}, %{only_fire: n}) when n > 0 do
     non_fire = [:physical_damage, :lightning_damage, :cold_damage, :chaos_damage]
 
@@ -345,8 +413,13 @@ defmodule Yap.Explore.CharacterPlan.Sequences do
 
   def priorities(direction, _), do: direction.weights
 
-  def link(ctx, %{sequence: {topic, id}}, rows) do
-    recipe = Recipes.get(topic, ctx.draft.scenario, id)
+  defp recipe(%{sequence: {topic, id}} = direction, scenario) do
+    recipe = Recipes.get(topic, scenario, id)
+    if direction[:fortune], do: Recipes.fortune(recipe), else: recipe
+  end
+
+  def link(ctx, %{sequence: _} = direction, rows) do
+    recipe = recipe(direction, ctx.draft.scenario)
     keys = Sequence.keys(recipe)
     verified = Evidence.verified(ctx.gems, ctx.draft.gem_revision, keys)
     snapshot = %{"skills" => rows, "allocated" => %{}}
@@ -361,9 +434,9 @@ defmodule Yap.Explore.CharacterPlan.Sequences do
 
   def link(_, _, rows), do: {:ok, rows}
 
-  def verify(ctx, %{direction: %{sequence: {topic, id}}, skills: rows}, input, report, cost) do
+  def verify(ctx, %{direction: %{sequence: {topic, id}} = direction, skills: rows}, input, report, cost) do
     scenario = ctx.draft.scenario
-    recipe = Recipes.get(topic, scenario, id)
+    recipe = recipe(direction, scenario)
     {steps, issues} = Checks.evaluate(recipe, scenario, input, report, cost)
 
     case List.keyfind(issues, :blocked, 0) do

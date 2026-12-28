@@ -11,6 +11,22 @@ defmodule Yap.Calculations.Synergies.Evidence do
   # Ground) are only distinguished by the description on this exact gem.
   # Use structured stats on the named part wherever they are available.
   @checks %{
+    "SkillGemDespair" => {"DespairPlayer", "lowering their Chaos Resistance", [{"curse_delay_duration_ms", 1500}]},
+    "SkillGemWhirlingBlades" =>
+      {"WhirlingBladesPlayer", "When Ambushing",
+       [{"num_additional_projectiles_per_darkness_consumed", 1}, {"inflict_impale_X_times_on_hit", 1}]},
+    "SkillGemShroud" => {"ShroudPlayer", "enter Stealth", [{"shadow_smoke_bomb_travel_distance", 45}]},
+    "SkillGemGrimBargain" =>
+      {"GrimBargainPlayer", "when you Critically Hit",
+       [{"skill_buff_grants_base_darkness_regeneration_per_minute_if_have_crit_recently", 180}]},
+    "SkillGemEclipse" =>
+      {"EclipsePlayer", "Build Glory by gaining Darkness",
+       [
+         {"active_skill_requires_X_glory", 100},
+         {"active_skill_generates_%_of_darkness_gained_as_glory", 100},
+         {"eclipse_duration_until_darkness_drain_starts_ms", 3000},
+         {"base_deal_no_damage", 1}
+       ]},
     "SkillGemLightningArrow" =>
       {"LightningArrowPlayer", "Chaining Lightning beams",
        [

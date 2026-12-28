@@ -8,7 +8,7 @@ defmodule Yap.Calculations do
   requirements and interactions. Missing effects remain visible.
   """
   alias Yap.Builds.{Plan, Skills}
-  alias Yap.Calculations.{Equipment, Passives, Report}
+  alias Yap.Calculations.{Equipment, Passives, Progression, Report}
   alias Yap.Gems.Scaling
   alias Yap.{GameData, Gear, Trees}
 
@@ -52,13 +52,14 @@ defmodule Yap.Calculations do
   # Explore loads a validated, immutable account revision. A roll preview
   # does not need to revalidate the other ninety-nine milestones per set.
   @doc false
-  def prepare_saved(%Yap.Explore{} = workspace, at, set) do
+  def prepare_saved(%Yap.Explore{} = workspace, at, set, candidate_grants \\ []) do
     with {:ok, tree} <- Trees.fetch(workspace.plan["revision"]) do
       resolve(tree, workspace.plan, workspace.revision,
         milestone: at,
         weapon_set: set,
         equipment: Yap.Explore.equipment(workspace, set),
-        viper_level: workspace.viper_level
+        viper_level: workspace.viper_level,
+        candidate_grants: candidate_grants
       )
     end
   end
@@ -67,14 +68,14 @@ defmodule Yap.Calculations do
   def with_equipment(%__MODULE__{} = input, items) do
     with {:ok, tree} <- Trees.fetch(input.tree_revision),
          {:ok, equipped} <- Equipment.resolve(input.gear, tree.version, input.weapon_set, items) do
-      needed = base_grants(equipped) -- Map.keys(input.scaling)
+      needed = equipment_grants(equipped) -- Map.keys(input.scaling)
       names = Scaling.fetch(input.scaling_revision, needed)
       {:ok, %{input | equipment: equipped, scaling: Map.merge(input.scaling, names)}}
     end
   end
 
-  defp base_grants(equipment) do
-    for {_, %{unique: false} = item} <- equipment.items, id <- item.grants, uniq: true, do: id
+  defp equipment_grants(equipment) do
+    for {_, item} <- equipment.items, id <- item.grants, uniq: true, do: id
   end
 
   defp resolve(tree, validated, gear_revision, opts) do
@@ -99,7 +100,11 @@ defmodule Yap.Calculations do
       # A build without sockets can still grant active skills. Resolve
       # those against the exact data pin, never the newest gem release.
       scaling_revision = validated["gem_revision"] || gear["repoe_revision"]
-      scaling = Scaling.fetch(scaling_revision, Enum.uniq(ids ++ base_grants(equipment)))
+      # Prefetch possible branch grants in the same query. Only actual
+      # providers belong to this character's active skill data.
+      active = Enum.uniq(ids ++ equipment_grants(equipment))
+      candidates = Keyword.get(opts, :candidate_grants, [])
+      scaling = Scaling.fetch(scaling_revision, Enum.uniq(active ++ candidates)) |> Map.take(active)
       unknown = for id <- ids, not Map.has_key?(scaling, id), do: {:skill, id}
 
       {:ok,
@@ -140,7 +145,14 @@ defmodule Yap.Calculations do
 
   defp active_skills(state, weapon, gems) do
     for row <- state["skills"] || [], row["set"] == "all" or String.contains?(row["set"], weapon) do
-      %{id: gems[row["id"]]["id"], name: gems[row["id"]]["name"], supports: Enum.map(row["supports"], &gems[&1]["id"])}
+      gem = gems[row["id"]]
+
+      %{
+        id: gem["id"],
+        name: gem["name"],
+        minimum: Progression.required(gem),
+        supports: Enum.map(row["supports"], &gems[&1]["id"])
+      }
     end
   end
 

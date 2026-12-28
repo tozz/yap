@@ -7,7 +7,7 @@ defmodule YapWeb.FinderTest do
 
   setup %{conn: conn} = context do
     scope = user_scope_fixture()
-    state = shadow()
+    state = if context[:no_skills], do: Map.drop(shadow(), ~w(gem_revision skills)), else: shadow()
     first = %{"allocated" => %{}, "title" => "Act 2", "ascendancy" => nil, "notes" => "My early advice"}
     ws = workspace(scope, Map.merge(state, %{"notes" => "Guide text", "milestones" => [first]}))
 
@@ -704,6 +704,21 @@ defmodule YapWeb.FinderTest do
     assert has_element?(view, "#route-sources", "Damage against Unique Targets")
   end
 
+  @tag :no_targets
+  test "the Viper Strike tree explains the selected Assassin branch with no pins", %{view: view} do
+    view |> element("#plan-tree") |> render_click()
+    poison_weights(view)
+    view |> settings_form(%{level: "50", campaign: "6", ascendancy_points: "3"}) |> render_change()
+    generate(view)
+    assert has_element?(view, "#route-controls .summary", "3 / 3 Ascendancy")
+    assert has_element?(view, "#route-branches", "poison magnitude")
+    assert projection(view)["plan"]["allocated"]["42596"]
+    view |> element("#route-branches [phx-value-key='42596']") |> render_click()
+    assert projection(view)["focus"] == "42596"
+    refute has_element?(view, "#required-42596")
+  end
+
+  @tag :no_skills
   test "complete a tree without pins, then inspect and require an affordable Ascendancy step", %{view: view} do
     view |> element("#clear-route") |> render_click()
     view |> element("#plan-tree") |> render_click()
@@ -837,6 +852,26 @@ defmodule YapWeb.FinderTest do
     assert has_element?(view, "#ascendancy-purchases", "Lethal Venom")
     refute has_element?(view, "#ascendancy-decisions")
     assert projection(view)["plan"]["allocated"]["22050"]
+  end
+
+  test "Routes finds a granted action only on its branch and inspecting it leaves the plan alone", ctx do
+    {:ok, tree} = Yap.Trees.fetch(shadow()["revision"])
+    ws = workspace(ctx.scope, Builds.Plan.new(tree, "Monk", false))
+    {:ok, view, _} = live(log_in_user(ctx.conn, ctx.scope.user), ~p"/builds/#{ws.plan["id"]}/explore?view=routes")
+    view |> form("#route-branch", branch: "Monk3") |> render_change()
+    before = projection(view)
+    view |> form("#find-passives", query: "on a living target") |> render_change()
+    assert has_element?(view, "#passive-results button", "Herald of the Dreamer")
+    view |> form("#find-passives", query: "Dreamer’s Wrath") |> render_change()
+    view |> element("#passive-results button", "Herald of the Dreamer") |> render_click()
+    assert has_element?(view, "#route-socket .related strong", "Dreamer's Wrath")
+    assert has_element?(view, "#route-socket .related p", "Consume Decay")
+    assert projection(view)["plan"] == before["plan"]
+    assert projection(view)["required"] == []
+
+    view |> form("#route-branch", branch: "Monk1") |> render_change()
+    view |> form("#find-passives", query: "Dreamer's Wrath") |> render_change()
+    refute has_element?(view, "#passive-results button", "Herald of the Dreamer")
   end
 
   test "reviewing Formative Years offers its skills without assuming one", ctx do
@@ -1576,5 +1611,38 @@ defmodule YapWeb.FinderTest do
     view |> element("#route-replace") |> render_click()
     assert has_element?(view, "#confirm-requirements > p[data-new=true]", "can no longer equip Gloves")
     assert has_element?(view, "#confirm-requirements p[data-new=false]", "Viper Strike")
+  end
+
+  test "search and inspection use the follow-up on each choice in place of its default", %{scope: scope} do
+    alias Yap.Explore.CharacterPlan.Draft
+    alias YapWeb.CharacterLive.Options
+    alias YapWeb.ExploreLive.Passives
+
+    {:ok, draft} = Draft.open(scope, "Shadow", shadow()["revision"])
+    {:ok, setup} = Draft.load(scope, %{draft | ascendancy: "Shadow1"})
+    tree = setup.tree
+    tabs = fn name -> [%{"name" => name, "description" => "Available for this choice."}] end
+
+    tree =
+      tree
+      |> put_in([:choices, "grantTabs", "Into The Shadows"], tabs.("Default action"))
+      |> update_in([:choices, "options", "11312"], fn options ->
+        Enum.map(options, &put_in(&1, ["grants", "Into The Shadows", "tabs"], tabs.("Action " <> &1["key"])))
+      end)
+
+    ctx = Passives.context(tree, "Shadow", %{"allocated" => %{}}, %{ascendancy: "Shadow1"})
+
+    preview = %{"allocated" => %{}}
+    assert %{grants: [%{tabs: [%{name: "Default action"}]}]} = Passives.inspect_node(ctx, "11312", preview, "1")
+
+    search = setup |> Map.put(:tree, tree) |> Map.put(:grants, Yap.Calculations.Grants.options(setup))
+    assert {[], false} = Options.matches(search, "skill", "Default action", 0)
+
+    for value <- ~w(176 7897) do
+      name = "Action " <> value
+      assert {[%{options: [{_, ^value}]}], false} = Options.matches(search, "skill", name, 0)
+      preview = %{"allocated" => %{"11312" => value}}
+      assert %{grants: [%{tabs: [%{name: ^name}]}]} = Passives.inspect_node(ctx, "11312", preview, "1")
+    end
   end
 end

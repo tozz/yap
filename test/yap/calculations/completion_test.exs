@@ -118,7 +118,9 @@ defmodule Yap.Calculations.CompletionTest do
     assert routes == run(tree, ws, goal)
     assert best.mode == :complete
     assert best.budget.passive == 108
-    assert best.budget.ascendancy == 2
+    assert best.budget.ascendancy == 8
+    for key <- ~w(22050 12799 63282 19530), do: assert(best.tree["allocated"][key])
+    assert Enum.any?(best.insights.branches, &(&1.name == "Dark Fortune"))
     assert Enum.any?(others, &(&1.delta.refunded == []))
 
     assert Enum.any?(others, fn route ->
@@ -525,5 +527,45 @@ defmodule Yap.Calculations.CompletionTest do
     assert best.budget.limit == 33
     assert best.tree["allocated"]["16433"] == "12795"
     assert best.tree["allocated"]["22419"] == "int"
+  end
+
+  test "a useful Assassin branch leaves a point for the only requested bonus", %{tree: tree} do
+    ws = workspace_for(tree, shadow([]))
+
+    for allowance <- [1, 2, 4, 8] do
+      goal = %Objective{
+        ascendancy: "Shadow1",
+        kind: :tree,
+        level: 85,
+        campaign: 24,
+        ascendancy_points: allowance,
+        weights: %{hit_unique: 10}
+      }
+
+      assert [best | _] = run(tree, ws, goal)
+      assert best.tree["allocated"]["43404"]
+      assert Keyword.fetch!(best.insights.benefits, :hit_unique) > 0
+    end
+  end
+
+  test "retaining a keystone suppresses incompatible optional purchases in that proposal", %{tree: tree} do
+    start = shadow([])
+    goal = %Objective{ascendancy: "Shadow1", pins: %{"59451" => true}}
+    {:ok, request} = Routes.prepare(tree, "Shadow", start, goal)
+    {:ok, connected} = Routes.generate(tree, request, :fresh)
+    ws = workspace_for(tree, Map.merge(start, connected.tree))
+
+    [best | _] =
+      run(tree, ws, %Objective{
+        kind: :tree,
+        ascendancy: "Shadow1",
+        level: 85,
+        campaign: 24,
+        weights: %{attack_damage: 1, refunds: 10}
+      })
+
+    assert best.tree["allocated"]["59451"]
+    refute best.tree["allocated"]["42596"]
+    refute Enum.any?(best.insights.branches, &(&1.key == "42596"))
   end
 end

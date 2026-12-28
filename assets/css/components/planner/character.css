@@ -1,5 +1,5 @@
 @layer components {
-  @scope (.character-planner) to (.item-rules, .character-preferences) {
+  @scope (.character-planner) to (.item-rules, .character-preferences, .combat-check) {
     @layer defaults {
       :scope {
         width: min(100%, 83rem);
@@ -175,6 +175,10 @@
         .form-actions {
           margin: 0;
         }
+      }
+      .combat-check + #save-character {
+        padding-top: 0;
+        border-top: 0;
       }
       .notice {
         padding: 1rem;
@@ -387,6 +391,16 @@
         .btn {
           height: auto;
           text-align: left;
+          white-space: normal;
+        }
+      }
+      @container setup (width < 21rem) {
+        #plan-search,
+        #plan-matches li {
+          display: grid;
+          grid-template-columns: minmax(0, 1fr);
+        }
+        #plan-matches li > span {
           white-space: normal;
         }
       }

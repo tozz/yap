@@ -27,6 +27,6 @@ for file <- Path.wildcard("priv/trees/*.json.gz") do
     raise "Wrong export for #{revision}"
   end
 
-  choices = Yap.Trees.Choices.extract!(nodes, roster)
+  choices = Yap.Trees.Choices.extract!(nodes, roster, Yap.Trees.Choices.overrides(data))
   File.write!("priv/trees/#{revision}-choices.json", :json.format(%{"revision" => revision, "choices" => choices}))
 end

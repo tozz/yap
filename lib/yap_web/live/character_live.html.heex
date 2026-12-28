@@ -75,6 +75,7 @@
             <small>{if @inspected.selected, do: "Allocated", else: "Unallocated"} · {@inspected.type}</small>
             <p :for={text <- @inspected.stats}>{text}</p>
             <p :if={@inspected.options != [] && @inspected.choice}>{@inspected.choice}</p>
+            <RouteMap.grant_details grants={@inspected.grants} />
           </section>
         </section>
         <aside class="controls" id="route-controls" aria-labelledby="direction-title">
@@ -90,7 +91,30 @@
               ", "
             )}
           </p>
-          <details :if={@selected.sequence} class="sequence" id="character-sequence">
+          <details
+            :if={@selected.branches != []}
+            class="sequence"
+            id="character-ascendancy"
+            phx-mounted={JS.ignore_attributes("open")}
+          >
+            <summary>{Options.branch(@branch_names, @selected.direction.branch)} · Why these passives?</summary>
+            <div :for={node <- @selected.branches}>
+              <button type="button" class="node" phx-click="inspect" phx-value-key={node.key} phx-value-focus="true">
+                <span>
+                  {node.name}
+                  <small :if={node.grant && node.name != node.grant}>{node.grant}</small>
+                </span>
+                <span class="icon fa-light-crosshairs" aria-hidden="true" />
+              </button>
+              <p :if={node.reason} class="hint">{node.reason}</p>
+            </div>
+          </details>
+          <details
+            :if={@selected.sequence}
+            class="sequence"
+            id="character-sequence"
+            phx-mounted={JS.ignore_attributes("open")}
+          >
             <summary>
               How to play · {Keyword.fetch!(Recipes.scenarios(), @selected.sequence.scenario)}
             </summary>
@@ -106,8 +130,16 @@
             </p>
             <p :for={{_, text} <- @selected.sequence.issues} class="hint">{text}</p>
           </details>
-          <p :if={!@selected.proof && !@selected.sequence} class="hint">
-            This direction uses the skill’s tags and compatible links. Its damage and interactions are unverified.
+          <.live_component
+            :if={@selected.encounter}
+            module={Encounter}
+            id={"plan-combat-#{@ticket}"}
+            current_scope={@current_scope}
+            source={@selected}
+            initial={@selected.encounter}
+          />
+          <p :if={!@selected.proof && !@selected.sequence && !@selected.direction[:grant]} class="hint">
+            Skill roles and compatible supports guide the priorities. Damage depends on the final setup.
           </p>
           <p :for={warning <- @selected.warnings} class="hint">{warning}</p>
           <%= if @selected.optional do %>
@@ -178,9 +210,13 @@
               </button>
             </div>
           </div>
-          <h3>Skills &amp; supports</h3>
-          <p class="hint">Set I · Check gem tiers, sockets, reservation and rolls in game.</p>
-          <ul id="suggested-skills" class="links">
+          <div :if={@selected.squire} id="squire-target" class="notice">
+            <strong>Summon Squire · Level {@selected.squire.level}</strong>
+            <p>{Squire.note(@selected.squire)}</p>
+          </div>
+          <h3 :if={@links != []}>{if @selected.squire, do: "Your skills & supports", else: "Skills & supports"}</h3>
+          <p :if={@links != []} class="hint">Set I · Check gem tiers, sockets, reservation and rolls in game.</p>
+          <ul :if={@links != []} id="suggested-skills" class="links">
             <li :for={row <- @links}>
               <div :for={gem <- [row.skill | row.supports]}>
                 <img src={~p"/gems/#{@draft.gem_revision}/icons/#{gem.id <> ".webp"}"} width="30" height="30" alt="" />
@@ -230,7 +266,7 @@
             <p :for={w <- @weights}>{w.label} · {w.value} / 10</p>
           </details>
           <p :if={@selected.budget.ascendancy < @selected.budget.ascendancy_limit} class="hint" id="open-ascendancy">
-            {@selected.budget.ascendancy_limit - @selected.budget.ascendancy} Ascendancy points left. The planner adds paths to required nodes and verified bonuses that fit your goals. Spend the rest in the editor.
+            {Options.remaining(@selected.budget)} {Options.open_points(@selected)}
           </p>
         </aside>
       </div>
@@ -280,6 +316,24 @@
                   options={@encounters}
                 />
               </div>
+              <.input
+                :if={
+                  @draft.ascendancy == "Duelist2" and
+                    (@draft.grant == "52006" or is_map_key(@draft.pins, "52006") or Draft.target(@draft) == "")
+                }
+                type="select"
+                field={@settings_form[:squire_skill]}
+                label="Squire’s attack"
+                options={@squire_skills}
+                description="For Summon Squire. Your companion uses its own weapon and attributes."
+              />
+              <.input
+                :if={@draft.grant == "38813" or is_map_key(@draft.pins, "38813")}
+                type="checkbox"
+                field={@settings_form[:ritual_unlocked]}
+                label="Plan with the endgame Ritual unlock"
+                description="Queen’s Procession requires using Ritual Sacrifice on the Queen’s corpse."
+              />
               <div class="allowance">
                 <.input
                   type="number"

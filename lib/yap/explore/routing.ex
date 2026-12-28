@@ -6,6 +6,7 @@ defmodule Yap.Explore.Routing do
   alias Yap.{Calculations, Explore, Gear, Trees}
   alias Yap.Builds.Plan
   alias Yap.Explore.{Availability, Trial}
+  alias Yap.Calculations.Ascendancy.Selection
 
   alias Yap.Calculations.{
     Ascendancy,
@@ -77,7 +78,7 @@ defmodule Yap.Explore.Routing do
   end
 
   @doc false
-  def search(ws, at, goal, purpose, set \\ nil) do
+  def search(ws, at, goal, purpose, set \\ nil, scenario \\ :general) do
     goal =
       case goal do
         %{level: nil} -> %{goal | level: ws.level}
@@ -87,6 +88,7 @@ defmodule Yap.Explore.Routing do
     with %{} = state <- Explore.snapshot(ws, at),
          {:ok, tree} <- Trees.fetch(ws.plan["revision"]),
          {:ok, request} <- Routes.prepare(tree, ws.plan["class"], state, goal, purpose),
+         request = choose_branches(ws, at, tree, request, set || "1", scenario),
          request = Map.put(request, :target, Target.selection(goal.primary, set || "1")),
          {:ok, profile} <- profile(ws, at, tree, request, purpose, set) do
       # A path with better transit nodes can reach a weapon set in fewer
@@ -139,6 +141,18 @@ defmodule Yap.Explore.Routing do
     else
       nil -> {:error, :invalid}
       error -> error
+    end
+  end
+
+  defp choose_branches(ws, at, tree, request, set, scenario) do
+    with true <- Selection.supported?(request),
+         {:ok, gear} <- Gear.fetch(ws.revision),
+         entries = Selection.entries(tree, request, gear),
+         ids = Passives.granted_skills(entries),
+         {:ok, input} <- Calculations.prepare_saved(ws, at, set, ids) do
+      Selection.plan(tree, request, input, scenario, entries)
+    else
+      _ -> request
     end
   end
 
@@ -232,12 +246,34 @@ defmodule Yap.Explore.Routing do
     else
       ranked =
         for route <- choices do
-          describe(ws, at, tree, request, profile, route, cap)
+          result = complete_ascendancy(ws, at, tree, request, profile, route)
+          describe(ws, at, tree, request, profile, result, cap)
         end
 
       {ranked, failures}
     end
   end
+
+  # A calculated objective can need a minor attribute node to keep a
+  # weapon active. Fill spare points only after protecting that result.
+  defp complete_ascendancy(ws, at, tree, %{selection: _} = request, %{target: target} = profile, route)
+       when not is_nil(target) do
+    before = route.tree["allocated"]
+
+    with nodes when nodes != before <- Selection.extend(tree, request, before),
+         {:ok, proposal} <- Routes.finish(tree, request, route.mode, nodes),
+         {:ok, next} <- check(ws, at, tree, proposal, request),
+         nil <- Target.issue(next),
+         true <- issues(next) <= issues(route),
+         true <- Target.score(next) >= Target.score(route),
+         true <- Priorities.weighted(profile, Map.keys(nodes)) >= Priorities.weighted(profile, Map.keys(before)) do
+      next
+    else
+      _ -> route
+    end
+  end
+
+  defp complete_ascendancy(_, _, _, _, _, route), do: route
 
   # A winning tree in the other half of a comparison is just another
   # candidate. Refit travel, validate the original pins and rebuild the
@@ -260,6 +296,7 @@ defmodule Yap.Explore.Routing do
   defp describe(ws, at, tree, request, profile, route, cap) do
     verify = &check(ws, at, tree, &1, request)
     insights = Detours.insights(tree, request, profile, route, verify)
+    insights = Map.put(insights, :branches, Selection.explain(request, route.tree["allocated"]))
     insights = Map.put(insights, :over_detour?, is_integer(cap) and route.budget.passive > cap)
     %{route | insights: explain(ws, route, insights)}
   end

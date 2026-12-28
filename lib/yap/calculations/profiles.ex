@@ -2,10 +2,52 @@ defmodule Yap.Calculations.Profiles do
   @moduledoc """
   The reviewed item rules. Bind a rule to the entire item description.
   A changed or extra effect could invalidate the interactions we know.
-  Lines marked :outside are retained as evidence, never evaluated.
+  Lines marked :outside do not feed equipment totals. A verified profile
+  can still supply an interaction through a separately checked source.
   """
 
   @profiles %{
+    "Gloomform" =>
+      {"FourUniqueBodyDexInt2", "Armours/BodyArmours/FourBodyDexInt2",
+       [
+         {"Grants Skill: Level (1-20) Shadow Illusion", :outside},
+         {"(100-150)% increased Evasion and Energy Shield", :outside},
+         {"+(10-20) to Dexterity", {:dex, "Dexterity", 10..20}},
+         {"+(10-20)% to Fire Resistance", {:fire, "Fire resistance (%)", 10..20}},
+         {"20% reduced Light Radius", :outside},
+         {"Evasion Rating is doubled while Sprinting", :outside},
+         {"Enemies in your Presence are Blinded", :outside}
+       ]},
+    "The Hallowed Monarch" =>
+      {"FourUniqueHelmetStrInt10", "Armours/Helmets/FourHelmetStrInt7",
+       [
+         {"Grants Skill: Level (1-20) Holyflame Link", :outside},
+         {"(150-200)% increased Armour and Energy Shield", :outside},
+         {"+(10-15) to all Attributes", {:all, "All attributes", 10..15}},
+         {"+(10-15)% to all Elemental Resistances", {:elemental_resistances, "All elemental resistances (%)", 10..15}},
+         {"50% increased Light Radius", :outside},
+         {"On Killing a Rare monster, a random Linked Minion gains its Modifiers for 60 seconds", :outside}
+       ]},
+    "Windscream" =>
+      {"FourUniqueBootsInt5", "Armours/Boots/FourBootsInt5",
+       [
+         {"(15-20)% increased Movement Speed", :outside},
+         {"(50-100)% increased Energy Shield", :outside},
+         {"+(10-20) to Intelligence", {:int, "Intelligence", 10..20}},
+         {"Curse Skills have (10-20)% increased Cast Speed", :outside},
+         {"Curses have no Activation Delay", :outside},
+         {"Whispers of Doom", :outside}
+       ]},
+    "Nightscale" =>
+      {"FourUniqueGlovesInt6", "Armours/Gloves/FourGlovesInt6",
+       [
+         {"Grants Skill: Level (1-20) Siren's Scales", :outside},
+         {"(60-100)% increased Energy Shield", :outside},
+         {"(30-40)% increased Critical Hit Chance", :outside},
+         {"+(10-20) to Intelligence", {:int, "Intelligence", 10..20}},
+         {"+(20-30)% to Cold Resistance", {:cold, "Cold resistance (%)", 20..30}},
+         {"100% increased Mana Regeneration Rate if you've dealt a Critical Hit Recently", :outside}
+       ]},
     "Snakebite" =>
       {"FourUniqueGlovesDex5_", "Armours/Gloves/FourGlovesDex5",
        [
@@ -61,6 +103,10 @@ defmodule Yap.Calculations.Profiles do
   }
 
   @requirements %{
+    "Gloomform" => {nil, 11, 0, 13, 13},
+    "The Hallowed Monarch" => {nil, 54, 42, 0, 42},
+    "Windscream" => {nil, 33, 0, 0, 45},
+    "Nightscale" => {nil, 45, 0, 0, 56},
     "Snakebite" => {nil, 33, 0, 42, 0},
     "Plaguefinger" => {nil, 4, 0, 6, 6},
     "Splinter of Loratta" => {nil, 1, 0, 0, 0},
@@ -102,6 +148,9 @@ defmodule Yap.Calculations.Profiles do
     do: ~w(Metadata/Items/Gems/SkillGemDiscipline Metadata/Items/Gems/SkillGemAzmerianWolf)
 
   def grants(%{"game_id" => "Splinter of Loratta"}), do: ["Metadata/Items/Gem/SkillGemPlayerDefaultSpearThrow"]
+  def grants(%{"game_id" => "Gloomform"}), do: ["Metadata/Items/Gem/SkillGemShadowIllusion"]
+  def grants(%{"game_id" => "The Hallowed Monarch"}), do: ["Metadata/Items/Gem/SkillGemHolyflameLink"]
+  def grants(%{"game_id" => "Nightscale"}), do: ["Metadata/Items/Gems/SkillGemSirensScales"]
   def grants(_), do: []
 
   # A reviewed restriction can invalidate an otherwise useful combination.

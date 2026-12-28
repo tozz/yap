@@ -58,7 +58,9 @@ The server [works backwards from each outcome](../lib/yap/calculations/synergies
 
 ## Reviewed starting points
 
-All ten starting classes have a suggested interaction. **Build around** offers 29 sequences in eleven skill groups. You can try any group on another compatible class. Generic suggestions outside these groups still rely on gem tags, valid links and catalogue recommendations.
+All ten starting classes have a suggested interaction. **Build around** offers 31 sequences in twelve skill groups. You can try any group on another compatible class. Generic suggestions outside these groups still rely on gem tags, valid links and catalogue recommendations.
+
+**Physical Assassin** can use Shroud before [Whirling Blades](https://poe2db.tw/us/Whirling_Blades) or build toward [Eclipse](https://poe2db.tw/us/Eclipse). The second sequence can use [Dark Fortune](https://poe2db.tw/us/Dark_Fortune) when the usual [Grim Bargain](https://poe2db.tw/us/Grim_Bargain) setup would lack Spirit or critical hits. Inspect the [combat check](explore-interactions.md) to see how quickly the chosen setup can start.
 
 **Poison Assassin** checks how ordinary stacks, conversion, timing and damage eligibility interact. Plaguefinger allows elemental hit damage to contribute to poison and prevents inflicting elemental ailments. A different skill that needs to inflict Shock or Freeze loses that option too. Hourglass and Expanse can delay the next Viper Strike past the first poison’s expiry. If you also use Second Wind, stock both uses before the first hit.
 

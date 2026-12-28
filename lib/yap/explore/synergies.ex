@@ -6,6 +6,7 @@ defmodule Yap.Explore.Synergies do
 
   alias Yap.{Calculations, Explore, Gems, Trees}
   alias Yap.Builds.Plan
+  alias Yap.Calculations.Interactions
   alias Yap.Calculations.Synergies.{Checks, Evidence, Links, Recipes, Sequence}
   alias Yap.Explore.{Availability, Routing}
   alias Yap.Gems.Scaling
@@ -23,6 +24,7 @@ defmodule Yap.Explore.Synergies do
     :buttons,
     :fallback,
     :cost,
+    :encounter,
     :status,
     :rows,
     :gear_changed?,
@@ -49,6 +51,9 @@ defmodule Yap.Explore.Synergies do
         keys = Enum.flat_map(recipes, &Sequence.keys/1) |> Enum.uniq()
         verified = Evidence.verified(gems, revision, keys)
         ctx = %{ws: ws, tree: tree, gems: gems, verified: verified, plan: plan, effects: Links.effects(initial)}
+        # Resolve an existing, verified source before fitting a new row.
+        # The alternative leaves any socketed Grim Bargain in place.
+        fortune = Map.has_key?(initial.passives, "63282")
 
         base = %__MODULE__{
           source: Routing.source(ws),
@@ -62,7 +67,10 @@ defmodule Yap.Explore.Synergies do
 
         choices =
           recipes
-          |> Enum.map(&proposal(ctx, base, &1))
+          |> Enum.map(fn recipe ->
+            chosen = if fortune && recipe.id == :eclipse, do: Recipes.fortune(recipe), else: recipe
+            proposal(ctx, base, chosen)
+          end)
           |> Enum.sort_by(&rank/1)
           |> fallbacks()
 
@@ -86,7 +94,7 @@ defmodule Yap.Explore.Synergies do
       report = Calculations.evaluate(input)
       {ordered, checks} = Checks.evaluate(recipe, choice.scenario, input, report, cost)
       shared = shared_links(ctx.ws, choice, links.preview)
-      restrictions = permission(ctx.ws, input, cost)
+      restrictions = permission(ctx.ws, input, cost) ++ progression(links.rows, ctx.gems, set, ctx.ws.level)
 
       issues =
         availability(ctx.ws, set, report) ++ checks ++ restrictions ++ shared ++ Enum.map(links.skipped, &{:note, &1})
@@ -97,6 +105,11 @@ defmodule Yap.Explore.Synergies do
         candidate
         | preview: preview,
           cost: cost,
+          encounter:
+            Interactions.project(input, report, links.rows, ctx.gems,
+              scenario: choice.scenario,
+              squire: ctx.ws.squire_skill
+            ),
           issues: issues,
           status: status(issues),
           added: Enum.count(preview, &is_nil(&1.before)),
@@ -123,7 +136,14 @@ defmodule Yap.Explore.Synergies do
     end
   end
 
-  defp permission(ws, input, %{companions: [_, _, _]}) do
+  defp progression(rows, gems, set, level) do
+    case Yap.Calculations.Progression.check(Links.active(rows, set), gems, level) do
+      :ok -> []
+      {:error, {:skill_level, name, minimum}} -> [{:blocked, "#{name} requires character level #{minimum}."}]
+    end
+  end
+
+  defp permission(ws, input, %{companions: [_, _, _ | _]}) do
     effigy =
       Enum.find_value(input.gear["uniques"], fn {key, item} ->
         with {:ok, _, flags, _} <- Yap.Calculations.Profiles.fetch(item, input.gear),

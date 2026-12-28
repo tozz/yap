@@ -1,0 +1,739 @@
+defmodule Yap.Calculations.InteractionsTest do
+  use Yap.DataCase, async: true
+
+  alias Yap.{Calculations, Explore, Gear, Gems, Trees}
+  alias Yap.Calculations.{Interactions, Passives, Profiles}
+  alias Yap.Gems.Scaling
+  import Yap.ExploreFixtures
+  import Yap.UsersFixtures
+
+  defp row(id, supports \\ []), do: %{"id" => id, "set" => "all", "supports" => supports}
+
+  # Use actual socket validation, item waves, scaling and passive sources.
+  # Isolate mechanics by varying only their local nodes. The complete plan
+  # and paths are exercised separately in IdentityTest.
+  defp prepare(rows, slots, keys \\ [], opts \\ []) do
+    base =
+      case opts[:revision] do
+        nil -> shadow([])
+        revision -> assassin(revision)
+      end
+
+    plan =
+      case rows do
+        [] -> Map.drop(base, ~w(skills gem_revision))
+        rows -> Map.put(base, "skills", rows)
+      end
+
+    level = Keyword.get(opts, :level, 90)
+    {:ok, tree} = Trees.fetch(plan["revision"])
+    equip = %{level: level, items: slots}
+    gear = Gear.latest()[Gems.patch(tree.version)]
+    {:ok, input} = Calculations.prepare(plan, gear, equipment: equip, viper_level: 20)
+    {nodes, _} = Passives.resolve(tree, input.gear, tree.classes["Shadow"], "Shadow1", Map.new(keys, &{&1, true}))
+    ids = Passives.granted_skills(nodes)
+    data = Scaling.fetch(input.scaling_revision, ids)
+    %{input | passives: nodes, granted_skills: ids, scaling: Map.merge(input.scaling, data)}
+  end
+
+  defp run(input, scenario \\ :packs, params \\ %{}, opts \\ []) do
+    {:ok, %{"gems" => gems}} = Gems.fetch(input.scaling_revision)
+    rows = for s <- input.skills, do: row(Path.basename(s.id), Enum.map(s.supports, &Path.basename/1))
+    settings = [scenario: scenario, params: params] ++ opts
+    Interactions.project(input, Calculations.evaluate(input), rows, gems, settings)
+  end
+
+  defp facts(p, key), do: Enum.find(p.results, &(&1.key == key)).facts
+
+  defp physical(keys) do
+    skills = Enum.map(~w(SkillGemWhirlingBlades SkillGemEclipse SkillGemGrimBargain), &row/1)
+    prepare(skills, %{"main1" => item(dagger())}, keys)
+  end
+
+  test "an empty opening, charging into a cap, real spends and no on-kill recovery against a boss" do
+    input = physical(~w(63282 19530 20445 10414))
+    opening = run(input, :opening, %{"kills" => "10", "critical" => "1", "prey" => "4"})
+    assert opening.fields == []
+    assert facts(opening, :eclipse).uses == 0
+    assert facts(opening, :blades).base == 20
+    assert facts(opening, :blades).full == 62
+    assert facts(opening, :bloodstalker).recovery == 0
+    packs = run(input, :packs, %{"ambush" => "4", "prey" => "3"})
+    active = facts(packs, :eclipse)
+    assert active.maximum == 33 and active.steady == 3 and active.conditional == 3
+    assert active.first == 167 and active.uptime > 30 and active.uptime < active.from_full
+    assert active.mana == 116
+    assert facts(packs, :bloodstalker).prey == 3
+    boss = run(input, :boss, %{"ambush" => "0", "kills" => "50", "prey" => "4"})
+    assert facts(boss, :bloodstalker).prey == 0
+    capped = facts(boss, :eclipse)
+    assert is_nil(capped.first) and capped.optimistic == 167 and capped.glory < 33
+    assert capped.spent == 0
+    refute Enum.any?(boss.fields, &(&1.key in [:kills, :prey]))
+  end
+
+  test "criticals refresh a four-second window and a hard blocker cannot be overridden by client input" do
+    input = physical([])
+    untriggered = run(input, :boss, %{"critical" => "0"})
+    assert facts(untriggered, :eclipse).glory == 0
+    intermittent = run(input, :packs, %{"critical" => "12", "ambush" => "4"})
+    assert_in_delta facts(intermittent, :eclipse).glory, 36, 0.01
+    locked = run(physical(~w(44017 63282)), :boss, %{"critical" => "1"})
+    assert facts(locked, :eclipse).conditional == 0
+    assert facts(locked, :eclipse).steady == 3
+    refute Enum.any?(locked.fields, &(&1.key == :critical))
+    assert run(input, :packs, %{"ambush" => [-1], "critical" => String.duplicate("9", 100_000)}) == run(input)
+  end
+
+  test "poison overlap, ordinary expiry and expected Necrotic applications use the same weapon and durations as Viper" do
+    items = %{"main1" => measured_dagger(physical: {10, 20}, fire: {30, 40}), "gloves" => item("unique:97")}
+    rows = [row("SkillGemViperStrike", ["SupportGemComorbidity"])]
+
+    for keys <- [[], ~w(22050)] do
+      input = prepare(rows, items, keys)
+      estimate = Calculations.evaluate(input).viper
+      p = run(input)
+      poison = facts(p, :poison)
+      assert poison.duration == estimate.duration
+      assert poison.limit == estimate.limit
+      assert hd(p.results).lines |> Enum.any?(&String.contains?(&1, "Plaguefinger"))
+      assert facts(run(input, :opening), :poison).peak == 1
+      assert facts(run(input, :boss, %{"stabs" => "0"}), :poison).peak == 0
+
+      if keys == [] do
+        assert poison.peak == 2 and poison.expected == 0
+      else
+        assert poison.peak == 1 and poison.blocked > 0
+        assert poison.expected == poison.expiries * 0.5
+      end
+    end
+  end
+
+  test "a Squire has its own attributes and recent uses and only the linked ally receives Fire" do
+    chest = item("base:Metadata/Items/Armours/BodyArmours/FourBodyInt1", %{"str" => 80, "int" => 80})
+    slots = %{"helmet" => item("unique:510"), "body" => chest}
+    input = prepare([row("SkillGemWarBanner")], slots, ~w(52006 8791 39210))
+
+    for {life, added} <- [{2500, 50}, {3000, 60}] do
+      p =
+        run(input, :boss, %{"life" => to_string(life), "used" => "2", "hits" => "8", "strikes" => "8"},
+          squire: "SkillGemWhirlingAssault"
+        )
+
+      ally = facts(p, :squire)
+      assert ally.more == 40 and ally.level == 89
+      assert ally.shared == Calculations.evaluate(input).attributes.str
+      assert ally.attributes["dexterity"] == 145
+      assert ally.attributes["strength"] == 120 + ally.shared
+      assert facts(p, :holyflame).per_hit == added
+      assert facts(p, :holyflame).player == 0
+      assert facts(p, :holyflame).mana == 87
+      assert facts(p, :valour).first == 20 and facts(p, :valour).waves == 0
+      assert facts(p, "WarBannerReservationPlayer").glory == 0
+    end
+
+    assert facts(run(input, :opening), :squire).more == 0
+    assert facts(run(input, :packs, %{"linked" => "0"}), :holyflame).per_hit == 0
+    {:ok, blocked} = Calculations.with_equipment(input, %{level: 90, items: Map.delete(slots, "body")})
+    refute Enum.any?(run(blocked).results, &(&1.key == :holyflame))
+    provisional = %{"helmet" => item("unique:510"), "ring1" => item(ring(), %{"str" => 80, "int" => 80})}
+    {:ok, uncertain} = Calculations.with_equipment(input, %{level: 90, items: provisional})
+    refute Enum.any?(run(uncertain).results, &(&1.key == :holyflame))
+    {:ok, removed} = Calculations.with_equipment(input, %{level: 90, items: %{}})
+    refute Enum.any?(run(removed).results, &(&1.key == :holyflame))
+  end
+
+  test "each skill charges separately and spends Glory only at the cap, with no free player strikes" do
+    rows = [row("SkillGemViperStrike"), row("SkillGemWarBanner")]
+    input = prepare(rows, %{"main1" => item(dagger())}, ~w(39210 7040))
+    assert facts(run(input), "WarBannerReservationPlayer").glory == 60
+    assert facts(run(input, :opening), :valour).waves == 0
+    p = run(input, :boss, %{"hits" => "10", "strikes" => "2"})
+    assert facts(p, "WarBannerReservationPlayer").spent == [4.5, 14.5, 24.5]
+    assert facts(p, :chariot).spent == [4.5]
+    assert facts(p, :valour).waves == 24
+    idle = run(input, :boss, %{"hits" => "10", "strikes" => "0"})
+    assert facts(idle, :valour).waves == 0
+  end
+
+  test "unique effects fail closed and encounter access follows the account and weapon set" do
+    for patch <- ["1.0.0", "1.0.1"], key <- ~w(38 510 112 306) do
+      {:ok, gear} = Gear.fetch(Gear.latest()[patch])
+      raw = gear["uniques"][key]
+      assert {:ok, _, _, _} = Profiles.fetch(raw, gear)
+      assert :unreviewed = Profiles.fetch(Map.put(raw, "effects", raw["effects"] ++ ["Unknown"]), gear)
+      assert :unreviewed = Profiles.fetch(Map.put(raw, "visual_id", "x"), gear)
+    end
+
+    scope = user_scope_fixture()
+    plan = put_in(shadow([]), ["skills", Access.at(0), "set"], "1")
+    ws = %Explore{owner: scope.user.id, plan: plan, level: 90, slots: %{}, items: %{}, revision: Gear.latest()["1.0.1"]}
+    assert {:error, :unavailable} = Explore.encounter(nil, ws, :current, "1", %{})
+    assert {:error, :unavailable} = Explore.encounter(user_scope_fixture(), ws, :current, "1", %{})
+    assert {:ok, nil} = Explore.encounter(scope, ws, :current, "2", %{})
+    assert {:ok, %{scenario: :opening}} = Explore.encounter(scope, ws, :current, "1", %{"scenario" => "opening"})
+    assert {:error, :unavailable} = Explore.encounter(scope, ws, :current, "3", %{})
+  end
+
+  test "Remnants need separate creation and pickup events and a hypothetical provider cannot grant damage" do
+    input = physical(~w(19530))
+    refute Enum.any?(run(input).results, &(&1.key == :kalguur))
+    params = %{"ward" => "1", "immobilise" => "5", "kills" => "3", "delay" => "0", "collect" => "50"}
+    assert %{spawned: 25.0, collected: 12.5} = facts(run(input, :packs, params), :kalguur)
+    assert %{spawned: 2.5, collected: 1.25} = facts(run(input, :boss, params), :kalguur)
+    assert facts(run(input, :boss, Map.put(params, "delay", "8")), :kalguur).collected == 0
+    refute Enum.any?(run(input, :opening, params).results, &(&1.key == :kalguur))
+    assert input.skills == physical(~w(19530)).skills
+    assert facts(run(physical(~w(44017)), :boss, %{"ward" => "1"}), :kalguur).spawned == 0
+  end
+
+  test "Impending Doom needs deaths, Imminent Doom needs removals and a toad is not a guaranteed hit" do
+    for {id, trigger} <- [{"SupportGemImpendingDoom", :death}, {"SupportGemImpendingDoomTwo", :removal}] do
+      input = prepare([row("SkillGemTemporalChains", [id, "SupportGemDoedresUndoing"])], %{})
+      boss = run(input, :boss, %{"removals" => "4", "kills" => "99"})
+      p = facts(boss, "SkillGemTemporalChains")
+      assert p.trigger == trigger
+      assert p.events == if(trigger == :death, do: 0, else: 4)
+      assert p.zones == 2 and p.toads == 8
+      assert p.delay == 1500
+      assert_in_delta p.duration, if(trigger == :death, do: 9, else: 3.6), 0.001
+      assert Enum.any?(hd(boss.results).lines, &String.contains?(&1, "Focused Curse fits"))
+      assert facts(run(input, :opening), "SkillGemTemporalChains").events == 0
+      assert facts(run(input, :packs), "SkillGemTemporalChains").events > 0
+    end
+  end
+
+  test "activation alternatives respect actual gear requirements, supports and Whispers of Doom" do
+    rows = [row("SkillGemDespair", ["SupportGemFocusedCurse"])]
+    delay = fn input -> facts(run(input), "SkillGemDespair").delay end
+    boots = %{"boots" => item("unique:112")}
+    assert delay.(prepare(rows, boots, ~w(21748 47759))) == 900
+    assert delay.(prepare(rows, boots, ~w(21748))) == 450
+    measured = Map.put(boots, "main1", item(dagger(), %{"int" => 55}))
+    assert delay.(prepare(rows, measured, ~w(47759))) == 0
+    assert delay.(prepare(rows, measured, ~w(47759), level: 32)) == 1500
+  end
+
+  test "Archmage, Sanguimancy and Mind Over Matter share one burst and never pre-credit future pickups" do
+    input = prepare([row("SkillGemDespair"), row("SkillGemArchmage"), row("SkillGemManaRemnants")], %{}, ~w(8415 45918))
+
+    params = %{
+      "mana" => "1000",
+      "life" => "2500",
+      "casts" => "3",
+      "damage" => "500",
+      "recovery" => "100",
+      "afflicted" => "30",
+      "delay" => "0"
+    }
+
+    boss = run(input, :boss, params)
+    p = facts(boss, "SkillGemDespair").burst
+    assert p.cost == %{life: 178, mana: 239}
+    assert p.after_burst == %{life: 1966, mana: 283}
+    assert p.diverted == 283 and p.after_hit == %{life: 1749, mana: 0} and p.recovered == 100
+    assert facts(boss, :mana_remnants).collected == 15
+    assert facts(boss, :life_remnants).collected == 10
+    late = run(input, :boss, Map.put(params, "delay", "8"))
+    assert facts(late, :life_remnants).collected == 0 and facts(late, :mana_remnants).collected == 0
+    assert facts(late, "SkillGemDespair").burst == p
+    empty = run(input, :packs, %{"mana" => "100", "life" => "100"})
+    assert facts(empty, "SkillGemDespair").burst.paid == 0
+    assert facts(empty, "SkillGemDespair").burst.recovered == 0
+    assert facts(empty, :mana_remnants).spawned == 0
+  end
+
+  test "sprinting alone cannot hit, flat mitigation does not erase the event and no explosion is guaranteed" do
+    slots = %{
+      "main1" => item(dagger(), %{"int" => 80, "dex" => 20}),
+      "body" => item("unique:38"),
+      "gloves" => item("unique:306")
+    }
+
+    input = prepare([row("SkillGemShroud")], slots, ~w(38813))
+    empty = run(input, :packs, %{"nearby" => "0"})
+    assert facts(empty, :swarm).hits == 0 and facts(empty, :illusion).conditional == 0
+    sprint = run(input, :boss, %{"sprint" => "3", "nearby" => "30", "scales" => "20", "incoming" => "2"})
+    assert %{hits: 10, base: {79, 118}, range: {18, 57}, more_stun: 300} = facts(sprint, :swarm)
+    assert facts(sprint, :illusion) == %{incoming: 2, conditional: 10}
+    assert facts(run(input, :opening), :illusion).conditional == 0
+    assert facts(run(input), :swarm).scales == nil
+  end
+
+  test "the pinned Ritualist export decides whether Siren’s Scales absorbs the entire self-hit" do
+    slots = %{"gloves" => item("unique:306"), "main1" => item(dagger(), %{"int" => 80, "dex" => 20})}
+
+    for {version, base, remaining, stun} <- [
+          {"1.0.0c", {39, 59}, {0, 0}, 100},
+          {"1.0.1", {79, 118}, {18, 57}, 300}
+        ] do
+      tree = Enum.find(Trees.versions(), &(&1.version == version))
+      input = prepare([], slots, ~w(38813), revision: tree.revision)
+      result = run(input, :boss, %{"scales" => "20"})
+      assert %{hits: 20, base: ^base, range: ^remaining, more_stun: ^stun} = facts(result, :swarm)
+    end
+  end
+
+  test "efficiency, partial Life costs and Mana diversion share a spell budget" do
+    spell = "SkillGemDespair"
+    burst = fn input, params -> facts(run(input, :boss, params), spell).burst end
+    cheap = prepare([row(spell, ["SupportGemInspirationTwo"])], %{})
+    assert %{paid: 1, cost: %{mana: 106}} = burst.(cheap, %{"mana" => "150", "casts" => "1"})
+    mixed = prepare([row(spell)], %{}, ~w(50302))
+    assert %{paid: 0, cost: %{life: 10}} = burst.(mixed, %{"life" => "1"})
+    protected = prepare([row(spell)], %{}, ~w(9226))
+    result = burst.(protected, %{"life" => "460", "mana" => "1000", "casts" => "1", "damage" => "500"})
+    assert result.diverted == 50 and result.after_hit == %{life: 10, mana: 772}
+    derange = prepare([row(spell, ["SupportGemDerange"])], %{})
+    assert facts(run(derange), spell).status == :unavailable
+    assert hd(run(derange).results).summary =~ "Energy Shield"
+  end
+
+  test "the activation alternative includes Ritualistic Curse and the duration reflects its own links" do
+    spell = "SkillGemDespair"
+    input = prepare([row(spell, ~w(SupportGemRitualisticCurse SupportGemPersistenceTwo))], %{})
+    p = run(input)
+    assert facts(p, spell).delay == 1950
+    assert_in_delta facts(p, spell).duration, 12.15, 0.001
+    assert Enum.any?(hd(p.results).lines, &String.contains?(&1, "0.975 s delay"))
+    reduced = prepare([row(spell, ~w(SupportGemFastForwardTwo))], %{})
+    assert_in_delta facts(run(reduced), spell).duration, 5.85, 0.001
+    zones = prepare([row(spell, ~w(SupportGemDoedresUndoing SupportGemOverabundanceTwo))], %{})
+    assert %{zones: 3, toads: 12, duration: duration} = facts(run(zones), spell)
+    assert_in_delta duration, 5.4, 0.001
+  end
+
+  test "only events in a paid curse window can trigger death or removal" do
+    spell = "SkillGemDespair"
+    death = prepare([row(spell, ~w(SupportGemImpendingDoom))], %{})
+    removal = prepare([row(spell, ~w(SupportGemImpendingDoomTwo))], %{})
+    assert facts(run(death, :packs, %{"casts" => "1"}), spell).events == 18
+    assert facts(run(removal, :boss, %{"casts" => "1", "removals" => "300"}), spell).events == 1
+  end
+
+  test "a weapon-restricted grant cannot provide events on a wand while unarmed remains legal" do
+    wand = item("base:Metadata/Items/Weapons/OneHandWeapons/Wands/FourWand1")
+    rows = [row("SkillGemDespair")]
+    slots = %{"main1" => wand, "body" => item("unique:38")}
+    blocked = run(prepare(rows, slots, ~w(19530)))
+    refute Enum.any?(blocked.results, &(&1.key in [:bloodstalker, :illusion]))
+    refute Enum.any?(blocked.fields, &(&1.key in [:prey, :incoming]))
+    assert facts(run(prepare(rows, %{}, ~w(19530))), :bloodstalker).recovery > 0
+  end
+
+  test "a fixed Life total and Blood Magic take precedence over a requested Link scenario" do
+    chest = item("base:Metadata/Items/Armours/BodyArmours/FourBodyInt1", %{"str" => 80, "int" => 80})
+    slots = %{"helmet" => item("unique:510"), "body" => chest}
+    one = run(prepare([], slots, ~w(56349)), :boss, %{"life" => "3000"})
+    assert %{life: 1, per_hit: 0} = facts(one, :holyflame)
+    refute Enum.any?(one.fields, &(&1.key == :life))
+    blood = run(prepare([], slots, ~w(51749)), :boss, %{})
+    assert facts(blood, :holyflame).mana == 0
+    assert facts(blood, :holyflame).life_cost == 87
+    naked = prepare([], %{}, ~w(52006 8791))
+    roll = prepare([], %{"ring1" => item(ring(), %{"str" => 80})}, ~w(52006 8791))
+    assert facts(run(roll), :squire).shared == facts(run(naked), :squire).shared
+  end
+
+  test "sprint contacts respect cooldown recovery and the Scales control needs a payable self-hit path" do
+    gear = %{
+      "main1" => item(dagger(), %{"int" => 80, "dex" => 20}),
+      "body" => item("unique:38"),
+      "gloves" => item("unique:306")
+    }
+
+    inputs = %{"sprint" => "3", "nearby" => "3"}
+    fast = run(prepare([], gear, ~w(38813 11037)), :boss, inputs)
+    assert facts(fast, :swarm).hits == 11
+    assert facts(fast, :illusion).conditional == 11
+
+    for nodes <- [[], ~w(38813 51749)] do
+      refute Enum.any?(run(prepare([], gear, nodes)).fields, &(&1.key == :scales))
+    end
+  end
+
+  test "Glory uses each Banner’s links and only the active Banner’s spending generates Valour" do
+    key = "WarBannerReservationPlayer"
+    slots = %{"main1" => item(dagger())}
+    attack = row("SkillGemViperStrike")
+    cheap = row("SkillGemWarBanner", ["SupportGemDaressosPassion"])
+    p = run(prepare([attack, cheap], slots, ~w(39210 7040)))
+    assert facts(p, key).spent == [24.5]
+    assert facts(p, key).required == 50 and facts(p, :valour).valour == 20
+    assert facts(p, :chariot).spent == []
+
+    kills = row("SkillGemWarBanner", ["SupportGemGloriousCarnage"])
+    linked = run(prepare([kills], slots, ~w(7040)))
+    assert facts(linked, key).glory == 60 and facts(linked, :chariot).glory == 0
+    assert Enum.any?(linked.fields, &(&1.key == :kills))
+    longer = row("SkillGemWarBanner", ["SupportGemPersistenceTwo"])
+    p = run(prepare([attack, longer], slots, ~w(39210)), :boss)
+    assert facts(p, key).spent == [4.5, 18.0]
+    assert facts(p, key).coverage == 25.5 and facts(p, :valour).waves == 16
+  end
+
+  test "Glory and Waves of Justice respect the per-monster and per-wave cooldowns at high attack speeds" do
+    rows = [row("SkillGemViperStrike"), row("SkillGemWarBanner")]
+    input = prepare(rows, %{"main1" => item(dagger())}, ~w(39210))
+    fast = %{"hits" => "7", "strikes" => "7"}
+    boss = run(input, :boss, fast)
+    packs = run(input, :packs, fast)
+    assert_in_delta hd(facts(boss, "WarBannerReservationPlayer").spent), 36 / 7, 0.00001
+    assert facts(packs, :valour).waves == 13
+    idle = run(input, :boss, %{"hits" => "0", "strikes" => "10"})
+    assert %{first: 20.0, waves: 8, ready: 22.45, valour: 12} = facts(idle, :valour)
+  end
+
+  test "a Herald cannot fund a Banner alone, even if a forged hit rate is supplied" do
+    rows = [row("SkillGemHeraldOfIce"), row("SkillGemWarBanner")]
+    p = run(prepare(rows, %{"main1" => item(dagger())}), :boss, %{"hits" => "10"})
+    assert facts(p, "WarBannerReservationPlayer").glory == 0
+    refute Enum.any?(p.fields, &(&1.key == :hits))
+  end
+
+  test "Viper counts each eligible hand even when no numerical rank was saved" do
+    phys = measured_dagger(physical: {20, 35})
+    fire = measured_dagger(fire: {20, 35})
+    dual = %{"main1" => phys, "off1" => phys}
+    mixed = %{"main1" => phys, "off1" => fire}
+    strike = row("SkillGemViperStrike")
+
+    for rank <- [nil, 20] do
+      first = fn rows, slots, keys ->
+        input = %{prepare(rows, slots, keys) | viper_level: rank}
+        facts(run(input, :opening), :poison)
+      end
+
+      assert first.([strike], dual, []).peak == 2
+      assert first.([strike], dual, ~w(22050)).peak == 1
+      assert first.([strike], mixed, []).peak == 1
+      assert first.([strike], Map.put(mixed, "gloves", item("unique:97")), []).peak == 2
+      assert first.([strike], %{"main1" => fire}, []).status == :unavailable
+      added = row("SkillGemViperStrike", ~w(SupportGemChaosInfusion))
+      assert first.([added], %{"main1" => fire}, []).peak == 1
+    end
+  end
+
+  test "a cooldown can outlast the poison and a second stocked use can overlap" do
+    slots = %{"main1" => measured_dagger(physical: {10, 20})}
+
+    check = fn links, keys ->
+      input = prepare([row("SkillGemViperStrike", ["SupportGemComorbidity" | links])], slots, keys)
+      facts(run(input), :poison)
+    end
+
+    assert %{peak: 1, duration: 3.2, stabs: 3} = check.(~w(SupportGemHourglass), [])
+    assert %{peak: 1, expiries: 3, expected: 1.5} = check.(~w(SupportGemHourglass), ~w(22050))
+    assert %{peak: 1, stabs: 4} = check.(~w(SupportGemExpanse), [])
+    assert %{peak: 2, stabs: 3} = check.(~w(SupportGemHourglass SupportGemSecondWind), [])
+  end
+
+  test "Remnant links decide who receives the resource and which effects arrive in time" do
+    params = %{"afflicted" => "30", "critical" => "2", "delay" => "0"}
+
+    mana = fn supports ->
+      input = prepare([row("SkillGemManaRemnants", supports)], %{})
+      facts(run(input, :boss, params), :mana_remnants)
+    end
+
+    shared = mana.(~w(SupportGemFigurehead))
+    assert shared.allies and shared.gain == 4215 and shared.total == 0
+    late = mana.(~w(SupportGemInterludeTwo))
+    assert late.collected == 15 and late.paid == 13 and late.amount == 393 and late.total == 5109
+    extra = mana.(~w(SupportGemAdditionalRemnantTwo))
+    assert_in_delta extra.spawned, 20.25, 0.0001
+    enhanced = mana.(~w(SupportGemInterlude))
+    assert enhanced.amount == 351
+    ward = facts(run(physical([]), :packs, %{"ward" => "1"}), :kalguur)
+    assert ward.amount == 205 and ward.cost == 30
+  end
+
+  test "a conditional Stealth grant needs a hit, and Conceal funds only ambushes made through Shroud" do
+    slots = %{"main1" => item(dagger())}
+    skills = [row("SkillGemWhirlingBlades"), row("SkillGemEclipse")]
+    triggered = run(prepare(skills, slots, ~w(11312 25344)))
+    assert facts(triggered, :shadows).cooldown == 8
+    refute Enum.any?(triggered.fields, &(&1.key == :ambush and &1.value > 0))
+    refute Enum.any?(Enum.flat_map(triggered.results, & &1.lines), &String.contains?(&1, "Find a way"))
+    conceal = prepare(skills ++ [row("SkillGemShroud", ["SupportGemConceal"])], slots)
+    assert facts(run(conceal), :eclipse).glory == 30
+    assert facts(run(conceal, :packs, %{"ambush" => "0"}), :eclipse).glory == 0
+  end
+
+  test "Eclipse charges from its own links and respects Life reservation and payment" do
+    slots = %{"main1" => item(dagger())}
+    kill = prepare([row("SkillGemEclipse", ["SupportGemGloriousCarnage"])], slots)
+    assert_in_delta facts(run(kill), :eclipse).glory, 60, 0.0001
+    assert facts(run(kill, :boss), :eclipse).glory == 0
+    life = prepare([row("SkillGemEclipse", ["SupportGemLifetap"])], slots)
+    assert %{mana: 0, life: 116} = facts(run(life), :eclipse)
+    assert %{mana: 0, life: 116} = facts(run(physical(~w(51749))), :eclipse)
+
+    alternative =
+      prepare([row("SkillGemGrimBargain", ["SupportGemAtzirisCommunion"]), row("SkillGemEclipse")], slots, ~w(14793))
+
+    result = run(alternative)
+    assert facts(result, :eclipse).conditional == 3
+    refute Enum.any?(hd(result.results).lines, &String.contains?(&1, "needs Spirit"))
+    assert facts(run(physical(~w(19530)), :packs, %{"life" => "5000"}), :bloodstalker).recovery == 750
+  end
+
+  test "Phantom Kris roll is bounded by the equipped base and reflected in both previews" do
+    slots = %{
+      "main1" => item("base:Metadata/Items/Weapons/OneHandWeapons/Daggers/FourDagger10"),
+      "body" => item("base:Metadata/Items/Armours/BodyArmours/FourBodyInt1", %{"dex" => 55, "int" => 40})
+    }
+
+    input = prepare([row("SkillGemWhirlingBlades"), row("SkillGemEclipse")], slots)
+    assert facts(run(input), :blades).full == 55
+    assert facts(run(input, :boss, %{"dagger_darkness" => "7"}), :eclipse).maximum == 37
+    assert facts(run(input, :boss, %{"dagger_darkness" => "8"}), :eclipse).maximum == 35
+  end
+
+  test "confirmed Grasp explosions supply only collected Darkness to Eclipse" do
+    slots = %{"main1" => item(dagger())}
+    input = prepare([row("SkillGemBladeOfNight"), row("SkillGemEclipse")], slots)
+    params = %{"delay" => "1", "grasp" => "5"}
+    p = run(input, :boss, params)
+    assert facts(p, :grasp).collected == 5
+    assert facts(p, :eclipse).glory == 15
+    assert facts(run(input, :boss, Map.put(params, "delay", "12")), :eclipse).glory == 0
+    with_fortune = prepare([row("SkillGemBladeOfNight")], slots, ~w(63282))
+    assert facts(run(with_fortune), :grasp).cloak == 5
+  end
+
+  test "a manual damage spell pays Archmage directly without requiring a curse" do
+    input = prepare([row("SkillGemArc"), row("SkillGemArchmage")], %{}, ~w(45918))
+    p = run(input, :boss, %{"mana" => "1000", "life" => "2000", "damage" => "500", "recovery" => "200"})
+    assert %{paid: 3, cost: %{mana: 142}, diverted: 500, recovered: 200} = facts(p, "SkillGemArc")
+    assert facts(p, "SkillGemArc").after_hit == %{mana: 74, life: 2000}
+    assert facts(run(input, :opening), "SkillGemArc").diverted == 0
+    dual = prepare([row("SkillGemDespair"), row("SkillGemArc", ~w(SupportGemHourglass))], %{})
+    p = run(dual)
+    assert facts(p, "SkillGemDespair").burst.paid == 3
+    assert facts(p, "SkillGemArc").paid == 1
+    assert Enum.count(p.fields, &(&1.key == :mana)) == 1
+  end
+
+  test "linked cooldowns limit a spell burst even without an Hourglass stat" do
+    for {name, link, stock} <- [
+          {"Arc", "NovaProjectilesTwo", 1},
+          {"Arc", "BreachlordsAmalgam", 3},
+          {"Arc", "ZarokhsRevolt", 1},
+          {"IceNova", "ZarokhsRefrain", 1},
+          {"Despair", "HayoxisFulmination", 1}
+        ] do
+      key = "SkillGem" <> name
+      input = prepare([row(key, ["SupportGem" <> link])], %{})
+      result = facts(run(input, :packs, %{"mana" => "4000", "casts" => "7"}), key)
+      assert Map.get(result, :burst, result).paid == stock
+    end
+
+    spell = prepare([row("SkillGemArc", ~w(SupportGemHourglass))], %{}, ~w(58418))
+    assert facts(run(spell), "SkillGemArc").paid == 2
+  end
+
+  test "linked ranks change the cost before affordability is checked" do
+    for {link, rank, cost} <- [{"LightningMastery", 21, 90}, {"UhtredsExodus", 23, 109}] do
+      spell = prepare([row("SkillGemArc", ["SupportGem" <> link])], %{})
+      p = facts(run(spell, :opening, %{"mana" => "85"}), "SkillGemArc")
+      assert p.rank == rank and p.cost.mana == cost and p.paid == 0
+    end
+  end
+
+  test "linked conditions cannot bootstrap Viper Strike or its Glory gains" do
+    for link <- ~w(SupportGemMeginordsPride SupportGemZerphisLegacy SupportGemComboFinisher SupportGemDarkTorture) do
+      rows = [row("SkillGemViperStrike", [link]), row("SkillGemWarBanner")]
+      input = prepare(rows, %{"main1" => measured_dagger(physical: {25, 30})}, ~w(39210))
+      p = run(input, :boss)
+      assert facts(run(input, :opening), :poison).status == :unavailable
+      assert facts(p, :poison).status == :unavailable
+      assert facts(p, "WarBannerReservationPlayer").glory == 0
+      assert facts(p, :valour).waves == 0
+    end
+
+    eclipse = prepare([row("SkillGemEclipse", ["SupportGemDelayedGratification"])], %{})
+    assert facts(run(eclipse), :eclipse).status == :unavailable
+    assert hd(run(eclipse).results).summary =~ "Delayed Gratification"
+  end
+
+  test "the damaging parts of a manual multi-part attack can charge a Banner" do
+    mace = item("base:Metadata/Items/Weapons/OneHandWeapons/OneHandMaces/FourOneHandMace1")
+    rows = [row("SkillGemRollingSlam"), row("SkillGemWarBanner")]
+    p = run(prepare(rows, %{"main1" => mace}), :boss)
+    assert hd(facts(p, "WarBannerReservationPlayer").spent) == 4.5
+  end
+
+  test "Blood Magic still allows Selfless Remnants to restore an ally's Mana" do
+    input = prepare([row("SkillGemManaRemnants", ["SupportGemFigurehead"])], %{}, ~w(51749))
+    p = run(input, :boss, %{"afflicted" => "30", "critical" => "2", "delay" => "0"})
+    assert %{gain: 4215.0, total: 0, allies: true} = facts(p, :mana_remnants)
+  end
+
+  test "a hand cannon cannot supply attack hits from a loaded ammunition skill" do
+    rows = [row("SkillGemArmourPiercingRounds"), row("SkillGemWarBanner")]
+    source = "base:Metadata/Items/Weapons/TwoHandWeapons/Crossbows/"
+    chest = item("base:Metadata/Items/Armours/BodyArmours/FourBodyInt1", %{"str" => 80, "dex" => 80})
+    gear = %{"body" => chest, "ring1" => item(ring(), %{"str" => 40})}
+    normal = prepare(rows, Map.put(gear, "main1", item(source <> "FourCrossbow1")))
+    cannon = prepare(rows, Map.put(gear, "main1", item(source <> "FourCrossbow14Endgame")))
+    refute Map.has_key?(Calculations.evaluate(cannon).blocked, "main1")
+
+    assert hd(facts(run(normal, :boss), "WarBannerReservationPlayer").spent) == 4.5
+    p = run(cannon, :boss, %{"hits" => "10"})
+    refute Enum.any?(p.fields, &(&1.key == :hits))
+    assert facts(p, "WarBannerReservationPlayer").glory == 0
+  end
+
+  test "a player attack on cooldown cannot supply a continuous stream of Glory or waves" do
+    slots = %{"main1" => measured_dagger(physical: {25, 30})}
+    banner = row("SkillGemWarBanner")
+    key = "WarBannerReservationPlayer"
+    limited = row("SkillGemViperStrike", ~w(SupportGemHourglass))
+
+    for v <- Trees.versions() do
+      boss = fn attacks ->
+        input = prepare(attacks ++ [banner], slots, ~w(39210 7040), revision: v.revision)
+        run(input, :boss)
+      end
+
+      timed = boss.([limited])
+      assert facts(timed, :poison).stabs == 3
+      assert %{spent: [], glory: 30.0} = facts(timed, key)
+      assert %{spent: [], glory: 30.0} = facts(timed, :chariot)
+      assert %{first: 20.0, waves: 0} = facts(timed, :valour)
+
+      shroud = boss.([row("SkillGemShroud")])
+      assert %{spent: [], glory: 40.0} = facts(shroud, key)
+      assert facts(shroud, :valour).waves == 0
+
+      mixed = boss.([limited, row("SkillGemWhirlingBlades")])
+      assert hd(facts(mixed, key).spent) == 4.5
+      assert facts(mixed, :valour).waves == 2
+
+      stocked = boss.([row("SkillGemViperStrike", ~w(SupportGemHourglass SupportGemSecondWind))])
+      assert facts(stocked, :poison).stabs == 3
+      assert %{spent: [], glory: 21.0} = facts(stocked, key)
+    end
+  end
+
+  test "unsupported payment and damage conditions cannot supply free hits" do
+    for v <- Trees.versions(),
+        {link, weapon, reason} <- [
+          {"OlrothsHubris", measured_dagger(fire: {35, 40}), "Ward"},
+          {"Derange", measured_dagger(physical: {25, 30}), "Energy Shield"},
+          {"EinharsBeastrite", measured_dagger(physical: {25, 30}), "Low Life"}
+        ] do
+      rows = [row("SkillGemViperStrike", ["SupportGem" <> link]), row("SkillGemWarBanner")]
+      input = prepare(rows, %{"main1" => weapon}, ~w(39210), revision: v.revision)
+      first = run(input, :opening)
+      assert facts(first, :poison).status == :unavailable
+      assert Enum.find(first.results, &(&1.key == :poison)).summary =~ reason
+      p = run(input, :boss)
+      assert facts(p, :poison).status == :unavailable
+      assert facts(p, "WarBannerReservationPlayer").glory == 0
+      assert facts(p, :valour).waves == 0
+    end
+  end
+
+  test "an attack that requires movement needs a separate check" do
+    rows = [row("SkillGemViperStrike", ["SupportGemHitAndRun"]), row("SkillGemWarBanner")]
+    input = prepare(rows, %{"main1" => measured_dagger(physical: {25, 30})}, ~w(39210))
+    assert facts(run(input, :opening), :poison).status == :unavailable
+    boss = run(input, :boss)
+    assert facts(boss, :poison).status == :unavailable
+    assert facts(boss, "WarBannerReservationPlayer").glory == 0
+    assert facts(boss, :valour).waves == 0
+  end
+
+  test "a short Banner still waits for its own charges and only spends Glory when placed" do
+    for v <- Trees.versions() do
+      boss = fn links ->
+        rows = [row("SkillGemViperStrike"), row("SkillGemWarBanner", links)]
+        run(prepare(rows, %{"main1" => item(dagger())}, ~w(39210), revision: v.revision), :boss)
+      end
+
+      links = ~w(SupportGemExpanse SupportGemFastForwardTwo)
+      p = boss.(links)
+      assert %{spent: [4.5, 12.5, 20.5, 28.5], coverage: 21.0} = facts(p, "WarBannerReservationPlayer")
+      stocked = boss.(links ++ ["SupportGemSecondWind"])
+      assert %{spent: [4.5, 11.0, 20.5], coverage: 19.5} = facts(stocked, "WarBannerReservationPlayer")
+    end
+  end
+
+  test "only an available charge of Shroud can supply Conceal" do
+    for v <- Trees.versions() do
+      charge = fn links ->
+        rows = [row("SkillGemShroud", ["SupportGemConceal" | links]), row("SkillGemEclipse")]
+        input = prepare(rows, %{"main1" => item(dagger())}, [], revision: v.revision)
+        facts(run(input, :boss, %{"ambush" => "1"}), :eclipse)
+      end
+
+      assert %{glory: 40.0, uses: 0} = charge.([])
+      # Extra stock pays at 1 and 2 s. The next use at 19 s comes after
+      # two seconds of Glory decay.
+      assert %{spent: 30.0, uses: 0, glory: remaining} = charge.(["SupportGemSecondWind"])
+      assert_in_delta remaining, 26.0, 0.00001
+      assert charge.(["SupportGemIngenuity"]).glory > 40
+    end
+  end
+
+  test "only an independently damaging attack can supply the opening Glory" do
+    slots = %{"main1" => item("base:Metadata/Items/Weapons/OneHandWeapons/OneHandSpears/FourSpear1")}
+
+    for name <- ~w(ToxicDomain ElementalSundering) do
+      input = prepare([row("SkillGem" <> name), row("SkillGemWarBanner")], slots)
+      assert facts(run(input, :opening), "WarBannerReservationPlayer").glory == 0
+      assert facts(run(input, :boss), "WarBannerReservationPlayer").glory == 0
+    end
+
+    rows = [row("SkillGemViperStrike"), row("SkillGemWarBanner")]
+    first = run(prepare(rows, %{"main1" => item(dagger())}), :opening)
+    assert facts(first, "WarBannerReservationPlayer").glory == 1
+  end
+
+  test "a worn body armour supplies Kitavan Imprint and a Banner can restore both pools" do
+    rows = [row("SkillGemWarBanner"), row("SkillGemViperStrike")]
+    slots = %{"main1" => item(dagger())}
+    nodes = ~w(16276 53367)
+    unarmoured = run(prepare(rows, slots, nodes), :boss)
+    assert hd(facts(unarmoured, "WarBannerReservationPlayer").spent) == 4.5
+    armour = item("base:Metadata/Items/Armours/BodyArmours/FourBodyInt1")
+    armoured = run(prepare(rows, Map.put(slots, "body", armour), nodes), :boss)
+    banner = Enum.find(armoured.results, &(&1.key == "WarBannerReservationPlayer"))
+    assert hd(banner.facts.spent) == 3.0
+    assert Enum.any?(banner.lines, &String.contains?(&1, "8% of maximum Life and 8% of maximum Mana"))
+  end
+
+  test "Harmony Within compares current pools after casting and keeps normal Mana recovery" do
+    for v <- Trees.versions() do
+      input = prepare([row("SkillGemArc")], %{}, ~w(30904), revision: v.revision)
+
+      burst = fn mana ->
+        p = %{"mana" => mana, "life" => "1300", "damage" => "1500", "casts" => "1", "recovery" => "25"}
+        facts(run(input, :boss, p), "SkillGemArc")
+      end
+
+      protected = burst.("3000")
+      assert protected.after_hit == %{life: 1300, mana: 1419}
+      assert protected.recovered == 50
+      assert burst.("1381").after_hit == %{life: 0, mana: 1300}
+      assert burst.("1382").after_hit == %{life: 1101, mana: 0}
+    end
+  end
+
+  test "a curse zone can reapply on the same boss, but only Doedre’s creates toads" do
+    for {link, zones, toads} <- [
+          {[], 0, 0},
+          {~w(CursedGround), 1, 0},
+          {~w(DoedresUndoing), 1, 4},
+          {~w(HayoxisFulmination), 1, 0}
+        ] do
+      ids = Enum.map(["ImpendingDoomTwo" | link], &("SupportGem" <> &1))
+      input = prepare([row("SkillGemDespair", ids)], %{})
+      p = facts(run(input, :boss, %{"casts" => "1", "removals" => "3"}), "SkillGemDespair")
+      assert p.zones == zones and p.toads == toads
+      assert p.events == if(zones > 0, do: 3, else: 1)
+    end
+  end
+end

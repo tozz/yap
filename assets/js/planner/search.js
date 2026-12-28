@@ -48,7 +48,7 @@ export function bindSearch(root, map, select, signal) {
       close();
       return;
     }
-    const query = input.value.trim().toLowerCase();
+    const query = input.value.trim().toLowerCase().replaceAll("’", "'");
     const wisdom = hasWisdom(map.tree, map.plan);
     const items = results.map((node, i) => {
       const item = element("li", node.name);
@@ -74,7 +74,8 @@ export function bindSearch(root, map, select, signal) {
       const line = term
         ? effects?.find((effect) => referenceParts(effect).some((part) => part.id === term))?.text
         : (node.stats.find((s) => s.toLowerCase().includes(query)) ??
-          effects?.find((effect) => effect.text.toLowerCase().includes(query) || effect.skillText?.includes(query))?.text);
+          effects?.find((effect) => effect.text.toLowerCase().includes(query))?.text ??
+          skillMatch(effects, query));
       if (line || node.stats.length) item.append(element("small", line || node.stats[0]));
       return item;
     });
@@ -172,4 +173,11 @@ export function bindSearch(root, map, select, signal) {
     else update();
   }
   return { clear, close, input, open: () => !popup.hidden, reference, refresh };
+}
+
+function skillMatch(effects, query) {
+  const skill = effects?.find((effect) => effect.skillText?.includes(query));
+  if (!skill) return;
+  const tab = skill.tabs.find((entry) => entry.name.toLowerCase().includes(query) || entry.description.text.toLowerCase().includes(query));
+  return tab?.name ?? skill.text;
 }

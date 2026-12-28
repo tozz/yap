@@ -1,3 +1,4 @@
+import { chosen } from "../planner/allocations.js";
 import { Renderer } from "../planner/renderer.js";
 import { portraitUrl } from "../planner/saves.js";
 import { loadTree } from "../planner/tree.js";
@@ -22,6 +23,12 @@ function fit(map) {
   else if (nodes.every((node) => node.classStartIndex || node.ascendancyId)) camera.centerAscendancy();
   else camera.frame(nodes);
   map.draw();
+}
+
+export function hoverLabel(node, value) {
+  const effects = chosen(node, value).effects;
+  const related = effects.flatMap((effect) => effect.tabs?.map((tab) => tab.name) ?? []);
+  return [node.name, ...related].join(" · ");
 }
 
 export function preview(map, data, ascendancyButton) {
@@ -122,7 +129,7 @@ export const RouteMap = {
           this.map.hover = node?.key;
           this.map.draw();
           output.hidden = !node;
-          if (node) output.textContent = node.name;
+          if (node) output.textContent = hoverLabel(node, this.map.nodes[node.key]);
         },
         quickEdit: select,
         reposition() {},
@@ -164,7 +171,16 @@ export const RouteMap = {
     const data = JSON.parse(this.el.dataset.preview);
     const prior = this.map?.snapshot ?? this.lastPreview;
     this.lastPreview = data;
-    if (this.map) preview(this.map, data, this.ascendancyButton);
+    if (this.map) {
+      const wasHovered = this.map.hover;
+      preview(this.map, data, this.ascendancyButton);
+      if (wasHovered) {
+        const node = this.map.tree.nodes.get(this.map.hover);
+        const output = this.el.querySelector("output");
+        output.hidden = !node;
+        if (node) output.textContent = hoverLabel(node, this.map.nodes[node.key]);
+      }
+    }
     // On a stacked layout a result or inspected passive can otherwise
     // open above the player's viewport, leaving the button looking inert.
     if ((data.selected && data.selected !== prior?.selected) || (data.route && data.route !== prior?.route)) {

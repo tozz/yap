@@ -104,6 +104,11 @@
       </button>
     </div>
 
+    <YapWeb.ExploreLive.Encounter.preview
+      :if={@selected.encounter && @selected.status != :blocked}
+      result={@selected.encounter}
+    />
+
     <%= if copyable?(@selected) do %>
       <%= if @ticket do %>
         <section id="synergy-preview" class="preview" aria-labelledby="skill-changes">

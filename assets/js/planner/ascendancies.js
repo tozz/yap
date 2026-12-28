@@ -3,7 +3,7 @@ import { readEffects } from "./effects.js";
 // Alternate branches have the same topology, costs and saved socket keys
 // as their parent. Give each its own effects and neighbour references so
 // inspecting an alternate cannot change the allocated build.
-export function alternateBranches(ascendancies, nodes, references, grants) {
+export function alternateBranches(ascendancies, nodes, references, data) {
   const branches = new Map();
   for (const asc of ascendancies.values()) {
     if (!asc.base) continue;
@@ -14,7 +14,7 @@ export function alternateBranches(ascendancies, nodes, references, grants) {
       const override = asc.overrides[key];
       const node = { ...original, ...override, ascendancyId: asc.id };
       if (node.isAscendancyStart) node.name = asc.name;
-      if (override || node.isAscendancyStart) readEffects(node, node.stats, references, grants);
+      if (override || node.isAscendancyStart) readEffects(node, node.stats, references, data);
       if (node.search !== original.search) node.searchKey = `${asc.id}-${key}`;
       branch.set(key, node);
     }

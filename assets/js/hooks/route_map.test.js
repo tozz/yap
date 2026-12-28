@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { Renderer } from "../planner/renderer.js";
-import { annotations, preview, RouteMap } from "./route_map.js";
+import { annotations, hoverLabel, preview, RouteMap } from "./route_map.js";
 
 const projection = () => ({
   added: ["c"],
@@ -267,4 +267,18 @@ test("the inspector only moves covered nodes and scrolls the controls into view 
     globalThis.getComputedStyle = previous;
     globalThis.document = original;
   }
+});
+
+test("hover reports only actions from the selected variant", () => {
+  const node = {
+    effects: [],
+    name: "Cadigan's Forge",
+    options: new Map([
+      ["53928", { effects: [{ tabs: [{ name: "Ice Fragments" }] }], stats: [] }],
+      ["53147", { effects: [], stats: [] }],
+    ]),
+  };
+  assert.equal(hoverLabel(node, "53928"), "Cadigan's Forge · Ice Fragments");
+  assert.equal(hoverLabel(node, "53147"), "Cadigan's Forge");
+  assert.equal(hoverLabel(node), "Cadigan's Forge");
 });

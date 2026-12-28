@@ -37,7 +37,7 @@ export function attachChoices(nodes, rules, references) {
         option = { ...child, ...raw };
       } else {
         option = { key: raw.key, name: node.name };
-        readEffects(option, raw.stats, references, raw.grants, node);
+        readEffects(option, raw.stats, references, { choices: rules, grants: raw.grants }, node);
         node.search += ` ${option.search}`;
       }
       node.options.set(option.key, option);

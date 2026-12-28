@@ -5,7 +5,7 @@ defmodule Yap.Calculations.Synergies.Links do
   always survive. A proposal that needs a replacement stays blocked.
   """
   alias Yap.Builds.Skills
-  alias Yap.Calculations.{Requirements, Rules}
+  alias Yap.Calculations.{Grants, Requirements, Rules}
   alias Yap.Calculations.Synergies.Hit
 
   # Choose sockets using the active equipment on this set. The final
@@ -185,12 +185,14 @@ defmodule Yap.Calculations.Synergies.Links do
       end)
 
     entries = for row <- spirit, id <- [row["id"] | row["supports"]], do: gems[id]
+    companions = for row <- skills, "Companion" in gems[row["id"]]["tags"], do: row["id"]
+    grant_cost = Enum.sum_by(Grants.effects(input), &Grants.spirit/1)
 
     %{
-      base: Enum.sum(for gem <- entries, is_integer(gem["spirit"]), do: gem["spirit"]),
+      base: grant_cost + Enum.sum(for gem <- entries, is_integer(gem["spirit"]), do: gem["spirit"]),
       unknown: for(gem <- entries, not is_integer(gem["spirit"]) and reservation?(gem, input), do: gem["name"]),
       life: for(row <- life, do: gems[row["id"]]["name"]),
-      companions: for(row <- skills, "Companion" in gems[row["id"]]["tags"], do: row["id"])
+      companions: Enum.uniq(companions ++ Grants.companions(input))
     }
   end
 

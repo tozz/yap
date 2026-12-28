@@ -9,6 +9,7 @@ defmodule Yap.Calculations.Synergies.Recipes do
   @topics [
             {:twister, "Twister", "SkillGemTwister"},
             {:viper, "Viper Strike", "SkillGemViperStrike"},
+            {:blades, "Whirling Blades", "SkillGemWhirlingBlades"},
             {:companions, "Wolf Pack and companions", "SkillGemWolfPack"}
           ] ++ Combinations.topics()
   @scenarios [packs: "Packs", boss: "Boss without adds"]
@@ -20,6 +21,22 @@ defmodule Yap.Calculations.Synergies.Recipes do
   def label(topic), do: elem(List.keyfind(@topics, topic, 0), 1)
 
   def get(topic, scenario, id), do: Enum.find(list(topic, scenario), &(&1.id == id))
+
+  # Resolve the source before socket checks. One Eclipse skill can be
+  # supplied by either the reserved buff or a verified Ascendancy passive.
+  def fortune(%{id: :eclipse, steps: [_, eclipse, blades]} = recipe) do
+    charge = %{
+      eclipse
+      | needs: [],
+        instruction: "Dark Fortune regenerates Darkness. Build 100 Glory before activating Eclipse."
+    }
+
+    %{recipe | title: "Eclipse with Dark Fortune", steps: [charge, blades], checks: [:weapon_hit, :fortune]}
+  end
+
+  def needs_fortune?(effects) do
+    Map.get(effects, :no_spirit, 0) > 0 or Map.get(effects, :no_critical_hits, 0) > 0
+  end
 
   # Look for a main skill first, then for an existing setup skill.
   # A separate weapon set must never choose the default for this one.
@@ -47,6 +64,58 @@ defmodule Yap.Calculations.Synergies.Recipes do
       {topic, _} -> topic
       nil -> :twister
     end
+  end
+
+  def list(:blades, _) do
+    supports = [{"SupportGemMartialTempo", "15% increased attack speed. Each volley still needs a target in reach."}]
+    blades = "Throw knives with a dagger. Multiple knives can hit one target. Only count the ones that connect."
+
+    [
+      build(
+        :ambush,
+        "From Stealth",
+        :ambush,
+        [
+          step(
+            "SkillGemShroud",
+            :stealth,
+            "Dash into Stealth before the attack. Wait for Shroud to recover between uses."
+          ),
+          step("SkillGemWhirlingBlades", :ambush, blades <> " Ambushing spends Darkness for extra knives.",
+            spends: [:stealth],
+            suggestions: supports
+          )
+        ],
+        buttons: 2,
+        checks: [:weapon_hit]
+      ),
+      build(
+        :eclipse,
+        "Charge Eclipse",
+        :volley,
+        [
+          step(
+            "SkillGemGrimBargain",
+            :bargain,
+            "Keep Grim Bargain active. Land critical hits with ordinary attacks to regenerate Darkness."
+          ),
+          step("SkillGemEclipse", :eclipse, "Gain Darkness to build Glory. Activate Eclipse when full.",
+            needs: [:bargain]
+          ),
+          step(
+            "SkillGemWhirlingBlades",
+            :volley,
+            blades <>
+              " During Eclipse every attack counts as coming from Stealth. Return to ordinary attacks when it runs out.",
+            needs: [:eclipse],
+            suggestions: supports
+          )
+        ],
+        buttons: 2,
+        fallback: :ambush,
+        checks: [:weapon_hit, :darkness]
+      )
+    ]
   end
 
   def list(:twister, situation) do

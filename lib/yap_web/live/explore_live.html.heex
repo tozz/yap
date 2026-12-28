@@ -200,6 +200,14 @@
           </div>
         </dl>
         <Estimates.character report={@report} partial={@provisional} />
+        <.live_component
+          :if={@encounter && !@stale}
+          module={Encounter}
+          id={"combat-#{@plan["id"]}-#{@at}-#{@set}-#{@plan["sequence"]}-#{@workspace.version}"}
+          current_scope={@current_scope}
+          source={{@workspace, @at, @set}}
+          initial={@encounter}
+        />
         <h3>Skill requirements</h3>
         <p :if={@report.skills == []} class="hint">Choose a skill in the planner to check its weapon requirements.</p>
         <div :for={{skill, index} <- Enum.with_index(@report.skills)} class="skill" id={"requirement-#{index}"}>
@@ -258,13 +266,13 @@
         <details id="effect-coverage">
           <summary id="coverage-summary">Calculation coverage</summary>
           <p>
-            Estimates use the known contributions above. Blank rolls are unknown. Combat uptime, enemy mitigation, gem requirements, reservation costs and unlisted item effects are excluded.
+            Totals use known contributions. Blank rolls, enemy mitigation, gem requirements, reservation costs and unlisted item effects are excluded. Combat check tests supported interactions separately.
           </p>
           <p :if={map_size(@unresolved) > 0}>Unverified passive effects</p>
           <ul :if={map_size(@unresolved) > 0}>
             <li :for={{name, count} <- Enum.sort(@unresolved)}>{name}{if count > 1, do: " ×#{count}"}</li>
           </ul>
-          <p :if={@report.coverage.grants > 0}>Granted skills not evaluated · {@report.coverage.grants}</p>
+          <p :if={@report.coverage.grants > 0}>Granted skills outside the totals · {@report.coverage.grants}</p>
           <p :if={@report.coverage.missing != []}>Missing skill records · {length(@report.coverage.missing)}</p>
           <div :for={{slot, gaps} <- Enum.sort(@report.coverage.items)} class="gap">
             <strong>{slot_name(slot)} · {@equipped[slot].name}</strong>
@@ -276,7 +284,9 @@
             </p>
             <p :if={gaps.unique and gaps.reviewed}>Only reviewed effects and entered rolls are counted.</p>
             <ul :if={gaps.outside != []}>
-              <li :for={line <- gaps.outside}>{line} · unverified</li>
+              <li :for={line <- gaps.outside}>
+                {line} · {if gaps.reviewed, do: "outside item totals", else: "unverified"}
+              </li>
             </ul>
             <p :if={gaps.missing != []}>Unknown rolls · {Enum.join(gaps.missing, ", ")}</p>
             <p :if={gaps.ratings != []}>Unknown defences · {Enum.join(gaps.ratings, ", ")}</p>

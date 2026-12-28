@@ -579,6 +579,12 @@ defmodule Yap.Calculations.Rules do
         {key, div(amount * factor, 100)}
       end
 
+    values =
+      case Map.pop(values, :elemental_resistances) do
+        {nil, rest} -> rest
+        {n, rest} -> add(rest, %{fire: n, cold: n, lightning: n})
+      end
+
     for key <- item.flags, applies?(item, key, passives), into: values do
       case key do
         :ghostwrithe -> {:life_to_shield, 35}

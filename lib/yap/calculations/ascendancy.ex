@@ -1,8 +1,8 @@
 defmodule Yap.Calculations.Ascendancy do
   @moduledoc """
-  Optional Ascendancy steps for a complete tree. Only buy a socket if
-  its entire effect is a set of reviewed positive modifiers. Permissions,
-  conversions, choices and playstyle changes still need an explicit pin.
+  Spend spare points on verified minor bonuses after Selection chooses
+  the connected branches for a complete tree. Surface other affordable
+  decisions for the player to inspect and pin.
   """
 
   alias Yap.Calculations.{Objective, Priorities, Routes, Rules}

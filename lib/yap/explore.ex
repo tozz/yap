@@ -4,9 +4,9 @@ defmodule Yap.Explore do
   The planner's Gear targets, share snapshots and native export are independent.
   """
   import Ecto.Query
-  alias Yap.{Builds, Calculations, Gear, Repo, Trees}
+  alias Yap.{Builds, Calculations, Gear, Gems, Repo, Trees}
   alias Yap.Builds.{Build, Plan}
-  alias Yap.Calculations.Equipment
+  alias Yap.Calculations.{Equipment, Interactions}
   alias Yap.Explore.{Availability, Collection, Comparison, Discovery, Goals, Improvement, Routing, Synergies, Trial}
   alias Yap.Gear.Picker
   alias Yap.Users.Scope
@@ -21,6 +21,7 @@ defmodule Yap.Explore do
     :slots,
     :level,
     :viper_level,
+    :squire_skill,
     :uses,
     goals: %Goals{},
     availability: %Availability{}
@@ -57,7 +58,8 @@ defmodule Yap.Explore do
       uses: Enum.frequencies(uses),
       slots: loadout["slots"] || %{},
       level: loadout["level"] || 100,
-      viper_level: loadout["viper_level"]
+      viper_level: loadout["viper_level"],
+      squire_skill: loadout["squire_skill"]
     }
   end
 
@@ -89,6 +91,57 @@ defmodule Yap.Explore do
   end
 
   def report(_, _, _, _), do: {:error, :unavailable}
+
+  def character(%Scope{user: %{id: owner}}, %__MODULE__{owner: owner} = ws, at, set) when is_binary(owner) do
+    with {:ok, input} <- Calculations.prepare_saved(ws, at, set) do
+      report = Calculations.evaluate(input)
+      {:ok, report, project_encounter(ws, at, input, report, %{})}
+    end
+  end
+
+  def character(_, _, _, _), do: {:error, :unavailable}
+
+  def encounter(%Scope{user: %{id: owner}} = scope, %__MODULE__{owner: owner} = ws, at, set, params)
+      when is_binary(owner) and is_map(params) do
+    with :ok <- encounter_version(scope, ws),
+         true <- set in sets(ws, at),
+         {:ok, input} <- Calculations.prepare_saved(ws, at, set) do
+      {:ok, project_encounter(ws, at, input, Calculations.evaluate(input), params)}
+    else
+      {:error, :stale} = stale -> stale
+      _ -> {:error, :unavailable}
+    end
+  end
+
+  def encounter(_, _, _, _, _), do: {:error, :unavailable}
+
+  # Generated previews have no saved revision. CharacterPlan verifies
+  # their inventory separately before projecting the proposed loadout.
+  defp encounter_version(_, %{plan: %{"sequence" => 0}}), do: :ok
+
+  defp encounter_version(scope, ws) do
+    query =
+      from b in Build,
+        left_join: c in Collection,
+        on: c.user_id == b.user_id and c.gear_revision == ^ws.revision,
+        where:
+          b.id == ^ws.plan["id"] and b.user_id == ^scope.user.id and b.sequence == ^ws.plan["sequence"] and
+            coalesce(c.version, 0) == ^ws.version
+
+    if Repo.exists?(query), do: :ok, else: {:error, :stale}
+  end
+
+  defp project_encounter(ws, at, input, report, params) do
+    case Gems.fetch(input.scaling_revision) do
+      {:ok, %{"gems" => gems}} ->
+        rows = snapshot(ws, at)["skills"] || []
+        opts = [scenario: Interactions.scenario(params["scenario"]), params: params, squire: ws.squire_skill]
+        Interactions.project(input, report, rows, gems, opts)
+
+      _ ->
+        nil
+    end
+  end
 
   def discover(scope, workspace, at, set, outcome \\ nil, selections \\ %{})
 
@@ -359,6 +412,7 @@ defmodule Yap.Explore do
              "slots" => updated.slots,
              "level" => updated.level,
              "viper_level" => updated.viper_level,
+             "squire_skill" => updated.squire_skill,
              "sequence" => plan["sequence"]
            },
            profiles = Map.put(collection.loadouts, plan["id"], profile),

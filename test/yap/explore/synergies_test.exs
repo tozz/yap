@@ -695,4 +695,31 @@ defmodule Yap.Explore.SynergiesTest do
     assert supports(fire, row["id"]) == supports
     assert {:ok, _} = Explore.copy_skills(scope, ws, fire, "Chainsting")
   end
+
+  test "a saved character needs Eclipse's minimum level to use the sequence" do
+    scope = user_scope_fixture()
+    ws = workspace(scope, Yap.ExploreFixtures.shadow([]))
+    {:ok, ws} = Explore.change(scope, ws, {:level, 51})
+    low = choices(ws, scope, :blades)
+    assert low.eclipse.status == :blocked
+    assert issue?(low.eclipse, "Eclipse requires character level 52")
+    {:ok, ws} = Explore.change(scope, ws, {:level, 52})
+    refute issue?(choices(ws, scope, :blades).eclipse, "Eclipse requires character level 52")
+  end
+
+  test "an active Dark Fortune keeps the nine-row bar intact when checking Eclipse" do
+    scope = user_scope_fixture()
+
+    ids =
+      ~w(WhirlingBlades Eclipse ViperStrike Shroud VipersBite TemporalChains Enfeeble ElementalWeakness Vulnerability)
+
+    rows = for skill <- ids, do: %{"id" => "SkillGem" <> skill, "set" => "all", "supports" => []}
+    plan = Map.put(shadow(~w(10414 19530 30998 63282)), "skills", rows)
+    ws = workspace(scope, plan) |> equip(scope, "main1", item(dagger()))
+    p = choices(ws, scope, :blades).eclipse
+    assert p.status == :conditional
+    assert p.cost.base == 0
+    assert Enum.map(p.rows, & &1["id"]) == Enum.map(rows, & &1["id"])
+    assert issue?(p, "Dark Fortune")
+  end
 end

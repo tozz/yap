@@ -5,9 +5,9 @@ defmodule Yap.Explore.CharacterPlan.Directions do
   use gem tags and editable weights without claiming a damage estimate.
   """
   alias Yap.Builds.Skills
-  alias Yap.Calculations.{Equipment, Mechanics, Objective}
+  alias Yap.Calculations.{Equipment, Grants, Mechanics, Objective, Progression, SkillRole}
   alias Yap.Calculations.Synergies.{Combinations, Evidence, Recipes}
-  alias Yap.Explore.CharacterPlan.{Draft, Sequences}
+  alias Yap.Explore.CharacterPlan.{Draft, Granted, Sequences}
   alias Yap.Gems.Scaling
 
   @companions ~w(SkillGemTameBeast SkillGemWolfPack SkillGemRhoaMount)
@@ -21,7 +21,12 @@ defmodule Yap.Explore.CharacterPlan.Directions do
   # Use stable gem and Ascendancy identities. Availability and compatibility
   # are checked in the selected export before anything can become a guide.
   @starts %{
-    "Shadow" => [{:stack, "Shadow1"}, {:all_hits, "Shadow1"}, {"EtherealKnives", "Shadow2"}],
+    "Shadow" => [
+      {:stack, "Shadow1"},
+      {:all_hits, "Shadow1"},
+      {{:skill, :blades, :ambush}, "Shadow1"},
+      {"EtherealKnives", "Shadow2"}
+    ],
     "Huntress" => [{{:skill, :twister, :close}, "Huntress1"}, {:two, "Huntress2"}, {:three, "Huntress2"}],
     "Ranger" => [{"LightningArrow", "Ranger1"}, {"PoisonBurstArrow", "Ranger3"}],
     "Duelist" => [{"BloodiedBlade", "Duelist1"}, {"ChargedSlash", "Duelist2"}],
@@ -41,7 +46,14 @@ defmodule Yap.Explore.CharacterPlan.Directions do
     |> then(&prioritize(ctx, &1))
   end
 
-  def candidates(%{draft: d} = ctx) do
+  def candidates(ctx) do
+    case Granted.focus(ctx) do
+      nil -> ordinary(ctx)
+      grant -> [Granted.direction(ctx, grant)]
+    end
+  end
+
+  defp ordinary(%{draft: d} = ctx) do
     base = starts(ctx)
     keys = for {style, branch} <- base, do: {style, d.ascendancy || branch}
     companions = Enum.count(d.skills, &(&1 in @companions))
@@ -49,39 +61,108 @@ defmodule Yap.Explore.CharacterPlan.Directions do
 
     seeds =
       cond do
-        d.mechanic != nil -> [{d.mechanic, d.ascendancy || suggested(d.mechanic, d.class)}]
-        companions == 3 -> [{:three, companion_branch}]
-        companions == 2 -> [{:two, companion_branch}, {:three, companion_branch}]
-        d.ascendancy == "Shadow1" -> [{:stack, "Shadow1"}, {:all_hits, "Shadow1"}, {:necrotic, "Shadow1"}]
-        true -> Enum.sort_by(keys, fn {style, _} -> not preferred?(style, base, d.ascendancy) end)
+        d.mechanic != nil ->
+          [{d.mechanic, d.ascendancy || suggested(d.mechanic, d.class)}]
+
+        companions == 3 ->
+          [{:three, companion_branch}]
+
+        companions == 2 ->
+          [{:two, companion_branch}, {:three, companion_branch}]
+
+        d.ascendancy == "Shadow1" ->
+          [{:stack, "Shadow1"}, {:all_hits, "Shadow1"}, {:necrotic, "Shadow1"}, {{:skill, :blades, :ambush}, "Shadow1"}]
+
+        true ->
+          Enum.sort_by(keys, fn {style, _} -> not preferred?(style, base, d.ascendancy) end)
       end
 
     seeds = Enum.map(seeds, fn {style, asc} -> direction(ctx, style, asc) end)
-    seeds = prioritize(ctx, seeds)
+    seeds = prioritize(ctx, Granted.suggest(ctx, seeds))
 
     cond do
       d.skills == [] or d.mechanic != nil ->
-        Enum.map(seeds, &Sequences.enrich(d, &1))
+        Enum.map(seeds, fn seed -> prepare_branch(ctx, Sequences.enrich(d, seed)) end)
 
       request = recognized(ctx) ->
         {:skill, topic, _} = request
-        [direction(ctx, request, d.ascendancy || Sequences.suggested(topic, d.class))]
+        primary = direction(ctx, request, d.ascendancy || Sequences.suggested(topic, d.class))
+        # A reviewed sequence owns its producers, not an unrelated
+        # second attack. Keep all required skills in both alternatives.
+        other = Enum.reject(SkillRole.outputs(ctx, d.skills), &(&1 in primary.skills))
+        prioritize(ctx, [primary | alternatives(ctx, seeds, other)])
 
       companions >= 2 ->
         Enum.map(seeds, &Sequences.enrich(d, &1))
 
       true ->
-        anchor = main_skill(ctx) || Enum.find(d.skills, &(&1 not in @companions)) || hd(d.skills)
+        goals = if companions == 1 and length(d.skills) > 1, do: [], else: seeds
 
-        case Enum.filter(seeds, &matches_anchor?(&1, anchor)) do
-          [] -> [from_gem(ctx, anchor, d.ascendancy)]
-          matches -> Enum.map(matches, &Sequences.enrich(d, &1))
-        end
+        prioritize(ctx, alternatives(ctx, goals, SkillRole.outputs(ctx, d.skills)))
     end
   end
 
-  defp matches_anchor?(%{sequence: {topic, _}}, anchor), do: anchor == Recipes.main(topic)
-  defp matches_anchor?(dir, anchor), do: anchor in dir.skills
+  defp alternatives(%{draft: d} = ctx, seeds, outputs) do
+    outputs
+    |> possible_outputs(ctx)
+    |> Enum.flat_map(fn anchor ->
+      case Enum.filter(seeds, &matches_anchor?(ctx, &1, anchor)) do
+        [] -> [from_gem(ctx, anchor, d.ascendancy)]
+        matches -> Enum.map(matches, &Sequences.enrich(d, &1))
+      end
+    end)
+  end
+
+  # Only supplement automatic class starters. Never add an extra
+  # required weapon or change a player's explicit skill sequence.
+  defp prepare_branch(%{draft: %{skills: [], mechanic: nil, ascendancy_points: n} = d} = ctx, dir)
+       when n >= 2 do
+    cond do
+      dir.branch == "Shadow2" and "SkillGemShroud" not in dir.skills and
+          Enum.any?(dir.skills, &(&1 in ~w(SkillGemViperStrike SkillGemEtherealKnives))) ->
+        add_utility(ctx, dir, "SkillGemShroud", "Dash with Shroud to Blind nearby enemies and enter Stealth.")
+
+      dir.branch in ["Witch3", "Witch3b", "Witch2"] and "SkillGemEssenceDrain" in dir.skills and d.level >= 31 ->
+        add_utility(
+          ctx,
+          dir,
+          "SkillGemDespair",
+          "Cast Despair before spreading Essence Drain. Allow time for the curse to activate."
+        )
+
+      true ->
+        dir
+    end
+  end
+
+  defp prepare_branch(_, dir), do: dir
+
+  defp add_utility(ctx, dir, id, note) do
+    if id in Evidence.verified(ctx.gems, ctx.draft.gem_revision, [id]) do
+      %{dir | skills: dir.skills ++ [id], switch: dir.switch <> " " <> note}
+    else
+      dir
+    end
+  end
+
+  defp possible_outputs([_, _ | _] = keys, ctx) do
+    if Draft.pin_effects(ctx, Draft.objective(ctx.draft))[:no_damage_over_time] == 1 do
+      hits = Enum.filter(keys, fn key -> Enum.any?(ctx.gems[key]["parts"], &("Hit" in &1["types"])) end)
+      if hits == [], do: keys, else: hits
+    else
+      keys
+    end
+  end
+
+  defp possible_outputs(keys, _), do: keys
+
+  defp matches_anchor?(ctx, %{mechanic: key} = dir, anchor) when key in [:two, :three] do
+    anchor in @companions and anchor in dir.skills and
+      Enum.all?(dir.skills, &((Progression.required(ctx.gems[&1]) || 1) <= ctx.draft.level))
+  end
+
+  defp matches_anchor?(_, %{sequence: {topic, _}}, anchor), do: anchor == Recipes.main(topic)
+  defp matches_anchor?(_, dir, anchor), do: anchor in dir.skills
 
   defp starts(%{draft: d} = ctx) do
     base = Map.get(@starts, d.class, [])
@@ -107,6 +188,14 @@ defmodule Yap.Explore.CharacterPlan.Directions do
           requested
         end
 
+      {:skill, :blades, :eclipse} = request ->
+        if "SkillGemEclipse" in d.skills or
+             d.level >= Yap.Calculations.Progression.required(ctx.gems["SkillGemEclipse"]) do
+          request
+        else
+          {:skill, :blades, :ambush}
+        end
+
       {:skill, :essence_drain, _} = requested ->
         flags = Draft.pin_effects(ctx, Draft.objective(d))
         if flags[:no_damage_over_time] != 1, do: requested
@@ -114,15 +203,6 @@ defmodule Yap.Explore.CharacterPlan.Directions do
       other ->
         other
     end
-  end
-
-  # A companion or utility gem entered first must not force a conflicting
-  # attack into a later bow, dagger or spell request.
-  defp main_skill(ctx) do
-    Enum.find(ctx.draft.skills, fn key ->
-      tags = ctx.gems[key]["tags"]
-      ctx.gems[key]["kind"] == "skill" and ("Attack" in tags or "Spell" in tags)
-    end)
   end
 
   defp optional_branch?(ctx) do
@@ -166,12 +246,17 @@ defmodule Yap.Explore.CharacterPlan.Directions do
 
     dir = Sequences.attach(ctx.draft, base, topic, id)
 
-    if topic == :volcano and converted?(ctx, Recipes.main(topic), asc) do
-      weights = Map.put(dir.weights, :chaos_damage, 10)
-      weights = if id == :channel, do: Map.delete(weights, :fire_damage), else: weights
-      %{dir | weights: weights}
-    else
-      dir
+    cond do
+      topic == :blades ->
+        Sequences.adapt(dir, Draft.effects(ctx, %{Draft.objective(ctx.draft) | ascendancy: asc}), ctx.draft)
+
+      topic == :volcano and converted?(ctx, Recipes.main(topic), asc) ->
+        weights = Map.put(dir.weights, :chaos_damage, 10)
+        weights = if id == :channel, do: Map.delete(weights, :fire_damage), else: weights
+        %{dir | weights: weights}
+
+      true ->
+        dir
     end
   end
 
@@ -234,7 +319,7 @@ defmodule Yap.Explore.CharacterPlan.Directions do
   end
 
   defp direction(ctx, key, asc) when key in [:two, :three] do
-    required = Enum.filter(ctx.draft.skills, &(&1 in @companions))
+    required = Enum.filter(@companions, &(&1 in ctx.draft.skills))
     companion(ctx, key, asc, required)
   end
 
@@ -253,11 +338,18 @@ defmodule Yap.Explore.CharacterPlan.Directions do
            "Start with one type. Trusted Kinship can unlock a second. Add the third once you have Sylvan’s Effigy and enough Spirit."}
       end
 
-    companions = Enum.take(Enum.uniq(required ++ @companions), count)
-    requested = if ctx.draft.mechanic != nil or length(required) >= 2, do: main_skill(ctx)
+    grants = Granted.companions(ctx)
+    slots = max(length(required), count - length(grants))
+    companions = Enum.take(Enum.uniq(required ++ @companions), slots)
+
+    requested =
+      if ctx.draft.mechanic != nil or length(required) >= 2 do
+        ctx |> SkillRole.outputs(ctx.draft.skills -- @companions) |> List.first()
+      end
+
     active = requested || "SkillGemLightningSpear"
     links = if active == "SkillGemLightningSpear", do: ~w(SupportGemLightningInfusion), else: []
-    names = Enum.map_join(companions, ", ", &ctx.gems[&1]["name"])
+    names = Enum.join(grants ++ Enum.map(companions, &ctx.gems[&1]["name"]), ", ")
 
     %{
       title: title,
@@ -276,6 +368,14 @@ defmodule Yap.Explore.CharacterPlan.Directions do
     Enum.find(Mechanics.sources(ctx.sources, :two), fn source ->
       source.kind == :item and source.key in ctx.draft.availability.required
     end)
+  end
+
+  # A grant stays available if its optional attack or Banner does
+  # not fit the player's weapon, level or Spirit budget.
+  def variants(%{draft: %{skills: []}}, %{grant: grant, skills: [_ | _]} = dir)
+      when grant.effect in ["SquireCompanionPlayer", "BloodstalkerPlayer", "IntoTheShadowsPlayer"] do
+    fallback = %{dir | skills: [], switch: "Choose your own attack for the equipped weapon."}
+    [dir, fallback]
   end
 
   # Lightning Spear is a suggestion. The requested weapon, utilities and
@@ -340,7 +440,12 @@ defmodule Yap.Explore.CharacterPlan.Directions do
       end
 
     gem = ctx.gems[id]
-    weights = skill_weights(id, gem["tags"] || [])
+
+    weights =
+      case SkillRole.classify(ctx.gems, ctx.draft.gem_revision, [id])[id] do
+        role when role in [:setup, :utility] and is_map(gem) -> SkillRole.utility_weights(gem)
+        _ -> skill_weights(id, gem["tags"] || [])
+      end
 
     weights =
       if blocked do
@@ -428,17 +533,18 @@ defmodule Yap.Explore.CharacterPlan.Directions do
 
   def setup(ctx, direction) do
     %{draft: d, tree: tree, sources: sources, gems: gems} = ctx
-    skills = Enum.uniq(direction.skills ++ d.skills)
+    skills = Enum.uniq(direction.skills ++ Enum.sort(d.skills))
     branch = direction.branch
     base = Draft.objective(d)
     travel = Objective.new(tree, d.class, %{}).travel
     effects = Draft.effects(ctx, %{base | ascendancy: branch})
     weights = Sequences.priorities(direction, effects)
     goal = %{base | ascendancy: branch, weights: Map.merge(weights, d.weights), travel: travel}
-    additional = additional_permission(direction.mechanic, skills)
-    roles = List.wrap(direction.item) ++ if(additional == :three, do: [:effigy], else: [])
 
-    with true <- Enum.all?(skills, &Draft.skill?(gems, &1)) or {:error, :skills},
+    with {:ok, goal, grants, squire} <- Granted.setup(ctx, goal, direction),
+         {:ok, additional} <- additional_permission(direction.mechanic, skills, grants),
+         roles = List.wrap(direction.item) ++ if(additional == :three, do: [:effigy], else: []),
+         true <- Enum.all?(skills, &Draft.skill?(gems, &1)) or {:error, :skills},
          true <- Enum.all?(roles, &Map.has_key?(sources.items, &1)) or {:error, :source},
          :ok <- payload(gems, skills),
          {:ok, goal} <- constrain(goal, direction, additional, ctx),
@@ -448,17 +554,28 @@ defmodule Yap.Explore.CharacterPlan.Directions do
       items = MapSet.new(roles, &sources.items[&1].key)
 
       {:ok,
-       %{direction: direction, goal: goal, skills: rows, key_items: items, additional: additional, effects: effects}}
+       %{
+         direction: direction,
+         goal: goal,
+         skills: rows,
+         key_items: items,
+         additional: additional,
+         effects: effects,
+         grants: grants,
+         squire: squire
+       }}
     end
   end
 
-  defp additional_permission(main, _) when main in [:two, :three], do: nil
+  defp additional_permission(main, skills, grants) do
+    count = Enum.count(skills, &(&1 in @companions)) + Enum.count(grants, &Grants.companion?/1)
 
-  defp additional_permission(_, skills) do
-    case Enum.count(skills, &(&1 in @companions)) do
-      2 -> :two
-      3 -> :three
-      _ -> nil
+    cond do
+      main == :two and count > 2 -> {:error, :third_companion}
+      main in [:two, :three] -> {:ok, nil}
+      count >= 3 -> {:ok, :three}
+      count == 2 -> {:ok, :two}
+      true -> {:ok, nil}
     end
   end
 
@@ -506,6 +623,7 @@ defmodule Yap.Explore.CharacterPlan.Directions do
 
       true ->
         pins = Enum.reduce(keys, goal.pins, fn role, pins -> Map.put_new(pins, passives[role].key, true) end)
+        pins = if direction[:fortune], do: Map.put_new(pins, "63282", true), else: pins
 
         avoid =
           if mechanic == :stack && lethal && lethal.branch == goal.ascendancy do
@@ -532,6 +650,8 @@ defmodule Yap.Explore.CharacterPlan.Directions do
   end
 
   defp compatible(_, _, _, _), do: :ok
+
+  defp linked(_, [], %{grant: _}), do: {:ok, []}
 
   defp linked(%{tree: tree, gems: gems} = ctx, [first | _] = ids, direction) do
     rows = for id <- ids, do: %{"id" => id, "set" => "1", "supports" => []}
@@ -561,7 +681,7 @@ defmodule Yap.Explore.CharacterPlan.Directions do
 
           put_in(rows, [Access.at(0), "supports"], links)
 
-        direction.mechanic || Map.has_key?(direction, :sequence) ->
+        direction.mechanic || Map.has_key?(direction, :sequence) || Map.has_key?(direction, :grant) ->
           rows
 
         true ->

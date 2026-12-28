@@ -69,6 +69,8 @@
         <small>{item.detail}</small>
       </div>
       <%= cond do %>
+        <% item[:other_choice] -> %>
+          <span>Another choice pinned</span>
         <% added?(@kind, item.id, @draft) -> %>
           <span>Added</span>
         <% item.options != [] -> %>

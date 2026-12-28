@@ -136,6 +136,8 @@ defmodule YapWeb.ExploreLiveTest do
     assert has_element?(view, "#equipment-preview", "Energy shield")
     view |> form("#owned-item") |> render_submit()
     assert has_element?(view, "#viper-result", "Plaguefinger includes elemental")
+    assert has_element?(view, "#combat-check", "Viper Strike uses rank 15")
+    refute has_element?(view, "#combat-check", "Base gem rank 20")
     refute has_element?(view, "#hit-breakdown", "Hit only")
     assert has_element?(view, "#estimate-shield", "11")
   end
@@ -318,10 +320,11 @@ defmodule YapWeb.ExploreLiveTest do
     view |> element("#inventory .owned .pick") |> render_click()
     assert has_element?(view, "#equipment-preview", "Plaguefinger")
     assert has_element?(view, "#equipment-preview", "unverified")
-    assert has_element?(view, "#owned-item .effects small", "Not calculated")
+    assert has_element?(view, "#owned-item .effects small", "Not calculated in item totals")
     assert {:ok, ^next} = Explore.open(scope, ws.plan["id"])
     view |> form("#owned-item") |> render_submit()
     assert has_element?(view, "#equip-gloves", "Plaguefinger")
+    assert has_element?(view, "#effect-coverage .gap", "outside item totals")
   end
 
   test "collection search matches the catalogue and combines class, roll and nickname", %{
@@ -359,5 +362,93 @@ defmodule YapWeb.ExploreLiveTest do
     assert has_element?(view, "#inventory button[phx-click=remove][aria-label*=Variant]")
     view |> element("#inventory button[phx-click=remove]") |> render_click()
     assert has_element?(view, "#equipment-picker p", "Variant")
+  end
+
+  test "combat inputs are private and scoped to the current equipment and set", ctx do
+    {:ok, ws} = Explore.change(ctx.scope, ctx.ws, {:save, nil, item(dagger()), "main1", :current, "1"})
+    owner = log_in_user(ctx.conn, ctx.scope.user)
+    {:ok, view, _} = live(owner, ctx.path)
+    assert has_element?(view, "#check-poison", "ordinary poison")
+    refute has_element?(view, "#combat-check", "uses the proposed gear")
+    view |> form("#combat-inputs-packs-0", stabs: "0") |> render_change()
+    assert has_element?(view, "#check-poison", "0 of 1")
+    view |> element("#combat-opening") |> render_click()
+    assert has_element?(view, "#check-poison", "first stab")
+    view |> element("#explore-set-2") |> render_click()
+    assert has_element?(view, "#check-poison", "Check the equipped weapon")
+    assert has_element?(view, "#combat-packs[aria-pressed=true]")
+    assert {:ok, ^ws} = Explore.open(ctx.scope, ws.plan["id"])
+    {:ok, token} = Builds.share(ctx.scope, ws.plan["id"], 1)
+    {:ok, share, _} = live(owner, ~p"/s/#{token}")
+    refute has_element?(share, "#combat-check")
+  end
+
+  test "a saved unique stays editable when the item profile verifies grouped or narrower rolls", ctx do
+    alias Yap.Explore.Collection
+
+    %{ws: ws, scope: scope} = ctx
+    helmet = Ecto.UUID.generate()
+    body = Ecto.UUID.generate()
+    original = %{"str" => 12, "dex" => 12, "int" => 12, "fire" => 11, "cold" => 11, "lightning" => 11, "life" => 999}
+    chest = item("base:Metadata/Items/Armours/BodyArmours/FourBodyInt1", %{"str" => 80, "int" => 80})
+    items = %{helmet => item("unique:510", original), body => chest}
+    slots = %{"helmet" => helmet, "body" => body}
+    base = Collection.load(scope, ws.plan)
+    loadouts = %{ws.plan["id"] => %{"slots" => slots, "level" => 90, "sequence" => 1}}
+    assert {:ok, _} = Collection.store(scope, %{base | items: items, loadouts: loadouts})
+    assert {:ok, saved} = Explore.open(scope, ws.plan["id"])
+    assert saved.items[helmet]["rolls"] == %{"all" => 12, "elemental_resistances" => 11}
+    assert saved.items[helmet].excluded == %{"life" => 999}
+    assert {:ok, report} = Explore.report(scope, saved, :current, "1")
+    assert report.totals.all == 12 and report.totals.fire == 11 and report.totals.cold == 11
+    refute Map.get(report.totals, :life, 0) >= 999
+    assert {:ok, changed} = Explore.change(scope, saved, {:level, 91})
+    assert {:ok, ^changed} = Explore.open(scope, ws.plan["id"])
+    assert {:error, :invalid} = Explore.change(scope, changed, {:save, helmet, items[helmet], "helmet", :current, "1"})
+    {:ok, view, _} = live(log_in_user(ctx.conn, scope.user), ctx.path)
+    view |> element("#equip-helmet") |> render_click()
+    assert has_element?(view, "#owned-#{helmet}", "Check saved rolls")
+    view |> element("#owned-#{helmet} button[phx-click=edit]") |> render_click()
+    assert has_element?(view, "#roll-all[value='12']")
+    assert has_element?(view, "#excluded-measurements", "999 life")
+    view |> form("#owned-item") |> render_submit()
+    assert {:ok, edited} = Explore.open(scope, ws.plan["id"])
+    assert edited.items[helmet]["rolls"] == saved.items[helmet]["rolls"]
+    refute Map.has_key?(edited.items[helmet], :excluded)
+  end
+
+  test "an equipment change in a second tab invalidates an open combat check", ctx do
+    {:ok, saved} = Explore.change(ctx.scope, ctx.ws, {:save, nil, item(dagger()), "main1", :current, "1"})
+    {:ok, view, _} = live(log_in_user(ctx.conn, ctx.scope.user), ctx.path)
+    assert has_element?(view, "#check-poison", "ordinary poison")
+    assert {:ok, _} = Explore.change(ctx.scope, saved, {:unequip, "main1"})
+    view |> element("#combat-boss") |> render_click()
+    assert has_element?(view, "#combat-check [role=alert]", "Reload")
+    refute has_element?(view, "#check-poison")
+    assert {:error, :stale} = Explore.encounter(ctx.scope, saved, :current, "1", %{})
+  end
+
+  test "a newer saved tree also invalidates the combat check", ctx do
+    assert {:ok, _} = Builds.save(ctx.scope, Map.put(ctx.ws.plan, "name", "Changed elsewhere"))
+    assert {:error, :stale} = Explore.encounter(ctx.scope, ctx.ws, :current, "1", %{})
+  end
+
+  test "late input cannot undo a reset or edit another encounter", ctx do
+    {:ok, _} = Explore.change(ctx.scope, ctx.ws, {:save, nil, item(dagger()), "main1", :current, "1"})
+    {:ok, view, _} = live(log_in_user(ctx.conn, ctx.scope.user), ctx.path)
+    old = "#combat-inputs-packs-0"
+    view |> form(old, stabs: "9") |> render_change()
+    assert has_element?(view, "#combat-stabs[value='9']")
+    view |> element("#combat-opening") |> render_click()
+    refute has_element?(view, "#combat-stabs")
+    view |> element("#combat-packs") |> render_click()
+    assert has_element?(view, "#combat-stabs[value='9']")
+    view |> element("#combat-reset") |> render_click()
+    assert has_element?(view, "#combat-stabs[value='2']")
+    view |> element("#combat-inputs-packs-1") |> render_change(%{"generation" => "2", "stabs" => "9"})
+    assert has_element?(view, "#combat-stabs[value='2']")
+    view |> element("#combat-boss") |> render_click()
+    view |> element("#combat-inputs-boss-1") |> render_change(%{"generation" => "3", "stabs" => "9"})
+    assert has_element?(view, "#combat-stabs[value='2']")
   end
 end

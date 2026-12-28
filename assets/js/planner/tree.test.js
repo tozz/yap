@@ -3,7 +3,7 @@ import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { test } from "node:test";
 import { gunzipSync } from "node:zlib";
 import { nodeAt } from "./ascendancies.js";
-import { parseEffect } from "./effects.js";
+import { parseEffect, readEffects } from "./effects.js";
 import { gameFile } from "./game_file.js";
 import { History } from "./history.js";
 import { illustrationPath, medallionBounds, medallionRadius, rimWidth, rosettePath } from "./medallion.js";
@@ -63,6 +63,35 @@ test("the labels, skill descriptions and linked mechanics come from the selected
     assert.ok(t.references.get("AoESkill").has(blood));
     assert.ok([...t.references.get("HighMana")].some((node) => node.name === "Pyromantic Pact"));
     assert.deepEqual(findNodes(t, "<underline>"), []);
+  }
+});
+
+test("grant tabs in both releases are searchable without changing passive bonuses or granting unrelated effects", () => {
+  for (const graph of exportsByVersion.values()) {
+    const t = makeTree(graph, "Monk");
+    const herald = t.nodes.get("34817");
+    assert.deepEqual(herald.stats, ["Grants Skill: Herald of Chayula"]);
+    assert.deepEqual(
+      findNodes(t, "Dreamer’s Wrath").map((node) => node.key),
+      [herald.key],
+    );
+    assert.deepEqual(
+      findNodes(t, "on a living target").map((node) => node.key),
+      [herald.key],
+    );
+    const [wrath] = herald.effects[0].tabs;
+    assert.equal(wrath.name, "Dreamer's Wrath");
+    assert.match(wrath.description.text, /Consume Decay.*living target.*Decayed targets Hit/);
+    assert.doesNotMatch(wrath.description.text, /[<>[\]{}]/);
+    assert.ok(t.references.get("Slow").has(t.nodes.get("34567")));
+    assert.deepEqual(
+      t.nodes.get("28745").effects[0].tabs.map((tab) => tab.name),
+      ["Hailstorm", "Meteor", "Crash Lightning"],
+    );
+    const forge = t.nodes.get("15622");
+    assert.ok(findNodes(t, "projectiles which explode").includes(forge));
+    assert.equal(forge.options.get("53928").effects[0].tabs[0].name, "Ice Fragments");
+    assert.ok(!forge.effects.some((effect) => effect.tabs?.length));
   }
 });
 
@@ -501,6 +530,11 @@ test("upgrade previews capture skill description and tag changes but ignore tag 
   const grant = changed.grants["Queen's Procession"];
   grant.tags = grant.tags.split(", ").reverse().join(", ");
   assert.equal(grantChange(latest, changed), undefined);
+  changed.choices.grantTabs["Queen's Procession"] = [{ description: "Applies [Impale].", name: "Follow-up" }];
+  const withTab = grantChange(latest, changed);
+  assert.equal(withTab.after.at(-1), "Follow-up · Applies Impale.");
+  assert.ok(!withTab.before.includes(withTab.after.at(-1)));
+  delete changed.choices.grantTabs["Queen's Procession"];
   grant.tags += ", [Trigger]";
   assert.match(grantChange(latest, changed).after[1], /Trigger/);
 });
@@ -1178,4 +1212,19 @@ test("choice instructions are not passive bonuses and permanent effects still co
   const monk = makeTree(latest, "Monk");
   const lucid = take(monk, { ...blank(monk), ascendancy: "Monk3" }, "52395", { 52395: "26283" });
   assert.ok(totals(monk, lucid).entries.some((row) => row.name.includes("Remnants you create")));
+});
+
+test("same-named choices can override or omit an inherited action", () => {
+  const choices = { grantTabs: { Skill: [{ description: "Main.", name: "Main action" }] } };
+  const labels = (tabs) => {
+    const node = { name: "Choice" };
+    readEffects(node, ["Grants Skill: <underline>{Skill}"], new Map(), {
+      choices,
+      grants: { Skill: { description: "Enter Stealth.", tabs } },
+    });
+    return node.effects[0].tabs.map((tab) => tab.name);
+  };
+  assert.deepEqual(labels(), ["Main action"]);
+  assert.deepEqual(labels([]), []);
+  assert.deepEqual(labels([{ description: "Alternate.", name: "Alternate" }]), ["Alternate"]);
 });

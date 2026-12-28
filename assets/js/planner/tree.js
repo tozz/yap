@@ -43,7 +43,7 @@ export async function loadTree(revision, name, signal) {
   const [data, glossary] = await Promise.all([load(`/trees/${revision}/passives.json`), load("/glossary/en.json").catch(() => null)]);
   if (data.revision !== revision) throw new Error("Tree mismatch");
   if (!data.choices) {
-    const extra = await load(`/trees/${revision}/choices.json?v=2`);
+    const extra = await load(`/trees/${revision}/choices.json?v=3`);
     if (extra.revision !== revision || !extra.choices) throw new Error("Missing passive choices");
     data.choices = extra.choices;
   }
@@ -145,7 +145,7 @@ export function makeTree(data, name, glossary) {
       node.startClass = key === character.start ? name : peers[0];
       node.name = key === character.start ? name : peers.join(" / ") || "Class start";
     }
-    readEffects(node, node.stats, references, grants);
+    readEffects(node, node.stats, references, data);
     nodes.set(key, node);
   }
   if (data.choices) attachChoices(nodes, data.choices, references);
@@ -196,7 +196,7 @@ export function makeTree(data, name, glossary) {
   const starts = new Map(character.ascendancies.map((a) => [a.id, a.start]));
   starts.set(null, character.start);
   return {
-    alternates: alternateBranches(ascendancies, nodes, references, grants),
+    alternates: alternateBranches(ascendancies, nodes, references, data),
     ascendancies,
     character,
     choices: data.choices,
@@ -355,6 +355,11 @@ function changedEffects(before, after) {
       previous.push(grant.description.text);
       next.push(updated.description.text);
     }
+    const tabs = (effect) => effect.tabs.map((tab) => `${tab.name} · ${tab.description.text}`);
+    const beforeTabs = tabs(grant);
+    const afterTabs = tabs(updated);
+    previous.push(...beforeTabs.filter((tab) => !afterTabs.includes(tab)));
+    next.push(...afterTabs.filter((tab) => !beforeTabs.includes(tab)));
   }
   if (JSON.stringify(previous) !== JSON.stringify(next)) return { after: next, before: previous, name: after.name };
 }

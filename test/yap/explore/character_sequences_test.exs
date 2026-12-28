@@ -463,6 +463,9 @@ defmodule Yap.Explore.CharacterSequencesTest do
     good = Map.merge(bad, %{"required_level" => 2, "damage" => %{"cold" => %{"min" => 5, "max" => 10}}})
     {:ok, ws} = Explore.change(scope, ws, {:spare, nil, good, "main1", :current, "1"})
     [good_id] = Map.keys(ws.items) -- [bad_id]
+    early = run(scope, draft)
+    assert Enum.any?(early.issues, &(&1.reason == {:skill_level, "Siphoning Strike", 22}))
+    draft = %{draft | level: 22}
     result = run(scope, draft)
     assert power = Enum.find(result.choices, &(&1.sequence.id == :power)), inspect(result.issues)
     assert power.equipment.copies["main1"] == good_id

@@ -400,6 +400,12 @@ defmodule Yap.Calculations.Report do
 
       {unknown, labels} = Enum.unzip(missing)
 
+      unknown =
+        Enum.flat_map(unknown, fn
+          :elemental_resistances -> [:fire, :cold, :lightning]
+          stat -> [stat]
+        end)
+
       ratings =
         for {key, label, _} <- item.defences,
             Rules.applies?(item, key, passives),
@@ -435,18 +441,9 @@ defmodule Yap.Calculations.Report do
   defp check_weapon(row, input, active, totals, verified) do
     effects = get_in(input.scaling, [row.id, "effects"]) || []
     primary = Enum.find(effects, &(&1["active_skill"]["is_manually_casted"] == true)) || List.first(effects)
-    {status, restrictions} = Requirements.weapon(primary["active_skill"], active, input.weapon_set, totals)
-    # A provisional quiver cannot invalidate a verified bow. Only mark a
-    # requirement uncertain when it actually depends on a provisional item.
-    weapon =
-      if map_size(verified) == map_size(active) do
-        status
-      else
-        case Requirements.weapon(primary["active_skill"], verified, input.weapon_set, totals) do
-          {^status, _} -> status
-          _ -> :unknown
-        end
-      end
+
+    {weapon, restrictions} =
+      Requirements.checked_weapon(primary["active_skill"], active, verified, input.weapon_set, totals)
 
     {effects, primary, weapon, restrictions}
   end
@@ -455,13 +452,7 @@ defmodule Yap.Calculations.Report do
     {effects, primary, weapon, restrictions} = check_weapon(row, input, active, totals, verified)
     supports = Enum.flat_map(row.supports, fn key -> input.scaling[key]["effects"] || [] end)
     viper = primary["id"] == "ViperStrikePlayer" and input.gear["patch"] in ["1.0.0", "1.0.1"]
-    # A linked support can prevent chaos damage. Restrictions on a
-    # secondary effect such as Plague Burst belong to that effect alone.
-    no_chaos =
-      Enum.any?(supports, fn effect ->
-        effect["id"] == "SupportBrutalityPlayerThree" and
-          constants(effect)["base_deal_no_chaos_damage"] == 1
-      end)
+    no_chaos = prevents_chaos?(supports)
 
     parts =
       for effect <- effects, viper, effect["id"] in ~w(ViperStrikePlayer TriggeredViperStrikeNovaPlayer) do
@@ -517,6 +508,14 @@ defmodule Yap.Calculations.Report do
     else
       _ -> nil
     end
+  end
+
+  # A secondary effect's damage restrictions (such as Plague Burst)
+  # must not suppress the poison potential of the primary skill.
+  def prevents_chaos?(supports) do
+    Enum.any?(supports, fn effect ->
+      effect["id"] == "SupportBrutalityPlayerThree" and constants(effect)["base_deal_no_chaos_damage"] == 1
+    end)
   end
 
   defp constants(%{"id" => id, "stat_sets" => sets}) do

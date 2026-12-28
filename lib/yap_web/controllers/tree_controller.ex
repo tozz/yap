@@ -34,10 +34,10 @@ defmodule YapWeb.TreeController do
     end
   end
 
-  def show(conn, %{"revision" => revision, "file" => file}) do
+  def show(conn, %{"revision" => revision, "file" => file} = params) do
     with true <- Regex.match?(~r/^[0-9a-f]{40}$/, revision),
          {:ok, field} <- Map.fetch(@files, file),
-         body when is_binary(body) <- Yap.Trees.asset(revision, field) do
+         body when is_binary(body) <- Yap.Trees.asset(revision, field, params["v"]) do
       immutable(conn, field, body)
     else
       _ -> send_resp(conn, 404, "Tree file unavailable")
