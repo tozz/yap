@@ -66,6 +66,7 @@ defmodule YapWeb.ExploreLive.Results do
     {:hit_unique, "Hit damage against unique enemies", "%"},
     {:attack_speed, "Attack speed", "%"},
     {:poison_chance, "Chance to poison on hit", "%"},
+    {:decay, "Decay inflicted", "%"},
     {:poison, "Poison magnitude", "%"},
     {:duration, "Poison duration", "%"},
     {:final_poison_duration, "Poison duration multiplier adjustment", "%"},

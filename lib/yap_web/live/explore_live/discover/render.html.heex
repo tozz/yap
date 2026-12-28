@@ -1,4 +1,4 @@
-<div id={@id} class="build-discovery">
+<div id={@id} class="build-discovery" data-explore-view>
   <div :if={!@comparison} class="mechanic-discovery">
     <p :if={@error} class="warning" role="alert">{@error}</p>
     <div :if={@goal} id="discover-view" class="workspace">
@@ -29,6 +29,9 @@
             <span class="icon fa-light-chevron-right" aria-hidden="true" />
           </button>
         </div>
+        <button type="button" class="outcome" id="discover-swaps" phx-click="sets">
+          Weapon combinations <span class="icon fa-light-chevron-right" aria-hidden="true" />
+        </button>
       </nav>
       <.live_component
         :if={@goal == :skills}

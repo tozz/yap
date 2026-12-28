@@ -1,0 +1,406 @@
+defmodule YapWeb.ExploreLive.CombatPanel do
+  use YapWeb, :live_component
+  alias Yap.Explore
+  alias Yap.Explore.{CharacterPlan, Routing, WeaponSets}
+  alias YapWeb.ExploreLive.Experiment
+  import Yap.Calculations.Interactions.Context, only: [number: 1]
+  embed_templates "combat_panel/*"
+
+  @sides for {left, right} <- [attack: :other] ++ Yap.Calculations.Combat.Settings.observations(),
+             do: {to_string(left), to_string(right)}
+  @left_fields Enum.map(@sides, &elem(&1, 0))
+  @right_fields ["other_ms" | Enum.map(@sides, &elem(&1, 1))]
+
+  @sections [
+    play: "Timing and hits",
+    enemy: "Enemy defences",
+    resources: "Mana and Life costs",
+    defence: "Incoming hits and recovery",
+    allies: "Ally observations"
+  ]
+
+  @impl true
+  def update(%{source: source} = assigns, %{assigns: %{source: source}} = socket) do
+    {:ok, assign(socket, assigns)}
+  end
+
+  def update(assigns, socket) do
+    inline = match?({_, _, _, :equipped}, assigns.source)
+
+    socket =
+      socket
+      |> cancel()
+      |> assign(assigns)
+      |> assign(
+        inline: inline,
+        open: inline,
+        report: nil,
+        missing_set: nil,
+        eligibility: assigns[:eligibility],
+        error: nil,
+        dirty: false,
+        pending: %{},
+        observations: %{},
+        focus: false,
+        origin: origin(assigns.source),
+        job: nil,
+        sections: @sections,
+        nonce: Ecto.UUID.generate()
+      )
+
+    {:ok, if(inline, do: run(socket, %{}), else: socket)}
+  end
+
+  defp origin(%CharacterPlan{direction: direction}), do: "Generated direction · #{direction.title}"
+  defp origin({_, _, _, %WeaponSets{title: title}}), do: title
+  defp origin({_, _, _, %Routing{trial: %{scenario: :improve}}}), do: "Proposed tree and equipment"
+  defp origin({_, _, _, %Routing{trial: %{scenario: arm}}}), do: Experiment.title(arm)
+  defp origin({_, _, _, %Routing{}}), do: "Proposed route"
+  defp origin(_), do: "Equipped items and active skills"
+
+  @impl true
+  def handle_event("open", _, %{assigns: %{inline: false, open: false}} = socket) do
+    socket = assign(socket, open: true)
+    {:noreply, run(assign(socket, focus: false), current(socket.assigns.report))}
+  end
+
+  def handle_event("dismiss", _, %{assigns: %{inline: false}} = socket) do
+    {:noreply, socket |> cancel() |> assign(open: false, dirty: false, pending: %{}, error: nil)}
+  end
+
+  def handle_event("cancel", _, socket), do: {:noreply, cancel(socket)}
+
+  def handle_event("reset", _, %{assigns: %{open: true}} = socket) do
+    {:noreply, run(assign(socket, focus: true), :reset)}
+  end
+
+  def handle_event(
+        "edited",
+        %{"nonce" => nonce, "combat" => params},
+        %{assigns: %{open: true, job: nil, report: %{} = report, nonce: nonce}} = socket
+      )
+      when is_map(params) and map_size(params) <= 100 do
+    fields = current(report)
+
+    pending =
+      for {key, value} <- params,
+          Map.has_key?(fields, key),
+          is_binary(value),
+          byte_size(value) <= 128,
+          value != fields[key],
+          into: %{},
+          do: {key, value}
+
+    {:noreply, assign(socket, pending: pending, dirty: pending != %{})}
+  end
+
+  def handle_event(
+        "compare",
+        %{"nonce" => nonce, "combat" => params},
+        %{assigns: %{open: true, job: nil, report: %{} = report, nonce: nonce}} = socket
+      )
+      when is_map(params) and map_size(params) <= 100 do
+    before = current(report)
+
+    params =
+      params
+      |> Map.take(Map.keys(before))
+      |> clear_observations(before, "attack", ~w(hit_left clone contacts copies))
+      |> clear_observations(before, "other", ~w(hit_right other_clone other_contacts other_copies))
+      |> change_mode(socket.assigns)
+
+    {:noreply, run(assign(socket, focus: true), params)}
+  end
+
+  def handle_event(_, _, socket), do: {:noreply, socket}
+
+  # Discard an old observation when its skill changes, but respect a new
+  # measurement supplied in the same submission.
+  defp clear_observations(inputs, before, key, fields) do
+    if inputs[key] in [nil, before[key]] do
+      inputs
+    else
+      Map.reject(inputs, fn {name, value} -> name in fields and value == before[name] end)
+    end
+  end
+
+  # Only reuse a measurement for the same setup. On the Combat tab the
+  # equipped set stays on the left and each right set has its own inputs.
+  defp change_mode(%{"against" => next} = inputs, %{report: %{against: next}}), do: inputs
+
+  defp change_mode(%{"against" => next} = inputs, %{inline: true, observations: saved, report: report}) do
+    # A set without a player attack hides the timing controls in rotation.
+    # Restore them with the attack, while keeping any shared fields on screen.
+    prior = Map.drop(saved[next] || %{}, @left_fields)
+    right = if report.left.skill, do: @right_fields, else: ["attack_ms" | @right_fields]
+    Map.merge(prior, Map.drop(inputs, right))
+  end
+
+  # In a proposal dialog the proposed attack moves between columns.
+  defp change_mode(%{"against" => next} = inputs, %{inline: false, observations: saved}) do
+    sides = @left_fields ++ @right_fields
+    base = Map.merge(Map.drop(saved[next] || %{}, sides), Map.drop(inputs, sides))
+
+    base =
+      case {next, saved[next]} do
+        {"rotation", _} ->
+          if inputs["other_ms"] in [nil, "", "0"], do: base, else: Map.put(base, "attack_ms", inputs["other_ms"])
+
+        {"change", %{"other_ms" => _} = prior} ->
+          restored = Map.merge(base, Map.take(prior, ["attack_ms" | @left_fields]))
+
+          if prior["other_ms"] != "0" or inputs["attack_ms"] != restored["attack_ms"] do
+            Map.put(restored, "other_ms", inputs["attack_ms"])
+          else
+            restored
+          end
+
+        {"change", %{} = prior} ->
+          Map.merge(base, Map.take(prior, @left_fields))
+
+        _ ->
+          base
+      end
+
+    for {shared, right} <- @sides, reduce: base do
+      acc ->
+        {from, to} = if next == "rotation", do: {right, shared}, else: {shared, right}
+        if inputs[from], do: Map.put(acc, to, inputs[from]), else: acc
+    end
+  end
+
+  defp change_mode(inputs, _), do: inputs
+
+  defp current(nil), do: %{}
+
+  defp current(report) do
+    for field <- report.fields ++ report.choices,
+        into: %{"against" => report.against},
+        do: {to_string(field.key), to_string(field.value)}
+  end
+
+  defp cancel(socket) do
+    case socket.assigns[:job] do
+      nil -> socket
+      job -> socket |> cancel_async(job) |> assign(job: nil)
+    end
+  end
+
+  defp run(socket, params) do
+    %{current_scope: scope, source: source} = socket.assigns
+    socket = socket |> cancel() |> assign(error: nil, resetting: params == :reset)
+    params = if params == :reset, do: %{}, else: params
+
+    case source do
+      {_, _, _, %WeaponSets{}} ->
+        job = {:combat, make_ref()}
+        socket |> assign(job: job) |> start_async(job, fn -> evaluate(scope, source, params) end)
+
+      _ ->
+        finish(socket, evaluate(scope, source, params))
+    end
+  rescue
+    _ in [DBConnection.ConnectionError, Postgrex.Error] -> finish(socket, {:error, :database})
+  end
+
+  defp evaluate(scope, %CharacterPlan{} = preview, params), do: CharacterPlan.combat(scope, preview, params)
+  defp evaluate(scope, {ws, at, set, subject}, params), do: Explore.combat(scope, ws, at, set, subject, params)
+
+  @impl true
+  def handle_async(job, {:ok, result}, %{assigns: %{job: job}} = socket),
+    do: {:noreply, finish(socket, result)}
+
+  def handle_async(job, {:exit, _}, %{assigns: %{job: job}} = socket),
+    do: {:noreply, finish(socket, {:error, :database})}
+
+  def handle_async(_, _, socket), do: {:noreply, socket}
+
+  defp finish(socket, {:ok, report}) do
+    observations = if socket.assigns.resetting, do: %{}, else: socket.assigns.observations
+
+    assign(socket,
+      job: nil,
+      report: report,
+      observations: Map.put(observations, report.against, current(report)),
+      missing_set: missing_set(socket.assigns.source, report),
+      dirty: false,
+      pending: %{},
+      fields: Enum.group_by(report.fields, & &1.group),
+      sides: [report.left, report.right],
+      shared_issues: Enum.filter(report.left.issues, &(&1 in report.right.issues)),
+      nonce: Ecto.UUID.generate(),
+      rows: rows(report)
+    )
+  end
+
+  defp finish(socket, {:error, :stale}) do
+    if not match?(%CharacterPlan{}, socket.assigns.source), do: send(self(), :stale_equipment)
+    assign(socket, job: nil, report: nil, error: "The build or inventory changed. Reload or generate a new preview.")
+  end
+
+  defp finish(socket, {:error, reason}) do
+    message =
+      case reason do
+        {:field, label} -> "Check #{label} and compare again."
+        :busy -> "Another search is running. Try again when it finishes."
+        :unmatched -> "Resolve unmatched item rules in Equipment first."
+        :life_reserved -> "The selected passives reserve all available Life. Review Life reservation before comparing."
+        :unavailable -> "This comparison is unavailable. Check that the selected set exists in both setups."
+        _ -> "Could not compare these setups. Check the values and try again."
+      end
+
+    assign(socket, job: nil, error: message)
+  end
+
+  defp missing_set({_, _, set, :equipped}, %{left: %{skill: nil}}), do: set
+  defp missing_set({_, _, _, :equipped}, %{mode: :sets, right: %{skill: nil}, against: set}), do: set
+  defp missing_set(_, _), do: nil
+
+  defp rows(report) do
+    sides = [report.left, report.right]
+
+    order =
+      Enum.sort_by(measurements(), fn {_, rows} ->
+        not Enum.any?(rows, fn {key, _, _} -> to_string(key) == report.goal end)
+      end)
+
+    for {heading, measurements} <- order do
+      rows =
+        for {key, label, measure} <- measurements,
+            cells = Enum.map(sides, measure),
+            Enum.any?(cells, &(!is_nil(&1))),
+            do: {key, label, cells}
+
+      {heading, rows}
+    end
+  end
+
+  defp measurements do
+    [
+      {"Player damage",
+       [
+         {:opening, "First 3 seconds", & &1.output.opening},
+         {:sustain, "Damage/s over 30 s", & &1.output.sustain},
+         {:total, "30 s total", & &1.output.total},
+         {:direct, "Direct hits", & &1.output.direct},
+         {:burst, "Wrath explosions", &if(&1.mechanic == :decay, do: &1.output.detonated)},
+         {:vortex, "Copied hits", &if(&1.output.setup > 0, do: &1.output.copied)},
+         {:ordinary, "Ordinary poison", & &1.output.ordinary}
+       ]},
+      {"Timing",
+       [
+         {:simple, "Actions", &if(&1.skill, do: &1.output.actions)},
+         {:attacks, "Attacks", &if(&1.skill, do: &1.output.attacks)},
+         {:first, "First attack lands", &time(&1.output.first_attack)},
+         {:wrath, "First explosion", &time(&1.output.first_burst)},
+         {:detonations, "Explosions", &if(&1.mechanic == :decay, do: &1.output.bursts)},
+         {:placement, "Vortices placed", &if(&1.output.setup > 0, do: &1.output.setup)},
+         {:caught, "Shots intercepted", &if(&1.output.setup > 0, do: &1.output.interceptions)},
+         {:copies, "Copies connecting", &if(&1.output.setup > 0, do: &1.output.copies)},
+         {:first_copy, "First copied hit", &time(&1.output.first_copy)},
+         {:contacts, "Connected hits", &if(&1.skill, do: &1.output.contacts)},
+         {:poison, "Peak poisons", &peak(&1.output.poison)},
+         {:capped, "Time to poison limit", &time(&1.output.poison[:capped])},
+         {:blocked, "Poisons blocked", & &1.output.poison[:blocked]},
+         {:expected, "Expected Necrotic applications", &if(&1.output.poison[:lethal], do: &1.output.poison.expected)},
+         {:spirit, "Base Spirit reserved", &if(&1.skill || &1.reservations > 0, do: &1.reservations)},
+         {:attack_cost, "Cost per attack", & &1.cost},
+         {:other_cost, "Cost per vortex", & &1.setup},
+         {:mana_cost, "Mana needed", &if(&1.skill, do: &1.timeline.cost.mana)},
+         {:life_cost, "Life needed",
+          &if(&1.timeline.cost.life && &1.timeline.cost.life > 0, do: &1.timeline.cost.life)},
+         {:recharge, "Cooldown wait", &positive_time(&1.timeline.cooldown_wait)},
+         {:pause, "Time between stabs", &positive_time(&1.timeline.pause)},
+         {:cost_wait, "Resource wait", &positive_time(&1.timeline.cost_wait)}
+       ]},
+      {"Survival",
+       [
+         {:survival, "Maximum raw hit", & &1.defence.max_hit},
+         {:taken, "After mitigation", & &1.defence.taken},
+         {:split, "Hit taken as", &split(&1.defence)},
+         {:resist, "Resistance applied", &resistance(&1.defence)},
+         {:remaining, "Hits survived", & &1.defence.survived},
+         {:time, "First lethal hit", &if(&1.defence.lethal, do: time(&1.defence.lethal), else: "Survives 30 s")},
+         {:avoidance, "Chance to evade", &"#{&1.defence.avoided}%"},
+         {:life, "Available Life", & &1.defence.life},
+         {:reserved, "Reserved Life", &if(&1.defence.reserved > 0, do: &1.defence.reserved)},
+         {:shield, "Energy Shield", & &1.defence.shield},
+         {:armour, "Armour", & &1.defence.armour},
+         {:effective, "Rating used for reduction", &effective(&1.defence)},
+         {:evasion, "Evasion", & &1.defence.evasion},
+         {:remaining_life, "Life at the end", & &1.defence.life_left},
+         {:life_gain, "Life recovered", & &1.defence.healed},
+         {:energy_gain, "Shield recharged", & &1.defence.recharge},
+         {:ghost, "Ghost Dance recovery", &if(&1.defence.ghost_active, do: &1.defence.ghost)},
+         {:diverted, "Taken from Mana", &if(&1.defence.mana_defence, do: &1.defence.diverted)},
+         {:failure, "First missed payment", &time(&1.defence.warning)}
+       ]}
+    ]
+  end
+
+  defp split(%{split: [_]}), do: nil
+  defp split(d), do: Enum.map_join(d.split, " · ", fn {type, share} -> "#{number(share * 100)}% #{type}" end)
+  defp resistance(%{resistances: map}) when map_size(map) == 0, do: nil
+  defp resistance(d), do: Enum.map_join(Enum.sort(d.resistances), " · ", fn {type, n} -> "#{n}% #{type}" end)
+
+  defp effective(d) do
+    if Enum.any?(d.effective, fn
+         {"physical", n} -> n != d.armour
+         {_, n} -> n > 0
+       end) do
+      Enum.map_join(Enum.sort(d.effective), " · ", fn {type, n} -> "#{number(n)} #{type}" end)
+    end
+  end
+
+  defp time(nil), do: nil
+  defp time(ms), do: "#{number(ms / 1000)} s"
+  defp positive_time(ms) when ms > 0, do: time(ms)
+  defp positive_time(_), do: nil
+  defp peak(nil), do: nil
+  defp peak(poison), do: "#{poison.peak} / #{poison.limit}"
+  defp display(:immune), do: "Immune"
+  defp display(nil), do: "—"
+  defp display(value) when is_number(value), do: number(value)
+  defp display(value), do: value
+
+  defp height(amount, sides) do
+    largest =
+      for s <- sides, n <- s.output.buckets || [], reduce: 1 do
+        best -> max(best, n)
+      end
+
+    Float.round(100 * amount / largest, 2)
+  end
+
+  defp assumption(assigns) do
+    ~H"""
+    <%= if @field.options do %>
+      <.input
+        type="select"
+        name={"combat[#{@field.key}]"}
+        id={"#{@id}-#{@field.key}"}
+        label={@field.label}
+        options={@field.options}
+        value={@pending[to_string(@field.key)] || @field.value}
+      />
+    <% else %>
+      <.input
+        type="number"
+        name={"combat[#{@field.key}]"}
+        id={"#{@id}-#{@field.key}"}
+        label={@field.label}
+        value={@pending[to_string(@field.key)] || @field.value}
+        min={@field.min}
+        max={@field.max}
+        step="1"
+        required={@field.key not in [:other_ms, :hit_left, :hit_right, :ally, :other_ally, :clone, :other_clone]}
+        description={@field.help}
+      />
+    <% end %>
+    """
+  end
+
+  defp label(:attack, :rotation), do: "Player attack"
+  defp label(:attack, _), do: "Left attack"
+  defp label(:other, _), do: "Right attack"
+end

@@ -1,0 +1,268 @@
+defmodule Yap.Calculations.Combat.Damage do
+  @moduledoc """
+  One connected, non-critical attack on one enemy. Keep the two weapon
+  hands separate until after mitigation. Missing ranges are unknown, even
+  when a confirmed effect can still be priced independently of the hit.
+  """
+  alias Yap.Calculations.{Chains, Requirements, Viper, WeaponDamage}
+  alias Yap.Calculations.Chains.Validation
+  alias Yap.Calculations.Interactions.Context
+
+  @elements ~w(fire cold lightning)
+  @types %{
+    "fire" => :fire_damage,
+    "cold" => :cold_damage,
+    "lightning" => :lightning_damage,
+    "chaos" => :chaos_damage,
+    "physical" => :physical_damage
+  }
+  @penetration %{"fire" => :fire_penetration, "cold" => :cold_penetration, "lightning" => :lightning_penetration}
+  @blades ~w(WhirlingBladesPlayer EtherealKnivesPlayer)
+  @arrows ~w(IceShotPlayer LightningArrowPlayer)
+  @unpriced ~w(lightning_to_cold cold_to_lightning elemental_to_chaos voltaxic)a
+  @restrictions ~w(only_fire no_elemental_damage no_projectile_attacks all_hit_damage necrotic_weapon)a
+
+  def uncertain?(ctx) do
+    Enum.any?(@unpriced ++ @restrictions, fn key ->
+      possible = Map.get(ctx.report.totals, key, 0) > 0
+      Context.has?(ctx, key) != possible or (not possible and Context.conditional_stat?(ctx, key))
+    end)
+  end
+
+  def missing_rolls?(%{row: %{main: %{"id" => "ViperStrikePlayer"}}, ctx: ctx}) do
+    fields = ctx.report.viper[:missing_inputs] || []
+    Enum.any?(fields, &(&1 in [:hands, :duration, :limit]))
+  end
+
+  def missing_rolls?(%{row: %{main: main}, ctx: ctx}) do
+    set = ctx.input.weapon_set
+    off = "off" <> set
+
+    (main["id"] in @blades or main["id"] in ~w(ShadowAssaultPlayer ShadowExtractionPlayer ChannelledBloodiedBladePlayer) or
+       separate?(main)) and
+      (ctx.report.poison.uncertain_dual or off in ctx.report.coverage.conditional or
+         ctx.report.coverage.items[off][:unknown_requirements] == true) and
+      Requirements.dual_wielding?(ctx.input.equipment.items, set)
+  end
+
+  def missing_rolls?(_), do: false
+
+  defp separate?(effect), do: Context.constant?(effect, "display_skill_hits_with_both_weapons_when_dual_wielding", 1)
+
+  def prepare(attack, values) do
+    ceiling = ceiling(attack)
+    contacts = if attack.repeat?, do: min(values.contacts, ceiling), else: ceiling
+    poison = viper(attack, values)
+    {hit, reason, model} = hit(attack, values, poison)
+
+    %{
+      hit: hit,
+      reason: reason,
+      model: model,
+      contacts: contacts,
+      ceiling: ceiling,
+      viper: if(model == :viper, do: poison),
+      decay: decay(attack, values),
+      vortex: vortex(attack, values)
+    }
+  end
+
+  defp ceiling(%{row: nil}), do: 0
+
+  defp ceiling(%{row: row, ctx: ctx, rank: rank}) do
+    dual = Requirements.dual_wielding?(ctx.items, ctx.input.weapon_set)
+    extra = Map.get(row.checked.stats, "number_of_additional_projectiles", 0)
+
+    case row.main["id"] do
+      id when id in @blades ->
+        count = Context.value(row.main, "base_number_of_projectiles", rank) || 1
+
+        bonus =
+          if dual,
+            do: Context.value(row.main, "active_skill_projectile_count_+%_final_while_dual_wielding") || 0,
+            else: 0
+
+        max(0, div((count + extra) * (100 + bonus), 100))
+
+      "ShadowExtractionPlayer" ->
+        if dual, do: 3, else: 2
+
+      "ShadowAssaultPlayer" ->
+        if dual, do: 5, else: 3
+
+      "OilBarragePlayer" ->
+        max(0, (Context.value(row.main, "base_number_of_projectiles", rank) || 1) + extra)
+
+      _ ->
+        if dual and separate?(row.main), do: 2, else: Chains.strikes(row.main, dual, rank)
+    end
+  end
+
+  # Apply enemy-specific bonuses in the same increased-damage sum used
+  # by the neutral model, before poison eligibility and mitigation.
+  defp viper(%{row: %{main: %{"id" => "ViperStrikePlayer"}}, ctx: ctx}, values) do
+    bonus = Enum.sum_by(target(values), &Map.get(ctx.totals, &1, 0))
+    poison = ctx.report.viper
+
+    if bonus != 0 and match?(%{status: :calculated, provisional: false}, poison) do
+      totals = Map.update(ctx.totals, :generic_damage, bonus, &(&1 + bonus))
+      Viper.calculate(ctx.report.skills, ctx.items, ctx.input.weapon_set, totals, ctx.report.poison.status)
+    else
+      poison
+    end
+  end
+
+  defp viper(_, _), do: nil
+
+  defp hit(%{row: nil, unavailable: reason}, _, _), do: unknown(reason)
+
+  defp hit(%{row: %{main: %{"id" => "ViperStrikePlayer"}} = row, ctx: ctx}, values, poison) do
+    cond do
+      ctx.report.poison.status != :available or row.checked.no_chaos or Context.has?(ctx, :necrotic_weapon) ->
+        unknown("Check the restrictions on ordinary poison, chaos damage and the equipped weapons.")
+
+      match?(%{provisional: true}, poison) ->
+        unknown("Confirm equipment requirements and rolls before comparing Viper Strike.")
+
+      not match?(%{status: :calculated}, poison) ->
+        unknown(
+          "Enter the Viper Strike rank and displayed dagger ranges in Equipment. Both hands need ranges when dual wielding."
+        )
+
+      true ->
+        direct = Enum.sum_by(poison.hands, &mitigate(&1.stab.by_type, ctx, values))
+        {direct / length(poison.hands), nil, :viper}
+    end
+  end
+
+  defp hit(attack, values, _) do
+    ctx = attack.ctx
+    row = attack.row
+    observed = values[:hit_left]
+    main = ctx.items["main" <> ctx.input.weapon_set]
+    off = ctx.items["off" <> ctx.input.weapon_set]
+    dual = match?(%{type: "Dagger"}, main) and match?(%{type: "Dagger"}, off)
+    hands = if dual, do: [main, off], else: [main]
+    skill = row.main["id"]
+    level = Viper.damage_multiplier(row.main, attack.rank)
+    converted = conversion(row.main)
+    stats = row.checked.stats
+
+    cond do
+      reason = Validation.hit_blocker(ctx, row) ->
+        unknown(reason)
+
+      ctx.report.poison.uncertain_dual and skill in @blades ->
+        unknown("Check whether both daggers can be used before counting the knives.")
+
+      is_integer(observed) and observed > 0 ->
+        {observed, nil, :observed}
+
+      skill not in @arrows and skill not in @blades ->
+        unknown("Use an observed hit for #{row.name}. Its separate attack parts are not priced here.")
+
+      is_nil(level) or converted == :changed ->
+        unknown("Check the skill rank and damage conversion on this export, or use an observed hit.")
+
+      Enum.any?(hands, &(is_nil(&1) or not Requirements.verifiable?(&1) or &1.damage == %{})) ->
+        unknown("Enter displayed weapon ranges in Equipment or try an observed hit here.")
+
+      Enum.any?(@unpriced, &Context.has?(ctx, &1)) or stats["all_damage_gained_as_cold_instead"] == 1 ->
+        unknown("Use an observed hit for this additional damage conversion.")
+
+      true ->
+        direct =
+          Enum.sum_by(hands, fn hand ->
+            WeaponDamage.attack_base(hand.damage, ctx.totals, converted)
+            |> scale(ctx, row, values, dual, level)
+            |> mitigate(ctx, values)
+          end)
+
+        {direct / length(hands), nil, :weapon}
+    end
+  end
+
+  defp unknown(message), do: {nil, message, :unknown}
+
+  defp conversion(%{"id" => key} = main) when key in @arrows do
+    type = if key == "IceShotPlayer", do: "cold", else: "lightning"
+
+    case Context.value(main, "active_skill_base_physical_damage_%_to_convert_to_" <> type) do
+      80 -> {type, 80}
+      _ -> :changed
+    end
+  end
+
+  defp conversion(_), do: nil
+
+  defp scale(amounts, ctx, row, values, dual, level) do
+    knife = row.main["id"] in @blades
+    weapon = if knife, do: [:dagger_damage, :one_handed_damage, :one_handed_melee_damage], else: []
+    dual = if dual, do: [:dual_attack_damage], else: []
+    common = [:generic_damage, :attack_damage, :projectile_damage] ++ weapon ++ dual ++ target(values)
+
+    for {type, value} <- amounts, into: %{} do
+      keys = if type in @elements, do: [:elemental_damage, :elemental_attack | common], else: common
+      disabled = Context.has?(ctx, :no_elemental_damage) or row.checked.stats["deal_no_elemental_damage"] == 1
+
+      damage =
+        if (disabled and type in @elements) or (type == "chaos" and row.checked.no_chaos) do
+          0
+        else
+          value * level / 100 * factor(ctx, [Map.fetch!(@types, type) | keys])
+        end
+
+      {type, damage}
+    end
+  end
+
+  defp target(%{scenario: "boss"}), do: [:hit_unique, :hit_rare_unique]
+  defp target(_), do: []
+
+  defp factor(ctx, keys), do: max(0, 100 + Enum.sum_by(keys, &Map.get(ctx.totals, &1, 0))) / 100
+
+  defp mitigate(amounts, ctx, values) do
+    Enum.sum_by(amounts, fn
+      {"physical", n} ->
+        after_armour(n, values.target_armour, 0.75)
+
+      {"chaos", n} ->
+        n * chaos(values)
+
+      {element, n} ->
+        pierce =
+          Map.get(ctx.totals, :elemental_penetration, 0) + Map.get(ctx.totals, @penetration[element], 0) +
+            Context.stat(ctx, "base_attack_damage_penetrates_elemental_resist_%")
+
+        resist = min(values.target_elemental, max(0, values.target_elemental - pierce))
+        n * (100 - resist) / 100
+    end)
+  end
+
+  def after_armour(0, _, _), do: 0
+  def after_armour(n, _, _) when n <= 0, do: 0
+  def after_armour(n, armour, limit), do: n * (1 - min(limit, armour / (armour + 10 * n)))
+  def chaos(values), do: (100 - values.target_chaos) / 100
+
+  defp decay(%{mechanic: :decay, proof: %{per_hit: amount}, ctx: ctx}, values) do
+    per_hit = floor(amount * factor(ctx, [:decay]) + 1.0e-8)
+    keys = [:generic_damage, :attack_damage, :area_damage, :attack_area_damage, :chaos_damage | target(values)]
+    %{per_hit: per_hit, multiplier: factor(ctx, keys) * chaos(values)}
+  end
+
+  defp decay(_, _), do: nil
+
+  defp vortex(%{mechanic: :vortex, proof: %{effect: effect} = proof}, values) do
+    nova = Chains.part(effect, "BlazingVortexNovaPlayer")
+
+    with 60 <- Context.value(nova, "tornado_shot_projectile_range"),
+         500 <- Context.value(effect, "active_skill_fire_tornado_cooldown_ms") do
+      copies = if values.distance <= 6, do: min(values.copies, proof.copies), else: 0
+      %{copies: copies, cap: proof.copies, multiplier: (100 + proof.modifier) / 100, interval: 500}
+    else
+      _ -> nil
+    end
+  end
+
+  defp vortex(_, _), do: nil
+end

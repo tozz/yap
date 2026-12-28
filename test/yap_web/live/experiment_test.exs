@@ -73,6 +73,10 @@ defmodule YapWeb.ExperimentTest do
     compare(view, "effigy")
     click(view, "scenario-direct")
     assert has_element?(view, "#scenario-direct", "Over budget")
+    click(view, "combat-route-open")
+    assert has_element?(view, "#combat-route-dialog .status", "Direct swap")
+    assert has_element?(view, "#combat-route-dialog", "Over budget")
+    view |> with_target("#combat-route") |> render_click("dismiss", %{})
     assert has_element?(view, "#route-controls .summary", "Set I · 1 / 0")
     refute has_element?(view, "#route-copy")
   end
@@ -187,6 +191,29 @@ defmodule YapWeb.ExperimentTest do
     view |> element("#poison-setup button", "Routes") |> render_click()
     assert has_element?(view, "#route-primary option[selected][value=weighted]")
     assert {:ok, ^ws} = Explore.open(ctx.scope, ws.plan["id"])
+  end
+
+  test "Discover compares Viper Strike for Plaguefinger even when a different attack comes first", ctx do
+    knives = %{"id" => "SkillGemEtherealKnives", "supports" => [], "set" => "1"}
+    ws = workspace(ctx.scope, update_in(shadow([])["skills"], &[knives | &1]))
+    weapon = measured_dagger(physical: {20, 32}, fire: {80, 175})
+    {:ok, ws} = Explore.change(ctx.scope, ws, {:viper_level, 15})
+    {:ok, ws} = Explore.change(ctx.scope, ws, {:save, nil, weapon, "main1", :current, "1"})
+    goal = %Objective{ascendancy: "Shadow1", kind: :tree, primary: :viper_opening, level: 65}
+    {:ok, ws} = Explore.save_goal(ctx.scope, ws, :current, goal)
+    view = open(ctx.conn, ws, "all_hits")
+    compare(view, "plaguefinger")
+    click(view, "scenario-direct")
+    click(view, "combat-route-open")
+    assert has_element?(view, "#combat-route-dialog [data-measure=ordinary]")
+    assert has_element?(view, "#combat-route-dialog .pair article:first-child", "Viper Strike")
+    assert has_element?(view, "#combat-route-dialog .pair article:last-child", "Viper Strike")
+    assert has_element?(view, "#combat-route-dialog .pair article:last-child", "Plaguefinger")
+    view |> with_target("#combat-route") |> render_click("dismiss", %{})
+    click(view, "scenario-current")
+    click(view, "combat-route-open")
+    assert has_element?(view, "#combat-route-dialog .status", "Starting tree")
+    refute has_element?(view, "#combat-route-dialog .pair", "Proposed")
   end
 
   test "unverified daggers direct players to equipment before any damage entry or search", ctx do

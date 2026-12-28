@@ -1,3 +1,4 @@
+import { waitForWorkspace } from "../components/workspace.js";
 import { chosen } from "../planner/allocations.js";
 import { Renderer } from "../planner/renderer.js";
 import { portraitUrl } from "../planner/saves.js";
@@ -91,7 +92,7 @@ function reveal(map, el, entering = false) {
       map.draw();
     }
   } else if (details && bounds.bottom > document.documentElement.clientHeight) {
-    // On a short phone, prioritise the selected passive over the whole map.
+    // In a short map, prioritise the selected passive over the whole map.
     if (bounds.height + top > document.documentElement.clientHeight) {
       details.scrollIntoView({ block: "nearest" });
       return;
@@ -115,6 +116,7 @@ export const RouteMap = {
     const canvas = this.el.querySelector("canvas");
     try {
       const tree = await loadTree(revision, character, signal);
+      await waitForWorkspace(signal);
       if (signal.aborted) return;
       const portrait = new Image();
       portrait.src = portraitUrl(character);

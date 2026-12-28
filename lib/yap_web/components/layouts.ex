@@ -35,6 +35,18 @@ defmodule YapWeb.Layouts do
 
   def app(assigns) do
     ~H"""
+    <dialog
+      id="app-width-notice"
+      class="app-width-notice"
+      phx-update="ignore"
+      closedby="none"
+      aria-labelledby="app-width-title"
+    >
+      <span class="icon compass" aria-hidden="true" />
+      <h1 id="app-width-title">YAP needs a wider window</h1>
+      <p>Widen your browser to at least 768 pixels or open YAP on a larger screen.</p>
+    </dialog>
+
     <a class="skip-link" href="#main-content">{gettext("Skip to content")}</a>
 
     <div class={["app", @planner_bar != [] && "yap"]}>

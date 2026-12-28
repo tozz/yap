@@ -7,7 +7,20 @@ defmodule Yap.Explore do
   alias Yap.{Builds, Calculations, Gear, Gems, Repo, Trees}
   alias Yap.Builds.{Build, Plan}
   alias Yap.Calculations.{Equipment, Interactions}
-  alias Yap.Explore.{Availability, Collection, Comparison, Discovery, Goals, Improvement, Routing, Synergies, Trial}
+
+  alias Yap.Explore.{
+    Availability,
+    Collection,
+    Comparison,
+    Discovery,
+    Goals,
+    Improvement,
+    Routing,
+    Synergies,
+    Trial,
+    WeaponSets
+  }
+
   alias Yap.Gear.Picker
   alias Yap.Users.Scope
 
@@ -218,6 +231,38 @@ defmodule Yap.Explore do
   def improve(scope, expected, at, set, options) do
     checked_search(scope, expected, &Improvement.run(&1, at, set, options))
   end
+
+  @doc "Check what each weapon set can use and which effects change on a swap."
+  def weapon_sets(scope, expected, at, params) do
+    checked_search(scope, expected, fn ws ->
+      Yap.Gems.Scaling.with_cache(fn -> WeaponSets.run(ws, at, params) end)
+    end)
+  end
+
+  def preview_sets(scope, expected, at, params, action) do
+    checked_search(scope, expected, fn ws ->
+      Routing.exclusive(fn -> WeaponSets.preview(ws, at, params, action) end)
+    end)
+  end
+
+  @doc "Compare two combat sequences without saving changes to inventory, targets or passives."
+  def combat(scope, expected, at, set, source, params) do
+    checked_search(scope, expected, fn ws ->
+      Gems.Scaling.with_cache(fn -> Yap.Explore.Combat.run(ws, at, set, source, params) end)
+    end)
+  end
+
+  def copy_sets(scope, expected, %WeaponSets{} = proposal, name) when is_binary(name) do
+    transact(scope, expected, fn plan, collection, ws ->
+      with true <- Plan.valid_name?(name) or {:error, :invalid},
+           {:ok, copy} <- Routing.exclusive(fn -> WeaponSets.confirm(ws, proposal, plan) end) do
+        trial = %Trial{scenario: :improve, swaps: proposal.swaps}
+        persist_copy(scope, collection, ws, copy, name, trial, Goals.for_snapshot(ws.goals, copy, proposal.at))
+      end
+    end)
+  end
+
+  def copy_sets(_, _, _, _), do: {:error, :invalid}
 
   @doc "Check each way of playing a skill against the selected equipment and sockets."
   def synergies(scope, expected, at, set, topic, scenario) do

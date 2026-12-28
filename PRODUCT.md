@@ -4,7 +4,7 @@
 
 ## Platform
 
-web
+Web, for browser windows at least 768 CSS pixels wide. Smaller windows show a single notice asking the player to widen the window or use a larger screen. Preserve work across resizing.
 
 ## Users
 
@@ -33,6 +33,10 @@ Notes combines a build overview and milestone instructions in one scrolling guid
 Players can share a read-only snapshot pinned to its saved revision, game tree, gem and gear data. Recipients can explore all milestones and save an independent copy. Players can download a local game file with inventory guidance for one saved snapshot after reviewing any limitations. Notes are private by default. Share can include the full guide. Game downloads can include the overview and the selected milestone’s instructions. Only expose implemented actions.
 
 Discover starts with the mechanic a player wants on a snapshot and weapon set. Show the sources and trade-offs, what the build already permits and which requirements are blocked or unverified. Keep hypothetical trials separate from owned equipment and pins separate from allocated passives.
+
+In Weapon sets, let players assign jobs, protect one ability across all sets and review changes to skills, item grants, reservations and shared or specialised passives. Explain the cost of switching. Require a private copy for changes spanning multiple parts of a build. Keep unverified persistence and unowned targets explicit.
+
+In Combat, compare two setups against the same target, level and incoming hits. Let players change assumptions before committing to a route or equipment proposal. Separate the damage of player attacks, triggered effects and allies. Show the cost of setup and the limits of each estimate. Keep observations private and out of shared builds.
 
 In Discover, Skill synergies shows how to play a combination against packs or a boss without adds. Show the sequence, how each support helps, what might stop it and a simpler fallback. Preview additive socket changes and save them in a private copy without editing the original. Improve can point to a relevant skill option for that snapshot and weapon set. Keep these options separate from measured gains.
 

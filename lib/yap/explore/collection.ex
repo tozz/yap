@@ -52,6 +52,28 @@ defmodule Yap.Explore.Collection do
     end
   end
 
+  # Present the same copy number in the private picker and in both sides
+  # of a trial, even after the equipped instance changes. Ignore guide items.
+  def copy_numbers(items) do
+    owned = for {id, item} <- items, is_binary(id), do: {id, item}
+
+    for {_, copies} <- Enum.group_by(owned, fn {_, item} -> item["item"] end),
+        length(copies) > 1,
+        {{id, _}, index} <- Enum.with_index(Enum.sort(copies), 1),
+        into: %{},
+        do: {id, index}
+  end
+
+  def labels(items) do
+    numbers = copy_numbers(items)
+    for {id, item} <- items, label = copy_label(item["label"], numbers[id]), into: %{}, do: {id, label}
+  end
+
+  defp copy_label(label, nil) when label in [nil, ""], do: nil
+  defp copy_label(label, nil), do: label
+  defp copy_label(label, number) when label in [nil, ""], do: "Copy #{number}"
+  defp copy_label(label, number), do: "#{number} · #{label}"
+
   # Only an explicit edit replaces the source measurements. Updating a
   # different item, a loadout or the level must leave these values intact.
   defp stored_items(items) do

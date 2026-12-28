@@ -1,0 +1,26 @@
+<div id={@id} class="combat-panel" data-explore-view>
+  <%= if @inline do %>
+    <div class="heading">
+      <h2>Combat</h2>
+      <button :if={@report && @missing_set} type="button" class="btn soft" phx-click="sets" phx-value-set={@missing_set}>
+        Find compatible attacks
+      </button>
+    </div>
+    <.experiment {assigns} />
+  <% else %>
+    <button class="btn soft" type="button" id={"#{@id}-open"} phx-click="open" phx-target={@myself}>
+      Compare combat
+    </button>
+    <.dialog
+      :if={@open}
+      id={"#{@id}-dialog"}
+      size="lg"
+      open
+      on_close={JS.push("dismiss", target: @myself)}
+      light_dismiss
+    >
+      <:title>Compare combat</:title>
+      <.experiment {assigns} />
+    </.dialog>
+  <% end %>
+</div>

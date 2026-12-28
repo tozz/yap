@@ -156,6 +156,10 @@ defmodule Yap.Calculations.Ascendancy.Notables do
        "Melee critical hits trigger Elemental Expression."}
     ],
     "Monk3" => [
+      {"34567", 38, [:dreamer], {:grant, "ArchonOfChayulaPlayer"},
+       "Chaos hits can build Glory. Use Archon at 100 Glory. Check the actual time to charge it."},
+      {"31116", 24, [:dreamer, :dodge], {:grant, "VoidIllusionPlayer"},
+       "Dodge rolling creates a short-lived Shade. Its explosion requires an enemy hit to destroy it."},
       {"50098", 33, ~w(active spirit)a, {:grant, "IntoTheBreachPlayer"}, "Open a Breach to collect Flames of Chayula."},
       {"52395", 30, ~w(active spirit)a, {"remnant_effect_+%", 50}, "Remnants become stronger and easier to collect."}
     ]

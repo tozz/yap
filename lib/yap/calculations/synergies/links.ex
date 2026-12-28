@@ -116,6 +116,11 @@ defmodule Yap.Calculations.Synergies.Links do
 
   defp find(rows, id), do: Enum.find(rows, &(&1["id"] == id))
 
+  @doc "Extend a socket to a new weapon set, preserving its links and reservation scope."
+  def assign(rows, key, gems, set, manifold?) do
+    ensure_row(rows, %{skill: key, links: []}, gems, set, manifold?)
+  end
+
   defp ensure_row(rows, step, gems, set, manifold?) do
     links = Enum.map(step.links, &elem(&1, 0))
 
@@ -175,7 +180,17 @@ defmodule Yap.Calculations.Synergies.Links do
 
   def cost(rows, gems, input) do
     skills = active(rows, input.weapon_set)
+    cost = socket_cost(skills, gems, input)
+    grant_cost = Enum.sum_by(Grants.effects(input), &Grants.spirit/1)
+    %{cost | base: cost.base + grant_cost, companions: Enum.uniq(cost.companions ++ Grants.companions(input))}
+  end
 
+  def reserves_spirit?(row, gems, input) do
+    cost = socket_cost([row], gems, input)
+    cost.base > 0 or cost.unknown != []
+  end
+
+  defp socket_cost(skills, gems, input) do
     {life, spirit} =
       Enum.split_with(skills, fn row ->
         Enum.any?(row["supports"], fn key ->
@@ -186,13 +201,12 @@ defmodule Yap.Calculations.Synergies.Links do
 
     entries = for row <- spirit, id <- [row["id"] | row["supports"]], do: gems[id]
     companions = for row <- skills, "Companion" in gems[row["id"]]["tags"], do: row["id"]
-    grant_cost = Enum.sum_by(Grants.effects(input), &Grants.spirit/1)
 
     %{
-      base: grant_cost + Enum.sum(for gem <- entries, is_integer(gem["spirit"]), do: gem["spirit"]),
+      base: Enum.sum(for gem <- entries, is_integer(gem["spirit"]), do: gem["spirit"]),
       unknown: for(gem <- entries, not is_integer(gem["spirit"]) and reservation?(gem, input), do: gem["name"]),
       life: for(row <- life, do: gems[row["id"]]["name"]),
-      companions: Enum.uniq(companions ++ Grants.companions(input))
+      companions: companions
     }
   end
 

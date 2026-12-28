@@ -1,5 +1,5 @@
 @layer components {
-  @scope (.character-planner) to (.item-rules, .character-preferences, .combat-check) {
+  @scope (.character-planner) to (.item-rules, .character-preferences, .combat-check, .combat-panel) {
     @layer defaults {
       :scope {
         width: min(100%, 83rem);
@@ -303,21 +303,6 @@
         .direction {
           flex-basis: 100%;
           padding: 0.5rem 0.75rem;
-        }
-      }
-      @media (width < 32rem) {
-        .pair {
-          grid-template-columns: minmax(0, 1fr);
-        }
-        .allowance {
-          gap: 0.625rem;
-        }
-        .heading > img {
-          display: none;
-        }
-        #find-directions {
-          width: 100%;
-          padding-inline: 0.5rem;
         }
       }
     }

@@ -279,7 +279,7 @@ test("copy to account reads the latest device build even if the library was alre
   assert.match($("p").textContent, /no longer available/);
 });
 
-test("a search preview survives a phone-to-desktop resize and returns to the original build view", () => {
+test("a search preview survives a map resize and returns to the original build view", () => {
   const camera = new Camera([
     { x: -12000, y: -12000 },
     { x: 12000, y: 12000 },
@@ -390,7 +390,6 @@ async function mountPlanner(
   };
   $("milestone-title").select = t.mock.fn();
   $("milestone-form").hidden = true;
-  $("planner-sections").hidePopover = t.mock.fn();
   for (const [section, label] of [
     ["tree", "Passive tree"],
     ["skills", "Skills"],
@@ -2889,7 +2888,7 @@ test("modified drags, secondary clicks and ambiguous zoom taps do not change a b
   assert.equal(editor.history.past.length, 0);
 });
 
-test("a same-tree phone search retains the original camera through a desktop resize", async (t) => {
+test("a same-tree compact map search retains the original camera through a desktop resize", async (t) => {
   const { $, editor, map, tree } = await mountPlanner(t);
   const { camera } = map;
   camera.resize(390, 778);
@@ -2961,7 +2960,7 @@ test("a landscape sheet keeps the selected keystone clear of both controls and r
   assert.deepEqual(camera.view(), view);
 });
 
-test("phone gestures only move the camera and a tap still requires an explicit path action", async (t) => {
+test("touch gestures only move the camera and a tap still requires an explicit path action", async (t) => {
   const { $, editor, map, pointer, tree } = await mountPlanner(t);
   const camera = map.camera;
   camera.resize(390, 778);
@@ -3945,34 +3944,13 @@ function milestoneNote($, index = 0) {
   return $("milestone-notes").children[index].querySelector("textarea");
 }
 
-test("the open phone menu closes and returns focus to Notes when the full tabs appear", async (t) => {
-  const { $ } = await mountPlanner(t);
-  $("view-notes").click();
-  const menu = $("planner-sections");
-  const tab = $("view-notes");
-  tab.focus = t.mock.fn();
-  const trigger = $("current-section");
-  menu.matches = () => false;
-  trigger.resize(0);
-  assert.equal(tab.focus.mock.callCount(), 0);
-  menu.matches = (selector) => selector === ":popover-open";
-  trigger.resize(100);
-  assert.equal(tab.focus.mock.callCount(), 0);
-  trigger.resize(0);
-  assert.equal(menu.hidePopover.mock.callCount(), 1);
-  assert.equal(tab.focus.mock.callCount(), 1);
-  assert.equal(tab.attrs["aria-current"], "page");
-});
-
 test("typing groups a guide edit, blocks premature links and downloads, and preserves the camera across all sections", async (t) => {
   const { $, editor, map } = await mountPlanner(t);
   const camera = map.camera.view();
   const send = t.mock.fn((_, plan) => ({ sequence: plan.sequence + 1 }));
   editor.hook.pushEvent = send;
   t.mock.timers.enable({ apis: ["setTimeout"] });
-  $("view-notes-mobile").click();
-  assert.equal($("planner-sections").hidePopover.mock.callCount(), 1);
-  assert.equal($("section-label").textContent, "Notes");
+  $("view-notes").click();
   assert.equal($("notes-view").hidden, false);
   assert.equal($("notes-empty").hidden, false);
   assert.equal($("view-notes").attrs["aria-current"], "page");
@@ -4011,10 +3989,9 @@ test("typing groups a guide edit, blocks premature links and downloads, and pres
   $("redo").click();
   $("view-skills").click();
   assert.ok($("notes-view").hidden);
-  $("view-tree-mobile").click();
+  $("view-tree").click();
   assert.equal($("passive-map").inert, false);
   assert.equal($("tree-search").hidden, false);
-  assert.equal($("section-label").textContent, "Passive tree");
   assert.deepEqual(map.camera.view(), camera);
   $("view-notes").click();
   assert.equal(overview.value, "First line\nSecond line 🌟");

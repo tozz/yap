@@ -32,24 +32,40 @@ defmodule Yap.Explore.CharacterPlan do
   ]
 
   @doc "Re-evaluate a generated preview without applying it or saving encounter settings."
-  def encounter(
-        %Yap.Users.Scope{user: %{id: owner}} = scope,
-        %__MODULE__{draft: %{owner: owner} = draft} = preview,
-        params
-      )
-      when is_binary(owner) do
+  def encounter(scope, preview, params) do
+    with_preview(scope, preview, &Explore.encounter(scope, &1, :current, "1", params))
+  end
+
+  def combat(scope, preview, params) do
+    with_preview(scope, preview, fn ws ->
+      Yap.Gems.Scaling.with_cache(fn -> Explore.Combat.run(ws, :current, "1", preview, params) end)
+    end)
+  end
+
+  defp with_preview(
+         %Yap.Users.Scope{user: %{id: owner}} = scope,
+         %__MODULE__{draft: %{owner: owner} = draft} = preview,
+         run
+       )
+       when is_binary(owner) do
     inventory = if draft.use_owned, do: Draft.inventory(scope, draft), else: %{version: nil, items: %{}}
 
     if inventory.version == preview.inventory_version do
       ws = Loadout.workspace(%{draft: draft, inventory: inventory}, preview.plan, preview.equipment)
       ws = %{ws | squire_skill: preview.squire && preview.squire.attack}
-      Explore.encounter(scope, ws, :current, "1", params)
+      result = run.(ws)
+
+      if draft.use_owned and Draft.inventory(scope, draft).version != inventory.version do
+        {:error, :stale}
+      else
+        result
+      end
     else
       {:error, :stale}
     end
   end
 
-  def encounter(_, _, _), do: {:error, :unavailable}
+  defp with_preview(_, _, _), do: {:error, :unavailable}
 
   def generate(scope, draft) do
     with {:ok, ctx} <- context(scope, draft) do

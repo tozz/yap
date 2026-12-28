@@ -1,0 +1,292 @@
+defmodule Yap.Calculations.CombatOffenceTest do
+  use Yap.DataCase, async: true
+
+  alias Yap.{Calculations, Gear, Gems, Trees}
+  alias Yap.Builds.Plan
+  alias Yap.Calculations.{Combat, Passives}
+  alias Yap.Calculations.Interactions.Context
+  import Yap.ExploreFixtures
+
+  setup do
+    {:ok, tree} = Trees.fetch(shadow()["revision"])
+
+    %{
+      tree: tree,
+      dagger: measured_dagger(physical: {25, 100}),
+      monk: plan(tree, "Monk", "Monk3", ~w(24475 32771 34817 59759)),
+      ranger: plan(tree, "Ranger", "Ranger1", ~w(39723 5817))
+    }
+  end
+
+  defp plan(tree, class, asc, nodes) do
+    Map.merge(Plan.new(tree, class, false), %{
+      "ascendancy" => asc,
+      "allocated" => Map.new(nodes, &{&1, true}),
+      "gem_revision" => shadow()["gem_revision"]
+    })
+  end
+
+  defp load(plan, gem, items, opts \\ []) do
+    rows = [%{"id" => gem, "supports" => Keyword.get(opts, :links, []), "set" => "all"}]
+
+    {:ok, input} =
+      Calculations.prepare(Map.put(plan, "skills", rows), Gear.latest()["1.0.1"],
+        equipment: %{level: 100, items: items},
+        viper_level: Keyword.get(opts, :rank, 20)
+      )
+
+    {:ok, %{"gems" => gems}} = Gems.fetch(input.scaling_revision)
+    Context.build(input, Calculations.evaluate(input), rows, gems, [])
+  end
+
+  defp add(ctx, tree, nodes) do
+    {passives, []} = Passives.resolve(tree, ctx.input.gear, tree.classes["Huntress"], nil, Map.new(nodes, &{&1, true}))
+    input = %{ctx.input | passives: Map.merge(ctx.input.passives, passives)}
+    Context.build(input, Calculations.evaluate(input), ctx.rows, ctx.gems, [])
+  end
+
+  defp compare(ctx, params \\ %{}) do
+    assert {:ok, result} = Combat.compare(ctx, ctx, :rotation, params)
+    result
+  end
+
+  test "each confirmed Viper Strike hand inflicts Decay even without measured stab damage", ctx do
+    items = %{"main1" => ctx.dagger, "off1" => ctx.dagger}
+
+    for level <- [20, nil] do
+      input = load(ctx.monk, "SkillGemViperStrike", items, rank: level)
+      report = compare(input, %{"cycle" => "1"})
+      out = report.right.output
+      assert out.contacts == out.attacks * 2
+      assert_in_delta out.detonated, out.bursts * 2 * 108 * 1.11, 0.0001
+
+      if level do
+        assert_in_delta out.direct, out.attacks * Enum.sum_by(input.report.viper.hands, & &1.stab.total), 0.0001
+      else
+        refute out.direct
+      end
+    end
+  end
+
+  test "a link preventing chaos affects the linked attack but leaves the independent Herald alone", ctx do
+    items = %{"main1" => measured_dagger(chaos: {100, 100})}
+    input = load(ctx.monk, "SkillGemWhirlingBlades", items, links: ["SupportGemBrutalityThree"])
+    result = compare(input)
+    assert result.right.output.direct == 0
+    assert result.right.output.detonated > 0
+  end
+
+  test "conditional, proxy and delayed attacks cannot stand in for immediate player hits", ctx do
+    talisman = item("base:Metadata/Items/Weapons/TwoHandWeapons/Talismans/Talisman1")
+    crossbow = item("base:Metadata/Items/Weapons/TwoHandWeapons/Crossbows/FourCrossbow1")
+
+    for {skill, items} <- [
+          {"SkillGemDuplicity", %{"main1" => ctx.dagger, "off1" => ctx.dagger}},
+          {"SkillGemWyvernDevour", %{"main1" => talisman}},
+          {"SkillGemExplosiveGrenade", %{"main1" => crossbow}}
+        ] do
+      input = load(ctx.monk, skill, items)
+      result = compare(input, %{"hit_left" => "200"})
+      refute result.right.skill
+      refute result.right.output.total
+    end
+  end
+
+  test "increased damage against unique enemies affects Viper Strike before poison and mitigation", ctx do
+    base = load(shadow([]), "SkillGemViperStrike", %{"main1" => ctx.dagger})
+    input = add(base, ctx.tree, ~w(43404 53150))
+    boss = compare(input).right.output
+    plain = compare(base).right.output
+    pack = compare(input, %{"scenario" => "packs"}).right.output
+    assert_in_delta boss.direct, plain.direct * 1.70, 0.001
+    assert_in_delta boss.ordinary, plain.ordinary * 1.70, 0.001
+    assert pack.direct == plain.direct
+  end
+
+  test "a full elemental dagger without Plaguefinger has nothing to refresh" do
+    input = load(shadow([]), "SkillGemViperStrike", %{"main1" => measured_dagger(fire: {100, 100})})
+    report = compare(input)
+    assert report.right.output.poison.eligible == 0
+    refute report.left.title == "Refresh poison"
+    refute Enum.any?(report.notes, &String.contains?(&1, "Refreshing saves"))
+  end
+
+  test "provisional gear may change the ability to deal chaos or inflict poison", ctx do
+    dagger = measured_dagger(fire: {100, 100})
+
+    for {class, gem, items} <- [
+          {ctx.monk, "SkillGemWhirlingBlades", %{"main1" => ctx.dagger, "amulet" => item("unique:255")}},
+          {shadow([]), "SkillGemViperStrike", %{"main1" => dagger, "ring1" => item("unique:171")}}
+        ] do
+      report = compare(load(class, gem, items))
+      assert report.summary =~ "Partial"
+    end
+  end
+
+  test "Mirage uptime and Blazing Vortex stock use passive recovery and duration", ctx do
+    bow = Map.put(measured_dagger(physical: {100, 100}, fire: {200, 200}), "item", "unique:470")
+    boots = item("base:Metadata/Items/Armours/Boots/FourBootsInt1", %{"dex" => 100})
+    input = load(ctx.ranger, "SkillGemIceShot", %{"main1" => bow, "boots" => boots})
+    speed = compare(add(input, ctx.tree, ["8810"])).right.output
+    assert [%{seconds: seconds, triggers: 4}] = speed.allies
+    assert seconds > 3 * 5.75
+    expert = compare(add(input, ctx.tree, ["58418"])).right.output
+    assert expert.setup == 6
+  end
+
+  test "Multishot raises the ceiling without promising every projectile connects", ctx do
+    items = %{"main1" => ctx.dagger}
+
+    for {skill, cap} <- [{"SkillGemWhirlingBlades", 22}, {"SkillGemEtherealKnives", 14}] do
+      input = load(ctx.monk, skill, items, links: ["SupportGemScattershot"])
+      assert compare(input).right.contacts == 1
+      report = compare(input, %{"contacts" => "30", "hit_left" => "200"})
+      assert report.right.contacts == cap
+      assert report.right.output.contacts == cap * report.right.output.attacks
+    end
+  end
+
+  test "an offhand gated by missing attributes can alter both the poison limit and attack count", ctx do
+    off =
+      Map.put(
+        measured_dagger(physical: {999, 999}),
+        "item",
+        "base:Metadata/Items/Weapons/OneHandWeapons/Daggers/FourDagger4"
+      )
+
+    items = %{"main1" => ctx.dagger, "off1" => off}
+    unknown = load(shadow([]), "SkillGemViperStrike", items)
+    assert :hands in unknown.report.viper.missing_inputs
+
+    for context <- [unknown, add(unknown, ctx.tree, ["43404"])] do
+      partial = compare(context)
+      assert partial.summary =~ "Partial"
+      refute partial.left.title == "Refresh poison"
+      refute Enum.any?(partial.notes, &String.contains?(&1, "Refreshing saves"))
+    end
+
+    measured = put_in(items["main1"]["rolls"], %{"dex" => 40, "int" => 40})
+    ready = compare(load(shadow([]), "SkillGemViperStrike", measured))
+    assert ready.right.output.poison.limit == 2
+    assert ready.right.output.contacts == 2 * ready.right.output.attacks
+    refute ready.summary =~ "Partial"
+  end
+
+  test "an expired vortex is renewed during Hourglass downtime when the next shot can still land", ctx do
+    bow = Map.put(measured_dagger(physical: {100, 100}), "item", "unique:470")
+    boots = item("base:Metadata/Items/Armours/Boots/FourBootsInt1", %{"dex" => 100})
+    input = load(ctx.ranger, "SkillGemIceShot", %{"main1" => bow, "boots" => boots}, links: ["SupportGemHourglass"])
+    report = compare(input, %{"hit_left" => "300"})
+    assert report.right.output.attacks == 3
+    assert report.right.output.setup == 2
+    assert report.right.output.interceptions == 3
+    assert report.right.output.direct == 0
+  end
+
+  test "an uncertain second dagger prevents a definitive comparison of knife attacks", ctx do
+    off =
+      Map.put(
+        measured_dagger(physical: {999, 999}),
+        "item",
+        "base:Metadata/Items/Weapons/OneHandWeapons/Daggers/FourDagger4"
+      )
+
+    items = %{"main1" => ctx.dagger, "off1" => off}
+    params = %{"contacts" => "4"}
+
+    for skill <- ~w(SkillGemWhirlingBlades SkillGemEtherealKnives) do
+      unknown = load(ctx.monk, skill, items)
+      assert unknown.report.coverage.conditional == ["off1"]
+      partial = compare(unknown, params)
+      assert partial.summary =~ "Partial"
+      refute partial.right.accountable
+      confirmed = put_in(items["main1"]["rolls"], %{"dex" => 40, "int" => 40})
+      dual = compare(load(ctx.monk, skill, confirmed), params)
+      assert dual.right.accountable
+      assert dual.right.ceiling > partial.right.ceiling
+      assert dual.left.output.total > dual.right.output.total
+    end
+  end
+
+  test "an attribute roll can enable resistance on an inactive item without changing Life", ctx do
+    gloves = item("unique:83", %{"poison_chance" => 24, "evasion" => 115, "chaos" => 17})
+    rolls = %{"str" => 0, "int" => 0, "life" => 0, "chaos" => 0}
+
+    [unknown, inactive, active] =
+      for values <- [rolls, Map.put(rolls, "dex", 0), Map.put(rolls, "dex", 100)] do
+        items = %{"gloves" => gloves, "main1" => Map.put(ctx.dagger, "rolls", values)}
+        load(ctx.monk, "SkillGemWhirlingBlades", items)
+      end
+
+    assert unknown.report.coverage.conditional == ["gloves"]
+
+    for type <- ~w(chaos physical) do
+      fields = %{"goal" => "survival", "type" => type}
+      assert {:ok, uncertain} = Combat.compare(unknown, active, :change, fields)
+      assert uncertain.summary =~ "Provisional"
+      assert uncertain.left.defence.provisional =~ "chaos resistance"
+      assert {:ok, measured} = Combat.compare(inactive, active, :change, fields)
+      refute measured.left.defence.provisional
+      assert measured.left.defence.max_hit < measured.right.defence.max_hit
+    end
+  end
+
+  test "only primary attacks that hit with both equipped weapons count twice", ctx do
+    mace = item("base:Metadata/Items/Weapons/OneHandWeapons/OneHandMaces/FourOneHandMace1")
+
+    for {skill, hand, dual_hits} <- [
+          {"SkillGemVipersBite", ctx.dagger, 2},
+          {"SkillGemEarthshatter", mace, 2},
+          {"SkillGemBladeOfNight", ctx.dagger, 1}
+        ],
+        second <- [false, true] do
+      items = if second, do: %{"main1" => hand, "off1" => hand}, else: %{"main1" => hand}
+      report = compare(load(ctx.monk, skill, items), %{"cycle" => "1", "hit_left" => "200"})
+      expected = if second, do: dual_hits, else: 1
+      output = report.right.output
+      assert output.attacks > 0
+      assert output.contacts == expected * output.attacks
+      assert output.direct == 200 * output.contacts
+      assert_in_delta output.detonated, output.bursts * expected * 108 * 1.11, 0.0001
+    end
+  end
+
+  test "six stabs and two slashes bound the observed direct hits, excluding detonations", ctx do
+    sword = item("base:Metadata/Items/Weapons/OneHandWeapons/OneHandSwords/FourOneHandSword1")
+    spear = item("base:Metadata/Items/Weapons/OneHandWeapons/OneHandSpears/FourSpear1")
+
+    for {skill, hands, limit} <- [
+          {"SkillGemRapidAssault", %{"main1" => spear}, 6},
+          {"SkillGemBloodiedBlade", %{"main1" => sword}, 2},
+          {"SkillGemBloodiedBlade", %{"main1" => sword, "off1" => sword}, 3}
+        ],
+        plan <- [ctx.monk, Plan.new(ctx.tree, "Duelist", false) |> Map.put("gem_revision", shadow()["gem_revision"])] do
+      attack = load(plan, skill, hands)
+      assert compare(attack).right.contacts == 1
+      result = compare(attack, %{"contacts" => "10", "hit_left" => "200"})
+      assert Enum.any?(result.fields, &(&1.key == :contacts))
+      assert result.right.ceiling == limit
+      assert result.right.contacts == limit
+      assert result.right.output.contacts == limit * result.right.output.attacks
+    end
+  end
+
+  test "Forces of Nature penetrates positive elemental resistance on arrows and stabs only", ctx do
+    bow = Map.put(measured_dagger(physical: {100, 100}, fire: {200, 200}), "item", "unique:470")
+    boots = item("base:Metadata/Items/Armours/Boots/FourBootsInt1", %{"dex" => 100})
+
+    for input <- [
+          load(ctx.ranger, "SkillGemIceShot", %{"main1" => bow, "boots" => boots}),
+          load(shadow([]), "SkillGemViperStrike", %{"main1" => measured_dagger(fire: {100, 100})})
+        ] do
+      improved = add(input, ctx.tree, ["3985"])
+
+      for {resist, multiplier} <- [{"75", 40 / 25}, {"10", 100 / 90}, {"-20", 1}] do
+        assert {:ok, result} = Combat.compare(input, improved, :change, %{"target_elemental" => resist})
+        assert result.left.output.direct > 0
+        assert_in_delta result.right.output.direct, result.left.output.direct * multiplier, 0.0001
+        assert result.left.output.poison == result.right.output.poison
+      end
+    end
+  end
+end

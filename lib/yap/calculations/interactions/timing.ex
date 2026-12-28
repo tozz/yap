@@ -11,6 +11,14 @@ defmodule Yap.Calculations.Interactions.Timing do
     Triggers.recharge(%{row.checked | timer: timer}, ctx.totals)
   end
 
+  # Granted effects have no linked supports. Global cooldown recovery and
+  # skill duration still affect the provider's exported times.
+  def granted(ctx, cooldown_ms, duration_ms) do
+    speed = max(1, 100 + Map.get(ctx.totals, :cooldown, 0))
+    duration = max(0, 100 + Map.get(ctx.totals, :skill_duration, 0))
+    %{cooldown_ms: ceil(cooldown_ms * 100 / speed), duration_ms: div(duration_ms * duration, 100)}
+  end
+
   defp innate(ctx, row) do
     level = row.main["per_level"][to_string(row.rank)]
     base = row.main["static"]

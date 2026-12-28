@@ -114,8 +114,10 @@ defmodule Yap.Calculations.Grants do
         do: effect
   end
 
-  def companions(input) do
-    for effect <- effects(input),
+  def companions(input), do: companion_effects(effects(input))
+
+  def companion_effects(effects) do
+    for effect <- effects,
         companion?(%{effect: effect["id"], types: effect["active_skill"]["types"] || []}),
         uniq: true,
         do: effect["id"]

@@ -12,7 +12,7 @@
       }
     }
     @layer modifiers {
-      @media (width < 32rem), (height < 37rem) {
+      @media (height < 37rem) {
         :scope {
           width: calc(100dvw - 1rem - 2 * var(--dialog-gutter));
           max-width: none;
@@ -33,11 +33,6 @@
         .dialog-footer .btn {
           min-height: max(44px, var(--control-height));
           padding-inline: 0.5rem;
-        }
-      }
-      @container planner (width < 32rem) {
-        .dialog-footer:has(#remove-support:not([hidden])) #cancel-gem {
-          display: none;
         }
       }
       @media (height < 37rem) {
@@ -157,15 +152,7 @@
       }
     }
     @layer modifiers {
-      @media (width < 32rem), (width < 42rem) and (height >= 37rem) {
-        :scope {
-          grid-template-rows: auto minmax(8rem, 1.5fr) minmax(5rem, 1fr);
-          grid-template-columns: minmax(0, 1fr);
-          gap: 0.375rem;
-          height: clamp(22rem, 90dvh - 11rem, 40rem);
-        }
-      }
-      @media (width < 42rem), (height < 37rem) {
+      @media (height < 37rem) {
         #gem-preview {
           --gem-size: 2.75rem;
           font-size: 0.9375rem;
@@ -197,41 +184,25 @@
           font-size: 0.8125rem;
           line-height: 1.1;
         }
-      }
-      @media (height < 37rem) {
-        :scope {
-          gap: 0.375rem 0.75rem;
-          height: 100%;
-        }
-      }
-      @media (height < 37rem) and (width >= 32rem) {
         :scope {
           grid-template-rows: auto minmax(6rem, 1fr);
-        }
-      }
-      @media (height < 37rem) and (width < 32rem) {
-        :scope {
-          grid-template-rows: auto minmax(5rem, 1.5fr) minmax(5rem, 1fr);
+          gap: 0.375rem 0.75rem;
+          height: 100%;
         }
       }
       @media (height < 32rem) {
         .filters {
           column-gap: 8px;
-          margin-top: 4px;
+          margin-top: 0;
         }
-        @container planner (width >= 36rem) {
-          #gem-search {
-            display: grid;
-            grid-template-columns: minmax(0, 1fr) auto;
-            gap: 0.875rem;
-            align-items: center;
-          }
-          .filters {
-            margin-top: 0;
-          }
-          #gem-count {
-            width: 5rem;
-          }
+        #gem-search {
+          display: grid;
+          grid-template-columns: minmax(0, 1fr) auto;
+          gap: 0.875rem;
+          align-items: center;
+        }
+        #gem-count {
+          width: 5rem;
         }
       }
       @container (width < 17rem) {

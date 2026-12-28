@@ -449,6 +449,10 @@ defmodule Yap.Explore.CharacterPlan.Sequences do
     end
   end
 
+  def verify(ctx, %{direction: %{chain: _}} = setup, input, report, cost) do
+    Yap.Explore.CharacterPlan.Chains.verify(ctx, setup, input, report, cost)
+  end
+
   def verify(_, _, _, _, _), do: {:ok, nil}
 
   defp instruction(step, rows, gems) do

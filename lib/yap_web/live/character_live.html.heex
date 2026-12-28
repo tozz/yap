@@ -138,6 +138,12 @@
             source={@selected}
             initial={@selected.encounter}
           />
+          <.live_component
+            module={YapWeb.ExploreLive.CombatPanel}
+            id="combat-character"
+            current_scope={@current_scope}
+            source={@selected}
+          />
           <p :if={!@selected.proof && !@selected.sequence && !@selected.direction[:grant]} class="hint">
             Skill roles and compatible supports guide the priorities. Damage depends on the final setup.
           </p>

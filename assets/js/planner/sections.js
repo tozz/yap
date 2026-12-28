@@ -1,33 +1,29 @@
 // Header controls live outside the ignored workspace and survive LiveView
-// patches. Keep the desktop tabs and compact picker on the same section.
+// patches. Update them when the active workspace or save status changes.
 export function bindSections(editor) {
   const { $, signal } = editor;
-  const trigger = document.getElementById("current-section");
-  const label = document.getElementById("section-label");
-  const menu = document.getElementById("planner-sections");
   const tabs = ["tree", "skills", "gear", "notes"].map((key) => ({
     key,
-    option: document.getElementById(`view-${key}-mobile`),
     tab: document.getElementById(`view-${key}`),
   }));
   let active = "tree";
-  const explore = ["view-explore", "view-explore-mobile"].map((id) => document.getElementById(id)).filter(Boolean);
+  const explore = document.getElementById("view-explore");
 
   function saved() {
-    for (const control of explore) {
-      control.hidden = !editor.account || !!editor.shared;
-      control.disabled = signal.aborted || !editor.account || editor.shared || editor.saveState !== "saved";
+    if (explore) {
+      explore.hidden = !editor.account || !!editor.shared;
+      explore.disabled = signal.aborted || !editor.account || editor.shared || editor.saveState !== "saved";
     }
   }
 
-  for (const control of explore) {
-    control.addEventListener(
+  if (explore) {
+    explore.addEventListener(
       "click",
       () => {
         editor.notes.flush();
         saved();
-        if (control.disabled || editor.unsaved) return;
-        const url = new URL(control.dataset.path, window.location.origin);
+        if (explore.disabled || editor.unsaved) return;
+        const url = new URL(explore.dataset.path, window.location.origin);
         url.searchParams.set("sequence", editor.queue.sequence);
         if (editor.set) url.searchParams.set("set", editor.set);
         const at = editor.history.current.milestones?.indexOf(editor.timeline.preview);
@@ -39,14 +35,10 @@ export function bindSections(editor) {
   }
 
   function update() {
-    trigger.disabled = signal.aborted;
-    for (const { key, tab, option } of tabs) {
-      for (const control of [tab, option]) {
-        control.disabled = signal.aborted;
-        if (key === active) control.setAttribute("aria-current", "page");
-        else control.removeAttribute("aria-current");
-      }
-      if (key === active) label.textContent = tab.textContent.trim();
+    for (const { key, tab } of tabs) {
+      tab.disabled = signal.aborted;
+      if (key === active) tab.setAttribute("aria-current", "page");
+      else tab.removeAttribute("aria-current");
     }
   }
 
@@ -65,8 +57,7 @@ export function bindSections(editor) {
     $("map-hint").hidden = key !== "tree";
     $("passive-map").inert = key !== "tree";
     update();
-    const focus = trigger.offsetWidth ? trigger : document.getElementById(`view-${key}`);
-    focus.focus({ preventScroll: true });
+    document.getElementById(`view-${key}`).focus({ preventScroll: true });
     if (key === "skills") {
       editor.skills.retryIcons();
       editor.skills.refresh();
@@ -75,28 +66,12 @@ export function bindSections(editor) {
     else editor.map.draw();
   }
 
-  for (const { key, tab, option } of tabs) {
+  for (const { key, tab } of tabs) {
     tab.addEventListener("click", () => show(key), { signal });
-    option.addEventListener(
-      "click",
-      () => {
-        menu.hidePopover();
-        show(key);
-      },
-      { signal },
-    );
   }
-  // Follow the rendered trigger, including text-only resizing.
-  const observer = new ResizeObserver(([entry]) => {
-    if (entry.contentRect.width || !menu.matches(":popover-open")) return;
-    menu.hidePopover();
-    tabs.find(({ key }) => key === active).tab.focus({ preventScroll: true });
-  });
-  observer.observe(trigger);
   signal.addEventListener(
     "abort",
     () => {
-      observer.disconnect();
       active = "tree";
       saved();
       update();

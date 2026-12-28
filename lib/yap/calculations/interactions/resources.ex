@@ -92,6 +92,10 @@ defmodule Yap.Calculations.Interactions.Resources do
     split(ctx, row, base, extra) |> Map.new(fn {k, value} -> {k, floor(value + 1.0e-8)} end)
   end
 
+  def attack_cost(ctx, row, base) do
+    split(ctx, row, base, 0, :attack) |> Map.new(fn {k, value} -> {k, floor(value + 1.0e-8)} end)
+  end
+
   def continuous(ctx, base, seconds) do
     split(ctx, %{links: []}, base, 0)
     |> Map.new(fn {k, rate} -> {k, rate * seconds / 60} end)
@@ -101,9 +105,9 @@ defmodule Yap.Calculations.Interactions.Resources do
   def describe(%{mana: mana, life: life}) when mana == 0, do: "#{number(life)} Life"
   def describe(%{mana: mana, life: life}), do: "#{number(mana)} Mana and #{number(life)} Life"
 
-  # These checks concern spells. Split the base cost before applying
+  # Split the base cost before applying
   # resource-specific modifiers. A continuous Link pays per minute.
-  defp split(ctx, row, base, extra) do
+  defp split(ctx, row, base, extra, kind \\ :spell) do
     factor =
       Enum.reduce(row.links, multiplier(row, "support_inspiration_cost_+%_final"), fn link, f ->
         f * (link["static"]["cost_multiplier"] || 100) / 100
@@ -115,7 +119,7 @@ defmodule Yap.Calculations.Interactions.Resources do
       else
         converted =
           stat(ctx, "base_skill_cost_life_instead_of_mana_%") +
-            stat(ctx, "spells_cost_life_instead_of_mana_%") +
+            if(kind == :spell, do: stat(ctx, "spells_cost_life_instead_of_mana_%"), else: 0) +
             support(row, "base_skill_cost_life_instead_of_mana_%")
 
         min(100, max(0, converted))
@@ -125,7 +129,11 @@ defmodule Yap.Calculations.Interactions.Resources do
 
     mana = (base + extra) * (100 - transfer) / 100
     life = life + (base + extra) * transfer / 100
-    general = stat(ctx, "base_skill_cost_efficiency_+%")
+
+    general =
+      stat(ctx, "base_skill_cost_efficiency_+%") + Map.get(ctx.totals, :cost_efficiency, 0) +
+        if(kind == :attack, do: stat(ctx, "base_attack_skill_cost_efficiency_+%"), else: 0)
+
     specific = support(row, "base_mana_cost_efficiency_+%")
     mana_eff = max(1, 100 + general + stat(ctx, "base_mana_cost_efficiency_+%") + specific)
     life_eff = max(1, 100 + general)

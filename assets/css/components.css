@@ -36,6 +36,8 @@
 @import "components/planner/improve.css";
 @import "components/planner/discover.css";
 @import "components/planner/synergies.css";
+@import "components/planner/weapon-sets.css";
+@import "components/planner/combat.css";
 @import "components/planner/route-finder.css";
 @import "components/planner/character.css";
 @import "components/planner/notes.css";

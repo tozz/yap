@@ -143,6 +143,16 @@ defmodule Yap.Explore.Availability do
 
   def available?(rules, id), do: not MapSet.member?(rules.excluded, id)
 
+  # Apply forced main hands before bounding a shortlist of attacks.
+  # An off-hand sceptre or wand leaves room for a different primary.
+  def required_weapons(rules, picker) do
+    for id <- rules.required,
+        %{class: type, slots: slots} <- [Equipment.catalogue_item(picker, id)],
+        type == "Quiver" or ("main1" in slots and type not in ~w(Sceptre Wand)),
+        uniq: true,
+        do: if(type == "Quiver", do: "Bow", else: type)
+  end
+
   def owned(items), do: MapSet.new(items, fn {_, item} -> item["item"] end)
 
   def worn_exclusions(ws) do

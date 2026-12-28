@@ -277,9 +277,9 @@ defmodule YapWeb.CoreComponentsTest do
     end
 
     test "accepts an additional dialog class" do
-      doc = render(&CoreComponents.dialog/1, %{id: "d", class: "bottom-sheet", inner_block: slot("hi")})
+      doc = render(&CoreComponents.dialog/1, %{id: "d", class: "custom-dialog", inner_block: slot("hi")})
 
-      assert count(doc, "dialog.dialog.bottom-sheet") == 1
+      assert count(doc, "dialog.dialog.custom-dialog") == 1
     end
   end
 

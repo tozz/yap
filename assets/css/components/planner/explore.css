@@ -1,5 +1,5 @@
 @layer components {
-  @scope (.build-explorer) to (.item-rules, .equipment-picker, .route-finder, .build-discovery, .build-improvement, .combat-check) {
+  @scope (.build-explorer) to (.item-rules, .equipment-picker, [data-explore-view], .combat-check) {
     @layer defaults {
       :scope {
         width: min(100%, 78rem);
@@ -33,15 +33,6 @@
       }
       .heading > .btn-group {
         max-width: 100%;
-        @media (width < 32rem) {
-          width: 100%;
-          .btn {
-            flex-grow: 1;
-            min-width: 0;
-            padding-inline: 0.25rem;
-            font-size: clamp(0.8125rem, 3.8vw, 1rem);
-          }
-        }
       }
       h1 {
         font-size: 2rem;
@@ -334,15 +325,6 @@
         }
         h1 {
           font-size: 1.5rem;
-        }
-      }
-      @media (width < 26rem) {
-        .slots {
-          grid-template-columns: minmax(0, 1fr);
-        }
-        .piece {
-          min-height: 3.5rem;
-          padding: 0.375rem;
         }
       }
     }

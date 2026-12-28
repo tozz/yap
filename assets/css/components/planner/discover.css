@@ -1,5 +1,5 @@
 @layer components {
-  @scope (.mechanic-discovery) {
+  @scope (.mechanic-discovery) to (.combat-panel) {
     @layer defaults {
       :scope {
         padding-top: 1.75rem;

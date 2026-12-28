@@ -1,0 +1,133 @@
+<div class="experiment">
+  <div class="status">
+    <p>{@origin}{if @eligibility, do: " · #{@eligibility}"}</p>
+    <span :if={@report}>Level {@report.level} · 30 seconds · {if @report.scenario == "boss",
+      do: "Lone boss",
+      else: "Fresh pack targets"}</span>
+  </div>
+  <p :if={@error} role="alert" class="problem">{@error}</p>
+  <p :if={@job} role="status">Rechecking the proposed equipment, skills and tree…</p>
+  <button :if={@job} class="btn sm" type="button" phx-click="cancel" phx-target={@myself}>Cancel</button>
+  <button :if={!@report && !@job} type="button" class="btn" phx-click="reset" phx-target={@myself}>Try again</button>
+  <div :if={@report} class="comparison">
+    <.form for={%{}} id={"#{@id}-form"} phx-submit="compare" phx-change="edited" phx-target={@myself}>
+      <.input type="hidden" name="nonce" value={@nonce} id={"#{@id}-token"} />
+      <fieldset disabled={@job != nil} id={"#{@id}-fields-#{@nonce}"}>
+        <.input
+          :if={length(@report.menu) > 1}
+          type="select"
+          name="combat[against]"
+          id={"#{@id}-against"}
+          value={@pending["against"] || @report.against}
+          label="Compare"
+          options={@report.menu}
+        />
+        <.input
+          :for={choice <- @report.choices}
+          :if={length(choice.options) > 1}
+          type="select"
+          name={"combat[#{choice.key}]"}
+          id={"#{@id}-#{choice.key}"}
+          label={label(choice.key, @report.mode)}
+          options={choice.options}
+          value={@pending[to_string(choice.key)] || choice.value}
+        />
+        <.assumption :for={f <- @fields.main} field={f} pending={@pending} id={@id} />
+      </fieldset>
+      <details
+        :for={{group, name} <- @sections}
+        :if={@fields[group]}
+        id={"#{@id}-group-#{group}"}
+        phx-mounted={JS.ignore_attributes("open")}
+      >
+        <summary>{name}</summary>
+        <fieldset disabled={@job != nil} id={"#{@id}-fields-#{group}-#{@nonce}"}>
+          <.assumption :for={f <- @fields[group]} field={f} pending={@pending} id={@id} />
+        </fieldset>
+      </details>
+      <div class="form-actions">
+        <button type="submit" class="btn primary" disabled={@job != nil} phx-disable-with="Comparing…">Compare</button>
+        <button type="button" class="btn" phx-click="reset" phx-target={@myself} disabled={@job != nil}>Reset</button>
+      </div>
+    </.form>
+    <div class="results" aria-busy={to_string(@job != nil)}>
+      <p
+        class="verdict"
+        aria-live="polite"
+        id={"#{@id}-summary-#{@nonce}"}
+        tabindex="-1"
+        phx-mounted={@focus && JS.focus()}
+      >
+        {if @dirty, do: "Choose Compare to apply your changes.", else: @report.summary}
+      </p>
+      <p :for={note <- Enum.take(@report.notes, 1)} class="context">{note}</p>
+      <p :for={line <- @shared_issues} class="caution">{line}</p>
+      <div class="pair">
+        <article :for={s <- @sides}>
+          <h3>{s.title}</h3>
+          <p :if={s.skill}><strong>{s.skill}</strong>{if s.level, do: " · Rank #{s.level}"}</p>
+          <p class="muted">{s.set} · {s.weapon || "No active weapon"}</p>
+          <p :for={item <- s.items} class="muted">{item}</p>
+          <p :if={s.rotation}>{s.rotation}</p>
+          <p :if={s.model == :observed} class="muted">Uses your observed hit.</p>
+          <p :if={!s.output.measured && s.output.total} class="caution">Explosion damage only</p>
+          <p :for={line <- s.issues -- @shared_issues} class="caution">{line}</p>
+        </article>
+      </div>
+      <table :for={{title, rows} <- @rows} :if={rows != []}>
+        <thead>
+          <tr>
+            <th scope="col">{title}</th>
+            <th :for={s <- @sides} scope="col">{s.title}</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr
+            :for={{key, label, cells} <- rows}
+            data-measure={key}
+            data-goal={to_string(Atom.to_string(key) == @report.goal)}
+          >
+            <th scope="row">{label}</th>
+            <td :for={cell <- cells}>{display(cell)}</td>
+          </tr>
+          <tr :if={title == "Player damage" && Enum.any?(@sides, & &1.output.buckets)}>
+            <th scope="row">Damage every 3 s</th>
+            <td :for={s <- @sides}>
+              <div :if={s.output.buckets} class="intervals">
+                <span
+                  :for={{amount, i} <- Enum.with_index(s.output.buckets)}
+                  title={"#{i * 3}–#{i * 3 + 3} s · #{display(amount)} damage"}
+                  style={"--amount: #{height(amount, @sides)}%"}
+                />
+              </div>
+            </td>
+          </tr>
+        </tbody>
+      </table>
+      <section :if={Enum.any?(@sides, &(&1.output.allies != []))}>
+        <h3>Allies</h3>
+        <div class="pair">
+          <div :for={s <- @sides}>
+            <strong>{s.title}</strong>
+            <p :if={s.output.allies == []} class="muted">No ally included</p>
+            <div :for={actor <- s.output.allies}>
+              <p>{actor.label} · {number(actor.seconds)} s{if actor.triggers, do: " · #{actor.triggers} triggers"}</p>
+              <p :if={actor.total}>{display(actor.total)} damage</p>
+              <p :if={!actor.total} class="muted">Unmeasured. Enter a rate in Ally observations.</p>
+            </div>
+          </div>
+        </div>
+      </section>
+      <section class="limits">
+        <h3>What’s included</h3>
+        <p :if={Enum.any?(@sides, & &1.skill)}>
+          Damage assumes connected non-critical hits on one enemy. Attack timing includes speed modifiers. A dash means no estimate or no applicable effect.
+        </p>
+        <p>
+          The maximum hit starts with full resources. Repeated hits all land. Evasion is shown separately for a nearby attack. No block, deflection or flasks.
+        </p>
+        <p :for={note <- Enum.drop(@report.notes, 1)}>{note}</p>
+      </section>
+    </div>
+  </div>
+</div>

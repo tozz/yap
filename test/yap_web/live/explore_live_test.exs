@@ -19,7 +19,6 @@ defmodule YapWeb.ExploreLiveTest do
     owner = log_in_user(conn, scope.user)
     {:ok, editor, _} = live(owner, ~p"/builds/#{ws.plan["id"]}")
     assert has_element?(editor, "#view-explore[data-path='#{path}']")
-    assert has_element?(editor, "#view-explore-mobile")
     {:ok, token} = Builds.share(scope, ws.plan["id"], 1)
     {:ok, share, _} = live(owner, ~p"/s/#{token}")
     refute has_element?(share, "#view-explore")

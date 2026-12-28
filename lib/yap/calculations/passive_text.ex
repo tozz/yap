@@ -222,6 +222,7 @@ defmodule Yap.Calculations.PassiveText do
   defp ascendancy_line(_, _), do: nil
 
   defp line(:poison, n), do: "#{n}% increased [BuffMagnitude|Magnitude] of [Poison] you inflict"
+  defp line(:decay, n), do: "#{n}% increased [Decay] inflicted"
   defp line(:damaging_duration, n), do: "#{n}% increased Duration of [DamagingAilments|Damaging Ailments] on Enemies"
   defp line(:life_percent, n), do: "#{n}% increased maximum Life"
 

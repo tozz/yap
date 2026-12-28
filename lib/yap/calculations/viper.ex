@@ -8,6 +8,7 @@ defmodule Yap.Calculations.Viper do
   Necrotic reapplication are separate, without assumed uptime or hit order.
   """
   alias Yap.Calculations.{Requirements, WeaponDamage}
+  import Yap.Calculations.WeaponDamage, only: [base: 1, gained: 3, gain_inputs: 1]
 
   @elements ~w(fire cold lightning)
   @types WeaponDamage.types()
@@ -245,15 +246,6 @@ defmodule Yap.Calculations.Viper do
   defp apply_ratio(amount, {n, d}), do: amount * n / d
   defp sum(supports, stat), do: Enum.sum_by(supports, &Map.get(&1, stat, 0))
 
-  defp base(ranges) do
-    for type <- @types, into: %{} do
-      case ranges[type] do
-        nil -> {type, {0, 0}}
-        %{"min" => low, "max" => high} -> {type, {low, high}}
-      end
-    end
-  end
-
   # Stacking also depends on the time between uses. The same duration
   # applies when the weapon ranges or gem level have not been entered.
   def duration(supports, stats) when is_list(supports) do
@@ -394,43 +386,6 @@ defmodule Yap.Calculations.Viper do
         value > 0 and is_binary(name),
         uniq: true,
         do: {type, name}
-  end
-
-  defp gain_inputs(base) do
-    %{
-      all: combine(base, @types),
-      elements: combine(base, @elements),
-      physical: base["physical"],
-      lightning: base["lightning"],
-      cold: base["cold"]
-    }
-  end
-
-  defp gained(base, stats, extra_physical) do
-    stats =
-      if extra_physical > 0, do: Map.update(stats, :extra_physical, extra_physical, &(&1 + extra_physical)), else: stats
-
-    sources = gain_inputs(base)
-
-    for {type, gains} <- @gains, into: %{} do
-      {low, high} = base[type]
-
-      amount =
-        for {source, key} <- gains, percentage = stats[key], reduce: {low * 100, high * 100} do
-          {low, high} ->
-            {a, b} = sources[source]
-            {low + a * percentage, high + b * percentage}
-        end
-
-      {type, amount}
-    end
-  end
-
-  defp combine(base, types) do
-    Enum.reduce(types, {0, 0}, fn type, {low, high} ->
-      {a, b} = base[type]
-      {low + a, high + b}
-    end)
   end
 
   defp percent(stats, key), do: max(0, 100 + Map.get(stats, key, 0))

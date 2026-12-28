@@ -7,7 +7,7 @@ defmodule Yap.Explore.CharacterPlan.Directions do
   alias Yap.Builds.Skills
   alias Yap.Calculations.{Equipment, Grants, Mechanics, Objective, Progression, SkillRole}
   alias Yap.Calculations.Synergies.{Combinations, Evidence, Recipes}
-  alias Yap.Explore.CharacterPlan.{Draft, Granted, Sequences}
+  alias Yap.Explore.CharacterPlan.{Chains, Draft, Granted, Sequences}
   alias Yap.Gems.Scaling
 
   @companions ~w(SkillGemTameBeast SkillGemWolfPack SkillGemRhoaMount)
@@ -47,9 +47,15 @@ defmodule Yap.Explore.CharacterPlan.Directions do
   end
 
   def candidates(ctx) do
-    case Granted.focus(ctx) do
-      nil -> ordinary(ctx)
-      grant -> [Granted.direction(ctx, grant)]
+    grant = Granted.focus(ctx)
+    chains = Chains.candidates(ctx, grant)
+
+    cond do
+      grant && chains == [] -> [Granted.direction(ctx, grant)]
+      grant != nil -> chains
+      chains == [] -> ordinary(ctx)
+      ctx.draft.ascendancy == "Monk3" and is_map_key(ctx.draft.pins, "34817") -> chains
+      true -> chains ++ ordinary(ctx)
     end
   end
 
@@ -681,7 +687,8 @@ defmodule Yap.Explore.CharacterPlan.Directions do
 
           put_in(rows, [Access.at(0), "supports"], links)
 
-        direction.mechanic || Map.has_key?(direction, :sequence) || Map.has_key?(direction, :grant) ->
+        direction.mechanic || Map.has_key?(direction, :sequence) || Map.has_key?(direction, :grant) ||
+            Map.has_key?(direction, :chain) ->
           rows
 
         true ->

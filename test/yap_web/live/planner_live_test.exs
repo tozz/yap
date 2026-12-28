@@ -3,6 +3,14 @@ defmodule YapWeb.PlannerLiveTest do
   import Phoenix.LiveViewTest
   alias Yap.Trees
 
+  test "the planner and account pages share the minimum width notice", %{conn: conn} do
+    for path <- [~p"/", ~p"/users/log-in"] do
+      {:ok, view, _} = live(conn, path)
+      assert has_element?(view, ".app-width-notice #app-width-title")
+      assert has_element?(view, ".app-width-notice p", "768")
+    end
+  end
+
   test "the live socket accepts repetitive snapshots without deflate inflation limits" do
     conn =
       Plug.Test.conn(:get, "http://localhost/live/websocket?vsn=2.0.0")
@@ -40,7 +48,6 @@ defmodule YapWeb.PlannerLiveTest do
     revision = Yap.Gear.latest()["1.0.1"]
     assert has_element?(view, "#workspace-#{id}[data-gear*='#{revision}']")
     assert has_element?(view, "#view-gear[aria-controls='gear-view']", "Gear")
-    assert has_element?(view, "#view-gear-mobile", "Gear")
     assert has_element?(view, "#gear-view[hidden] #gear-slots")
     assert has_element?(view, "#gear-picker #gear-query[aria-controls='gear-results']")
     assert has_element?(view, "#gear-picker select#target-stat")
@@ -283,7 +290,6 @@ defmodule YapWeb.PlannerLiveTest do
     assert has_element?(editor, "#export-build[disabled]", "Export build")
     assert has_element?(editor, "#view-skills[aria-controls='skills-view']", "Skills")
     assert has_element?(editor, "#view-notes[aria-controls='notes-view']", "Notes")
-    assert has_element?(editor, "#planner-sections #view-notes-mobile", "Notes")
     assert has_element?(editor, "#notes-view[hidden] textarea#overview-text[aria-labelledby=overview-heading]")
     assert has_element?(editor, "#replace-milestone #confirm-replace", "Replace milestone")
     assert has_element?(editor, "#share-notes-option[hidden] #share-notes:not([checked])")

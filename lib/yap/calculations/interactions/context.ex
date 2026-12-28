@@ -4,7 +4,7 @@ defmodule Yap.Calculations.Interactions.Context do
   on this set may supply events. Socket-count effects have a separate input.
   """
 
-  alias Yap.Calculations.{Progression, Requirements, Rules, SkillRole, Squire}
+  alias Yap.Calculations.{Grants, Progression, Requirements, Rules, SkillRole, Squire}
   alias Yap.Calculations.Synergies.{Checks, Links}
 
   def build(input, report, rows, gems, opts) do
@@ -66,6 +66,11 @@ defmodule Yap.Calculations.Interactions.Context do
           into: %{},
           do: {effect["id"], effect}
 
+    # Socket costs include passive grants. Equipment can add companions only
+    # after checking the active set, attributes and provider's weapon.
+    cost = Links.cost(rows, gems, input)
+    granted = sources |> Map.values() |> Grants.companion_effects() |> Enum.sort()
+
     stats =
       for {_, entry} <- input.passives,
           %{source: %{"stats" => raw}} when is_map(raw) <- [entry, entry.choice],
@@ -90,10 +95,18 @@ defmodule Yap.Calculations.Interactions.Context do
       totals: totals,
       items: items,
       stats: stats,
-      cost: Links.cost(rows, gems, input),
+      cost: %{cost | companions: Enum.uniq(cost.companions ++ granted)},
       squire: squire(input, gems, Keyword.get(opts, :squire)),
       report: report
     }
+  end
+
+  # Character generation places its chosen attack first. Preserve that
+  # order for existing builds too, regardless of the effect IDs.
+  def ordered_skills(ctx, preferred \\ nil) do
+    keys = for row <- ctx.rows, do: row["id"]
+    by_key = Map.new(ctx.skills, fn {_, row} -> {row.key, row} end)
+    for key <- Enum.uniq([preferred | keys]), row = by_key[key], do: row
   end
 
   @level_bonuses ~w(supported_active_skill_gem_level_+ supported_physical_skill_gem_level_+
@@ -131,6 +144,24 @@ defmodule Yap.Calculations.Interactions.Context do
 
   def stat(ctx, name), do: Map.get(ctx.stats, name, 0)
   def has?(ctx, id), do: Map.get(ctx.totals, id, 0) > 0
+
+  # Include effects that could come online if a blank attribute roll
+  # satisfies an item requirement. Do not apply those bonuses to totals.
+  def conditional_stat?(ctx, key) do
+    Enum.any?(get_in(ctx.report, [:coverage, :conditional]) || [], fn slot ->
+      item = ctx.input.equipment.items[slot]
+      passives = ctx.report.requirements.passives
+      values = Rules.item(item, passives)
+
+      Map.get(values, key, 0) != 0 or
+        (item.unique and item.reviewed and
+           Enum.any?(item.bonuses, fn {stat, _, _} ->
+             applies = stat == key or (stat == :elemental_resistances and key in [:fire, :cold, :lightning])
+             applies and not Map.has_key?(item.values, stat) and Rules.applies?(item, stat, passives)
+           end))
+    end)
+  end
+
   def skill(ctx, id), do: get_in(ctx, [:skills, id, :main])
   def source(ctx, id), do: ctx.sources[id]
   def linked(row, id), do: get_in(row, [:supports, id])

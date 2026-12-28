@@ -95,11 +95,6 @@
           --spacing: 4px;
         }
       }
-      @media (width < 27rem), (width < 48rem) and (height >= 30rem) {
-        .history {
-          top: calc(var(--map-inset) + 3.25rem);
-        }
-      }
       @media (height < 30rem) {
         #save-error {
           left: max(var(--map-inset), env(safe-area-inset-left));
@@ -285,12 +280,6 @@
         input,
         li {
           min-height: 2.75rem;
-        }
-      }
-      @media (width < 27rem), (width < 48rem) and (height >= 30rem) {
-        :scope {
-          right: max(var(--map-inset), env(safe-area-inset-right));
-          width: auto;
         }
       }
       @container map (height < 16rem) {
@@ -569,7 +558,7 @@
         max-height: min(var(--sheet-limit, 55%), 100% - min(8rem, 128px));
         translate: -50% 0;
         /* Leave the socket visible while making room for the second
-           skill above the sticky allocation button on short phones. */
+           skill above the sticky allocation button in short maps. */
         &:has(#node-effects .related) {
           --sheet-limit: max(55%, 26rem);
         }

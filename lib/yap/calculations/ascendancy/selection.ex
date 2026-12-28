@@ -37,7 +37,7 @@ defmodule Yap.Calculations.Ascendancy.Selection do
     "Druid2" => ~w(54512 35920 28022 1855),
     "Monk1" => ~w(53280 65228 37604 20437),
     "Monk2" => ~w(44357 57181 25434 17268),
-    "Monk3" => ~w(1347 11771 36788)
+    "Monk3" => ~w(1347 11771 36788 32771 60251 25885)
   }
 
   def supported?(%{goal: %{kind: :tree, ascendancy: branch}, fit_only: false, limits: limits}) do

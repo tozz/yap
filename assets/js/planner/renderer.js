@@ -299,7 +299,7 @@ export class Renderer {
       removed = [],
       branches = [],
       preview = [];
-    // Both endpoints can be offscreen on a phone. Keep any path crossing
+    // Both endpoints can be offscreen in a narrow map. Keep any path crossing
     // the viewport, with a little room outside for stroke and glow.
     const halfWidth = (w / 2 + 16) / scale;
     const halfHeight = (h / 2 + 16) / scale;

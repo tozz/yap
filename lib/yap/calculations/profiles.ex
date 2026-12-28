@@ -7,6 +7,19 @@ defmodule Yap.Calculations.Profiles do
   """
 
   @profiles %{
+    "The Flame of Hope" =>
+      {"FourUniqueBow15", "Weapons/TwoHandWeapons/Bows/FourBow10",
+       [
+         {"Grants Skill: Level (1-20) Blazing Vortex", :outside},
+         {"Targets can be affected by +1 of your Poisons at the same time", :outside},
+         {"Adds (152-195) to (449-517) Fire Damage", :outside},
+         {"(13-18)% increased Attack Speed", :outside},
+         {"Ignites inflicted with this Weapon Spread to other", :outside},
+         {"Enemies that stay within 2 metres for 0.5 seconds", :outside},
+         {"Modifiers which make Ignite deal damage faster also affect how quickly it Spreads", :outside},
+         {"Ignites you inflict deal Damage (50-100)% faster", :outside},
+         {"Avatar of Fire", :only_fire}
+       ]},
     "Gloomform" =>
       {"FourUniqueBodyDexInt2", "Armours/BodyArmours/FourBodyDexInt2",
        [
@@ -103,6 +116,7 @@ defmodule Yap.Calculations.Profiles do
   }
 
   @requirements %{
+    "The Flame of Hope" => {nil, 50, 0, 89, 0},
     "Gloomform" => {nil, 11, 0, 13, 13},
     "The Hallowed Monarch" => {nil, 54, 42, 0, 42},
     "Windscream" => {nil, 33, 0, 0, 45},
@@ -144,6 +158,8 @@ defmodule Yap.Calculations.Profiles do
 
   # Only called for exact profile matches. Use the same pinned identifiers
   # as base weapons and passive grants so changing the provider is allowed.
+  def grants(%{"game_id" => "The Flame of Hope"}), do: ["Metadata/Items/Gem/SkillGemBlazingVortex"]
+
   def grants(%{"game_id" => "Sylvan's Effigy"}),
     do: ~w(Metadata/Items/Gems/SkillGemDiscipline Metadata/Items/Gems/SkillGemAzmerianWolf)
 
@@ -286,9 +302,10 @@ defmodule Yap.Calculations.Profiles do
   def pending(%{"uniques" => uniques} = gear) do
     reviewed =
       for {_, item} <- uniques,
-          match?({:ok, _, _, _}, fetch(item, gear)) or not is_nil(restriction(item, gear)),
+          match?({:ok, _, _, _}, fetch(item, gear)) or
+            (not is_map_key(@profiles, item["game_id"]) and not is_nil(restriction(item, gear))),
           do: item["game_id"]
 
-    Enum.sort((Map.keys(@profiles) ++ Map.keys(@restrictions)) -- reviewed)
+    Enum.sort(Map.keys(Map.merge(@profiles, @restrictions)) -- reviewed)
   end
 end

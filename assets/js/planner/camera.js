@@ -34,7 +34,7 @@ export class Camera {
     this.height = height;
     if (!this.bounds || !width || !height) return;
     // Leave room for the search field and milestone controls above and below
-    // the outside edge of the tree. Phone layouts are limited by width.
+    // the outside edge of the tree. Narrow maps are limited by width.
     const availableWidth = width - Math.min(48, width * 0.08);
     const availableHeight = height - Math.min(144, height * 0.22);
     this.minScale = Math.min(availableWidth / this.bounds.width, availableHeight / this.bounds.height, 0.75);

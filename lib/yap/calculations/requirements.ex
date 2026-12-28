@@ -163,6 +163,15 @@ defmodule Yap.Calculations.Requirements do
   @doc "Check both hands together independently of attribute and level requirements."
   def hand_conflict(items, set, passives), do: pairing(items["main" <> set], items["off" <> set], passives)
 
+  def dual_wielding?(items, set) do
+    with %{type: first} when first in @martial <- items["main" <> set],
+         %{type: second} when second in @martial <- items["off" <> set] do
+      Equipment.family(first) == Equipment.family(second)
+    else
+      _ -> false
+    end
+  end
+
   # A dependent off-hand item cannot become verified through a replan
   # if its main weapon has no reviewed requirements or effects.
   def verifiable_pair?(items, set, totals, level) do
@@ -292,15 +301,18 @@ defmodule Yap.Calculations.Requirements do
 
   defp alternatives(gaps, _), do: [gaps]
 
-  defp deficiencies(item, attrs, totals) do
+  def needed(%{slot: "gloves"}, _, %{ignore_gloves: 1}), do: 0
+
+  def needed(item, key, totals) do
     martial = "weapon" in item.tags
     reduction = Map.get(totals, :requirements, 0) + if(martial, do: Map.get(totals, :weapon_requirements, 0), else: 0)
     factor = if martial and totals[:giants_blood] == 1, do: 3, else: 1
+    div((item.requirements[key] || 0) * max(0, 100 + reduction) * factor, 100)
+  end
 
+  defp deficiencies(item, attrs, totals) do
     for key <- [:str, :dex, :int],
-        item.slot != "gloves" or totals[:ignore_gloves] != 1,
-        value = item.requirements[key],
-        needed = div(value * max(0, 100 + reduction) * factor, 100),
+        needed = needed(item, key, totals),
         available = available(key, attrs, totals),
         needed > available,
         do: {key, needed, available}

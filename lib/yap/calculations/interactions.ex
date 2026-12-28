@@ -6,10 +6,10 @@ defmodule Yap.Calculations.Interactions do
   """
 
   alias Yap.Calculations.Character
-  alias Yap.Calculations.Interactions.{Assassin, Context, Curses, Knight, Remnants, Resources, Swarm}
+  alias Yap.Calculations.Interactions.{Assassin, Context, Curses, Knight, Payoffs, Remnants, Resources, Swarm}
 
   @scenarios [opening: "First action", packs: "Packs", boss: "Boss without adds"]
-  @modules [Assassin, Knight, Remnants, Curses, Resources, Swarm]
+  @modules [Payoffs, Assassin, Knight, Remnants, Curses, Resources, Swarm]
 
   def scenarios, do: @scenarios
 

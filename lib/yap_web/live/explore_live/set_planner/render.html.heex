@@ -1,0 +1,204 @@
+<section id="weapon-sets" class="weapon-planner" data-explore-view aria-labelledby="sets-title">
+  <%= if @data do %>
+    <div class="line">
+      <h2 id="sets-title">Weapon sets</h2>
+      <span class="hint">Level {@workspace.level} · {@data.budget.passive} shared + {@data.budget.largest} in the largest branch</span>
+    </div>
+    <.form for={%{}} phx-change="settings" phx-target={@myself} id="set-settings" class="jobs">
+      <.input
+        :for={row <- @data.sets}
+        label={"Set #{numeral(row.id)}"}
+        name={row.id}
+        id={"job-#{row.id}"}
+        type="select"
+        options={WeaponSets.jobs()}
+        value={row.job}
+      />
+      <.input
+        label="Keep on every set"
+        name="keep"
+        id="keep-ability"
+        type="select"
+        value={@data.settings["keep"]}
+        options={@data.protections}
+      />
+      <.input
+        label="Points to plan"
+        name="points"
+        id="branch-size"
+        type="select"
+        value={@data.settings["points"]}
+        options={WeaponSets.sizes()}
+      />
+    </.form>
+    <p :if={@notice} id="sets-notice" class="warning">{@notice}</p>
+    <p :if={@data.unmet != []} class="warning" id="unmet-sets">
+      Missing the selected ability on set {names(@data.unmet)}.
+    </p>
+    <p :if={@data.deferred} class="warning">
+      This snapshot has different targets. Review them in Routes before changing passives.
+    </p>
+    <div class="sets">
+      <section :for={row <- @data.sets} id={"weapon-summary-#{row.id}"} data-weapon={row.id} class="loadout">
+        <h3>Set {numeral(row.id)} <span>{job_label(row.job)}</span></h3>
+        <strong>{hands(row)}</strong>
+        <p class="hint">
+          {row.points} set points · {row.cost.base} base Spirit{if row.cost.unknown != [], do: " + variable"}
+        </p>
+        <p :if={row.skills == [] && row.grants == []} class="hint">No active skills on this set.</p>
+        <div :for={skill <- row.skills} class="ability">
+          <span>{skill.name}{if skill.reserve_all, do: " · All sets"}</span>
+          <small :if={skill.links != []}>{Enum.join(skill.links, " · ")}</small>
+        </div>
+        <p :for={grant <- row.grants} class="ability">
+          {grant.name} <small :if={grant.name != grant.provider}>{grant.provider}</small>
+        </p>
+        <p :for={label <- Enum.sort(Map.values(row.permissions))} class="verified">{label}</p>
+        <p :if={match?({:ok, _}, row.squire)} class="ability">
+          Squire · {elem(row.squire, 1).name} <small>{elem(row.squire, 1).weapon}</small>
+        </p>
+        <p :for={problem <- row.issues} class="warning">{problem}</p>
+        <p :if={row.id == @set && @data.availability[row.id] == :required_item} class="warning">
+          A required item is missing or unusable.
+        </p>
+        <p :if={@data.availability[row.id] == :excluded_item} class="warning">An excluded item is equipped.</p>
+        <p :for={note <- row.notes} class="hint">{note}</p>
+        <details :if={row.passives != []}>
+          <summary>Set passives</summary>
+          <p :for={passive <- row.passives}>{passive.name}</p>
+        </details>
+      </section>
+    </div>
+    <div class="swaps" id="switch-effects">
+      <%= for delta <- @data.transitions, delta.from == @set do %>
+        <div>
+          <strong>{numeral(delta.from)} → {numeral(delta.to)}</strong>
+          <section>
+            <p :if={delta.lost != []}>Lose · {Enum.join(delta.lost, ", ")}</p>
+            <p :if={delta.gained != []} class="verified">Gain · {Enum.join(delta.gained, ", ")}</p>
+            <p :if={delta.lost == [] and delta.gained == []} class="hint">Same checked skills and permissions.</p>
+            <span :if={delta.reservation != 0}>Base reservation {signed(delta.reservation)} Spirit</span>
+            <span :if={delta.spirit != 0}>Known Spirit bonus {signed(delta.spirit)}</span>
+          </section>
+        </div>
+      <% end %>
+      <p class="hint">
+        These checks cover each equipped set. Verify final Spirit costs and which effects persist after switching.
+      </p>
+    </div>
+    <div class="workbench">
+      <section id="set-options">
+        <h3>Plan from set {numeral(@set)}</h3>
+        <div :for={{label, options} <- @groups} class="group">
+          <h4>{label}</h4>
+          <button
+            :for={{option, index} <- options}
+            type="button"
+            class="option"
+            phx-click="preview"
+            phx-target={@myself}
+            phx-value-index={index}
+            phx-value-generation={@generation}
+            id={"set-option-#{index}"}
+            aria-pressed={to_string(@selected == index)}
+          >
+            <strong>{option.title}</strong>
+            <small>{option.detail}</small>
+            <span class="icon fa-light-chevron-right" aria-hidden="true" />
+          </button>
+        </div>
+      </section>
+      <section class="review" id="set-review">
+        <%= cond do %>
+          <% @job -> %>
+            <p role="status">Checking all sets…</p>
+            <button type="button" class="btn sm" phx-click="close" phx-target={@myself}>Cancel</button>
+          <% @preview -> %>
+            <div class="line">
+              <h3 id={"set-result-#{@ticket}"} tabindex="-1" phx-mounted={JS.focus()}>{@preview.title}</h3>
+              <button type="button" class="btn sm" phx-click="close" phx-target={@myself}>Close</button>
+            </div>
+            <p :for={swap <- @preview.swaps}>
+              Equip {display_item(swap)} from your collection · {slot_name(swap.slot)}{if swap.slot != "body",
+                do: " · Set #{numeral(@set)}"}
+            </p>
+            <p :if={@preview.target} class="verified">
+              Gear target · {@preview.target.name} · {slot_name(@preview.target.slot)}.
+              The preview assumes you equip it. Your collection and equipped items stay unchanged.
+            </p>
+            <ol :if={@preview.steps != []} id="set-sequence">
+              <li :for={step <- @preview.steps}>
+                <strong>{step.skill}</strong>
+                <p>{step.instruction}</p>
+              </li>
+            </ol>
+            <p :for={line <- @preview.conditions} class="hint">{line}</p>
+            <p :if={@preview.guide_warning} class="warning">Check the Gear targets. {@preview.guide_warning}</p>
+            <%= if WeaponSets.cross_set?(@preview) do %>
+              <p class="hint">Combat cannot compare this rotation until we know if the vortex survives the swap.</p>
+            <% else %>
+              <.live_component
+                module={YapWeb.ExploreLive.CombatPanel}
+                id="combat-sets"
+                current_scope={@current_scope}
+                source={{@workspace, @at, @set, @preview}}
+              />
+            <% end %>
+            <p :if={@preview.passives != []}>
+              {@preview.budget.spent} of {@preview.budget.limit} points · {@preview.budget.passive} shared + {@preview.budget.largest} in the largest branch
+            </p>
+            <details :if={@preview.passives != []} id="set-purchases" open={length(@preview.passives) <= 8}>
+              <summary>
+                {length(@preview.passives)} {if length(@preview.passives) == 1,
+                  do: "passive change",
+                  else: "passive changes"}
+              </summary>
+              <p :for={node <- @preview.passives}>{group(node.group)} · {change(node)} <small>#{node.key}</small></p>
+            </details>
+            <section :for={{delta, row} <- Enum.zip(@preview.changes, @preview.sets)} class="diff" data-weapon={row.id}>
+              <strong>Set {numeral(row.id)} · {row.points} points · {row.cost.base} base Spirit{if row.cost.unknown !=
+                                                                                                     [],
+                                                                                                   do: " + variable"}</strong>
+              <p :if={delta.gained != []} class="verified">Gain · {Enum.join(delta.gained, ", ")}</p>
+              <p :if={delta.lost != []}>Lose · {Enum.join(delta.lost, ", ")}</p>
+              <p :for={note <- delta.notes -- @preview.conditions} class="hint">{note}</p>
+              <p :if={delta.reservation != 0}>Reservation {signed(delta.reservation)} Spirit</p>
+              <p :if={delta.spirit != 0}>Known Spirit bonus {signed(delta.spirit)}</p>
+            </section>
+            <details>
+              <summary>Compare attributes and bonuses</summary>
+              <Results.changes :for={report <- @preview.reports} change={report} />
+            </details>
+            <p :for={issue <- @preview.issues} class="warning">{issue}</p>
+            <p :if={@preview.excluded?} class="warning">A copy drops excluded Gear targets, including in milestones.</p>
+            <.form :if={@preview.copy?} for={%{}} id="copy-sets" phx-submit="copy" phx-target={@myself}>
+              <.input type="hidden" name="ticket" value={@ticket} id="set-copy-ticket" />
+              <.input
+                type="text"
+                name="name"
+                value={@name}
+                maxlength="60"
+                required
+                id="set-copy-name"
+                label="New build name"
+              />
+              <p class="hint">Start a private copy from this snapshot. Your original build stays unchanged.</p>
+              <div class="form-actions">
+                <button type="submit" class="btn primary" phx-disable-with="Saving…">Save private copy</button>
+              </div>
+            </.form>
+          <% true -> %>
+            <h3 :if={!@error}>Preview a change</h3>
+            <p :if={!@error} class="hint">
+              Choose a suggestion to see what each set gains and loses. Passive planning uses the selected jobs and your weights from Routes. It can refund up to six unpinned passives on a full tree.
+            </p>
+        <% end %>
+        <p :if={@error} role="alert" class="warning">{@error}</p>
+      </section>
+    </div>
+  <% else %>
+    <h2 id="sets-title">Weapon sets</h2>
+    <p role="alert" class="warning">{@error}</p>
+    <button class="btn" type="button" phx-click="retry" phx-target={@myself}>Try again</button>
+  <% end %>
+</section>

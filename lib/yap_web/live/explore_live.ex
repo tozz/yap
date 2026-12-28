@@ -4,7 +4,20 @@ defmodule YapWeb.ExploreLive do
   alias Yap.{Explore, Trees}
   alias Yap.Calculations.{Equipment, Mechanics}
   alias Yap.Gear.Picker
-  alias YapWeb.ExploreLive.{Discover, Encounter, Estimates, Finder, Improve, Inventory, ItemRules, Results}
+
+  alias YapWeb.ExploreLive.{
+    CombatPanel,
+    Discover,
+    Encounter,
+    Estimates,
+    Finder,
+    Improve,
+    Inventory,
+    ItemRules,
+    Results,
+    SetPlanner
+  }
+
   import YapWeb.ExploreLive.Results, only: [numeral: 1, slot_name: 1]
 
   @impl true
@@ -19,6 +32,7 @@ defmodule YapWeb.ExploreLive do
            rules_error: nil,
            improve_settings: %{},
            synergy_settings: %{},
+           set_settings: %{},
            undo: nil,
            slot: nil,
            stale: false
@@ -46,6 +60,8 @@ defmodule YapWeb.ExploreLive do
           "routes" -> :routes
           "discover" -> :discover
           "improve" -> :improve
+          "sets" -> :sets
+          "combat" -> :combat
           _ -> :equipment
         end
 
@@ -80,7 +96,11 @@ defmodule YapWeb.ExploreLive do
 
   def handle_event("item-rule", params, socket), do: change_rules(socket, ItemRules.action(params))
 
-  def handle_event(view, _, socket) when view in ~w(equipment routes discover improve) do
+  def handle_event("sets", %{"set" => set}, socket) do
+    {:noreply, select(socket, "sets", socket.assigns.at, set)}
+  end
+
+  def handle_event(view, _, socket) when view in ~w(equipment routes discover improve sets combat) do
     {:noreply, select(socket, view, socket.assigns.at, socket.assigns.set)}
   end
 
@@ -168,6 +188,10 @@ defmodule YapWeb.ExploreLive do
     {:noreply, update(socket, :improve_settings, &Map.put(&1, {at, set}, fields))}
   end
 
+  def handle_info({:set_settings, at, fields}, socket) do
+    {:noreply, update(socket, :set_settings, &Map.put(&1, at, fields))}
+  end
+
   def handle_info({:synergy_settings, settings}, socket) do
     {:noreply, assign(socket, synergy_settings: settings)}
   end
@@ -206,8 +230,31 @@ defmodule YapWeb.ExploreLive do
   # index from the originating editor no longer describes the current tree.
   defp revised(socket, ws, undo) do
     socket
+    |> reindex_settings(undo)
     |> assign(workspace: ws, undo: undo)
     |> select(socket.assigns.view, :current, socket.assigns.set)
+  end
+
+  # LiveView keeps weapon jobs while the planner moves between tabs. The
+  # same milestone can have a different index after saving an earlier tree.
+  defp reindex_settings(socket, %{inserted: index}), do: shift_settings(socket, index, 1)
+  defp reindex_settings(%{assigns: %{undo: %{inserted: index}}} = socket, nil), do: shift_settings(socket, index, -1)
+  defp reindex_settings(socket, _), do: socket
+
+  defp shift_settings(socket, index, offset) do
+    shift = fn
+      :current -> :current
+      ^index when offset == -1 -> nil
+      at when at >= index -> at + offset
+      at -> at
+    end
+
+    sets = for {at, fields} <- socket.assigns.set_settings, to = shift.(at), into: %{}, do: {to, fields}
+
+    improve =
+      for {{at, set}, fields} <- socket.assigns.improve_settings, to = shift.(at), into: %{}, do: {{to, set}, fields}
+
+    assign(socket, set_settings: sets, improve_settings: improve)
   end
 
   defp parse_outcome("skills"), do: :skills
@@ -267,12 +314,13 @@ defmodule YapWeb.ExploreLive do
          {:ok, tree} <- Trees.fetch(plan["revision"]),
          {:ok, picker} <- Picker.fetch(plan["version"], workspace.revision) do
       slots = Equipment.slots(set)
+      labels = Explore.Collection.labels(workspace.items)
 
       equipped =
         for slot <- slots, key = workspace.slots[slot], into: %{} do
           entry = workspace.items[key]
           item = picker.items[entry["item"]].summary
-          {slot, equipped_item(item, entry["label"])}
+          {slot, equipped_item(item, labels[key])}
         end
 
       character = tree.classes[plan["class"]]

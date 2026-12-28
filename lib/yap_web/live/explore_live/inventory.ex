@@ -15,12 +15,13 @@ defmodule YapWeb.ExploreLive.Inventory do
     {goal, _} = Goals.restore(tree, ws.plan["class"], Explore.snapshot(ws, assigns.at), ws.goals)
 
     selected = ws.slots[assigns.slot]
+    labels = Explore.Collection.labels(ws.items)
 
     owned =
       for {id, entry} <- ws.items,
           item = Equipment.catalogue_item(picker, entry["item"]),
           assigns.slot in item.slots do
-        label = Results.item_details(item.summary, entry)
+        label = Results.item_details(item.summary, Map.put(entry, "label", labels[id]))
 
         %{id: id, label: label, item: item.summary, search: Picker.search_text(item, label)}
       end

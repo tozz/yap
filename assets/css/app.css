@@ -7,8 +7,54 @@
  * `[data-phx-session]` `display: contents`, so `.app` is still a body child.
  */
 @layer base {
+  .app-width-notice {
+    display: none;
+  }
+
+  @media (width < 768px) {
+    .app-width-notice {
+      position: fixed;
+      inset: 0;
+      display: grid;
+      gap: 0.75rem;
+      place-content: safe center;
+      justify-items: center;
+      width: 100%;
+      max-width: none;
+      height: 100dvh;
+      max-height: none;
+      padding: 1.5rem;
+      overflow: auto;
+      font: 1rem / 1.5 var(--font-sans);
+      color: var(--color-text-muted);
+      text-align: center;
+      text-wrap: balance;
+      overflow-wrap: anywhere;
+      background: var(--color-background);
+
+      .compass {
+        font-size: 2rem;
+        color: var(--color-primary);
+      }
+
+      h1 {
+        font: 600 1.75rem / 1.2 var(--font-serif);
+        color: var(--color-text);
+      }
+
+      p {
+        max-width: 36ch;
+      }
+    }
+
+    .app-width-notice ~ :is(.app, .app-effects, .skip-link, #flash-group) {
+      display: none;
+    }
+  }
+
   @media (forced-colors: none) {
     .app :focus,
+    .app-width-notice:focus,
     .skip-link:focus {
       outline: none;
     }
@@ -85,6 +131,16 @@
     transition:
       backdrop-filter 0.4s,
       background 0.4s;
+  }
+}
+
+/* Manual popovers live outside the shell, above even a modal dialog. */
+@layer components.states {
+  @media (width < 768px) {
+    body > :is(.tooltip-bubble, #page-loading-bar) {
+      display: none;
+      transition: none;
+    }
   }
 }
 
@@ -174,10 +230,14 @@
     .app-sections {
       display: flex;
       gap: 1.25rem;
+      min-width: 0;
       height: 100%;
       margin-inline: auto;
+      overflow-x: auto;
+      scrollbar-width: thin;
     }
     .app-section {
+      flex: none;
       min-width: 2.75rem;
       font: 400 1.125rem var(--font-serif);
       color: var(--color-text-muted);
@@ -214,20 +274,8 @@
       color: var(--color-text-muted);
     }
     #open-build,
-    .app-section-picker,
     .app-planner-more {
       display: none;
-    }
-    .app-section-picker {
-      gap: 0.5rem;
-      align-items: center;
-      justify-content: center;
-      min-height: min(2.75rem, 56px);
-      margin-inline: auto;
-      font: 400 1rem var(--font-serif);
-      color: var(--color-primary);
-      white-space: nowrap;
-      border-bottom: 2px solid currentColor;
     }
     /* The drawer follows the inspector breakpoint. Navigation also
        responds to the actual font size when text alone is enlarged. */
@@ -277,6 +325,7 @@
       }
       .app-current {
         display: grid;
+        grid-template-columns: minmax(0, 1fr);
         align-content: center;
         min-width: 0;
         height: 100%;
@@ -300,66 +349,6 @@
       }
       &:has(.tree-workspace) .app-brand {
         display: none;
-      }
-    }
-    @container planner (width < 44rem) {
-      &:has(#view-explore) {
-        .app-sections {
-          display: none;
-        }
-        .app-section-picker {
-          display: inline-flex;
-        }
-      }
-    }
-    @container planner (width < 36rem) {
-      .app-sections {
-        display: none;
-      }
-      .app-section-picker {
-        display: inline-flex;
-      }
-      &:where(:has(.build-explorer)) #my-builds span:last-child,
-      #planner-login span:last-child {
-        display: none;
-      }
-      .app-header-inner,
-      .app-planner-nav {
-        gap: 0.375rem;
-      }
-    }
-    @container planner (width < 23rem) {
-      #open-build {
-        justify-content: center;
-        min-width: 44px;
-        span:last-child {
-          display: none;
-        }
-      }
-    }
-    @container planner (width < 20rem) {
-      &:has(.build-explorer) .app-brand {
-        display: none;
-      }
-      .app-header-inner {
-        --control-height: 44px;
-        --spacing: 4px;
-        padding-inline: max(env(safe-area-inset-left), 0.375rem) max(env(safe-area-inset-right), 0.375rem);
-      }
-      .app-header-inner,
-      .app-planner-nav {
-        gap: 0.125rem;
-      }
-      .app-section-picker {
-        gap: 0.25rem;
-        white-space: normal;
-      }
-      #my-builds span:last-child {
-        display: none;
-      }
-      #my-builds {
-        justify-content: center;
-        min-width: 44px;
       }
     }
   }

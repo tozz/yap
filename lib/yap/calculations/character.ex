@@ -5,7 +5,8 @@ defmodule Yap.Calculations.Character do
   Conversions use the original base and the destination's modifiers.
   """
 
-  alias Yap.Calculations.Rules
+  alias Yap.Calculations.{Requirements, Rules}
+  alias Yap.Gear.Equipment
 
   def supported?(%{gear: %{"patch" => patch}}), do: patch in ["1.0.0", "1.0.1"]
 
@@ -79,7 +80,15 @@ defmodule Yap.Calculations.Character do
     life = if not fixed and is_map_key(stats, :life_per_four_dex), do: [:dex | life], else: life
     evasion = stats[:evasion_to_armour] == 1
     shield = if is_map_key(stats, :shield_to_mana), do: [], else: [:shield]
-    shield = if is_map_key(stats, :life_to_shield), do: shield ++ life, else: shield
+
+    shield =
+      if is_map_key(stats, :life_to_shield) or
+           (is_map_key(stats, :shield_per_life) and not is_map_key(stats, :shield_to_mana)) do
+        shield ++ life
+      else
+        shield
+      end
+
     evade = if is_map_key(stats, :evasion_per_ten_int), do: [:evasion, :int, :all], else: [:evasion]
 
     direct = %{
@@ -122,27 +131,12 @@ defmodule Yap.Calculations.Character do
         max(1, round(life * (100 - conversion) * (100 + increased) * (100 + final) / 1_000_000))
       end
 
-    evasion = 7 + Map.get(stats, :evasion, 0)
-    bonus = div(attributes.int, 10) * Map.get(stats, :evasion_per_ten_int, 0)
-    evasion_stats = Map.update(stats, :evasion_percent, bonus, &(&1 + bonus))
-    converted = if stats[:evasion_to_armour] == 1, do: evasion, else: 0
-    armour = (Map.get(stats, :armour, 0) + converted) * 100 + evasion * Map.get(stats, :evasion_as_armour, 0)
-
-    # Eldritch Battery converts native shield before incoming life.
-    # A prohibition on having shield applies after both conversions.
-    native = if Map.has_key?(stats, :shield_to_mana), do: 0, else: Map.get(stats, :shield, 0)
-
-    shield =
-      if Map.has_key?(stats, :no_shield) do
-        0
-      else
-        rating(native + round(transferred), stats, :shield_percent)
-      end
+    {armour, evasion, shield} = defences(stats, items, attributes.int, maximum, round(transferred))
 
     %{
       life: maximum,
-      armour: rating(armour, stats, :armour_percent, 100),
-      evasion: rating(evasion - converted, evasion_stats, :evasion_percent),
+      armour: armour,
+      evasion: evasion,
       shield: shield,
       life_sources: %{
         level: level,
@@ -176,5 +170,115 @@ defmodule Yap.Calculations.Character do
   defp transfer(:shield_per_eight_helmet_armour, value, factor), do: div(value, 8) * factor
   defp transfer(_, value, factor), do: value * factor
 
-  defp rating(base, stats, key, scale \\ 1), do: max(0, round(base * (100 + Map.get(stats, key, 0)) / (100 * scale)))
+  defp defences(stats, items, int, life, transferred) do
+    staff =
+      if stats[:quarterstaff_defences_percent] && equipped(items, "Warstaff"),
+        do: stats.quarterstaff_defences_percent,
+        else: 0
+
+    shield = if stats[:shield_defences_percent], do: equipped(items, "Shield")
+    focus = if stats[:focus_shield_percent], do: equipped(items, "Focii")
+    body = items["body"]
+    shield_bonus = stats[:shield_defences_percent] || 0
+    final = stats[:armour_evasion_final] || 0
+    converted = stats[:evasion_to_armour] == 1
+    evasion = 7 + Map.get(stats, :evasion, 0)
+    gained = (stats[:evasion_as_armour] || 0) + if(converted, do: 100, else: 0)
+
+    # Keep Armour in hundredths until all conversions and modifiers have
+    # been applied. Converted Evasion uses its destination's modifiers.
+    raw = (Map.get(stats, :armour, 0) + requirement_bonus(stats, items)) * 100 + evasion * gained
+
+    armour =
+      rating(
+        raw,
+        staff + Map.get(stats, :armour_percent, 0),
+        final,
+        [
+          {armour_base(body, gained), stats[:body_armour_percent] || 0, stats[:body_armour_final] || 0},
+          {armour_base(shield, gained), shield_bonus, 0}
+        ],
+        100
+      )
+
+    evasion =
+      if converted do
+        0
+      else
+        bonus = div(int, 10) * Map.get(stats, :evasion_per_ten_int, 0)
+
+        doubled =
+          if stats[:double_outer_evasion] == 1 do
+            for slot <- ~w(helmet gloves boots), item = items[slot], Rules.applies?(item, :evasion, stats), reduce: 0 do
+              sum -> sum + local(item, :evasion)
+            end
+          else
+            0
+          end
+
+        half = if stats[:halve_body_evasion] == 1, do: -50, else: 0
+
+        rating(evasion + doubled, staff + bonus + Map.get(stats, :evasion_percent, 0), final, [
+          {local(body, :evasion), stats[:body_evasion_percent] || 0, half},
+          {local(shield, :evasion), shield_bonus, 0}
+        ])
+      end
+
+    # Eldritch Battery converts native Shield before incoming Life.
+    energy =
+      cond do
+        is_map_key(stats, :no_shield) ->
+          0
+
+        is_map_key(stats, :shield_to_mana) ->
+          rating(transferred, staff + Map.get(stats, :shield_percent, 0), 0, [])
+
+        true ->
+          from_life = if stats[:shield_per_life], do: div(life, stats.shield_per_life), else: 0
+          base = Map.get(stats, :shield, 0) + transferred + from_life
+
+          rating(base, staff + Map.get(stats, :shield_percent, 0), 0, [
+            {local(body, :shield), stats[:body_shield_percent] || 0, 0},
+            {local(items["helmet"], :shield), stats[:helmet_shield_percent] || 0, 0},
+            {focus_shield(focus, stats), stats[:focus_shield_percent] || 0, 0},
+            {local(shield, :shield), shield_bonus, 0}
+          ])
+      end
+
+    {armour, evasion, energy}
+  end
+
+  defp requirement_bonus(%{armour_from_strength_requirements: percent} = stats, items) do
+    total =
+      for slot <- ~w(helmet gloves boots), item = items[slot], reduce: 0 do
+        sum -> sum + Requirements.needed(item, :str, stats)
+      end
+
+    div(total * percent, 100)
+  end
+
+  defp requirement_bonus(_, _), do: 0
+
+  defp focus_shield(nil, _), do: 0
+  defp focus_shield(focus, stats), do: Map.get(Rules.item(focus, stats), :shield, 0)
+
+  defp equipped(items, family) do
+    Enum.find_value(items, fn {_, item} ->
+      if Equipment.family(item[:type]) == family, do: item
+    end)
+  end
+
+  defp local(nil, _), do: 0
+  defp local(item, key), do: Map.get(item.values, key, 0)
+  defp armour_base(item, gained), do: local(item, :armour) * 100 + local(item, :evasion) * gained
+
+  # Apply increases additively per source, multiply "more" or "less"
+  # separately, then round the combined rating just once.
+  defp rating(base, increase, final, slots, scale \\ 1) do
+    global = 100 + increase
+    remaining = base - Enum.sum_by(slots, &elem(&1, 0))
+    specific = Enum.sum_by(slots, fn {amount, extra, more} -> amount * (global + extra) * (100 + more) end)
+    total = (remaining * global * 100 + specific) * (100 + final)
+    max(0, round(total / (1_000_000 * scale)))
+  end
 end

@@ -113,7 +113,7 @@ export function details(editor) {
       panelSize = { height: h, width: w };
     }
     if (!transient && !sheet && sheetSize) {
-      // Leaving the phone layout should keep a temporary branch visible
+      // Leaving the details sheet should keep a temporary branch visible
       // and reserve the build's original view for when the preview closes.
       if (map.ascendancy !== editor.plan.ascendancy) camera.centerAscendancy();
       else if (previousCamera) camera.restore(previousCamera);

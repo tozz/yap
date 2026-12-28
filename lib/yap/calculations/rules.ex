@@ -8,7 +8,7 @@ defmodule Yap.Calculations.Rules do
   alias Yap.Calculations.Mechanics.Passive
   alias Yap.Calculations.PassiveText
 
-  @version 8
+  @version 9
   @stats %{
     "base_strength" => [:str],
     "base_dexterity" => [:dex],
@@ -56,6 +56,23 @@ defmodule Yap.Calculations.Rules do
     "ailment_threshold_+%" => [:ailment_threshold],
     "physical_damage_reduction_rating_+%" => [:armour_percent],
     "base_physical_damage_reduction_rating" => [:armour],
+    "base_physical_damage_reduction_rating_no_display" => [:armour],
+    "armour_+_from_%_strength_requirements_from_boots_gloves_helmets" => [:armour_from_strength_requirements],
+    "body_armour_grants_x_base_fire_damage_resistance_%" => [:body_fire],
+    "body_armour_grants_x_maximum_life_+%" => [:body_life_percent],
+    "body_armour_grants_x_strength_+%" => [:body_strength_percent],
+    "body_armour_+%" => [:body_armour_percent],
+    "ascendancy_titan_damage_reduction_rating_from_body_armour_+%_final" => [:body_armour_final],
+    "body_armour_evasion_rating_+%" => [:body_evasion_percent],
+    "maximum_energy_shield_from_body_armour_+%" => [:body_shield_percent],
+    "energy_shield_from_helmet_+%" => [:helmet_shield_percent],
+    "energy_shield_from_focus_+%" => [:focus_shield_percent],
+    "shield_armour_evasion_energy_shield_+%" => [:shield_defences_percent],
+    "armour_evasion_energy_shield_+%_while_wielding_quarterstaff" => [:quarterstaff_defences_percent],
+    "witchhunter_armour_evasion_+%_final" => [:armour_evasion_final],
+    "double_evasion_rating_from_gloves_helmets_boots" => [:double_outer_evasion],
+    "halve_evasion_rating_from_body" => [:halve_body_evasion],
+    "ascendancy_beidats_hand_energy_shield_+_per_X_maximum_life" => [:shield_per_life],
     "evasion_rating_%_to_gain_as_armour" => [:evasion_as_armour],
     "base_evasion_rating" => [:evasion],
     "base_maximum_energy_shield" => [:shield],
@@ -144,6 +161,7 @@ defmodule Yap.Calculations.Rules do
     "chill_effect_+%" => [:chill],
     "damaging_ailments_deal_damage_+%_faster" => [:faster],
     "base_poison_effect_+%" => [:poison],
+    "decay_inflicted_+%" => [:decay],
     "base_poison_duration_+%" => [:duration],
     "poison_duration_+%_against_slowed_enemies" => [:slowed_duration],
     "base_chance_to_poison_on_hit_%_vs_non_poisoned_enemies" => [:opening_chance],
@@ -356,6 +374,22 @@ defmodule Yap.Calculations.Rules do
   defp scope(:one_handed_damage), do: {:damage, :increase, :one_handed_weapons}
   defp scope(:one_handed_melee_damage), do: {:damage, :increase, :one_handed_melee_weapons}
   defp scope(:dual_attack_damage), do: {:attack_damage, :increase, :dual_wielding}
+  defp scope(:body_fire), do: {:fire, :add, :body}
+  defp scope(:armour_from_strength_requirements), do: {:armour, :gain, :strength_requirements}
+  defp scope(:body_life_percent), do: {:life, :increase, :body}
+  defp scope(:body_strength_percent), do: {:str, :increase, :body}
+  defp scope(:body_armour_percent), do: {:armour, :increase, :body}
+  defp scope(:body_armour_final), do: {:armour, :multiply, :body}
+  defp scope(:body_evasion_percent), do: {:evasion, :increase, :body}
+  defp scope(:body_shield_percent), do: {:shield, :increase, :body}
+  defp scope(:helmet_shield_percent), do: {:shield, :increase, :helmet}
+  defp scope(:focus_shield_percent), do: {:shield, :increase, :focus}
+  defp scope(:shield_defences_percent), do: {:defences, :increase, :shield}
+  defp scope(:quarterstaff_defences_percent), do: {:defences, :increase, :quarterstaff}
+  defp scope(:armour_evasion_final), do: {:armour_evasion, :multiply, :always}
+  defp scope(:double_outer_evasion), do: {:evasion, :double, :helmet_gloves_boots}
+  defp scope(:halve_body_evasion), do: {:evasion, :halve, :body}
+  defp scope(:shield_per_life), do: {:shield, :add, :per_maximum_life}
   defp scope(:attack_area_damage), do: {:area_damage, :increase, :attacks}
   defp scope(:life_to_shield), do: {:life, :convert, :always}
   defp scope(:final_life), do: {:life, :multiply, :always}
@@ -380,6 +414,7 @@ defmodule Yap.Calculations.Rules do
   defp scope(:unique_beast), do: {:unique_beast, :permission, :tame_beast}
   defp scope(:companion_efficiency), do: {:reservation_efficiency, :increase, :companion_skills}
   defp scope(:poison), do: {:poison_magnitude, :increase, :always}
+  defp scope(:decay), do: {:decay_inflicted, :increase, :always}
   defp scope(:bleed), do: {:bleeding_magnitude, :increase, :always}
   defp scope(:ignite), do: {:ignite_magnitude, :increase, :always}
   defp scope(:shock), do: {:shock_magnitude, :increase, :always}
@@ -583,6 +618,19 @@ defmodule Yap.Calculations.Rules do
       case Map.pop(values, :elemental_resistances) do
         {nil, rest} -> rest
         {n, rest} -> add(rest, %{fire: n, cold: n, lightning: n})
+      end
+
+    values =
+      if item[:slot] == "body" do
+        # A Smith's connected notables grant flat Armour on their own.
+        # The item bonuses require this body to pass the normal checks.
+        for {rule, key} <- [body_fire: :fire, body_life_percent: :life_percent, body_strength_percent: :str_percent],
+            amount = passives[rule],
+            reduce: values do
+          acc -> Map.update(acc, key, amount, &(&1 + amount))
+        end
+      else
+        values
       end
 
     for key <- item.flags, applies?(item, key, passives), into: values do

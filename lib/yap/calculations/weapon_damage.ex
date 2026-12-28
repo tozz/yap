@@ -24,6 +24,84 @@ defmodule Yap.Calculations.WeaponDamage do
   }
 
   def gains, do: @gains
+
+  @doc "Fill unlisted weapon types with zeroes after ranges have been validated."
+  def base(ranges) do
+    for type <- @types, into: %{} do
+      case ranges[type] do
+        nil -> {type, {0, 0}}
+        %{"min" => low, "max" => high} -> {type, {low, high}}
+      end
+    end
+  end
+
+  def gain_inputs(base) do
+    %{
+      all: combine(base, @types),
+      elements: combine(base, ~w(fire cold lightning)),
+      physical: base["physical"],
+      lightning: base["lightning"],
+      cold: base["cold"]
+    }
+  end
+
+  @doc "Average displayed damage after extra gains, before destination modifiers."
+  def attack_base(ranges, stats, conversion) do
+    amounts = base(ranges)
+    {a, b} = amounts["physical"]
+
+    # Inherent conversion happens before the second step of conversion
+    # and gain-as-extra. Neither second-step effect feeds the other.
+    inherent =
+      case conversion do
+        {destination, percent} ->
+          amounts
+          |> Map.put("physical", {a * (100 - percent) / 100, b * (100 - percent) / 100})
+          |> Map.update!(destination, fn {low, high} -> {low + a * percent / 100, high + b * percent / 100} end)
+
+        nil ->
+          amounts
+      end
+
+    damage = gained(inherent, stats, 0)
+
+    if Map.get(stats, :only_fire, 0) > 0 do
+      {low, high} = damage["fire"]
+      rest = Enum.sum(for {type, {x, y}} <- inherent, type != "fire", do: x + y)
+      %{"fire" => (low + high + rest * 75) / 200}
+    else
+      for {type, {low, high}} <- damage, into: %{}, do: {type, (low + high) / 200}
+    end
+  end
+
+  @doc "Apply each separate gain to the same input. Results are in hundredths."
+  def gained(base, stats, extra_physical) do
+    stats =
+      if extra_physical > 0, do: Map.update(stats, :extra_physical, extra_physical, &(&1 + extra_physical)), else: stats
+
+    sources = gain_inputs(base)
+
+    for {type, gains} <- @gains, into: %{} do
+      {low, high} = base[type]
+
+      amount =
+        for {source, key} <- gains, percentage = stats[key], reduce: {low * 100, high * 100} do
+          {low, high} ->
+            {a, b} = sources[source]
+            {low + a * percentage, high + b * percentage}
+        end
+
+      {type, amount}
+    end
+  end
+
+  defp combine(base, types) do
+    Enum.reduce(types, {0, 0}, fn type, {low, high} ->
+      {a, b} = base[type]
+      {low + a, high + b}
+    end)
+  end
+
   def types, do: @types
   def bounds, do: @bounds
 

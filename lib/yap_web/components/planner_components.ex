@@ -399,7 +399,7 @@ defmodule YapWeb.PlannerComponents do
         </button>
       </div>
       <button :if={!@shared} id="add-milestone" type="button" aria-label="Add milestone">
-        <span class="icon fa-light-plus" aria-hidden="true" /><span>Add<span class="suffix"> milestone</span></span>
+        <span class="icon fa-light-plus" aria-hidden="true" /><span>Add milestone</span>
       </button>
       <div class="actions" id="preview-actions" hidden>
         <button id="return-current" type="button">Back to build</button>

@@ -1,4 +1,4 @@
-<div id={@id} class="route-finder">
+<div id={@id} class="route-finder" data-explore-view>
   <section class="atlas" aria-label="Passive route preview">
     <RouteMap.canvas class={@class} revision={@revision} preview={@preview} />
     <div class="legend">
@@ -154,6 +154,13 @@
         </p>
       <% end %>
       <Estimates.target :if={result = preview_target(@selected, @experiment)} result={result} />
+      <.live_component
+        module={YapWeb.ExploreLive.CombatPanel}
+        id="combat-route"
+        current_scope={@current_scope}
+        source={{@workspace, @at, displayed_set(@selected, @set), @selected}}
+        eligibility={if @experiment && @experiment[:verdict], do: Experiment.status(@experiment)}
+      />
       <div class="summary" aria-live="polite">
         <strong>{@selected.budget.passive} / {@selected.budget.limit} shared</strong>
         <span :if={@goal.ascendancy}>{@selected.budget.ascendancy} / {@selected.budget.ascendancy_limit} Ascendancy</span>

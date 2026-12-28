@@ -8,6 +8,7 @@ import { guardDisabledControls } from "./components/disabled_controls";
 import { liveSocketStorage } from "./components/live_socket_storage";
 import { bindPageLoadingEvents, pageLoadingBar } from "./components/page_loading_bar";
 import { bindTooltips } from "./components/tooltips";
+import { connectWorkspace } from "./components/workspace";
 // Hooks
 import { DialogHook } from "./hooks/dialog";
 import { GoalPicker } from "./hooks/goal_picker";
@@ -29,8 +30,7 @@ bindTooltips();
 const loadingBar = pageLoadingBar();
 bindPageLoadingEvents(window, loadingBar);
 
-// connect if there are any LiveViews on the page
-liveSocket.connect();
+connectWorkspace(window, liveSocket);
 
 // expose liveSocket on window for web console debug logs and latency simulation:
 // >> liveSocket.enableDebug()

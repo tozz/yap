@@ -49,7 +49,8 @@ defmodule Yap.Calculations.Objective do
        {:fire_damage, "Fire damage", 10},
        {:cold_damage, "Cold damage", 10},
        {:lightning_damage, "Lightning damage", 10},
-       {:chaos_damage, "Chaos damage", 10}
+       {:chaos_damage, "Chaos damage", 10},
+       {:decay, "Decay inflicted", 15}
      ]},
     {"Attacks and spells",
      [

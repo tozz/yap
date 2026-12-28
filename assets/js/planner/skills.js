@@ -152,12 +152,6 @@ export function bindSkills(editor) {
       }
       links.append(button);
     }
-    if (row.supports.length) {
-      const names = element("p", row.supports.map((key) => tree.catalogue.gems.get(key).name).join(" · "));
-      names.className = "names";
-      names.setAttribute("aria-hidden", "true");
-      links.append(names);
-    }
     return links;
   }
 

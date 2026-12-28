@@ -5,6 +5,7 @@ This is a web application written in Elixir using the Phoenix web framework.
 - Use `mix precommit` alias when you are done with all changes and fix any pending issues
 - Use the already included and available `:req` (`Req`) library for HTTP requests, **avoid** `:httpoison`, `:tesla`, and `:httpc`. Req is included by default and is the preferred HTTP client for Phoenix apps
 - Use LiveView for UI, v1.2.
+- YAP supports browser viewports **768 CSS pixels and wider**, including exactly 768px. Below that width, show only the shared notice in `Layouts.app`. Keep the CSS cutoff in `assets/css/app.css` aligned with `assets/js/components/workspace.js`. Do not add phone layouts, duplicate phone controls or device detection. Preserve touch, short windows and compact panels inside supported viewports.
 - CSS is to be "bleeding edge", we have no need for backwards compatibility.
 - Pair rounded UI corners with `corner-shape: var(--control-corner-shape)` in the rule that owns the shape. Children that inherit `border-radius` must also inherit `corner-shape`. Keep true circles (spinners, progress rings, status dots, and explicitly circular variants) and progress/loading bars at `corner-shape: round`. Progress tracks and their indicators always have fully rounded ends; radius-only variants can use their component root's existing shape.
 - Add components freely, following the existing style in `assets/css/`, especially around layers. See the [CSS component conventions](#css-component-conventions) below. **Utilities are different — the bar is high.** See [What belongs in a utility](#what-belongs-in-a-utility).
@@ -20,6 +21,8 @@ This is a web application written in Elixir using the Phoenix web framework.
 - In HEEx, use `:if` to show an element and a block to choose between sections. When several attributes depend on the same condition, group them on the element for each case. Reuse an existing function clause or calculation when it already handles the alternative.
 
 ### Verifying visual and client-side work
+
+Check affected layouts at 768px and a representative desktop width. Skip phone design, screenshots and browser matrices below 768px. Only changes to the boundary itself need a check at 767px and across a resize back to 768px. This policy applies to design tools and delegated reviews as well.
 
 A headless browser is **not** a reliable instrument in this repo. Two failure modes have produced confidently wrong conclusions:
 

@@ -1,3 +1,4 @@
+import { waitForWorkspace } from "../components/workspace.js";
 import { setCount } from "../planner/allocations.js";
 import { showComparison } from "../planner/comparison.js";
 import { details } from "../planner/details.js";
@@ -452,6 +453,7 @@ export const Planner = {
         const restored = pending && (await validate(pending));
         if (restored) draft = pending;
         else if (!(await validate(draft))) throw new Error("Invalid build");
+        await waitForWorkspace(signal);
         if (signal.aborted) return;
         if (!draft.gem_revision) delete tree.catalogue;
         if (!draft.gear_revision) delete tree.equipment;

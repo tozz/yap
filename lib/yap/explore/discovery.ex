@@ -166,6 +166,7 @@ defmodule Yap.Explore.Discovery do
   def choices(ws, state, set, source, allowed) do
     slots = Enum.filter(Equipment.slots(set), &(&1 in allowed))
     equipped = Map.take(ws.slots, slots)
+    numbers = Explore.Collection.copy_numbers(ws.items)
 
     owned =
       for {instance, %{"item" => id} = item} <- ws.items, id == source.key do
@@ -191,7 +192,7 @@ defmodule Yap.Explore.Discovery do
         label: raw["label"],
         item: source.key,
         equipped: worn == slot,
-        index: i
+        index: numbers[instance] || 1
       }
     end
   end

@@ -1,0 +1,204 @@
+defmodule Yap.Calculations.Combat.Attack do
+  @moduledoc """
+  Identify the actions the player can actually take on one set. The
+  separate socket in Mirage Deadeye is an experiment, never a player row.
+  """
+  alias Yap.Calculations.{Chains, Grants, Mechanics, SkillRole}
+  alias Yap.Calculations.Chains.{Mirage, Validation}
+  alias Yap.Calculations.Interactions.{Context, Resources, Timing}
+
+  # Retain an unsupported proposal in the selector. A different attack
+  # is a separate experiment that needs an explicit choice.
+  def options(ctx, preferred) do
+    ctx
+    |> Context.ordered_skills()
+    |> Enum.flat_map(fn row ->
+      cond do
+        playable?(ctx, row) ->
+          [{row.name, row.key}]
+
+        row.key == preferred and SkillRole.role(ctx.gems[row.key], row.effects) == :damage ->
+          [{"#{row.name} · unavailable", row.key}]
+
+        true ->
+          []
+      end
+    end)
+  end
+
+  defp playable?(ctx, row) do
+    independent?(ctx, row) and Validation.skill(ctx, row) == :ok
+  end
+
+  defp independent?(ctx, row) do
+    hand = ctx.items["main" <> ctx.input.weapon_set]
+
+    is_nil(ctx.report.blockers[:generic_damage]) and
+      Chains.player_hit?(row.main) and
+      SkillRole.independent_attack?(row.effects, hand, ctx.totals) and
+      SkillRole.role(ctx.gems[row.key], row.effects) == :damage and
+      row.checked.stats["base_deal_no_damage"] != 1 and
+      row.checked.stats["supported_skill_is_triggered"] != 1 and
+      not Enum.any?(~w(CrossbowAmmoSkill DetonatesAfterTime), &(&1 in row.main["active_skill"]["types"]))
+  end
+
+  def select(ctx, key) do
+    selected = Enum.find(Context.ordered_skills(ctx), &(&1.key == key))
+    row = if selected && playable?(ctx, selected), do: selected
+
+    chain =
+      if row do
+        Enum.find_value([:decay, :vortex], fn kind ->
+          case Validation.check(kind, ctx, ctx, key) do
+            {:ok, chain} -> chain
+            _ -> nil
+          end
+        end)
+      end
+
+    mode =
+      cond do
+        is_nil(row) -> :none
+        chain -> chain.kind
+        row.main["id"] == "ViperStrikePlayer" -> :viper
+        true -> :direct
+      end
+
+    mirage = if row, do: Mirage.target(ctx, key)
+    {allies, missing} = allies(ctx)
+
+    %{
+      ctx: ctx,
+      row: row,
+      mechanic: mode,
+      repeat?: not is_nil(row) and Chains.repeated?(row.main),
+      condition: chain && chain.condition,
+      mirage: mirage,
+      allies: allies,
+      missing: missing,
+      unavailable: if(is_nil(row), do: reason(ctx, selected))
+    }
+  end
+
+  defp reason(ctx, nil) do
+    Enum.find_value(Context.ordered_skills(ctx), fn row ->
+      if SkillRole.role(ctx.gems[row.key], row.effects) == :damage do
+        restriction(ctx, row)
+      end
+    end) || List.first(ctx.report.blockers[:generic_damage] || []) ||
+      "No repeatable player attack on this set. Check the skills and equipped weapon in Weapon sets."
+  end
+
+  defp reason(ctx, selected) do
+    restriction(ctx, selected) || List.first(ctx.report.blockers[:generic_damage] || []) ||
+      "#{selected.name} cannot be used as a repeatable player attack."
+  end
+
+  defp restriction(ctx, row) do
+    case Validation.skill(ctx, row) do
+      {:error, reason} ->
+        "#{row.name} · #{reason}"
+
+      :ok ->
+        types = row.main["active_skill"]["types"]
+
+        cond do
+          "CrossbowAmmoSkill" in types -> "#{row.name} uses ammunition. Combat excludes attacks with reload timing."
+          "DetonatesAfterTime" in types -> "#{row.name} has a fuse. Delayed hits are excluded."
+          true -> nil
+        end
+    end
+  end
+
+  defp allies(ctx) do
+    keys = ctx.cost.companions
+    names = Enum.map(keys, &ally(ctx, &1))
+
+    cond do
+      not Mechanics.companions_allowed?(ctx.report, keys) ->
+        {[], "These companions cannot be active together on this set."}
+
+      nil in names ->
+        {[], "Check each companion’s reservation, skill and active set before including their damage."}
+
+      true ->
+        {names, nil}
+    end
+  end
+
+  defp ally(ctx, "SquireCompanionPlayer" = id) do
+    if available?(ctx, id) do
+      case ctx.squire do
+        {:ok, skill} -> "Squire · #{skill.name}"
+        {:error, _} -> nil
+        _ -> "Squire"
+      end
+    end
+  end
+
+  defp ally(ctx, id) do
+    case Context.source(ctx, id) do
+      nil ->
+        Enum.find_value(ctx.skills, fn {_, row} ->
+          if row.key == id and Validation.skill(ctx, row) == :ok, do: row.name
+        end)
+
+      source ->
+        if available?(ctx, id), do: source["active_skill"]["display_name"]
+    end
+  end
+
+  defp available?(ctx, id) do
+    source = Context.source(ctx, id)
+    not is_nil(source) and (Grants.spirit(source) == 0 or is_nil(ctx.report.blockers[:reservation]))
+  end
+
+  def configure(%{ctx: ctx, row: row} = attack, values, mode) do
+    rank =
+      case row do
+        nil -> nil
+        %{main: %{"id" => "ViperStrikePlayer"}} -> ctx.viper_rank || row.rank
+        _ -> row.rank
+      end
+
+    cooldown = if row, do: Timing.recharge(ctx, row)
+    cost = if row, do: cost(ctx, row, row.main, rank)
+
+    proof =
+      case attack.mechanic do
+        :decay -> Chains.evidence(:decay, ctx.input.scaling, values.herald)
+        :vortex -> Chains.evidence(:vortex, ctx.input.scaling, values.vortex)
+        _ -> nil
+      end
+
+    setup =
+      case {attack.mechanic, proof} do
+        {:decay, %{}} ->
+          %{mana: 0, life: 0}
+
+        {:vortex, %{effect: effect}} ->
+          cost(ctx, %{links: []}, effect, values.vortex)
+
+        _ ->
+          nil
+      end
+
+    Map.merge(attack, %{
+      rank: rank,
+      cooldown: cooldown,
+      ms: values[:attack_ms],
+      cost: cost,
+      setup: setup,
+      proof: proof,
+      use?: mode == :full and is_map(proof),
+      mode: mode
+    })
+  end
+
+  defp cost(ctx, row, effect, rank) do
+    case Context.mana(effect, rank) do
+      n when is_integer(n) -> Resources.attack_cost(ctx, row, n)
+      _ -> nil
+    end
+  end
+end

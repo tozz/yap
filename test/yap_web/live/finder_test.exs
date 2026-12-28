@@ -1085,6 +1085,10 @@ defmodule YapWeb.FinderTest do
     preview = projection(view)
     assert preview["set"] == "1"
     assert has_element?(view, "#route-controls", "map shows set I")
+    view |> element("#combat-route-open") |> render_click()
+    assert has_element?(view, "#combat-route-form")
+    assert has_element?(view, "#combat-route .pair", "Set I")
+    view |> with_target("#combat-route") |> render_click("dismiss", %{})
     assert has_element?(view, "#preview-complete .cost", "−6")
     assert "59915" in preview["added"]
     refute "59915" in preview["removed"]
@@ -1644,5 +1648,36 @@ defmodule YapWeb.FinderTest do
       preview = %{"allocated" => %{"11312" => value}}
       assert %{grants: [%{tabs: [%{name: ^name}]}]} = Passives.inspect_node(ctx, "11312", preview, "1")
     end
+  end
+
+  test "weapon jobs follow their milestone on insertion and undo", %{view: view} do
+    select = fn at -> view |> form("#explore-snapshot", %{"at" => at}) |> render_change() end
+    job = fn name -> has_element?(view, "#job-1 option[selected][value=#{name}]") end
+
+    view |> element("#show-sets") |> render_click()
+    select.("0")
+    view |> form("#set-settings", %{"1" => "defence", "points" => "12"}) |> render_change()
+    assert job.("defence")
+    select.("current")
+    view |> element("#show-routes") |> render_click()
+    view |> element("#clear-route") |> render_click()
+    if has_element?(view, "#plan-tree"), do: view |> element("#plan-tree") |> render_click()
+    view |> settings_form(%{attack_damage: "10", level: "4", campaign: "0"}) |> render_change()
+    generate(view)
+    view |> element("#route-milestone") |> render_click()
+    view |> form("#confirm-route-form", name: "First steps", position: "0") |> render_submit()
+    assert has_element?(view, "#route-saved", "Saved milestone 1 · First steps")
+    view |> element("#show-sets") |> render_click()
+    select.("0")
+    assert job.("packs")
+    select.("1")
+    assert job.("defence")
+    select.("current")
+
+    view |> element("#show-routes") |> render_click()
+    view |> element("#undo-route") |> render_click()
+    view |> element("#show-sets") |> render_click()
+    select.("0")
+    assert job.("defence")
   end
 end

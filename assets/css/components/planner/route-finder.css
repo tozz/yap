@@ -1,5 +1,5 @@
 @layer components {
-  @scope (.route-finder) to (.route-confirmation, .goal-library) {
+  @scope (.route-finder) to (.route-confirmation, .goal-library, .combat-panel) {
     @layer defaults {
       :scope {
         display: grid;
@@ -447,20 +447,6 @@
           border-width: 1px 0 0;
           border-radius: 0;
           corner-shape: var(--control-corner-shape);
-        }
-      }
-      @media (width < 32rem) {
-        :scope:has(#route-objective) .map {
-          height: clamp(13.5rem, 26dvh, 20rem);
-        }
-      }
-      @media (width < 24rem) {
-        .tools:has([data-action="ascendancy"]:not([hidden])) .caption {
-          display: none;
-        }
-        .alternative {
-          grid-template-columns: 1fr auto 2rem 2rem;
-          padding-inline: 0.375rem;
         }
       }
     }

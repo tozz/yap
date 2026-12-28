@@ -33,38 +33,32 @@ test("Explore opens the acknowledged milestone and set, and blocks navigation du
       return elements.get(id);
     },
   };
-  globalThis.ResizeObserver = class {
-    observe() {}
-    disconnect() {}
-  };
   t.after(() => {
     delete globalThis.window;
     delete globalThis.document;
-    delete globalThis.ResizeObserver;
   });
   const sections = bindSections(editor);
-  const desktop = elements.get("view-explore");
-  const compact = elements.get("view-explore-mobile");
-  assert.ok(desktop.disabled && compact.disabled);
+  const explore = elements.get("view-explore");
+  assert.ok(explore.disabled);
   editor.saveState = "saved";
   sections.saved();
-  assert.ok(!desktop.disabled && !compact.disabled);
-  desktop.click();
+  assert.ok(!explore.disabled);
+  explore.click();
   editor.timeline.preview = undefined;
   editor.set = null;
-  compact.click();
+  explore.click();
   editor.notes.flush = () => {
     editor.saveState = "saving";
   };
-  compact.click();
-  assert.ok(desktop.disabled && compact.disabled);
+  explore.click();
+  assert.ok(explore.disabled);
   assert.deepEqual(navigations, [
     "https://yap.test/builds/123/explore?sequence=17&set=2&milestone=0",
     "https://yap.test/builds/123/explore?sequence=17",
   ]);
   editor.account = false;
   sections.saved();
-  assert.ok(desktop.hidden && compact.hidden);
+  assert.ok(explore.hidden);
   controller.abort();
-  assert.ok(desktop.disabled && compact.disabled);
+  assert.ok(explore.disabled);
 });

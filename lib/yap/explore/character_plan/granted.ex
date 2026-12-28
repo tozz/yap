@@ -18,7 +18,7 @@ defmodule Yap.Explore.CharacterPlan.Granted do
 
   defp pinned_focus(d) do
     if d.mechanic == nil and d.synergy == nil do
-      Enum.find(~w(52006 38813), &is_map_key(d.pins, &1))
+      Enum.find(~w(52006 38813 34817 5817), &is_map_key(d.pins, &1))
     end
   end
 

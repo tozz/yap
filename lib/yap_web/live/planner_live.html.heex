@@ -43,47 +43,6 @@
               disabled
             >Explore</button>
           </span>
-          <button
-            type="button"
-            class="app-section-picker"
-            id="current-section"
-            popovertarget="planner-sections"
-            style="anchor-name: --planner-sections"
-            phx-update="ignore"
-            disabled
-          >
-            <span id="section-label">Passive tree</span>
-            <span class="icon fa-light-chevron-down sm" aria-hidden="true" />
-          </button>
-          <span
-            id="planner-sections"
-            popover
-            class="dropdown section-picker"
-            style="position-anchor: --planner-sections"
-          >
-            <button
-              :for={{key, label, panel} <- sections}
-              type="button"
-              class="item"
-              id={"view-#{key}-mobile"}
-              aria-current={key == "tree" && "page"}
-              aria-controls={panel}
-              phx-update="ignore"
-              disabled
-            >
-              {label}
-            </button>
-            <button
-              :if={@current_scope && @live_action == :edit}
-              id="view-explore-mobile"
-              hidden={is_nil(@plan)}
-              type="button"
-              class="item"
-              data-path={~p"/builds/#{@build_id}/explore"}
-              phx-update="ignore"
-              disabled
-            >Explore</button>
-          </span>
           <span id="save-status" phx-update="ignore" role="status">{if @live_action == :shared, do: "Read-only"}</span>
         </span>
         <% {action, label, icon} = share_action(@live_action) %>

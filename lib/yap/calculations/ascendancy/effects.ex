@@ -74,6 +74,15 @@ defmodule Yap.Calculations.Ascendancy.Effects do
     end
   end
 
+  defp verified?(source, {:grant, "ArchonOfChayulaPlayer"}, grants) do
+    with [%{"id" => "ArchonOfChayulaPlayer"} = archon | _] <- grants[source["granted_skill"]]["effects"] do
+      Yap.Calculations.Interactions.Context.constant?(archon, "active_skill_requires_X_glory", 100) and
+        Yap.Calculations.Interactions.Context.constant?(archon, "active_skill_generates_mp_%_glory_per_chaos_hit", 100)
+    else
+      _ -> false
+    end
+  end
+
   defp verified?(source, {:grant, effect}, grants) do
     match?(
       %{"effects" => [%{"id" => ^effect, "active_skill" => active} | _]} when is_map(active),
@@ -160,6 +169,8 @@ defmodule Yap.Calculations.Ascendancy.Effects do
       companion: Enum.any?(ids, &(&1 in ~w(SkillGemTameBeast SkillGemWolfPack SkillGemRhoaMount))),
       tame: "SkillGemTameBeast" in ids,
       procession: Map.has_key?(fixed, "38813"),
+      dreamer: Map.has_key?(fixed, "34817") and attack and Map.get(totals, :only_fire, 0) <= 0,
+      dodge: not has?(player, "DodgeReplacement"),
       sanguimancy: Map.has_key?(fixed, "8415"),
       glory: has?(player, "CanGainGlory") or Map.has_key?(fixed, "7040")
     }

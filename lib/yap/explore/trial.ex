@@ -46,7 +46,7 @@ defmodule Yap.Explore.Trial do
     target = trial.equip && slots[trial.equip.slot]
     trial = %{trial | target: target, move_from: move_from(trial.equip, slots, hands)}
     planned = place(slots, trial)
-    warning = guide_pairing(planned, hands, picker, report)
+    warning = guide_pairing(planned, picker, report)
 
     with %{slot: other, interim: :promote} <- trial.move_from,
          true <- not is_nil(warning) and is_nil(target["interim"]),
@@ -68,7 +68,9 @@ defmodule Yap.Explore.Trial do
     end
   end
 
-  defp guide_pairing(slots, hands, picker, report) do
+  def guide_pairing(slots, picker, report) do
+    hands = ["main" <> report.set, "off" <> report.set]
+
     weapons =
       for hand <- hands, target = picker.items[slots[hand]["item"]], into: %{} do
         {hand, %{type: target.class, tags: [], unique: String.starts_with?(target.summary.id, "unique:")}}
@@ -179,7 +181,11 @@ defmodule Yap.Explore.Trial do
         slots
 
       previous ->
-        target = %{"item" => id, "importance" => "essential"}
+        target =
+          case id do
+            "unique:" <> _ -> %{"item" => id, "importance" => "essential"}
+            "base:" <> _ -> %{"item" => id, "stats" => []}
+          end
 
         case previous["interim"] do
           %{"item" => other} = interim when other != id ->

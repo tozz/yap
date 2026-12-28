@@ -114,15 +114,6 @@
       :scope.wide {
         min-width: var(--container-xs);
       }
-
-      :scope.section-picker {
-        min-width: min(11rem, 100dvw - 1rem);
-        position-area: block-end;
-
-        .item {
-          min-height: 2.75rem;
-        }
-      }
     }
 
     @layer states {
@@ -154,19 +145,6 @@
         background: var(--color-dropdown-item-active);
         &:focus-visible {
           background: var(--color-focus-tint);
-        }
-      }
-
-      :scope.section-picker .item[aria-current] {
-        text-decoration: underline;
-        text-underline-offset: 0.25em;
-      }
-
-      /* Once the tabs replace the anchor, a fading menu would jump to the viewport corner. */
-      @container planner (width >= 36rem) {
-        :scope.section-picker {
-          display: none;
-          transition: none;
         }
       }
 

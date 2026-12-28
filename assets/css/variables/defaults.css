@@ -127,10 +127,6 @@
     @media (width < 75rem) {
       --map-inset: 1rem;
     }
-    @media (width < 48rem) {
-      --bar-height: 3.5rem;
-      --map-inset: 0.75rem;
-    }
     @media (height < 30rem) {
       --map-inset: min(0.75rem, 12px);
     }

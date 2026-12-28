@@ -31,57 +31,10 @@
 
       @media (max-height: 500px) {
         :scope {
-          padding-bottom: min(1rem, 5dvh);
-        }
-      }
-
-      @media (max-width: 500px), (max-height: 500px) {
-        :scope {
           --spacing: 4px;
           --control-height: min(2.75rem, 48px);
           --control-height-sm: min(2.75rem, 44px);
-        }
-      }
-    }
-
-    @layer variants {
-      /* Mobile bottom sheet used by compact, modal menus and option panels. */
-      :scope.bottom-sheet {
-        inset: auto 0 0;
-        width: 100%;
-        max-width: var(--container-2xl);
-        max-height: none;
-        padding: calc(var(--spacing) * 2) calc(var(--spacing) * 2 + env(safe-area-inset-right, 0px))
-          calc(var(--spacing) * 2 + env(safe-area-inset-bottom, 0px)) calc(var(--spacing) * 2 + env(safe-area-inset-left, 0px));
-        margin: 0 auto;
-
-        > .dialog-panel {
-          width: 100%;
-          max-width: none;
-          max-height: min(75svh, 36rem);
-          margin: 0;
-        }
-
-        > .dialog-panel > .dialog-header {
-          gap: calc(var(--spacing) * 2);
-          padding: calc(var(--spacing) * 2) calc(var(--spacing) * 4);
-        }
-
-        > .dialog-panel > .dialog-header > .dialog-close {
-          position: static;
-          min-inline-size: calc(var(--spacing) * 11);
-          min-block-size: calc(var(--spacing) * 11);
-          padding: var(--spacing);
-          margin-left: 0;
-        }
-
-        > .dialog-panel > .dialog-header > .dialog-close > .icon {
-          --icon-width: 24px;
-          --icon-height: 24px;
-        }
-
-        > .dialog-panel > .dialog-body {
-          padding-top: calc(var(--spacing) * 2);
+          padding-bottom: min(1rem, 5dvh);
         }
       }
     }
@@ -103,14 +56,6 @@
         }
       }
 
-      :scope.bottom-sheet[open] {
-        animation: bottom-sheet-enter var(--animation-duration) ease-out forwards;
-      }
-
-      :scope.bottom-sheet.closing {
-        animation: bottom-sheet-exit var(--animation-duration) ease-out forwards;
-      }
-
       @media (prefers-reduced-motion: reduce) {
         :scope[open] {
           opacity: 1;
@@ -130,18 +75,6 @@
             opacity: 0;
             animation: none;
           }
-        }
-
-        :scope.bottom-sheet[open] {
-          opacity: 1;
-          translate: 0;
-          animation: none;
-        }
-
-        :scope.bottom-sheet.closing {
-          opacity: 0;
-          translate: 0;
-          animation: none;
         }
       }
 
@@ -299,27 +232,5 @@
   }
   to {
     opacity: 0;
-  }
-}
-
-@keyframes bottom-sheet-enter {
-  from {
-    opacity: 0;
-    translate: 0 100%;
-  }
-  to {
-    opacity: 1;
-    translate: 0;
-  }
-}
-
-@keyframes bottom-sheet-exit {
-  from {
-    opacity: 1;
-    translate: 0;
-  }
-  to {
-    opacity: 0;
-    translate: 0 100%;
   }
 }

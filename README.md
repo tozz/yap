@@ -2,6 +2,8 @@
 
 YAP is an independent Path of Exile 2 build planner built with Phoenix LiveView and PostgreSQL. Choose a class or open **Explore Arc Stormweaver**, plan a route on the passive tree, link gems in **Skills** and plan item targets in **Gear**. Save milestones, write a guide in **Notes** or export a snapshot for the game.
 
+Use a browser window at least 768 pixels wide. If you narrow the window, widen it again to return to your work.
+
 ## Planning and saving
 
 - Press `/` to search. Enter returns focus to the tree with the blue match rings intact. To inspect a result, click it or choose it with the arrow keys before pressing Enter. Escape closes the list. **Clear search** restores the whole tree.
@@ -67,13 +69,13 @@ Either change takes one **Undo** to reverse.
 
 ## Notes
 
-Open **Notes** beside Gear. On narrow phones, tap the current section at the top and choose **Notes**. Write the build overview and scroll through the milestones in order. Each milestone has its own instructions, even if titles repeat. The overview allows 8,000 characters and each milestone allows 2,000, measured in UTF-16 units.
+Open **Notes** beside Gear. Write the build overview and scroll through the milestones in order. Each milestone has its own instructions, even if titles repeat. The overview allows 8,000 characters and each milestone allows 2,000, measured in UTF-16 units.
 
 Typing saves after a short pause or when you leave a field. **Undo** and **Redo** apply to grouped edits. In a text field, keyboard undo uses the browser’s text history. Go **Back to build** to edit while previewing. Deleting a milestone removes its instructions and Undo restores both.
 
 ## Sharing a revision
 
-Choose **Share → Create link** after the build saves. On a phone, open **More → Share**. The dialog identifies the spent points, milestone count, revision and tree. The link only appears after YAP stores the snapshot. Use **Copy link** or select the field and copy it manually.
+Choose **Share → Create link** after the build saves. In a compact window, open **More → Share**. The dialog identifies the spent points, milestone count, revision and tree. The link only appears after YAP stores the snapshot. Use **Copy link** or select the field and copy it manually.
 
 Device builds are saved in the browser. Gear lookups send search terms, slot and item references to YAP. The full plan is sent when you share a snapshot or copy the build to your account. For account builds, the server publishes the acknowledged revision it has on file. The link includes the saved name, class, allocations, weapon sets, skills, supports, gear targets and milestones. It omits private drafts, previous revisions, account information and the original build ID.
 
@@ -157,6 +159,8 @@ The server checks item levels, attributes, hand conflicts, weapon restrictions a
 A partial estimate includes only known contributions. If a blank attribute roll could activate another item and change a result, Explore flags that result and identifies the missing roll. For example, Dexterity on a dagger can enable an off-hand weapon that changes the poison estimate. Equipment above your character level cannot activate this way.
 
 ### Check what happens during combat
+
+Open **Explore → Combat** to test a 30-second rotation or compare two equipped weapon sets. Choose **Compare combat** on a Weapon sets proposal, a route, an Improve result or a generated character to try it before saving. The [comparison guide](docs/explore-combat.md) starts with Whirling Blades and Dreamer’s Wrath, then covers Blazing Vortex, poison, companions and survival under repeated hits. Missing damage stays unmeasured.
 
 Open **Combat check** on a supported plan or in **Explore → Equipment**. Compare **First action**, **Packs** and **Boss without adds**. Use **Adjust assumptions** to try a different attack rate, delay a pickup or remove critical hits. The [combat guide](docs/explore-interactions.md) walks through Whirling Blades, Viper Strike, the Knight and Squire, curses and the Ritualist. Examples use the selected set and stay private. Changing an assumption leaves the build, equipment and route goals untouched.
 
@@ -253,7 +257,9 @@ Select a scenario or another path to inspect the tree. **Compare both replans** 
 
 **Replace current tree** changes the passives only, with confirmation and Undo. Both save dialogs show the outcome for each weapon set using the items the character will actually wear at the saved level. Expand the passive counts to check individual changes. The original goals stay independent of the temporary search constraints.
 
-See [planning with weapon sets](docs/explore-weapon-sets.md) for the next steps on skill recommendations, reservation costs and changes when switching sets.
+### Weapon sets
+
+Open **Explore → Weapon sets**. Give each set a job, choose what to keep on every set and preview the skills, grants and reservations that change when you switch. Try Whirling Blades on an Acolyte of Chayula or Ice Shot with The Flame of Hope. **Plan shared and set passives** uses your saved goals and point limits. Review the proposed changes before saving a private copy. See [the weapon sets guide](docs/explore-weapon-sets.md) for examples and the limits of the search.
 
 ### Find a passive route
 
