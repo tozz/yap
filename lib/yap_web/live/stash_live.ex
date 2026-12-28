@@ -63,7 +63,11 @@ defmodule YapWeb.StashLive do
   @impl true
   def handle_event("close", _, socket), do: {:noreply, dismiss(socket)}
 
-  def handle_event("back", _, %{assigns: %{modal: :new}} = socket) do
+  def handle_event("back", _, %{assigns: %{modal: :new, variants: [_ | _]}} = socket) do
+    {:noreply, assign(socket, modal: :variants, entry: nil)}
+  end
+
+  def handle_event("back", _, %{assigns: %{modal: modal}} = socket) when modal in [:new, :variants] do
     {:noreply, refresh_picker(socket)}
   end
 
@@ -92,10 +96,36 @@ defmodule YapWeb.StashLive do
     end
   end
 
+  def handle_event("choose", %{"id" => id}, %{assigns: %{modal: :variants}} = socket) do
+    case Enum.find(socket.assigns.variants, &(&1.item.id == id)) do
+      nil -> {:noreply, socket}
+      entry -> {:noreply, assign(socket, entry: entry, modal: :new)}
+    end
+  end
+
   def handle_event("paste", %{"equipment" => %{"text" => text}}, %{assigns: %{modal: :find}} = socket) do
-    case Paste.read(socket.assigns.pin, text) do
-      {:ok, entry} -> {:noreply, assign(socket, entry: entry, modal: :new, error: nil)}
-      {:error, reason} -> {:noreply, assign(socket, error: paste_error(reason))}
+    {:noreply, review_paste(socket, text)}
+  end
+
+  # A paste may cross a season switch or catalogue refresh. Resolve the
+  # destination on the server and only accept the one the player saw.
+  def handle_event(
+        "paste-item",
+        %{"stash" => stash, "gear" => revision, "equipment" => %{"text" => text}},
+        %{assigns: %{modal: modal}} = socket
+      )
+      when modal in [nil, :find] and is_binary(text) do
+    picker = if modal == :find, do: socket, else: open_picker(socket)
+
+    case picker.assigns do
+      %{modal: :find, pin: %{revision: ^revision, stash_id: ^stash}} ->
+        {:noreply, review_paste(picker, text)}
+
+      _ ->
+        socket = if is_nil(modal), do: close(picker), else: picker
+
+        {:noreply,
+         put_flash(socket, :error, "The stash or Gear version changed. Check the destination and paste again.")}
     end
   end
 
@@ -149,16 +179,7 @@ defmodule YapWeb.StashLive do
     {:noreply, refresh(socket, id)}
   end
 
-  def handle_event("add", _, socket) do
-    socket = refresh(socket)
-    s = socket.assigns
-    revision = if s.filters["gear"] == "", do: s.preferred, else: s.filters["gear"]
-
-    case Enum.find(s.catalogues, List.first(s.catalogues), &(&1.revision == revision)) do
-      nil -> {:noreply, socket}
-      pin -> {:noreply, socket |> assign(:modal, :find) |> search(pin, "", s.filters["slot"], 0)}
-    end
-  end
+  def handle_event("add", _, socket), do: {:noreply, open_picker(socket)}
 
   def handle_event(action, %{"id" => id}, %{assigns: %{selected: %{id: id} = row}} = socket)
       when action in ~w(edit duplicate) do
@@ -192,14 +213,18 @@ defmodule YapWeb.StashLive do
 
   # A rename, archive or unrelated profile edit should not discard a draft.
   # Keep the original write guard when the copy or any of its uses changed.
-  def handle_info(:stash_changed, %{assigns: %{modal: modal} = s} = socket) when modal in [:edit, :duplicate, :new] do
-    pin =
+  def handle_info(:stash_changed, %{assigns: %{modal: modal} = s} = socket)
+      when modal in [:edit, :duplicate, :new, :variants] do
+    socket =
       case current(socket) do
-        {:ok, inventory} when inventory.stash.id == s.pin.stash_id -> draft_pin(s, inventory)
-        _ -> nil
+        {:ok, inventory} when inventory.stash.id == s.pin.stash_id ->
+          assign(socket, stash: inventory.stash, pin: draft_pin(s, inventory) || s.pin)
+
+        _ ->
+          socket
       end
 
-    {:noreply, assign(socket, pin: pin || s.pin, reload_on_close: true)}
+    {:noreply, assign(socket, reload_on_close: true)}
   rescue
     _ in [DBConnection.ConnectionError, Postgrex.Error] -> {:noreply, assign(socket, reload_on_close: true)}
   end
@@ -257,7 +282,7 @@ defmodule YapWeb.StashLive do
 
   defp failed(socket, _), do: assign(socket, error: "Could not change this item. Reload your stash and try again.")
 
-  defp close(socket), do: assign(socket, modal: nil, error: nil, entry: nil, page: nil)
+  defp close(socket), do: assign(socket, modal: nil, error: nil, entry: nil, page: nil, variants: nil)
 
   defp dismiss(%{assigns: %{reload_on_close: true}} = socket), do: socket |> close() |> refresh()
   defp dismiss(socket), do: close(socket)
@@ -265,7 +290,7 @@ defmodule YapWeb.StashLive do
   defp valid_slot?(slot), do: slot == "" or Enum.any?(@slots, &(elem(&1, 1) == slot))
   defp valid_query?(query), do: is_binary(query) and byte_size(query) <= 320 and String.valid?(query)
 
-  defp draft_pin(%{modal: :new, pin: pin}, inventory) do
+  defp draft_pin(%{modal: modal, pin: pin}, inventory) when modal in [:new, :variants] do
     # A new item has no previous copy. Preserve the build destination check.
     case Enum.find(inventory.catalogues, &(&1.revision == pin.revision and &1.count >= pin.count)) do
       nil -> nil
@@ -281,6 +306,26 @@ defmodule YapWeb.StashLive do
       end
     end)
   end
+
+  defp open_picker(socket) do
+    socket = refresh(socket)
+
+    case socket.assigns.default_pin do
+      nil -> socket
+      pin -> socket |> assign(:modal, :find) |> search(pin, "", socket.assigns.filters["slot"], 0)
+    end
+  end
+
+  defp review_paste(socket, text) do
+    case Paste.read(socket.assigns.pin, text) do
+      {:ok, entry} -> assign(socket, entry: entry, modal: :new, error: nil)
+      {:choose, variants} -> assign(socket, variants: variants, modal: :variants, error: nil)
+      {:error, reason} -> assign(socket, error: paste_error(reason))
+    end
+  end
+
+  defp catalogue_items(nil, page), do: page.items
+  defp catalogue_items(variants, _), do: Enum.map(variants, & &1.item)
 
   defp refresh_picker(socket) do
     s = socket.assigns
@@ -309,7 +354,7 @@ defmodule YapWeb.StashLive do
 
     result = Stash.search(pin, query, slot, offset)
     form = to_form(%{"query" => query, "slot" => slot, "gear" => pin.revision}, as: :catalogue)
-    assign(socket, pin: pin, catalogue_form: form, start: offset, page: result, error: nil)
+    assign(socket, pin: pin, catalogue_form: form, start: offset, page: result, error: nil, variants: nil)
   end
 
   defp refresh(socket, id \\ nil) do
@@ -338,12 +383,16 @@ defmodule YapWeb.StashLive do
     page = Enum.slice(rows, offset, @page_size)
     target = id || (s.selected && s.selected.id)
     selected = Enum.find(page, List.first(page), &(&1.id == target))
+    preferred = get_in(inventory.builds, [s.origin, :revision]) || s.preferred
+    revision = if s.filters["gear"] == "", do: preferred, else: s.filters["gear"]
+    catalogues = inventory.catalogues
 
     socket
     |> assign(
       stash: inventory.stash,
       seasons: inventory.seasons,
-      preferred: get_in(inventory.builds, [s.origin, :revision]) || s.preferred,
+      preferred: preferred,
+      default_pin: Enum.find(catalogues, List.first(catalogues), &(&1.revision == revision)),
       reload_on_close: false,
       switch_form: to_form(%{"stash" => inventory.stash.id}, as: nil),
       filter_form: to_form(s.filters, as: :filter),
@@ -362,13 +411,13 @@ defmodule YapWeb.StashLive do
   defp move(offset, "next", total), do: min(offset + @page_size, page_start(total - 1))
   defp move(offset, "prev", _), do: max(offset - @page_size, 0)
 
-  defp paste_error(:ambiguous), do: "Several versions match that item. Choose the exact variant below."
   defp paste_error(:conflicting_totals), do: "The copied totals disagree. Paste one item or choose it below."
   defp paste_error(:level), do: "The required level doesn't match this Gear version. Check the version and item."
   defp paste_error(:unknown), do: "No exact match for this Gear version. Try another version or find the base below."
   defp paste_error(_), do: "Paste one English item including its rarity, name and base, or choose it below."
 
   defp title(:find), do: "Add item"
+  defp title(:variants), do: "Choose an item variant"
   defp title(:new), do: "Review item"
   defp title(:duplicate), do: "Duplicate item"
   defp title(:edit), do: "Edit item"

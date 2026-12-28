@@ -23,7 +23,7 @@
       phx-target={@myself}
     >
       <div class="line">
-        <h3 id="socket-name">{@inspected.name}</h3>
+        <h3 id="socket-name" data-game-tip={@inspected.tip}>{@inspected.name}</h3>
         <button
           type="button"
           class="btn sm"
@@ -35,8 +35,10 @@
         </button>
       </div>
       <small>{status(@inspected, @selected, @goal, @set)}</small>
-      <p :for={text <- @inspected.stats}>{text}</p>
-      <p :if={@inspected.options != [] && @inspected.choice} id="socket-choice">{@inspected.choice}</p>
+      <p :for={text <- @inspected.stats} data-game-tip={RouteMap.grant_tip(@inspected.grants, text)}>{text}</p>
+      <p :if={@inspected.options != [] && @inspected.choice} id="socket-choice" data-game-tip={@inspected.tip}>
+        {@inspected.choice}
+      </p>
       <RouteMap.grant_details grants={@inspected.grants} />
       <p :if={!@experiment && !@inspected.targetable} class="hint">Only shared passives can be required or excluded.</p>
       <div :if={!@experiment && @inspected.targetable} class="actions">
@@ -52,6 +54,7 @@
         >Require</button>
         <button
           :for={{label, value} <- @inspected.options}
+          data-game-tip={@inspected.option_tips[value]}
           type="button"
           class="btn soft option"
           phx-click="pin"
@@ -183,6 +186,7 @@
         <summary>Why these Ascendancy passives?</summary>
         <button
           :for={entry <- @selected.insights.branches}
+          data-game-tip={Enum.find_value(@ascended, fn node -> if node.key == entry.key, do: node.tip end)}
           type="button"
           class="node"
           phx-click="inspect"
@@ -239,6 +243,7 @@
         </p>
         <button
           :for={entry <- @sources}
+          data-game-tip={entry.tip}
           type="button"
           class="node"
           phx-click="inspect"
@@ -282,6 +287,7 @@
         <% end %>
         <button
           :for={entry <- entries}
+          data-game-tip={entry.tip}
           type="button"
           id={"#{group}-#{entry.key}"}
           class="node"
@@ -310,6 +316,7 @@
         <button
           :for={entry <- change.entries}
           :if={is_nil(change.set)}
+          data-game-tip={entry.tip}
           type="button"
           class="node"
           phx-click="inspect"
@@ -325,6 +332,7 @@
       <.comparison
         :for={set <- [@set | List.delete(Enum.sort(Map.keys(@selected.changes)), @set)]}
         :if={@selected.changes[set]}
+        revision={GameTips.revision(@workspace)}
         set={set}
         diff={@selected.changes[set]}
         weights={@goal.weights}
@@ -638,6 +646,7 @@
         <p :if={@found == []} class="hint">No shared passives found for this class and Ascendancy.</p>
         <button
           :for={entry <- @found}
+          data-game-tip={entry.tip}
           type="button"
           class="node"
           phx-click="inspect"
@@ -670,6 +679,7 @@
         </div>
         <div :for={entry <- entries} class="constraint" id={"#{group}-#{entry.key}"}>
           <button
+            data-game-tip={entry.tip}
             type="button"
             class="node"
             phx-click="inspect"
@@ -788,7 +798,13 @@
       <p :if={match?({:combat, _}, route.target) and @confirm.action == :copy} class="hint">
         Combat observations stay with the original build. Check the new setup in Combat before saving its assumptions.
       </p>
-      <Experiment.confirm :if={route.trial} trial={route.trial} action={@confirm.action} level={@workspace.level} />
+      <Experiment.confirm
+        :if={route.trial}
+        revision={GameTips.revision(@workspace)}
+        trial={route.trial}
+        action={@confirm.action}
+        level={@workspace.level}
+      />
       <%= if route.trial do %>
         <details :if={@confirm.changes != []} id="trial-passives">
           <summary>
@@ -848,7 +864,13 @@
               Changes to the current build
           <% end %>
         </summary>
-        <.comparison :for={{set, diff} <- Enum.sort(saved)} set={set} diff={diff} weights={@goal.weights} />
+        <.comparison
+          :for={{set, diff} <- Enum.sort(saved)}
+          revision={GameTips.revision(@workspace)}
+          set={set}
+          diff={diff}
+          weights={@goal.weights}
+        />
       </details>
       <.form for={%{}} id="confirm-route-form" phx-submit="save" phx-target={@myself} phx-value-nonce={@confirm.nonce}>
         <.input

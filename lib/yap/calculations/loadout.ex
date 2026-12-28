@@ -166,7 +166,12 @@ defmodule Yap.Calculations.Loadout do
           %{"active_skill" => %{"display_name" => name}} <- [effect],
           is_map_key(ctx.sources, effect["id"]),
           is_binary(name) and name != "",
-          do: %{name: grant_name(name, primary, provider), id: effect["id"], provider: provider}
+          do: %{
+            name: grant_name(name, primary, provider),
+            id: effect["id"],
+            provider: provider,
+            description: Yap.GameData.plain(effect["active_skill"]["description"] || "")
+          }
 
     Enum.uniq_by(grants, &{&1.name, &1.provider})
   end

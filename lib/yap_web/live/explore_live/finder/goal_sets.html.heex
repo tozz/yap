@@ -17,7 +17,7 @@
       <p>Explore remembers your latest goals. Save a named set to keep a version you can return to on this build.</p>
       <details>
         <summary>Current goals</summary>
-        <p :for={line <- @summary}>{line}</p>
+        <p :for={line <- @summary}>{summary_line(line)}</p>
       </details>
       <%= if map_size(Goals.named(@goals)) < Goals.limit() do %>
         <.form for={%{}} id="save-goal-set" phx-target={@target} phx-submit="save-set" phx-auto-recover="ignore">
@@ -64,7 +64,7 @@
       </div>
     <% else %>
       <h3 id="reviewed-set" phx-mounted={JS.focus()} tabindex="-1">{@library.name}</h3>
-      <p :for={line <- @library.review || []}>{line}</p>
+      <p :for={line <- @library.review || []}>{summary_line(line)}</p>
       <%= case @library.action do %>
         <% "load" -> %>
           <p :if={@library.conflict} class="warning">{message(:incompatible_goal, assigns)}</p>
@@ -76,7 +76,7 @@
           </p>
         <% "replace" -> %>
           <h4>Replace with current goals</h4>
-          <p :for={line <- @summary}>{line}</p>
+          <p :for={line <- @summary}>{summary_line(line)}</p>
         <% "delete" -> %>
           <p>Remove this saved set from the build? Your working goals stay unchanged.</p>
       <% end %>

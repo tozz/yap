@@ -63,7 +63,17 @@ defmodule Yap.Gear.Picker do
           summary = item.summary
           detail = subtitle([summary.detail, label])
           variant = subtitle([summary.variant, label])
-          {id, %{item | summary: %{summary | detail: detail, variant: variant}, search: search_text(item, label)}}
+
+          descriptions =
+            for {name, skill} <- Enum.zip(names, grants),
+                effect <- skills[skill]["effects"],
+                %{"display_name" => ^name, "description" => text} <- [effect["active_skill"]],
+                is_binary(text) and text != "",
+                into: %{},
+                do: {name, GameData.plain(text)}
+
+          summary = Map.merge(summary, %{detail: detail, variant: variant, granted_skills: descriptions})
+          {id, %{item | summary: summary, search: search_text(item, label)}}
         end
 
       {:ok, %{picker | items: items}}
@@ -132,7 +142,7 @@ defmodule Yap.Gear.Picker do
       items =
         Map.new(ids, fn id ->
           item = resolve(id, source, picker)
-          {id, details(item)}
+          {id, display_details(item, picker.repoe_revision)}
         end)
 
       %{revision: picker.revision, version: picker.version, items: items}
@@ -143,10 +153,44 @@ defmodule Yap.Gear.Picker do
 
   def details(_, _), do: %{error: :invalid}
 
-  defp details(nil), do: nil
+  def effect_tips(item, gems) do
+    grants =
+      for "Grants Skill: " <> grant <- item.effects,
+          name = String.replace(grant, ~r/^Level (?:\(\d+-\d+\)|\d+) /, ""),
+          name != "",
+          text = Gems.Scaling.grant_description(gems, name, item.class) || trigger_text(item.effects, name),
+          uniq: true do
+        {name, name <> "\n" <> text}
+      end
 
-  defp details(item) do
+    for line <- item.effects,
+        {name, tip} <- grants,
+        String.contains?(line, name),
+        Regex.match?(~r/(?<!\w)#{Regex.escape(name)}(?!\w)/u, line),
+        reduce: %{} do
+      tips -> Map.update(tips, line, tip, &(&1 <> "\n\n" <> tip))
+    end
+  end
+
+  # Some triggered skills (Mountain's Wake) have no description. Use the
+  # item's own cost and matching gain lines, without inferring any effects.
+  defp trigger_text(effects, name) do
+    trigger = ~r/^Consume \d+ (.+) to Trigger #{Regex.escape(name)}(?!\w)/u
+
+    with line when is_binary(line) <- Enum.find(effects, &Regex.match?(trigger, &1)),
+         [_, resource] <- Regex.run(trigger, line) do
+      gain = ~r/^Gain \d+ #{Regex.escape(resource)}(?!\w)/u
+      gains = Enum.filter(effects, &Regex.match?(gain, &1))
+      Enum.join(gains ++ [line], "\n")
+    end
+  end
+
+  defp display_details(nil, _), do: nil
+
+  defp display_details(item, gems) do
     details = Map.merge(item.summary, %{stats: item.stats, slots: item.slots, effects: item.effects})
+    tips = effect_tips(item, gems)
+    details = if tips == %{}, do: details, else: Map.put(details, :effect_tips, tips)
 
     case item.unique_name do
       nil -> details

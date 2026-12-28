@@ -337,7 +337,12 @@ defmodule YapWeb.CombatPanelTest do
     refute has_element?(view, "#combat-sets-dialog [data-measure=attacks]")
     refute has_element?(view, "#combat-sets-dialog [data-measure=mana_cost]")
     refute has_element?(view, "#combat-sets-dialog .pair .caution", "Explosive Spear has a fuse")
-    assert has_element?(view, "#combat-sets-attack option[selected][value=SkillGemExplosiveSpear]")
+
+    assert has_element?(
+             view,
+             "#combat-sets-attack option[selected][value=SkillGemExplosiveSpear][data-game-tip^='Explosive Spear']"
+           )
+
     refute has_element?(view, "#combat-sets-hit_left")
     view |> form("#combat-sets-form", combat: %{attack: "SkillGemLightningSpear"}) |> render_submit()
     render_async(view)

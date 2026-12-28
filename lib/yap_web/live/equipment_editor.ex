@@ -18,13 +18,9 @@ defmodule YapWeb.EquipmentEditor do
     {:ok, gear} = Gear.fetch(assigns.revision)
     {:ok, details} = Equipment.describe(gear, item.id)
 
-    effects =
-      if details.unique do
-        Enum.map(details.effects, &Yap.GameData.plain/1)
-      else
-        {:ok, picker} = Gear.Picker.fetch(gear["patch"], assigns.revision)
-        picker.items[item.id].effects
-      end
+    {:ok, picker} = Gear.Picker.fetch(gear["patch"], assigns.revision)
+    record = picker.items[item.id]
+    gems = if assigns[:workspace], do: GameTips.revision(assigns.workspace), else: picker.repoe_revision
 
     raw = Map.merge(%{"item" => item.id, "label" => "", "rolls" => %{}}, Map.drop(data, [:measured, :excluded]))
 
@@ -32,7 +28,8 @@ defmodule YapWeb.EquipmentEditor do
       id: instance,
       item: item,
       details: details,
-      effects: effects,
+      effects: record.effects,
+      effect_tips: Gear.Picker.effect_tips(record, gems),
       excluded: data[:excluded] || %{},
       form: to_form(raw, as: :equipment),
       paste_form: to_form(%{"text" => ""}, as: :equipment)
@@ -216,7 +213,7 @@ defmodule YapWeb.EquipmentEditor do
         <span class="gear-art"><img src={@editing.item.icon} alt="" /></span>
         <div>
           <h3>{@editing.item.name}</h3>
-          <p>{Results.item_subtitle(@editing.item)}</p>
+          <p>{GameTips.item(@editing.item, Results.item_subtitle(@editing.item))}</p>
           <p>
             {Results.item_requirements(
               details.requirements,
@@ -255,8 +252,8 @@ defmodule YapWeb.EquipmentEditor do
       <.form for={@editing.form} id="owned-item" phx-submit="save" phx-change="compare" phx-target={@myself}>
         <div class="fields">
           <ul :if={@editing.effects != []} class="effects">
-            <li :for={effect <- @editing.effects}>
-              {effect}<small :if={effect in details.outside}> · Not calculated in item totals</small>
+            <li :for={effect <- @editing.effects} data-game-tip={@editing.effect_tips[effect]}>
+              {GameTips.item(@editing.item, effect)}<small :if={effect in details.outside}> · Not calculated in item totals</small>
             </li>
           </ul>
           <div class="rolls">
@@ -346,7 +343,12 @@ defmodule YapWeb.EquipmentEditor do
         </div>
         <section :if={is_nil(@stash)} id="equipment-preview" aria-live="polite">
           <h3>If equipped</h3>
-          <Results.changes :for={change <- @changes} change={change} weights={@weights} />
+          <Results.changes
+            :for={change <- @changes}
+            revision={GameTips.revision(@workspace)}
+            change={change}
+            weights={@weights}
+          />
         </section>
         <div class="form-actions">
           <p :if={@error} id="equipment-error" class="warning" role="alert">

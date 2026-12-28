@@ -46,6 +46,7 @@ defmodule YapWeb.ExploreLive.CombatPanel do
         observations: %{},
         focus: false,
         origin: origin(assigns.source),
+        gem_revision: gem_revision(assigns.source),
         job: nil,
         sections: @sections,
         nonce: Ecto.UUID.generate()
@@ -62,6 +63,9 @@ defmodule YapWeb.ExploreLive.CombatPanel do
   end
 
   defp profile(_), do: {:none, %{}}
+
+  defp gem_revision(%CharacterPlan{draft: draft}), do: draft.gem_revision
+  defp gem_revision({ws, _, _, _}), do: GameTips.revision(ws)
 
   defp origin(%CharacterPlan{direction: direction}), do: "Generated direction · #{direction.title}"
   defp origin({_, _, _, %WeaponSets{title: title}}), do: title

@@ -164,6 +164,7 @@ defmodule YapWeb.CharacterLiveTest do
     assert has_element?(view, "#direction-title", "Two companions")
     assert has_element?(view, "#save-character")
     assert has_element?(view, "#suggested-skills", "Tame Beast")
+    assert has_element?(view, "#suggested-skills [data-game-tip^='Tame Beast']", "Tame Beast")
     refute has_element?(view, "#suggested-gear", "Sylvan")
   end
 
@@ -306,6 +307,7 @@ defmodule YapWeb.CharacterLiveTest do
     assert has_element?(view, "#direction-0[aria-pressed=true]", "Stacking poison")
     assert has_element?(view, "#direction-2", "Necrotic poison")
     assert has_element?(view, "#direction-3", "Whirling Blades")
+    assert has_element?(view, "#direction-3 strong [data-game-tip^='Whirling Blades']", "Whirling Blades")
     assert has_element?(view, "#character-ascendancy", "Dark Fortune")
     assert has_element?(view, "#character-budget", "8 / 8 Ascendancy")
     refute has_element?(view, "#open-ascendancy")
@@ -430,6 +432,16 @@ defmodule YapWeb.CharacterLiveTest do
     assert plan["notes"] =~ "Boss without adds"
   end
 
+  test "the bow's granted skill is inspectable in the suggested direction", ctx do
+    {:ok, view, _} = live(ctx.conn, ~p"/builds/plan?class=Ranger")
+    click(view, "#toggle-item-rules")
+    render_click(view, "item-rule", %{"action" => "require", "item" => "unique:470"})
+    render_click(view, "add", %{"kind" => "skill", "key" => "SkillGemIceShot"})
+    run(view, ascendancy: "Ranger1")
+    assert has_element?(view, "#direction-0", "Blazing Vortex")
+    assert has_element?(view, "#direction-0 [data-game-tip^='Blazing Vortex'][data-game-tip*='Fire a skyward shot']")
+  end
+
   test "a boss plan omits on-kill variants and still offers both rod and arrow", ctx do
     {:ok, view, _} = live(ctx.conn, ~p"/builds/plan?class=Ranger")
     run(view, mechanic: "skill:lightning_arrow", scenario: "boss")
@@ -494,14 +506,17 @@ defmodule YapWeb.CharacterLiveTest do
     {:ok, view, _} = live(ctx.conn, ~p"/builds/plan?class=Duelist")
     choose(view, mechanic: "grant:Duelist2:52006")
     assert has_element?(view, "#ascendancy option[selected]", "Knight")
-    assert has_element?(view, "#squire_skill option", "Rolling Slam")
+    assert has_element?(view, "#mechanic option[selected][data-game-tip*='Summon Squire']")
+    assert has_element?(view, "#mechanic option[data-game-tip^='Viper Strike']", "Viper Strike")
+    assert has_element?(view, "#squire_skill option[data-game-tip^='Rolling Slam']", "Rolling Slam")
     run(view, squire_skill: "SkillGemRollingSlam")
-    assert has_element?(view, "#squire-target", "Rolling Slam")
+    assert has_element?(view, "#squire-target strong[data-game-tip*='Summon Squire']")
+    assert has_element?(view, "#squire-target [data-game-tip^='Rolling Slam']", "Rolling Slam")
     assert has_element?(view, "#squire-target", "Mace")
     assert has_element?(view, "#combat-check", "uses the proposed gear")
     assert has_element?(view, "#check-squire", "20% more companion damage")
     click(view, "#combat-character-open")
-    assert has_element?(view, "#combat-character-dialog", "Squire · Rolling Slam")
+    assert has_element?(view, "#combat-character-dialog [data-game-tip^='Rolling Slam']", "Squire · Rolling Slam")
     view |> form("#combat-character-form", combat: %{ally: "120", uptime: "25"}) |> render_submit()
     assert has_element?(view, "#combat-character-dialog", "3000 damage")
     view |> with_target("#combat-character") |> render_click("dismiss", %{})
@@ -545,6 +560,8 @@ defmodule YapWeb.CharacterLiveTest do
     {:ok, view, _} = live(ctx.conn, ~p"/builds/plan")
     choose(view, mechanic: "skill:blades")
     run(view, [])
+    assert has_element?(view, "#direction-1 strong [data-game-tip^='Eclipse']", "Eclipse")
+    refute has_element?(view, "#direction-0 strong [data-game-tip^='Eclipse']")
     click(view, "#direction-1")
     assert has_element?(view, "#check-eclipse", "Ready at")
     assert has_element?(view, "#combat-packs[aria-pressed=true]")

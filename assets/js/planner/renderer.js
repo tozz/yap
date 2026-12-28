@@ -160,6 +160,9 @@ export class Renderer {
   }
 
   update(plan, set) {
+    // A view change can replace a read-only milestone with the editable
+    // tree while the pointer is still held over the very same socket.
+    this.press = null;
     if (this.plan?.ascendancy !== plan.ascendancy) this.showAscendancy(plan.ascendancy);
     this.plan = plan;
     this.set = set;
@@ -180,6 +183,7 @@ export class Renderer {
 
   showAscendancy(id) {
     if (id === this.ascendancy) return;
+    this.press = null;
     this.ascendancy = id;
     this.layer = visibleTree(this.tree, id);
     this.visible = [];
@@ -486,14 +490,19 @@ export class Renderer {
 
   bind(signal) {
     const { gesture, camera, canvas, events } = this;
-    let quickEdit = false;
     const on = (type, fn) => canvas.addEventListener(type, fn, { passive: false, signal });
     function position(event) {
       const rect = canvas.getBoundingClientRect();
       return { x: event.clientX - rect.left, y: event.clientY - rect.top };
     }
+    const target = (point, touch) => {
+      const hits = this.hits(point, touch);
+      if (hits.length > 1 && hits[1].d - hits[0].d < 8 && camera.scale < detailedTapScale) return "zoom";
+      return hits[0]?.node;
+    };
     on("wheel", (e) => {
       if (e.metaKey) return;
+      this.press = null;
       e.preventDefault();
       const p = position(e);
       const delta = e.deltaMode === 1 ? e.deltaY * 16 : e.deltaY;
@@ -507,16 +516,18 @@ export class Renderer {
     });
     on("pointerdown", (e) => {
       if (e.button !== 0 && !(e.button === 2 && e.ctrlKey)) return;
-      quickEdit = e.ctrlKey || e.metaKey;
+      const p = position(e);
+      const touch = e.pointerType === "touch";
+      this.press = { pin: e.altKey, quick: e.ctrlKey || e.metaKey, target: target(p, touch), touch };
       canvas.setPointerCapture(e.pointerId);
-      gesture.start(e.pointerId, position(e));
+      gesture.start(e.pointerId, p);
       events.hover(null);
     });
     on("pointermove", (e) => {
       const p = position(e);
       if (gesture.active.size) {
         if (gesture.move(e.pointerId, p, camera)) this.draw();
-      } else if (e.pointerType === "mouse") {
+      } else if (e.pointerType === "mouse" || e.pointerType === "pen") {
         events.hover(this.hits(p, false)[0]?.node || null);
       }
     });
@@ -525,14 +536,23 @@ export class Renderer {
     on("pointercancel", (e) => gesture.end(e.pointerId));
     on("pointerup", (e) => {
       const p = position(e);
-      if (!gesture.end(e.pointerId, p)) return;
-      const hits = this.hits(p, e.pointerType !== "mouse");
-      if (!hits.length) events.select(null);
-      else if (hits.length > 1 && hits[1].d - hits[0].d < 8 && camera.scale < detailedTapScale) {
+      const press = this.press;
+      this.press = null;
+      if (!gesture.end(e.pointerId, p) || !press) return;
+      const node = target(p, press.touch);
+      if (node !== press.target) return;
+      if (!node) events.select(null);
+      else if (node === "zoom") {
         camera.zoom(2.5, p.x, p.y);
         this.draw();
-      } else if (quickEdit || e.ctrlKey || e.metaKey) events.quickEdit(hits[0].node);
-      else events.select(hits[0].node);
+      } else {
+        // Keep the modifier from pointer-down if released before the button.
+        events.select(node, {
+          pin: press.pin || e.altKey,
+          quick: press.quick || e.ctrlKey || e.metaKey,
+          touch: press.touch,
+        });
+      }
     });
   }
 }

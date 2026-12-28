@@ -1,6 +1,7 @@
 import { dialogInteractive } from "../hooks/dialog.js";
 import { budget } from "./allocations.js";
 import { gearCount } from "./gear.js";
+import { gemTip } from "./gem_picker.js";
 import { skillCount } from "./gems.js";
 import {
   maxMilestones,
@@ -13,7 +14,15 @@ import {
   validName,
   withSnapshot,
 } from "./milestones.js";
+import { passiveTip } from "./passive_tip.js";
 import { element } from "./search.js";
+
+function changePart(part) {
+  if (typeof part === "string") return part;
+  const label = element("span", part.gem?.name ?? part.label);
+  label.dataset.gameTip = part.gem ? gemTip(part.gem) : passiveTip(part.node, part.value);
+  return label;
+}
 
 function action(label, icon, handle) {
   const button = document.createElement("button");
@@ -84,7 +93,7 @@ export function bindTimeline(editor) {
     $("replace-source").textContent = using ? label : "Current build";
     $("replace-before").textContent = summary(before);
     $("replace-after").textContent = summary(after);
-    $("replace-changes").textContent = replacementChanges(tree, before, after);
+    $("replace-changes").replaceChildren(...replacementChanges(tree, before, after).map(changePart));
     picker.hidePopover();
     browse.focus({ preventScroll: true });
     $("replace-milestone").dispatchEvent(new CustomEvent("dialog:open"));

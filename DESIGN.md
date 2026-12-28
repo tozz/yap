@@ -176,7 +176,8 @@ Keep shell structure in `@layer base`. Give each planner component its own `@sco
 - **Map scale** keeps the tree and the central ascendancy in frame at the widest view. At small scales, socket artwork and rims become a single dot. Use a softer gold for idle dots and preserve the brightness of allocations and highlights. Hide the inscription when it becomes too small to read.
 - **Attribute totals** in the inspector double as buttons for choosing the travel attribute. Mark the pressed button with a gold border and tint. The class picker shows the same stats as read-only values.
 - **Effect text** uses a solid underline for expandable granted skills and a dotted underline for terms that find related passives. Hover and keyboard focus show a concise definition. Clicking a term starts a search.
-- **Node details** show effects, cost and the resulting total, then close after allocation or refund. If a change is unavailable, show its reason. Ctrl-click and Cmd-click skip details. Always list dependent nodes before confirming a branch refund.
+- **Skill and passive tooltips** use the version, class, weapon set and choice on display. Alt-click pins the description without activating the underlying control. A second Alt-click or Escape dismisses it. Keep skill and support names independently inspectable.
+- **Node details** show effects, cost and the resulting total, then close after allocation or refund. A click on the editable canvas spends or refunds points. An allocated travel node offers its attribute choices and a separate Refund action. Ctrl-click and Cmd-click keep the direct shortcut. Always list dependent nodes before confirming a branch refund. Read-only maps and search results open details without editing the build.
 - **Point meters** show passive points as a continuous track and ascendancy points as segments. Show the full allowance for the pinned tree and keep the numeric totals visible beside each label.
 
 ## Do's and Don'ts

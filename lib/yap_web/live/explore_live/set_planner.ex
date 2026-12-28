@@ -2,7 +2,7 @@ defmodule YapWeb.ExploreLive.SetPlanner do
   use YapWeb, :live_component
   alias Yap.Explore
   alias Yap.Explore.WeaponSets
-  alias YapWeb.ExploreLive.Results
+  alias YapWeb.ExploreLive.{Passives, Results}
   import YapWeb.ExploreLive.Results, only: [numeral: 1, slot_name: 1]
   embed_templates "set_planner/*"
 
@@ -33,7 +33,7 @@ defmodule YapWeb.ExploreLive.SetPlanner do
               group != [],
               do: {title, group}
 
-        assign(socket, data: data, options: options, groups: groups)
+        assign(socket, data: data, options: options, groups: groups, references: references(s, options))
 
       {:error, :invalid} when is_binary(keep) and keep != "" ->
         cleared = refresh(socket, Map.put(settings, "keep", ""))
@@ -57,6 +57,63 @@ defmodule YapWeb.ExploreLive.SetPlanner do
 
     socket
     |> assign(job: nil, preview: nil, selected: nil, ticket: nil)
+  end
+
+  defp grant_tips(sets, preview) do
+    rows = if preview, do: sets ++ preview.sets, else: sets
+
+    for row <- rows,
+        grant <- row.grants,
+        label <- [grant.name, "#{grant.name} from #{grant.provider}"],
+        into: %{} do
+      {label, grant_tip(grant)}
+    end
+  end
+
+  defp grant_tip(grant), do: GameTips.lines([grant.name, grant.description, grant.provider])
+
+  # Options can introduce skills or passives that aren't equipped yet.
+  # Resolve just the proposed abilities on the same snapshots as the preview.
+  defp references(s, options) do
+    revision = GameTips.revision(s.workspace)
+    ctx = Passives.context(s.workspace, s.at)
+    actions = Enum.map(options, fn {option, _} -> option.action end)
+    passives = Enum.flat_map(actions, &proposal_passives/1) |> Enum.uniq()
+    references = Passives.references(ctx, s.set, revision, passives)
+
+    references =
+      if Enum.any?(actions, &match?({:chain, :vortex, _, _, _}, &1)) do
+        GameTips.with_grant(references, revision, "Blazing Vortex", "Bow")
+      else
+        references
+      end
+
+    GameTips.with_gems(references, revision, Enum.flat_map(actions, &proposal_skills/1))
+  end
+
+  defp proposal_passives(:kinship), do: ["41861"]
+  defp proposal_passives({:mirage, _, _}), do: ["5817"]
+  defp proposal_passives({:chain, :decay, _, _, _}), do: ["34817"]
+  defp proposal_passives(_), do: []
+
+  defp proposal_skills({:chain, _, key, _, _}), do: [key]
+  defp proposal_skills({:enable, _, key}), do: [key]
+  defp proposal_skills({:orbit, _}), do: [Yap.Calculations.Chains.Orbit.consumer()]
+  defp proposal_skills({:spread, _}), do: ["SkillGemHeraldOfPlague"]
+  defp proposal_skills(_), do: []
+
+  # Equipment titles can include a private nickname, which is always plain text.
+  defp option_title(%{action: {action, _, _, _}, title: title}, _) when action in [:equip, :restrict], do: title
+  defp option_title(option, references), do: GameTips.inline(option.title, references)
+
+  defp protection_options(data, revision, grants) do
+    for {label, key} <- data.protections do
+      case key do
+        "skill:" <> id -> GameTips.option(label, key, GameTips.gem(revision, id))
+        "grant:" <> _ -> GameTips.option(label, key, grants[label])
+        _ -> {label, key}
+      end
+    end
   end
 
   @impl true

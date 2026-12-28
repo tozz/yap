@@ -862,9 +862,12 @@ defmodule YapWeb.FinderTest do
     before = projection(view)
     view |> form("#find-passives", query: "on a living target") |> render_change()
     assert has_element?(view, "#passive-results button", "Herald of the Dreamer")
+    assert has_element?(view, "#passive-results button[data-game-tip*='on a living target']", "Herald of the Dreamer")
     view |> form("#find-passives", query: "Dreamer’s Wrath") |> render_change()
     view |> element("#passive-results button", "Herald of the Dreamer") |> render_click()
     assert has_element?(view, "#route-socket .related strong", "Dreamer's Wrath")
+    assert has_element?(view, "#route-socket .related strong[data-game-tip*='on a living target']", "Dreamer's Wrath")
+    assert has_element?(view, "#route-socket [data-game-tip*='on a living target']", "Grants Skill")
     assert has_element?(view, "#route-socket .related p", "Consume Decay")
     assert projection(view)["plan"] == before["plan"]
     assert projection(view)["required"] == []
@@ -1052,11 +1055,19 @@ defmodule YapWeb.FinderTest do
     generate(view)
 
     assert "3463" in projection(view)["removed"]
+    assert projection(view)["removed_choices"]["3463"] == "int"
+
+    for {key, value} <- projection(view)["removed_choices"] do
+      assert key in projection(view)["removed"]
+      assert is_binary(value)
+    end
+
     render_click(with_target(view, ".route-finder"), "inspect", %{"key" => "3463"})
     assert has_element?(view, "#route-socket", "Refunded in preview")
     assert has_element?(view, "#route-socket", "+5 to Intelligence")
     view |> element("#explore-set-2") |> render_click()
     assert projection(view)["selected"] == "3463"
+    assert projection(view)["removed_choices"]["3463"] == "str"
     assert has_element?(view, "#route-socket", "Refunded in preview")
     assert has_element?(view, "#route-socket", "+5 to Strength")
     refute has_element?(view, "#route-socket", "+5 to Intelligence")
@@ -1387,6 +1398,17 @@ defmodule YapWeb.FinderTest do
     ws = workspace(scope, %{ranger | "ascendancy" => "Ranger3", "allocated" => %{"12183" => true, "16433" => "12795"}})
     {:ok, view, _} = live(log_in_user(conn, scope.user), ~p"/builds/#{ws.plan["id"]}/explore?view=routes")
     view |> element("#plan-route") |> render_click()
+    render_click(with_target(view, ".route-finder"), "inspect", %{"key" => "12795"})
+    assert projection(view)["selected"] == "12795"
+    assert has_element?(view, "#socket-choice", "Path of the Sorceress")
+    assert has_element?(view, "#route-socket button[phx-value-key='16433']", "Path of the Warrior")
+    render_click(with_target(view, ".route-finder"), "inspect", %{"key" => "57253"})
+    assert projection(view)["selected"] == "57253"
+    assert has_element?(view, "#socket-choice", "Path of the Warrior")
+    refute has_element?(view, "#socket-choice", "Path of the Sorceress")
+    refute has_element?(view, "#route-socket > small", "Allocated")
+    assert projection(view)["plan"]["allocated"]["16433"] == "12795"
+    assert projection(view)["required"] == []
     view |> form("#find-passives", query: "Path of the Sorceress") |> render_change()
     assert has_element?(view, "#passive-results button", "Path Seeker")
     view |> form("#find-passives", query: "Grants 4 Passive Skill Points") |> render_change()
@@ -1406,6 +1428,13 @@ defmodule YapWeb.FinderTest do
     assert "12795" in preview["previous"]
     assert "54447" in preview["previous"]
     refute "47175" in preview["previous"]
+    render_click(with_target(view, ".route-finder"), "inspect", %{"key" => "12795"})
+    assert has_element?(view, "#socket-choice", "Path of the Sorceress")
+    assert has_element?(view, "#route-socket > small", "Refunded in preview")
+    refute has_element?(view, "#route-socket > small", "Required")
+    render_click(with_target(view, ".route-finder"), "inspect", %{"key" => "57253"})
+    assert has_element?(view, "#route-socket > small", "Added in preview")
+    assert has_element?(view, "#route-socket > small", "Required")
     render_click(with_target(view, ".route-finder"), "inspect", %{"key" => "16433"})
     assert has_element?(view, "#socket-choice", "Path of the Warrior")
   end
@@ -1637,16 +1666,25 @@ defmodule YapWeb.FinderTest do
     ctx = Passives.context(tree, "Shadow", %{"allocated" => %{}}, %{ascendancy: "Shadow1"})
 
     preview = %{"allocated" => %{}}
-    assert %{grants: [%{tabs: [%{name: "Default action"}]}]} = Passives.inspect_node(ctx, "11312", preview, "1")
+
+    assert %{grants: [%{tabs: [%{name: "Default action"}]}]} =
+             default = Passives.inspect_node(ctx, "11312", preview, "1")
+
+    assert length(String.split(default.tip, "Grants Skill: Into The Shadows")) == 2
 
     search = setup |> Map.put(:tree, tree) |> Map.put(:grants, Yap.Calculations.Grants.options(setup))
     assert {[], false} = Options.matches(search, "skill", "Default action", 0)
 
     for value <- ~w(176 7897) do
       name = "Action " <> value
-      assert {[%{options: [{_, ^value}]}], false} = Options.matches(search, "skill", name, 0)
+      assert {[%{options: [{_, ^value}]} = result], false} = Options.matches(search, "skill", name, 0)
+      assert result.tip =~ name
+      assert result.option_tips[value] =~ name
+      refute result.tip =~ "Default action"
       preview = %{"allocated" => %{"11312" => value}}
-      assert %{grants: [%{tabs: [%{name: ^name}]}]} = Passives.inspect_node(ctx, "11312", preview, "1")
+      assert %{grants: [%{tabs: [%{name: ^name}]}]} = inspected = Passives.inspect_node(ctx, "11312", preview, "1")
+      assert inspected.tip == result.tip
+      assert length(String.split(inspected.tip, "Grants Skill: Into The Shadows")) == 2
     end
   end
 

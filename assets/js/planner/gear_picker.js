@@ -223,7 +223,11 @@ export function bindGearPicker(editor) {
       const info = document.createElement("details");
       info.open = state.readOnly && part === "target";
       info.append(element("summary", unique(item.id) ? "Unique effects" : "Base effects"));
-      for (const text of item.effects) info.append(element("p", text));
+      for (const text of item.effects) {
+        const line = element("p", text);
+        if (item.effect_tips?.[text]) line.dataset.gameTip = item.effect_tips[text];
+        info.append(line);
+      }
       effects.append(info);
     }
     if (value.stats) priorities(part, value.stats, item);

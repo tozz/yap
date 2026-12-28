@@ -99,7 +99,7 @@
     <details :if={@differences != []} id="replan-differences">
       <summary>Compare both replans</summary>
       <p class="hint">Without {item.name} → with {item.name} · Known bonuses at level {goal.level}</p>
-      <Results.changes :for={change <- @differences} change={change} weights={goal.weights} />
+      <Results.changes :for={change <- @differences} revision={@revision} change={change} weights={goal.weights} />
     </details>
   </div>
   <% options = @comparison.rows[@scenario].options %>

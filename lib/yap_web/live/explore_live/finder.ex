@@ -31,7 +31,7 @@ defmodule YapWeb.ExploreLive.Finder do
     if not refresh do
       socket = if changed_set, do: switch_set(socket), else: socket
       s = socket.assigns
-      inspected = s.inspected && inspect_node(context(s), s, s.inspected.key)
+      inspected = s.inspected && inspect_node(context(s), s, s.inspected.socket)
       {:ok, socket |> assign(inspected: inspected) |> project()}
     else
       socket = if socket.assigns[:job], do: cancel_async(socket, socket.assigns.job), else: socket
@@ -288,15 +288,13 @@ defmodule YapWeb.ExploreLive.Finder do
   def handle_event("inspect", %{"key" => key} = params, socket) when is_binary(key) and byte_size(key) <= 20 do
     s = socket.assigns
     ctx = context(s)
-    node = ctx.tree.nodes[key]
-    key = if node["isMultipleChoiceOption"], do: to_string(node["multipleChoiceParent"]), else: key
 
     case inspect_node(ctx, s, key) do
       nil ->
         {:noreply, socket |> assign(inspected: nil) |> project() |> error(:socket)}
 
       entry ->
-        focus = if params["focus"] == "true", do: key
+        focus = if params["focus"] == "true", do: entry.socket
         {:noreply, socket |> assign(inspected: entry, error: nil) |> project(focus)}
     end
   end
@@ -483,8 +481,8 @@ defmodule YapWeb.ExploreLive.Finder do
       if(goal.primary != :weighted, do: "Primary goal · " <> Objective.primary_label(goal.primary)),
       "Level #{goal.level} · #{points(goal.campaign, "campaign point")}",
       if(goal.kind == :tree && goal.ascendancy, do: points(goal.ascendancy_points, "Ascendancy point")),
-      if(required != [], do: "Required · " <> names(%{entries: required})),
-      if(excluded != [], do: "Excluded · " <> names(%{entries: excluded})),
+      if(required != [], do: {"Required", required}),
+      if(excluded != [], do: {"Excluded", excluded}),
       if(goal.weights != %{}, do: weights(goal))
     ]
     |> Enum.reject(&is_nil/1)
@@ -586,7 +584,7 @@ defmodule YapWeb.ExploreLive.Finder do
   defp insight_nodes(ctx, route, field) do
     for entry <- route.insights[field] || [] do
       node = Passives.describe(ctx, entry.key, route.tree["allocated"][entry.key])
-      Map.put(entry, :name, node.name)
+      Map.merge(entry, %{name: node.name, tip: node.tip})
     end
     |> Enum.sort_by(&{&1[:cost], -(&1[:gain] || 0), &1.name, &1.key})
   end
@@ -737,15 +735,28 @@ defmodule YapWeb.ExploreLive.Finder do
   defp changed_entry(%{name: name} = old, %{name: name} = new) do
     from = old.choice || Enum.join(old.stats, " · ")
     to = new.choice || Enum.join(new.stats, " · ")
-    %{new | choice: "#{from} → #{to}"}
+    %{new | choice: "#{from} → #{to}", tip: changed_tip(old, new)}
   end
 
-  defp changed_entry(old, new), do: %{new | name: "#{old.name} → #{new.name}"}
+  defp changed_entry(old, new), do: %{new | name: "#{old.name} → #{new.name}", tip: changed_tip(old, new)}
+
+  defp changed_tip(old, new), do: "Before · #{old.tip}\nAfter · #{new.tip}"
+
+  defp summary_line({title, entries}) do
+    assigns = %{title: title, entries: entries}
+    ~H|{@title} · {names(%{entries: @entries})}|
+  end
+
+  defp summary_line(line), do: line
 
   defp names(change) do
-    Enum.map_join(change.entries, ", ", fn entry ->
-      if entry.choice, do: "#{entry.name} (#{entry.choice})", else: entry.name
-    end)
+    entries =
+      for entry <- change.entries do
+        label = if entry.choice, do: "#{entry.name} (#{entry.choice})", else: entry.name
+        {label, entry.tip}
+      end
+
+    GameTips.labels(entries)
   end
 
   # Send public socket keys and visual states only. Reports, objectives and
@@ -773,15 +784,18 @@ defmodule YapWeb.ExploreLive.Finder do
         {[], [], []}
       end
 
+    removed = removed -- added
+
     preview = %{
       plan: %{plan | "ascendancy" => s.goal.ascendancy},
       set: set,
       added: added,
-      removed: removed -- added,
+      removed: removed,
+      removed_choices: Passives.removed_choices(s.state, set, removed),
       previous: previous,
       required: Map.keys(s.goal.pins),
       excluded: MapSet.to_list(s.goal.excluded),
-      selected: s.inspected && s.inspected.key,
+      selected: s.inspected && s.inspected.socket,
       focus: focus,
       route: route && route.mode
     }
@@ -795,24 +809,32 @@ defmodule YapWeb.ExploreLive.Finder do
 
   defp status(node, route, goal, set) do
     key = node.key
-
-    # A new shared purchase can replace a refunded weapon-set socket.
-    # Match the map, which shows the new allocation in that case.
-    change =
-      if route do
-        delta_status(route.delta, key) || delta_status(route.delta.sets[displayed_set(route, set)], key)
-      end
-
-    allocation = change || if(node.selected, do: "Allocated")
+    allocation = change_status(node, route, set) || if(node.selected, do: "Allocated")
 
     pin =
       cond do
-        Map.has_key?(goal.pins, key) -> "Required"
+        Map.has_key?(goal.pins, key) and (key == node.socket or goal.pins[key] == node.socket) -> "Required"
         MapSet.member?(goal.excluded, key) -> "Excluded"
         true -> nil
       end
 
     Enum.join(Enum.reject([node.type, allocation, pin], &is_nil/1), " · ")
+  end
+
+  defp change_status(_, nil, _), do: nil
+
+  defp change_status(%{key: key, socket: child, original: original}, route, _) when key != child do
+    case {original == child, route.tree["allocated"][key] == child} do
+      {true, false} -> "Refunded in preview"
+      {false, true} -> "Added in preview"
+      _ -> nil
+    end
+  end
+
+  # A new shared purchase can replace a refunded weapon-set socket.
+  # Match the map, which shows the new allocation in that case.
+  defp change_status(%{key: key}, route, set) do
+    delta_status(route.delta, key) || delta_status(route.delta.sets[displayed_set(route, set)], key)
   end
 
   defp delta_status(nil, _), do: nil
@@ -1034,7 +1056,7 @@ defmodule YapWeb.ExploreLive.Finder do
         <p class="warning">Set {Results.numeral(@set)} will no longer be available.</p>
       <% diff -> %>
         <p :if={diff.introduced}>Set {Results.numeral(@set)} becomes available.</p>
-        <Results.changes change={diff} weights={@weights} />
+        <Results.changes revision={@revision} change={diff} weights={@weights} />
         <p :for={text <- diff.interactions} class="hint">{text}</p>
     <% end %>
     """

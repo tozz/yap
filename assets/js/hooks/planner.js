@@ -55,9 +55,8 @@ class Editor {
       this.plan,
       {
         hover: (n) => this.details.hint(n),
-        quickEdit: (n) => this.details.quickEdit(n),
         reposition: () => this.details.reposition(),
-        select: (n) => this.details.select(n),
+        select: (node, gesture) => this.details.pick(node, gesture),
       },
       signal,
       $("portrait"),

@@ -89,7 +89,7 @@ defmodule YapWeb do
 
       # Common modules used in templates
       alias Phoenix.LiveView.JS
-      alias YapWeb.Layouts
+      alias YapWeb.{GameTips, Layouts}
 
       # Routes generation with the ~p sigil
       unquote(verified_routes())

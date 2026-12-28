@@ -198,7 +198,7 @@ function gemRules(gem) {
 
 // Never silently drop a gem during an upgrade. Keep the candidate for
 // review, but a missing or newly incompatible link prevents copying it.
-export function compareSkills(before, after, plan, changes) {
+export function compareSkills(before, after, plan, changes, link) {
   if (!plan.skills) return true;
   if (!after.catalogue) {
     changes.push("Gem data unavailable for this patch.");
@@ -212,24 +212,28 @@ export function compareSkills(before, after, plan, changes) {
       const old = from.get(key);
       const next = to.get(key);
       if (!next || next.id !== old.id) {
-        changes.push(`Unavailable gem · ${old.name}`);
+        changes.push(link(`Unavailable gem · ${old.name}`, { gem: old }));
         available = false;
         continue;
       }
-      if (old.name !== next.name) changes.push(`Renamed gem · ${old.name} → ${next.name}`);
-      if (old.description !== next.description || old.spirit !== next.spirit) changes.push(`Gem changed · ${old.name}`);
-      else if (gemRules(old) !== gemRules(next)) changes.push(`Gem rules changed · ${old.name}`);
+      const change = (text) => changes.push(link(text, { gem: old }, { gem: next }));
+      if (old.name !== next.name) change(`Renamed gem · ${old.name} → ${next.name}`);
+      if (old.description !== next.description || old.spirit !== next.spirit) change(`Gem changed · ${old.name}`);
+      else if (gemRules(old) !== gemRules(next)) change(`Gem rules changed · ${old.name}`);
     }
     const skill = to.get(row.id);
     const links = row.supports.map((key) => to.get(key));
     if (skill?.parts && links.every(Boolean)) {
       const issue = socketIssue(skill, links);
-      if (issue) changes.push(issue);
+      if (issue) {
+        const mentioned = [skill, ...links].filter((gem) => issue.includes(gem.name));
+        changes.push(link(issue, ...mentioned.map((gem) => ({ gem }))));
+      }
     }
     if (row.set !== "all" && skill?.parts && requiresAllSets(skill)) {
-      changes.push(`${skill.name} now requires all weapon sets. Select All before upgrading.`);
+      changes.push(link(`${skill.name} now requires all weapon sets. Select All before upgrading.`, { gem: skill }));
     } else if (setCount(after, plan) === 2 && !["all", "1", "2"].includes(row.set)) {
-      changes.push(`Unavailable weapon set · ${from.get(row.id).name}`);
+      changes.push(link(`Unavailable weapon set · ${from.get(row.id).name}`, { gem: from.get(row.id) }));
     }
   }
   return available;

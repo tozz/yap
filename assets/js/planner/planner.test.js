@@ -54,6 +54,12 @@ test("missing atlas images and absent frame data fall back without invoking draw
   assert.equal(Renderer.prototype.icon.call({ images: {} }, { node: { sprite: [0, 0, 10, 10] } }), false);
 });
 
+function changeText($) {
+  return $("replace-changes")
+    .children.map((part) => part.textContent ?? part)
+    .join("");
+}
+
 class ElementStub extends EventTarget {
   children = [];
   textContent = "";
@@ -638,8 +644,8 @@ test("Gear captures targets, ranked priorities and an interim item, compares adj
   editor.step(false);
   assert.equal(editor.plan, build);
   milestone($).replace.onclick();
-  assert.match($("replace-changes").textContent, /Main hand I · Any Bow → Widowhail/);
-  assert.match($("replace-changes").textContent, /Off hand I · Any Quiver · Changes priorities/);
+  assert.match(changeText($), /Main hand I · Any Bow → Widowhail/);
+  assert.match(changeText($), /Off hand I · Any Quiver · Changes priorities/);
   $("confirm-replace").click();
   assert.deepEqual(editor.plan.milestones[0].gear, build.gear);
   assert.equal(editor.plan.milestones[0].title, "Act 2");
@@ -684,6 +690,34 @@ test("cleared slots retain the previous target, independent rings and milestone-
   editor.step(false);
   assert.equal(editor.plan.gear_revision, gearRevision);
   assert.equal(slot("boots").dataset.change, "Cleared");
+});
+
+test("the public Gear review attaches a description only to the exact grant line", async (t) => {
+  const grant = "Grants Skill: Level (1-20) Mana Drain";
+  const tip = "Mana Drain\nLeech Mana from an enemy";
+  const gearEvents = async (name, data) => {
+    const reply = await gearResponse(name, data);
+    if (name === "gear_items")
+      reply.items["unique:208"] = {
+        detail: "Wand",
+        effect_tips: { [grant]: tip },
+        effects: [grant, "Increased spell damage"],
+        id: "unique:208",
+        name: "Lifesprig",
+        slots: ["main1"],
+        stats: {},
+      };
+    return reply;
+  };
+  const { $, slot } = await openGear(t, {
+    build: { gear: { main1: { importance: "essential", item: "unique:208" } }, gear_revision: gearRevision },
+    gearEvents,
+    shared: true,
+  });
+  slot("main1").onclick();
+  const [, skill, normal] = $("target-effects").children[0].children;
+  assert.equal(skill.dataset.gameTip, tip);
+  assert.equal(normal.dataset.gameTip, undefined);
 });
 
 test("a read-only shared guide loads only pinned item details and recomputes changes after an empty milestone", async (t) => {
@@ -1040,8 +1074,8 @@ test("clearing a whole set on Use and refunding Manifold Master both require rev
   milestone($).open.onclick();
   $("use-milestone").click();
   assert.equal($("replace-milestone").open, true);
-  assert.match($("replace-changes").textContent, /Main hand III · Clears Widowhail/);
-  assert.match($("replace-changes").textContent, /Off hand III · Clears Any Quiver/);
+  assert.match(changeText($), /Main hand III · Clears Widowhail/);
+  assert.match(changeText($), /Off hand III · Clears Any Quiver/);
   const exit = pendingReply();
   const review = $("replace-milestone");
   document.getAnimations = () => [{ effect: { target: review }, finished: exit.promise }];
@@ -1144,7 +1178,7 @@ test("a gear-only change to interim priorities can be undone and the closed dial
   assert.equal(slot("main1").dataset.change, "Changed");
   assert.equal(milestone($).replace.disabled, false);
   milestone($).replace.onclick();
-  assert.match($("replace-changes").textContent, /Changes interim item/);
+  assert.match(changeText($), /Changes interim item/);
   $("replace-milestone").close();
   editor.step(false);
   assert.equal(slot("main1").dataset.change, undefined);
@@ -1661,13 +1695,13 @@ test("Lich can change forms with points spent, updating effects, search, neighbo
   assert.deepEqual(editor.plan.allocated, sockets);
   assert.equal($("asc-used").textContent, 2);
   assert.equal(map.illustration.src, "/images/yap/ascendancies/abyssal-lich.webp");
-  click("2995");
+  click("2995", { altKey: true });
   assert.ok(
     $("neighbours")
       .querySelector("ul")
       .children.some((li) => li.children[0].textContent === "Steward of Kulemak · Allocated"),
   );
-  click("2516");
+  click("2516", { altKey: true });
   assert.equal($("node-name").textContent, "Steward of Kulemak");
   assert.equal($("node-action").textContent, "Refund");
   editor.step(false);
@@ -1849,6 +1883,11 @@ test("the upgrade preview only warns about Wisdom effects lost by the selected r
   const next = { ...tree, nodes: new Map(tree.nodes), revision: "a".repeat(40) };
   next.nodes.set("36676", { ...tree.nodes.get("36676"), id: "ReplacementPassivePoints" });
   showComparison(editor, next);
+  const losses = $("changes").children.filter((row) => row.textContent?.includes("Removed ·"));
+  assert.equal(losses.length, 2);
+  assert.ok(losses.every((row) => row.dataset.gameTip.startsWith(tree.nodes.get("36676").name)));
+  assert.ok($("repair-hint").children.some((row) => row.dataset?.gameTip));
+  assert.ok($("changes").children.some((row) => row.textContent?.startsWith("Disconnected ·") && row.dataset.gameTip));
   const warnings = () =>
     $("changes")
       .children.map((li) => li.textContent)
@@ -2301,7 +2340,7 @@ test("repeating Enter after a search cannot open an unmarked passive", async (t)
 
 test("returning from search to arrow navigation unpins the old passive before showing the next", async (t) => {
   const { canvas, click, editor, map } = await mountPlanner(t);
-  click("4739");
+  click("4739", { altKey: true });
   canvas.dispatchEvent(Object.assign(new Event("focus"), { relatedTarget: editor.search.input }));
   canvas.key("ArrowUp");
   assert.equal(map.selected, null);
@@ -2320,7 +2359,7 @@ test("the Herald shows Dreamer's Wrath on hover and links Decay outside the coll
   assert.ok(hover.some((part) => part.textContent === "Dreamer's Wrath"));
   assert.ok(hover.some((part) => typeof part === "string" && part.includes("on a living target")));
   assert.ok(!hover.some((part) => part.dataset?.reference));
-  click(node.key);
+  click(node.key, { altKey: true });
   const grant = $("node-effects").children[0];
   const [disclosure, related] = grant.children;
   assert.ok(!disclosure.open);
@@ -2428,16 +2467,71 @@ test("a fresh map pick replaces the previous search focus destination", async (t
   canvas.focus = t.mock.fn();
   editor.search.input.focus = t.mock.fn();
   editor.details.select(tree.nodes.get("1755"), editor.search.input);
-  click("4739");
+  click("4739", { altKey: true });
   $("node-action").click();
   assert.equal(canvas.focus.mock.callCount(), 1);
   assert.equal(editor.search.input.focus.mock.callCount(), 0);
 });
 
-test("click previews a path and both Allocate and Refund close the panel and clear its route", async (t) => {
+test("click spends and refunds ordinary paths, while Alt-click toggles a static preview without editing", async (t) => {
+  const { $, click, editor, map, pointer } = await mountPlanner(t);
+  click("1755", { altKey: true });
+  assert.equal(map.selected, "1755");
+  pointer("pointerleave");
+  assert.equal($("node-panel").hidden, false);
+  click("4739", { altKey: true, ctrlKey: true });
+  assert.equal(map.selected, "4739");
+  pointer("pointerdown", { altKey: true });
+  pointer("pointerup", {});
+  assert.equal(map.selected, null);
+  assert.equal(editor.history.past.length, 0);
+  click("1755");
+  assert.equal(editor.details.visible(), false);
+  assert.equal(Object.keys(editor.plan.allocated).length, 3);
+  click("4739");
+  assert.ok($("refund").open);
+  assert.equal(editor.history.past.length, 1);
+  $("refund").close();
+  click("1755");
+  assert.equal(editor.history.past.length, 2);
+  assert.equal(map.active.has("1755"), false);
+  assert.equal(Object.keys(editor.plan.allocated).length, 2);
+});
+
+test("a second click on a travel passive offers STR, DEX, INT and an explicit refund", async (t) => {
+  const { $, click, editor, map } = await mountPlanner(t);
+  $("travel-dex").click();
+  click("22419");
+  assert.equal(editor.plan.allocated["22419"], "dex");
+  assert.equal(editor.details.visible(), false);
+  click("22419");
+  assert.equal(map.selected, "22419");
+  assert.equal($("node-travel").hidden, false);
+  assert.equal($("node-action").textContent, "Refund");
+  assert.equal($("node-type").textContent, "Travel passive");
+  assert.equal($("node-state").textContent, "Choose an attribute for this node");
+  assert.equal($("node-wisdom").hidden, true);
+  $("node-travel-dex").click();
+  assert.equal(editor.history.past.length, 1);
+  for (const key of ["str", "int"]) {
+    $(`node-travel-${key}`).click();
+    assert.deepEqual(editor.plan.allocated, { 4739: true, 22419: key });
+    assert.equal($(`node-travel-${key}`).attrs["aria-pressed"], "true");
+    assert.equal($("node-travel-dex").attrs["aria-pressed"], "false");
+    assertTravel($, "dex");
+  }
+  assert.equal(editor.history.past.length, 3);
+  $("node-action").click();
+  assert.equal(editor.details.visible(), false);
+  assert.deepEqual(editor.plan.allocated, { 4739: true });
+  editor.step(false);
+  assert.equal(editor.plan.allocated["22419"], "int");
+});
+
+test("Alt-click previews a path and both Allocate and Refund close the panel and clear its route", async (t) => {
   const { $, click, editor, map } = await mountPlanner(t);
   for (const action of ["Allocate path", "Refund"]) {
-    click("4739");
+    click("4739", { altKey: true });
     assert.equal($("node-panel").hidden, false);
     assert.equal($("node-action").textContent, action);
     $("node-action").dispatchEvent(new Event("click"));
@@ -2465,7 +2559,7 @@ test("Ctrl and Cmd shortcuts apply paths directly, respect the travel attribute 
   click("22419", { ctrlKey: true });
   assert.deepEqual(editor.plan.allocated, { 4739: true });
   assert.equal(editor.details.visible(), false);
-  click("22419");
+  click("22419", { altKey: true });
   $("attribute").change("dex");
   assertTravel($, "dex");
   click("22419", { button: 2, ctrlKey: true });
@@ -2527,7 +2621,7 @@ test("new path previews sync both ways, while inspecting or editing an allocated
   const node = $("attribute");
   const label = node.closest(".form-element").querySelector("label");
   $("travel-str").click();
-  click("22419");
+  click("22419", { altKey: true });
   assert.equal(label.textContent, "Travel attribute");
   assert.equal(node.value, "str");
   $("travel-dex").click();
@@ -2538,13 +2632,14 @@ test("new path previews sync both ways, while inspecting or editing an allocated
   assert.equal(editor.plan.allocated["22419"], "int");
   $("travel-dex").click();
   click("22419");
-  assert.equal(label.textContent, "Attribute for this node");
-  assert.equal(node.value, "int");
+  assert.equal(node.hidden, true);
+  assert.equal($("node-travel").hidden, false);
+  assert.equal($("node-travel-int").attrs["aria-pressed"], "true");
   assertTravel($, "dex");
   $("travel-str").click();
-  assert.equal(node.value, "int");
+  assert.equal($("node-travel-int").attrs["aria-pressed"], "true");
   assert.equal(editor.plan.allocated["22419"], "int");
-  node.change("dex");
+  $("node-travel-dex").click();
   assert.equal(editor.plan.allocated["22419"], "dex");
   assertTravel($, "str");
   click("56216", { ctrlKey: true });
@@ -2577,7 +2672,7 @@ test("Wisdom shortcuts, per-node changes and the reviewed fallback all follow un
   assert.equal(editor.plan.allocated["22419"], "damage");
   assert.equal(editor.plan.allocated["18407"], "damage");
   click("22419");
-  field.change("efficiency");
+  $("node-travel-efficiency").click();
   assert.equal(editor.plan.allocated["22419"], "efficiency");
   assert.equal($("travel-damage").attrs["aria-pressed"], "true");
   assert.equal($("node-effects").children[0].children[1].textContent, "Efficiency");
@@ -2612,7 +2707,7 @@ test("a saved Wisdom preference only applies with the unlock and shared builds i
   const settings = { ascendancy: "Ranger3", character: "Ranger", storage: { getItem: () => "defences" } };
   await t.test("new path", async (t) => {
     const { $, click, editor } = await mountPlanner(t, { ...settings, build });
-    click("22419");
+    click("22419", { altKey: true });
     assert.equal($("attribute").value, "defences");
     assert.equal($("node-effects").children[0].children[1].textContent, "Armour");
     $("attribute").change("efficiency");
@@ -2681,7 +2776,7 @@ test("Wisdom effects and linked terms follow the selected set, edits and undo in
   $("set-1").click();
   assert.ok(map.marks.has("22419"));
   click("22419");
-  $("attribute").change("defences");
+  $("node-travel-defences").click();
   assert.ok(!map.marks.has("22419"));
   editor.step(false);
   assert.ok(map.marks.has("22419"));
@@ -2706,15 +2801,15 @@ test("Oracle previews name the keystone and confirm dependent refunds across bot
     ["Scarred Faith"],
   );
   editor.details.hint(tree.nodes.get("13468"));
-  assert.match($("hover").children.at(-1).textContent, /Entwined Realities · Scarred Faith/);
-  click("13468");
+  assert.match($("hover").children.at(-2).textContent, /Entwined Realities · Scarred Faith/);
+  click("13468", { altKey: true });
   assert.match($("node-state").textContent, /Allocate 1 point.*Entwined Realities · Scarred Faith/);
   assert.equal($("node-action").textContent, "Allocate");
   $("node-action").click();
   for (const set of ["1", "2"]) {
     $(`set-${set}`).click();
     editor.details.hint(tree.nodes.get("41620"));
-    assert.match($("hover").children.at(-1).textContent, /Entwined Realities · Scarred Faith/);
+    assert.match($("hover").children.at(-2).textContent, /Entwined Realities · Scarred Faith/);
     click("41620", { ctrlKey: true });
     assert.deepEqual(editor.plan.sets[set], { 41620: true });
   }
@@ -2738,7 +2833,7 @@ test("the details panel leaves the incoming path visible across a paid Oracle so
   const { $, click, map, tree } = await mountPlanner(t, { ascendancy: "Druid1", character: "Druid" });
   for (const key of ["32905", "11230", "16499"]) click(key, { ctrlKey: true });
   map.camera.focus(tree.nodes.get("36814"));
-  click("36814");
+  click("36814", { altKey: true });
   assert.ok(map.route.connections.includes("16499"));
   assert.ok(!map.route.ids.includes("16499"));
   assert.ok(!$("node-tip").hasAttribute("data-left"));
@@ -2786,7 +2881,7 @@ test("Oracle circles scale with the camera, with no highlighted link between iso
   map.paint();
   assert.deepEqual(circles.at(-1), [252, false]);
   assert.deepEqual(paths, ["--color-path-idle"]);
-  click("49547");
+  click("49547", { altKey: true });
   assert.ok(map.route.refund);
   assert.ok(map.route.ids.includes("13468") && map.route.ids.includes("57596"));
   map.paint();
@@ -2822,7 +2917,7 @@ test("both direct and previewed branch refunds require confirmation and undo as 
   click("1755", { ctrlKey: true });
   const allocated = editor.plan;
   for (const quick of [true, false]) {
-    click("4739", { ctrlKey: quick });
+    click("4739", { altKey: !quick, ctrlKey: quick });
     if (!quick) $("node-action").dispatchEvent(new Event("click"));
     assert.equal(dialog.open, true);
     assert.equal(editor.details.visible(), !quick);
@@ -2886,6 +2981,52 @@ test("modified drags, secondary clicks and ambiguous zoom taps do not change a b
   assert.ok(map.camera.scale > before);
   assert.equal(editor.details.visible(), false);
   assert.equal(editor.history.past.length, 0);
+});
+
+test("releasing a milestone press on the editable tree cannot change the build", async (t) => {
+  const { $, editor, click, pointer } = await mountPlanner(t);
+  click("1755");
+  $("add-milestone").click();
+  click("1755");
+  const current = editor.plan;
+  assert.equal(current.allocated["1755"], undefined);
+  milestone($).open.onclick();
+  assert.equal(editor.readOnly, true);
+  pointer("pointerdown");
+  $("return-current").click();
+  assert.equal(editor.readOnly, false);
+  pointer("pointerup");
+  assert.equal(editor.plan, current);
+});
+
+test("a click requires one steady target from press through release, even across a wheel zoom", async (t) => {
+  const { editor, map, pointer, tree } = await mountPlanner(t);
+  const hit = { node: tree.nodes.get("1755"), r: 10, x: 550, y: 390 };
+  map.visible = [hit];
+  pointer("pointerdown", { clientX: 564 });
+  pointer("pointerup", { clientX: 562 });
+  assert.equal(editor.history.past.length, 0);
+  pointer("pointerdown");
+  pointer("wheel", { deltaY: 210 });
+  pointer("pointerup");
+  assert.equal(editor.history.past.length, 0);
+  pointer("pointerdown");
+  map.visible = [{ ...hit, node: tree.nodes.get("4739") }];
+  pointer("pointerup");
+  assert.equal(editor.history.past.length, 0);
+  pointer("pointerdown");
+  pointer("pointerup", { clientX: 553 });
+  assert.equal(editor.history.past.length, 1);
+});
+
+test("a pen only activates the precise target visible under its tip", async (t) => {
+  const { editor, map, pointer, tree } = await mountPlanner(t);
+  map.visible = [{ node: tree.nodes.get("1755"), r: 10, x: 550, y: 390 }];
+  for (const type of ["pointerdown", "pointerup"]) pointer(type, { clientX: 570, pointerType: "pen" });
+  assert.equal(editor.history.past.length, 0);
+  for (const type of ["pointerdown", "pointerup"]) pointer(type, { pointerType: "pen" });
+  assert.equal(editor.history.past.length, 1);
+  assert.equal(editor.plan.allocated["1755"], true);
 });
 
 test("a same-tree compact map search retains the original camera through a desktop resize", async (t) => {
@@ -3497,11 +3638,11 @@ test("switching sets changes visible bonuses without an edit, shared refunds inc
   assert.equal($("stat-int").textContent, base);
   click("22419", { ctrlKey: true });
   click("22419");
-  $("attribute").change("dex");
+  $("node-travel-dex").click();
   assert.equal(editor.plan.sets["2"]["22419"], "dex");
   assert.equal(editor.plan.sets["1"]["22419"], "int");
   $("set-shared").click();
-  click("4739");
+  click("4739", { altKey: true });
   assert.match($("node-state").textContent, /Refund 2 points · 2\s*\/\s*123 → 0\s*\/\s*123/);
   $("node-action").click();
   assert.equal($("refund-nodes").children.length, 3);
@@ -4120,8 +4261,8 @@ test("replacement distinguishes a set change and skill reordering even when tota
   const { $ } = await mountPlanner(t, { build });
   milestone($).replace.onclick();
   assert.equal($("replace-before").textContent, $("replace-after").textContent);
-  assert.match($("replace-changes").textContent, /Spark.*All sets → Set II/);
-  assert.match($("replace-changes").textContent, /Reorders skills/);
+  assert.match(changeText($), /Spark.*All sets → Set II/);
+  assert.match(changeText($), /Reorders skills/);
 });
 
 test("the replacement comparison distinguishes adding a support from reordering the existing links too", async (t) => {
@@ -4138,10 +4279,17 @@ test("the replacement comparison distinguishes adding a support from reordering 
   };
   const { $ } = await mountPlanner(t, { build });
   milestone($, 1).replace.onclick();
-  assert.equal($("replace-changes").textContent, "Spark · Adds Hourglass");
+  assert.equal(changeText($), "Spark · Adds Hourglass");
+  const references = $("replace-changes").children.filter((part) => part.dataset?.gameTip);
+  assert.deepEqual(
+    references.map((part) => part.textContent),
+    ["Spark", "Hourglass"],
+  );
+  assert.match(references[0].dataset.gameTip, /^Spark\nSkill/);
+  assert.match(references[1].dataset.gameTip, /^Hourglass\nSupport/);
   $("replace-milestone").close();
   milestone($, 0).replace.onclick();
-  assert.equal($("replace-changes").textContent, "Spark · Adds Hourglass · Reorders supports");
+  assert.equal(changeText($), "Spark · Adds Hourglass · Reorders supports");
 });
 
 test("replacement names a changed Traveller's Wisdom effect and announces Undo after the modal closes", async (t) => {
@@ -4155,11 +4303,11 @@ test("replacement names a changed Traveller's Wisdom effect and announces Undo a
   click("18407", { metaKey: true });
   $("add-milestone").click();
   click("22419");
-  $("attribute").change("efficiency");
+  $("node-travel-efficiency").click();
   $("close-node").click();
   milestone($).replace.onclick();
   assert.equal($("replace-before").textContent, $("replace-after").textContent);
-  assert.match($("replace-changes").textContent, /5% increased Damage → 5% increased Cost Efficiency/);
+  assert.match(changeText($), /5% increased Damage → 5% increased Cost Efficiency/);
   const dialog = $("replace-milestone");
   const exit = pendingReply();
   document.getAnimations = () => [{ effect: { target: dialog }, finished: exit.promise }];
@@ -4194,8 +4342,8 @@ test("replacing a milestone reviews the current build, preserves its instruction
   assert.equal($("replace-title").textContent, "1. Act 2");
   assert.match($("replace-before").textContent, /1 point · 1 skill · 1 support/);
   assert.equal($("replace-before").textContent, $("replace-after").textContent);
-  assert.match($("replace-changes").textContent, /Shared → Set I/);
-  assert.match($("replace-changes").textContent, /Spark.*All sets → Set II.*Projectile Acceleration → Rapid Casting I/);
+  assert.match(changeText($), /Shared → Set I/);
+  assert.match(changeText($), /Spark.*All sets → Set II.*Projectile Acceleration → Rapid Casting I/);
   $("replace-milestone").close();
   $("confirm-replace").click();
   assert.equal(editor.history.current, original);
@@ -4228,7 +4376,7 @@ test("replacement drops obsolete sets and the last unused catalogue pin, and a s
   const first = { ...earlier, allocated: {}, notes: "Keep me", sets: { 1: { 4739: true } }, skills: [sparkRow] };
   const { $, editor } = await mountPlanner(t, { build: { gem_revision: gemRevision, milestones: [first] } });
   milestone($).replace.onclick();
-  assert.match($("replace-changes").textContent, /Removes Spark/);
+  assert.match(changeText($), /Removes Spark/);
   renameMilestone($, 0, "Later title");
   $("confirm-replace").click();
   assert.deepEqual(editor.plan.milestones[0].skills, [sparkRow]);

@@ -243,7 +243,7 @@ export function nodeType(node) {
   if (node.isJewelSocket) return "Jewel socket";
   if (node.isKeystone) return "Keystone";
   if (node.isNotable) return "Notable";
-  if (node.isGenericAttribute) return "Attribute";
+  if (node.isGenericAttribute) return "Travel passive";
   return node.ascendancyId ? "Ascendancy passive" : "Passive";
 }
 
@@ -368,10 +368,21 @@ function changedEffects(before, after) {
 // Report disconnected dependants separately so pruning one branch is explicit.
 export function compare(tree, plan, latest) {
   const indexes = new Map();
+  const references = new Map();
+  // Keep the exact gem or socket and choice behind a review line. Removed
+  // entries no longer exist in the candidate and a name can span versions.
+  function review(snapshot, prefix = "") {
+    return compareAllocation(tree, snapshot, latest, indexes, (text, ...entries) => {
+      const label = prefix + text;
+      if (!references.has(label)) references.set(label, []);
+      references.get(label).push(...entries);
+      return text;
+    });
+  }
   const current = { ...plan };
   delete current.milestones;
   delete current.gear_baseline;
-  const result = compareAllocation(tree, current, latest, indexes);
+  const result = { ...review(current), references };
   if (!plan.milestones?.length) return result;
   let gemsAvailable = result.gemsAvailable;
   const entries = [];
@@ -381,9 +392,9 @@ export function compare(tree, plan, latest) {
   const fixedReport = { changes: [], effects: [] };
   appendReport(fixedReport, result.repair ?? result, "");
   for (const [index, entry] of plan.milestones.entries()) {
-    const step = compareAllocation(tree, withSnapshot(current, entry), latest, indexes);
-    gemsAvailable &&= step.gemsAvailable;
     const prefix = `${milestoneLabel(entry, index)} · `;
+    const step = review(withSnapshot(current, entry), prefix);
+    gemsAvailable &&= step.gemsAvailable;
     entries.push(milestoneWithSnapshot(entry, step.candidate));
     repaired.push(milestoneWithSnapshot(entry, step.repair?.plan ?? step.candidate));
     appendReport(result, step, prefix);
@@ -407,7 +418,7 @@ function appendReport(report, step, prefix) {
   report.effects.push(...step.effects.map((change) => ({ ...change, name: prefix + change.name })));
 }
 
-function compareAllocation(tree, plan, latest, indexes) {
+function compareAllocation(tree, plan, latest, indexes, link) {
   const draft = { ...plan, allocated: {}, revision: latest.revision, version: latest.version };
   if (plan.skills) draft.gem_revision = latest.catalogue?.revision;
   else delete draft.gem_revision;
@@ -435,7 +446,7 @@ function compareAllocation(tree, plan, latest, indexes) {
       const before = nodeAt(tree, key, plan.ascendancy);
       const after = index.get(before.id);
       if (!after || restriction(after, draft, set) || !!before.isGenericAttribute !== !!after.isGenericAttribute) {
-        changes.push(`${prefix}Removed · ${before.name} (${before.id})`);
+        changes.push(link(`${prefix}Removed · ${before.name} (${before.id})`, { node: before, value: choice }));
         continue;
       }
       // Child sockets cross patches by game ID. Inline effects have their
@@ -443,10 +454,12 @@ function compareAllocation(tree, plan, latest, indexes) {
       const option = before.options?.get(choice);
       const value = option?.child ? index.get(option.id)?.key : choice;
       if ((before.options || after.options) && (!option || !after.options?.has(value))) {
-        changes.push(`${prefix}Choice unavailable · ${before.name}`);
+        changes.push(link(`${prefix}Choice unavailable · ${before.name}`, { node: before, value: choice }));
         continue;
       }
-      if (before.name !== after.name) changes.push(`${prefix}Renamed · ${before.name} → ${after.name}`);
+      if (before.name !== after.name) {
+        changes.push(link(`${prefix}Renamed · ${before.name} → ${after.name}`, { node: before, value: choice }, { node: after, value }));
+      }
       mapped.push({ after, before, choice, prefix, set });
       target[after.key] = value;
     }
@@ -458,12 +471,16 @@ function compareAllocation(tree, plan, latest, indexes) {
   }
   const { plan: candidate, removed } = prune(latest, draft);
   const report = upgradeReport(latest, candidate, mapped, changes);
-  const gemsAvailable = compareSkills(tree, latest, candidate, report.changes);
-  const detached = removed.map(({ key, set }) => (set ? `Set ${set} · ` : "") + nodeAt(latest, key, draft.ascendancy).name);
-  const repair = gemsAvailable && removed.length ? reconnect(latest, draft) : null;
+  const gemsAvailable = compareSkills(tree, latest, candidate, report.changes, link);
+  const detached = removed.map(({ key, set }) => {
+    const node = nodeAt(latest, key, draft.ascendancy);
+    const value = set ? draft.sets[set][key] : draft.allocated[key];
+    return link((set ? `Set ${set} · ` : "") + node.name, { node, value });
+  });
+  const repair = gemsAvailable && removed.length ? reconnect(latest, draft, link) : null;
   if (repair) {
     Object.assign(repair, upgradeReport(latest, repair.plan, mapped, changes));
-    compareSkills(tree, latest, repair.plan, repair.changes);
+    compareSkills(tree, latest, repair.plan, repair.changes, link);
   }
   return { ...report, candidate, detached, gemsAvailable, repair, valid: gemsAvailable && validPlan(latest, candidate) };
 }
@@ -490,7 +507,7 @@ function upgradeReport(tree, plan, mapped, common) {
 
 // Keep every surviving allocation if we can bridge its connected component
 // within budget. A proposed repair is a different draft and requires opt-in.
-function reconnect(tree, draft) {
+function reconnect(tree, draft, link) {
   let plan = draft;
   const additions = [];
   // Repair Shared first, without taking a socket from a weapon set. Each
@@ -499,7 +516,7 @@ function reconnect(tree, draft) {
   for (const set of [null, ...Object.keys(draft.sets ?? {})]) {
     const nodes = { ...(set ? plan.sets[set] : plan.allocated) };
     plan = replaceAllocations(plan, set, nodes);
-    if (!bridge(tree, plan, set, nodes, specialized, additions)) return null;
+    if (!bridge(tree, plan, set, nodes, specialized, additions, link)) return null;
   }
   // Only after reconnecting do we know whether Wisdom still needs a
   // fallback. A repair must retain every surviving socket in the draft.
@@ -508,7 +525,7 @@ function reconnect(tree, draft) {
   return { additions, plan: fixed.plan };
 }
 
-function bridge(tree, plan, set, nodes, specialized, additions) {
+function bridge(tree, plan, set, nodes, specialized, additions, link) {
   let graph = access(tree, plan, set);
   const attribute = tree.defaultAttribute;
   while (Object.keys(nodes).some((key) => !graph.supported.has(key))) {
@@ -540,7 +557,7 @@ function bridge(tree, plan, set, nodes, specialized, additions) {
       const node = nodeAt(tree, k, plan.ascendancy);
       nodes[k] = node.isGenericAttribute ? attribute : true;
       const label = node.name + (node.isGenericAttribute ? ` (${attribute.toUpperCase()})` : "");
-      additions.push(set ? `Set ${set} · ${label}` : label);
+      additions.push(link(set ? `Set ${set} · ${label}` : label, { node, value: nodes[k] }));
     }
     graph = access(tree, plan, set);
     if (graph.connected.size <= connected.size) return false;

@@ -133,12 +133,15 @@ defmodule YapWeb.ExploreLive.Experiment do
   attr :trial, :map, required: true
   attr :action, :atom, required: true
   attr :level, :integer, required: true
+  attr :revision, :string, required: true
 
   def confirm(%{trial: %{scenario: :improve}} = assigns) do
     ~H"""
     <p :if={@action == :replace}>Only the passive tree changes. Your equipment, Skills, Gear and notes stay as they are.</p>
     <p :if={link = @trial.support}>
-      The copy adds <strong>{link.name}</strong> to an open socket on {link.attack} for every set using this skill.
+      The copy adds <strong data-game-tip={GameTips.gem(@revision, link.name)}>{link.name}</strong>
+      to an open socket on <span data-game-tip={GameTips.gem(@revision, link.attack)}>{link.attack}</span>
+      for every set using this skill.
       All existing links stay in place.
     </p>
     <%= if @trial.swaps != [] do %>

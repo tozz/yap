@@ -9,6 +9,7 @@ function bonuses(list, entries, empty) {
   list.replaceChildren(
     ...entries.map((row) => {
       const item = element("li", row.name);
+      if (row.tip) item.dataset.gameTip = row.tip;
       if (row.amount) item.append(element("strong", row.amount));
       return item;
     }),

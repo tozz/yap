@@ -118,6 +118,21 @@ defmodule Yap.StashTest do
     assert {:error, :unknown} = Paste.read(pin, String.replace(text, "Gauze Wraps", "Wrong Base"))
   end
 
+  test "magic item names can include the base's prefix and suffix without inferring rolls", %{pin: pin} do
+    text = fn name -> "Item Class: Daggers\nRarity: Magic\n#{name}\n--------\nPhysical Damage: 3-17" end
+
+    for name <- ["Glass Shank", "Heavy Glass Shank", "Glass Shank of the Fox", "Amazon’s Glass Shank of the Fox"] do
+      assert {:ok, %{item: %{id: id}, data: data}} = Paste.read(pin, text.(name))
+      assert id == dagger()
+      assert data["rolls"] == %{}
+      assert data["damage"] == measured_dagger(physical: {3, 17})["damage"]
+    end
+
+    for name <- ["HeavyGlass Shank", "Unknown Glass Shank", "Glass Shank of Unknown", "Gauze Wraps"] do
+      assert {:error, :unknown} = Paste.read(pin, text.(name))
+    end
+  end
+
   test "pasted properties, modifiers and incomplete elemental ranges are kept separate", %{pin: pin} do
     text = """
     Rarity: Rare
@@ -146,6 +161,30 @@ defmodule Yap.StashTest do
     assert warning =~ "elemental"
     assert {:error, :format} = Paste.read(pin, text <> text)
     assert {:error, :format} = Paste.read(pin, String.duplicate("x", 8193))
+  end
+
+  test "paired resistance rolls stack with individual and all-element rolls on each ring variant", %{pin: pin} do
+    for {pair, expected} <- [
+          {"Fire and Cold", %{"fire" => 40, "cold" => 20, "lightning" => 6}},
+          {"Fire and Lightning", %{"fire" => 40, "cold" => 6, "lightning" => 20}},
+          {"Cold and Lightning", %{"fire" => 26, "cold" => 20, "lightning" => 20}}
+        ] do
+      copy = """
+      Item Class: Rings
+      Rarity: Rare
+      Stone Circle
+      Two-Stone Ring
+      --------
+      +14(12-16)% to #{pair} Resistances (implicit)
+      +20(18-22)% to Fire Resistance
+      +6% to all Elemental Resistances
+      +30% to Fire and Cold Resistances while moving
+      """
+
+      assert {:choose, variants} = Paste.read(pin, copy)
+      assert length(variants) == 3
+      assert Enum.all?(variants, &(&1.data["rolls"] == expected))
+    end
   end
 
   test "a stat value must be measured even when the item name also contains the stat", ctx do
@@ -229,10 +268,12 @@ defmodule Yap.StashTest do
 
   test "clipboard class distinguishes identically named one and two handed bases", %{pin: pin} do
     body = "Rarity: Rare\nCheck\nEnergy Blade\n--------"
-    assert {:error, :ambiguous} = Paste.read(pin, body)
+    assert {:choose, variants} = Paste.read(pin, body)
     assert {:ok, %{item: %{id: one}}} = Paste.read(pin, "Item Class: One Hand Swords\n" <> body)
     assert {:ok, %{item: %{id: two}}} = Paste.read(pin, "Item Class: Two Hand Swords\n" <> body)
     refute one == two
+    assert Enum.sort(Enum.map(variants, & &1.item.id)) == Enum.sort([one, two])
+    assert Enum.all?(variants, &(&1.data["label"] == "Check"))
   end
 
   test "variant names follow the exact skill snapshot without changing the guide picker", %{pin: pin} do

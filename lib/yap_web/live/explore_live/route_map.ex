@@ -2,6 +2,15 @@ defmodule YapWeb.ExploreLive.RouteMap do
   @moduledoc "The shared interactive tree preview and its viewport controls."
   use YapWeb, :html
 
+  def grant_tip(grants, "Grants Skill: " <> name) do
+    case Enum.find(grants, &(&1.name == name)) do
+      nil -> nil
+      grant -> GameTips.lines([name, grant.description, Enum.map(grant.tabs, &[&1.name, &1.description])])
+    end
+  end
+
+  def grant_tip(_, _), do: nil
+
   attr :grants, :list, required: true
 
   def grant_details(assigns) do
@@ -9,7 +18,7 @@ defmodule YapWeb.ExploreLive.RouteMap do
     <div :for={grant <- @grants} class="grant">
       <p>{grant.description}</p>
       <div :for={tab <- grant.tabs} class="related">
-        <strong>{tab.name}</strong>
+        <strong data-game-tip={GameTips.lines([tab.name, tab.description])}>{tab.name}</strong>
         <p>{tab.description}</p>
       </div>
     </div>

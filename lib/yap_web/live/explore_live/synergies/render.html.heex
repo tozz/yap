@@ -21,7 +21,10 @@
           field={@topic_form[:topic]}
           id="synergy-topic"
           label="Main skill"
-          options={for {key, label, _} <- Recipes.topics(), do: {label, key}}
+          options={
+            for {key, label, id} <- Recipes.topics(),
+                do: GameTips.option(label, key, GameTips.gem(@selected.revision, id))
+          }
         />
       </.form>
       <div class="btn-group" role="group" aria-label="Encounter">
@@ -38,7 +41,10 @@
       </div>
     </div>
     <p :if={@topic == :twister} class="hint">
-      Twister is the spear attack. Tornado is a spell and Tornado Shot uses a bow.
+      <span data-game-tip={GameTips.gem(@selected.revision, "Twister")}>Twister</span>
+      is the spear attack. <span data-game-tip={GameTips.gem(@selected.revision, "Tornado")}>Tornado</span>
+      is a spell and <span data-game-tip={GameTips.gem(@selected.revision, "Tornado Shot")}>Tornado Shot</span>
+      uses a bow.
     </p>
 
     <div class="paths" role="group" aria-label="Skill sequences">
@@ -52,7 +58,7 @@
         phx-target={@myself}
         aria-pressed={to_string(choice.id == @selected.id)}
       >
-        <strong>{choice.title}</strong>
+        <strong>{GameTips.inline(choice.title, @tips[choice.id])}</strong>
         <span data-state={choice.status}>{label(choice.status)}</span>
       </button>
     </div>
@@ -63,19 +69,23 @@
         <span>{length(@selected.preview)} skill {if length(@selected.preview) == 1, do: "row", else: "rows"}</span>
         <span>{@selected.cost.base}{if @selected.cost.unknown != [], do: "+", else: ""} base Spirit across this set</span>
       </div>
-      <p :for={{:blocked, text} <- @selected.issues} class="warning">{text}</p>
+      <p :for={{:blocked, text} <- @selected.issues} class="warning">{GameTips.inline(text, @references)}</p>
       <ol :if={@selected.preview != []} class="steps">
         <li :for={{step, index} <- Enum.with_index(@selected.preview, 1)} id={"step-#{step.id}"}>
-          <div class="gem">
+          <div class="gem" data-game-tip={GameTips.gem(@selected.revision, step.id)}>
             <img src={~p"/gems/#{@selected.revision}/icons/#{step.id <> ".webp"}"} width="46" height="46" alt="" />
           </div>
           <div class="instruction">
             <div class="line">
-              <strong>{index}. {step.name}</strong>
+              <strong data-game-tip={GameTips.gem(@selected.revision, step.id)}>{index}. {step.name}</strong>
               <span class="hint">Gem tier {step.tier}</span>
             </div>
-            <p>{step.instruction}</p>
-            <div :for={support <- step.supports} class="linkage">
+            <p>{GameTips.inline(step.instruction, @references)}</p>
+            <div
+              :for={support <- step.supports}
+              class="linkage"
+              data-game-tip={GameTips.gem(@selected.revision, support.id)}
+            >
               <img src={~p"/gems/#{@selected.revision}/icons/#{support.id <> ".webp"}"} width="25" height="25" alt="" />
               <p>
                 <strong>{if support.added?, do: "Add ", else: "Keep "}{support.name}</strong>
@@ -86,7 +96,9 @@
         </li>
       </ol>
       <div :if={@selected.preview != []} class="checks">
-        <p :for={{kind, text} <- @selected.issues} :if={kind != :blocked} data-state={kind}>{text}</p>
+        <p :for={{kind, text} <- @selected.issues} :if={kind != :blocked} data-state={kind}>
+          {GameTips.inline(text, @references)}
+        </p>
         <p class="hint">
           Check gem tiers, attributes and available sockets in game. These are interaction checks, with no damage ranking.
         </p>
@@ -100,13 +112,14 @@
         phx-target={@myself}
         phx-value-id={@fallback.id}
       >
-        Try {@fallback.title}
+        Try {GameTips.inline(@fallback.title, @tips[@fallback.id])}
       </button>
     </div>
 
     <YapWeb.ExploreLive.Encounter.preview
       :if={@selected.encounter && @selected.status != :blocked}
       result={@selected.encounter}
+      references={@references}
     />
 
     <%= if copyable?(@selected) do %>
@@ -115,8 +128,13 @@
           <h3 id="skill-changes">Changes in the copy</h3>
           <ul>
             <li :for={step <- @selected.preview} :if={step.changed?}>
-              <strong>{step.name}</strong> · {change(step)}
-              <span :for={support <- step.supports} :if={support.added?}> + {support.name}</span>
+              <strong data-game-tip={GameTips.gem(@selected.revision, step.id)}>{step.name}</strong>
+              · {change(step)}
+              <span
+                :for={support <- step.supports}
+                :if={support.added?}
+                data-game-tip={GameTips.gem(@selected.revision, support.id)}
+              > + {support.name}</span>
             </li>
           </ul>
           <p>Links apply to every set listed for a skill. Your original build and equipment stay unchanged.</p>

@@ -136,6 +136,52 @@ defmodule Yap.Gems.Scaling do
     Enum.find_value(row["effects"] || [], & &1["active_skill"]["display_name"])
   end
 
+  # Item-only skills are absent from the socketable gem picker. An item can
+  # name a grant without its ID, and the same name can describe different
+  # skills (e.g. Parry with a sword or a buckler). Never guess between them.
+  def grant_description(revision, name, class) when is_binary(revision) do
+    entries = Map.get(descriptions(revision), name, [])
+
+    case Enum.uniq_by(entries, &elem(&1, 1)) do
+      [{_, text}] ->
+        text
+
+      _ ->
+        case for({classes, text} <- entries, class in classes, uniq: true, do: text) do
+          [text] -> text
+          _ -> nil
+        end
+    end
+  end
+
+  def grant_description(_, _, _), do: nil
+
+  # The snapshot is immutable. Decode it once per revision and retain only
+  # the small display index, never the level tables or calculation inputs.
+  defp descriptions(revision) do
+    key = {__MODULE__, :descriptions, revision}
+
+    case :persistent_term.get(key, nil) do
+      nil ->
+        rows = Repo.all(from s in "gem_scaling", where: s.revision == ^revision, select: s.data)
+
+        entries =
+          for row <- rows,
+              effect <- JSON.decode!(:zlib.gunzip(row))["effects"],
+              %{"display_name" => name, "description" => text} = skill <- [effect["active_skill"]],
+              is_binary(text) and text != "" do
+            {name, {skill["weapon_restrictions"] || [], GameData.plain(text)}}
+          end
+
+        index = Enum.group_by(entries, &elem(&1, 0), &elem(&1, 1))
+        if rows != [], do: :persistent_term.put(key, index)
+        index
+
+      index ->
+        index
+    end
+  end
+
   def fetch(_, []), do: %{}
 
   def fetch(revision, ids) do

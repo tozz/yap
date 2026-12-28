@@ -474,6 +474,8 @@
         text-wrap: balance;
         border-top: 1px solid var(--color-border-strong);
       }
+      #node-travel,
+      #node-wisdom,
       .form-element,
       > details {
         margin-top: 0.75rem;
@@ -497,6 +499,12 @@
         font-size: 0.9375rem;
         color: var(--color-stat-value);
         pointer-events: none;
+        > small {
+          display: block;
+          margin-top: 0.5rem;
+          font-size: var(--text-sm);
+          color: var(--color-text-muted);
+        }
         strong {
           display: block;
           font: 600 1.25rem var(--font-serif);

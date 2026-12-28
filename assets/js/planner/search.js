@@ -1,5 +1,6 @@
 import { hasWisdom } from "./allocations.js";
 import { referenceParts } from "./effects.js";
+import { passiveTip } from "./passive_tip.js";
 import { findNodes } from "./tree.js";
 
 export function element(tag, text) {
@@ -54,6 +55,7 @@ export function bindSearch(root, map, select, signal) {
       const item = element("li", node.name);
       item.id = `result-${node.searchKey ?? node.key}`;
       item.dataset.index = i;
+      item.dataset.gameTip = passiveTip(node, map.nodes?.[node.key]);
       item.setAttribute("role", "option");
       item.setAttribute("aria-selected", "false");
       const asc = map.tree.ascendancies?.get(node.ascendancyId);

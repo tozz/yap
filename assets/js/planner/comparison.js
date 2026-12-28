@@ -1,3 +1,5 @@
+import { gemTip } from "./gem_picker.js";
+import { passiveTip } from "./passive_tip.js";
 import { element } from "./search.js";
 import { compare, points } from "./tree.js";
 
@@ -7,17 +9,19 @@ function allocations(plan) {
     .reduce((count, nodes) => count + Object.keys(nodes).length, 0);
 }
 
-function counted(names) {
+function counted(names, row) {
   const counts = new Map();
   for (const name of names) counts.set(name, (counts.get(name) || 0) + 1);
-  return Array.from(counts, ([name, count]) => (count === 1 ? name : `${name} × ${count}`));
+  return Array.from(counts, ([name, count]) => row(name, count === 1 ? name : `${name} × ${count}`));
 }
 
 function effectChange({ name, before, after }) {
   const li = document.createElement("li");
   const details = document.createElement("details");
+  const summary = element("summary", `${name} · Effects changed`);
+  summary.dataset.gameTip = [name, "Before", ...before, "After", ...after].join("\n");
   details.append(
-    element("summary", `${name} · Effects changed`),
+    summary,
     element("p", `Before · ${before.join(" · ") || "No listed effects"}`),
     element("p", `After · ${after.join(" · ") || "No listed effects"}`),
   );
@@ -30,14 +34,25 @@ export function showComparison(editor, next) {
   const comparison = $("comparison");
   const button = $("apply-upgrade");
   const result = compare(tree, plan, next);
-  const { candidate, valid, detached, repair } = result;
+  const { candidate, valid, detached, repair, references } = result;
+  function labelled(tag, key, text = key) {
+    const row = element(tag, text);
+    const entries = references.get(key);
+    if (entries?.length) {
+      const tips = entries.map(({ node, value, gem }) => (gem ? gemTip(gem) : passiveTip(node, value)));
+      row.dataset.gameTip = [...new Set(tips)].join("\n\n");
+    }
+    return row;
+  }
   const checkbox = $("repair");
   checkbox.closest(".form-element").hidden = !repair;
   checkbox.checked = false;
   const rescued = detached.length - (repair?.remaining?.length ?? 0);
   if (repair) {
-    $("repair-hint").textContent =
-      `Keep ${rescued} more ${rescued === 1 ? "allocation" : "allocations"} by adding ${counted(repair.additions).join(", ")}.`;
+    const hint = $("repair-hint");
+    hint.textContent = `Keep ${rescued} more ${rescued === 1 ? "allocation" : "allocations"} by adding `;
+    const labels = counted(repair.additions, (name, text) => labelled("span", name, text));
+    for (const [index, label] of labels.entries()) hint.append(label, index === labels.length - 1 ? "." : ", ");
   }
 
   let version =
@@ -54,10 +69,10 @@ export function showComparison(editor, next) {
   checkbox.onchange = () => {
     const repairing = repair && checkbox.checked;
     const { changes, effects } = repairing ? repair : result;
-    const rows = [...changes.map((text) => element("li", text)), ...effects.map(effectChange)];
+    const rows = [...changes.map((text) => labelled("li", text)), ...effects.map(effectChange)];
     editor.candidate = repairing ? repair.plan : candidate;
     const kept = allocations(candidate) + (repairing ? rescued : 0);
-    const detachedNames = counted(repairing ? (repair.remaining ?? []) : detached);
+    const lost = counted(repairing ? (repair.remaining ?? []) : detached, (name, text) => labelled("li", name, `Disconnected · ${text}`));
     const p = points(next, editor.candidate);
     button.disabled = !repairing && !valid;
     comparison.replaceChildren(
@@ -71,7 +86,7 @@ export function showComparison(editor, next) {
         button.disabled ? "Resolve any point, class, gear or gem conflicts before upgrading." : "Your original stays on its current tree.",
       ),
     );
-    $("changes").replaceChildren(...rows, ...detachedNames.map((name) => element("li", `Disconnected · ${name}`)));
+    $("changes").replaceChildren(...rows, ...lost);
   };
   checkbox.onchange();
 }

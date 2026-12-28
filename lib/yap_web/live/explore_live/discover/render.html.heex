@@ -52,11 +52,16 @@
           <p>{detail(@goal)}</p>
           <p class="verdict" role="status" data-status={@current.status}>
             <strong>{verdict(@current)}</strong>
-            <span :if={@current.names != [] and @current.status != :blocked}> · {Enum.join(@current.names, ", ")}</span>
+            <span :if={@current.names != [] and @current.status != :blocked}> · <GameTips.names
+              names={@current.names}
+              extra={@references}
+              separator=", "
+              revision={GameTips.revision(@workspace)}
+            /></span>
           </p>
-          <p :for={reason <- @current.blockers} class="warning">{reason}</p>
+          <p :for={reason <- @current.blockers} class="warning">{GameTips.inline(reason, @references)}</p>
           <p :if={@current.names != [] and @current.status == :blocked} class="hint">
-            {Experiment.sources(@current)}
+            {GameTips.inline(Experiment.sources(@current), @references)}
           </p>
           <p :for={line <- @current.notes} :if={@goal not in [:two, :three]} class="hint">{line}</p>
           <details :if={@discovery.existing.blocked != %{} or @discovery.existing.weapons != []}>
@@ -65,7 +70,7 @@
               {slot_name(slot)} · {Enum.join(messages, " ")}
             </p>
             <div :for={skill <- @discovery.existing.weapons} class="requirement">
-              <span>{skill.name} ·</span>
+              <span data-game-tip={GameTips.gem(GameTips.revision(@workspace), skill.name)}>{skill.name} ·</span>
               <Results.weapon_check skill={skill} />
             </div>
           </details>
@@ -125,13 +130,13 @@
               <p :if={item.trial.rolls != []} class="hint">
                 {Enum.map_join(item.trial.rolls, " · ", fn {label, n} -> "#{label} #{n}" end)}
               </p>
-              <p :for={issue <- item.trial.issues} class="warning">{issue}</p>
+              <p :for={issue <- item.trial.issues} class="warning">{GameTips.inline(issue, @references)}</p>
               <p :for={slot <- item.trial.unverified} class="warning">{slot_name(slot)} · Requirements unverified</p>
               <p :for={{slot, messages} <- Enum.sort(item.trial.blocked)} class="warning">
                 {slot_name(slot)} · {Enum.join(messages, " ")}
               </p>
               <div :for={skill <- item.trial.weapons} class="requirement">
-                <span>{skill.name} ·</span>
+                <span data-game-tip={GameTips.gem(GameTips.revision(@workspace), skill.name)}>{skill.name} ·</span>
                 <Results.weapon_check skill={skill} />
               </div>
               <div :for={problem <- item.trial.affected} class="warning">
@@ -141,7 +146,7 @@
                   {slot_name(slot)} · {Enum.join(messages, " ")}
                 </p>
                 <div :for={skill <- problem.weapons} class="requirement">
-                  <span>{skill.name} ·</span>
+                  <span data-game-tip={GameTips.gem(GameTips.revision(@workspace), skill.name)}>{skill.name} ·</span>
                   <Results.weapon_check skill={skill} />
                 </div>
               </div>
@@ -196,7 +201,7 @@
           <h3 id="passive-sources">Passive tree</h3>
           <article :for={source <- @discovery.passives} class="source" id={"source-#{source.role}"}>
             <div class="line">
-              <strong>{source.name}</strong>
+              <strong data-game-tip={GameTips.lines([source.name, source.text])}>{source.name}</strong>
               <span :if={source.role in @current.active} class="status">Allocated</span>
             </div>
             <p>{source.text}</p>
@@ -221,7 +226,9 @@
           <h3 id="skill-sources">Skills and supports</h3>
           <article :for={source <- @discovery.skills} class="source" id={"source-#{source.role}"}>
             <div class="line">
-              <strong>{source.name}</strong>
+              <strong data-game-tip={
+                GameTips.gem(GameTips.revision(@workspace), source.key) || GameTips.lines([source.name, source.text])
+              }>{source.name}</strong>
               <span class="status">{skill_label(@current.states[source.role])}</span>
             </div>
             <p>{effect(source.role)}</p>
@@ -232,7 +239,8 @@
           <h3>Spirit and companion skills</h3>
           <p>{Experiment.spirit(@current.resources.spirit)}</p>
           <p :for={gem <- @current.resources.sockets}>
-            {gem.name} · {if gem.spirit, do: "#{gem.spirit} base Spirit", else: "Reservation unknown"}
+            <span data-game-tip={GameTips.gem(GameTips.revision(@workspace), gem.name)}>{gem.name}</span>
+            · {if gem.spirit, do: "#{gem.spirit} base Spirit", else: "Reservation unknown"}
           </p>
           <p :for={line <- @current.notes} class="hint">{line}</p>
           <p :if={not Enum.any?(@current.resources.sockets, & &1.companion)} class="hint">
@@ -248,7 +256,9 @@
             {if @goal == :necrotic, do: "Skills that apply Necrotic Poison directly", else: "Related passives"}
           </summary>
           <div :for={source <- @discovery.related} class="source">
-            <strong>{source.name}</strong>
+            <strong data-game-tip={
+              GameTips.gem(GameTips.revision(@workspace), source.key) || GameTips.lines([source.name, source.text])
+            }>{source.name}</strong>
             <p>{source.text}</p>
           </div>
         </details>
@@ -265,6 +275,7 @@
   <%= if @comparison do %>
     <.comparison
       comparison={@comparison}
+      revision={GameTips.revision(@workspace)}
       required={@workspace.availability.required}
       shown={@shown}
       scenario={@scenario}

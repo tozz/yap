@@ -4,6 +4,7 @@ defmodule YapWeb.CharacterLive.Options do
   alias Yap.Calculations.{Grants, Objective}
   alias Yap.Explore.CharacterPlan.Draft
   alias YapWeb.ExploreLive.{ItemRules, Passives, Results}
+  alias YapWeb.GameTips
 
   @limit 6
   @slots ~w(main1 off1 helmet body gloves boots amulet ring1 ring2 belt)
@@ -12,6 +13,12 @@ defmodule YapWeb.CharacterLive.Options do
 
   def passive_context(%{tree: tree, draft: d}) do
     Passives.context(tree, d.class, %{"allocated" => %{}}, Draft.objective(d))
+  end
+
+  def grant_option(ctx, grant) do
+    passives = passive_context(%{ctx | draft: %{ctx.draft | ascendancy: grant.branch}})
+    node = Passives.describe(passives, grant.key, ctx.draft.pins[grant.key])
+    GameTips.option(grant.name, Grants.target(grant), node.tip)
   end
 
   def matches(ctx, "passive", query, page) do
@@ -68,9 +75,20 @@ defmodule YapWeb.CharacterLive.Options do
       names = Enum.flat_map(matches, &elem(&1, 1))
       [_ | related] = Enum.uniq_by([grant.name, label | names], &String.downcase/1)
       pinned = ctx.draft.pins[grant.key]
+      passives = passive_context(%{ctx | draft: %{ctx.draft | ascendancy: grant.branch}})
+
+      choice =
+        case options do
+          [{_, value}] -> value
+          _ -> pinned
+        end
+
+      node = Passives.describe(passives, grant.key, choice)
 
       %{
         label: grant.name,
+        tip: node.tip,
+        option_tips: node.option_tips,
         id: Grants.target(grant),
         detail: Enum.join(["#{grant.ascendancy} · Requires #{grant.provider}" | related], " · "),
         options: options,
@@ -118,11 +136,42 @@ defmodule YapWeb.CharacterLive.Options do
 
   defp passive(node) do
     detail = node.choice || Enum.join(node.stats, " · ")
-    %{id: node.key, label: node.name, detail: "#{detail} · ##{node.key}", options: node.options}
+
+    %{
+      id: node.key,
+      label: node.name,
+      detail: "#{detail} · ##{node.key}",
+      options: node.options,
+      tip: node.tip,
+      option_tips: node.option_tips
+    }
   end
 
   defp skill(gem, id) do
-    %{id: id, label: gem["name"], detail: Enum.join(gem["tags"], " · "), options: []}
+    %{id: id, label: gem["name"], detail: Enum.join(gem["tags"], " · "), options: [], tip: GameTips.gem(gem)}
+  end
+
+  defp tips(ctx, choice) do
+    passives = Passives.context(ctx.tree, ctx.draft.class, choice.plan, choice.goal)
+
+    branches =
+      for node <- choice.branches, into: %{} do
+        {node.key, Passives.describe(passives, node.key, choice.plan["allocated"][node.key]).tip}
+      end
+
+    revision = ctx.draft.gem_revision
+    references = Passives.references(passives, "1", revision)
+
+    references =
+      case choice.direction do
+        %{chain: :vortex} -> GameTips.with_grant(references, revision, "Blazing Vortex", "Bow")
+        _ -> references
+      end
+
+    case choice.squire do
+      nil -> {branches, references}
+      squire -> {branches, Map.put(references, squire.name, GameTips.gem(revision, squire.attack))}
+    end
   end
 
   def selections(%{draft: draft} = ctx) do
@@ -179,7 +228,17 @@ defmodule YapWeb.CharacterLive.Options do
     for {choice, index} <- Enum.with_index(choices) do
       dir = choice.direction
       uniques = for {_, "unique:" <> _ = key} <- Enum.sort(choice.equipment.ids), do: ctx.picker.items[key].summary.name
-      %{index: index, title: dir.title, branch: dir.branch, optional: choice.optional, uniques: uniques}
+      {branch_tips, references} = tips(ctx, choice)
+
+      %{
+        index: index,
+        title: dir.title,
+        branch: dir.branch,
+        optional: choice.optional,
+        uniques: uniques,
+        branch_tips: branch_tips,
+        references: references
+      }
     end
   end
 
@@ -237,7 +296,7 @@ defmodule YapWeb.CharacterLive.Options do
       previous: [],
       required: Map.keys(choice.goal.pins),
       excluded: MapSet.to_list(choice.goal.excluded),
-      selected: inspected && inspected.key,
+      selected: inspected && inspected.socket,
       focus: focus,
       route: index
     })

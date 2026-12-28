@@ -110,7 +110,7 @@
         padding: 0.875rem 1rem;
         text-align: left;
         border-bottom: 2px solid var(--color-clear);
-        span {
+        > span {
           display: block;
           margin-top: 0.125rem;
           font-size: 0.9375rem;

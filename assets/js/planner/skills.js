@@ -1,5 +1,5 @@
 import { setCount } from "./allocations.js";
-import { bindGemPicker, gemIcon, gemInfo, gemLabel, retryGemIcons } from "./gem_picker.js";
+import { bindGemPicker, gemIcon, gemInfo, gemLabel, gemTip, retryGemIcons } from "./gem_picker.js";
 import { latestGems, loadGems, maxSkills, maxSupports, newSkill, requiresAllSets, setName } from "./gems.js";
 import { element } from "./search.js";
 
@@ -142,6 +142,8 @@ export function bindSkills(editor) {
       if (i > row.supports.length) button.tabIndex = -1;
       button.setAttribute("aria-haspopup", "dialog");
       if (support) {
+        button.removeAttribute("title");
+        button.dataset.gameTip = gemTip(support);
         button.append(gemIcon(support), element("span", support.name));
       } else {
         const empty = element("span", "");
@@ -163,6 +165,7 @@ export function bindSkills(editor) {
     const details = element("details", "");
     const title = element("summary", "");
     title.id = `skill-${index}`;
+    title.dataset.gameTip = gemTip(gem);
     title.append(gemIcon(gem), gemInfo(gem), icon("chevron-down"));
     details.open = expanded.has(row.id);
     details.ontoggle = () => {
@@ -191,6 +194,8 @@ export function bindSkills(editor) {
         const button = action(`Add ${gem.name}`, () => {
           if (commit([newSkill(gem, editor.set)], `Added ${gem.name}.`)) $("support-0-0").focus();
         });
+        button.removeAttribute("title");
+        button.dataset.gameTip = gemTip(gem);
         button.append(gemIcon(gem), gemInfo(gem), icon("plus"));
         item.append(button);
         return item;

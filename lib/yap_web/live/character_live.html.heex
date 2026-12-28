@@ -46,7 +46,7 @@
           phx-value-index={dir.index}
           aria-pressed={to_string(@index == dir.index)}
         >
-          <strong>{dir.title}</strong>
+          <strong>{GameTips.inline(dir.title, dir.references)}</strong>
           <span>{Options.branch(@branch_names, dir.branch)} · {if dir.uniques == [],
             do: "No unique needed",
             else: Enum.join(dir.uniques, ", ")}</span>
@@ -77,29 +77,34 @@
             phx-key="Escape"
           >
             <div class="line">
-              <h3 id="socket-name">{@inspected.name}</h3>
+              <h3 id="socket-name" data-game-tip={@inspected.tip}>{@inspected.name}</h3>
               <button type="button" class="btn sm" aria-label="Close passive details" phx-click="uninspect">
                 <span class="icon fa-light-xmark" aria-hidden="true" />
               </button>
             </div>
             <small>{if @inspected.selected, do: "Allocated", else: "Unallocated"} · {@inspected.type}</small>
-            <p :for={text <- @inspected.stats}>{text}</p>
-            <p :if={@inspected.options != [] && @inspected.choice}>{@inspected.choice}</p>
+            <p :for={text <- @inspected.stats} data-game-tip={RouteMap.grant_tip(@inspected.grants, text)}>{text}</p>
+            <p :if={@inspected.options != [] && @inspected.choice} data-game-tip={@inspected.tip}>
+              {@inspected.choice}
+            </p>
             <RouteMap.grant_details grants={@inspected.grants} />
           </section>
         </section>
         <aside class="controls" id="route-controls" aria-labelledby="direction-title">
-          <h2 id="direction-title">{@selected.direction.title}</h2>
+          <h2 id="direction-title">{GameTips.inline(@selected.direction.title, @references)}</h2>
           <p id="character-budget" class="tally">
             {@selected.budget.passive} / {@selected.budget.limit} shared · {@selected.budget.ascendancy} / {@selected.budget.ascendancy_limit} Ascendancy
           </p>
-          <p>{@selected.direction.play}</p>
-          <p>{@selected.direction.switch}</p>
+          <p>{GameTips.inline(@selected.direction.play, @references)}</p>
+          <p>{GameTips.inline(@selected.direction.switch, @references)}</p>
           <p :if={@selected.proof} class="evidence" id="character-source">
-            {if @selected.proof.status == :conditional, do: "Conditional", else: "Enabled"} by {Enum.join(
-              @selected.proof.names,
-              ", "
-            )}
+            {if @selected.proof.status == :conditional, do: "Conditional", else: "Enabled"} by
+            <GameTips.names
+              names={@selected.proof.names}
+              separator=", "
+              revision={@draft.gem_revision}
+              extra={@references}
+            />
           </p>
           <details
             :if={@selected.branches != []}
@@ -109,14 +114,21 @@
           >
             <summary>{Options.branch(@branch_names, @selected.direction.branch)} · Why these passives?</summary>
             <div :for={node <- @selected.branches}>
-              <button type="button" class="node" phx-click="inspect" phx-value-key={node.key} phx-value-focus="true">
+              <button
+                type="button"
+                class="node"
+                phx-click="inspect"
+                phx-value-key={node.key}
+                phx-value-focus="true"
+                data-game-tip={@branch_tips[node.key]}
+              >
                 <span>
                   {node.name}
                   <small :if={node.grant && node.name != node.grant}>{node.grant}</small>
                 </span>
                 <span class="icon fa-light-crosshairs" aria-hidden="true" />
               </button>
-              <p :if={node.reason} class="hint">{node.reason}</p>
+              <p :if={node.reason} class="hint">{GameTips.inline(node.reason, @references)}</p>
             </div>
           </details>
           <details
@@ -130,15 +142,18 @@
             </summary>
             <ol>
               <li :for={step <- @selected.sequence.steps}>
-                <strong>{step.name}</strong>
-                · {step.instruction}
-                <p :for={link <- step.links} class="hint">{link.name} · {link.reason}</p>
+                <strong data-game-tip={@references[step.name] || GameTips.gem(@draft.gem_revision, step.name)}>{step.name}</strong>
+                · {GameTips.inline(step.instruction, @references)}
+                <p :for={link <- step.links} class="hint">
+                  <span data-game-tip={GameTips.gem(@draft.gem_revision, link.name)}>{link.name}</span>
+                  · {GameTips.inline(link.reason, @references)}
+                </p>
               </li>
             </ol>
             <p :if={@selected.sequence.cost.base > 0} class="evidence">
               Known base reservation · {@selected.sequence.cost.base} Spirit
             </p>
-            <p :for={{_, text} <- @selected.sequence.issues} class="hint">{text}</p>
+            <p :for={{_, text} <- @selected.sequence.issues} class="hint">{GameTips.inline(text, @references)}</p>
           </details>
           <.live_component
             :if={@selected.encounter}
@@ -146,6 +161,7 @@
             id={"plan-combat-#{@ticket}"}
             current_scope={@current_scope}
             source={@selected}
+            references={@references}
             initial={@selected.encounter}
           />
           <.live_component
@@ -157,7 +173,7 @@
           <p :if={!@selected.proof && !@selected.sequence && !@selected.direction[:grant]} class="hint">
             Skill roles and compatible supports guide the priorities. Damage depends on the final setup.
           </p>
-          <p :for={warning <- @selected.warnings} class="hint">{warning}</p>
+          <p :for={warning <- @selected.warnings} class="hint">{GameTips.inline(warning, @references)}</p>
           <%= if @selected.optional do %>
             <div class="notice" id="drop-preview">
               <strong>SSF preview only</strong>
@@ -219,6 +235,7 @@
                 class="node"
                 phx-click="inspect"
                 phx-value-key={node.key}
+                data-game-tip={node.tip}
                 phx-value-focus="true"
               >
                 <span>{node.name}<small>{node.choice || node.type} · #{node.key}</small></span>
@@ -227,14 +244,14 @@
             </div>
           </div>
           <div :if={@selected.squire} id="squire-target" class="notice">
-            <strong>Summon Squire · Level {@selected.squire.level}</strong>
-            <p>{Squire.note(@selected.squire)}</p>
+            <strong data-game-tip={@references["Summon Squire"] || @branch_tips["52006"]}>Summon Squire · Level {@selected.squire.level}</strong>
+            <p>{GameTips.inline(Squire.note(@selected.squire), @references)}</p>
           </div>
           <h3 :if={@links != []}>{if @selected.squire, do: "Your skills & supports", else: "Skills & supports"}</h3>
           <p :if={@links != []} class="hint">Set I · Check gem tiers, sockets, reservation and rolls in game.</p>
           <ul :if={@links != []} id="suggested-skills" class="links">
             <li :for={row <- @links}>
-              <div :for={gem <- [row.skill | row.supports]}>
+              <div :for={gem <- [row.skill | row.supports]} data-game-tip={gem.tip}>
                 <img src={~p"/gems/#{@draft.gem_revision}/icons/#{gem.id <> ".webp"}"} width="30" height="30" alt="" />
                 <span>{gem.label}<small :if={row.required and gem.id == row.skill.id}> · Required</small></span>
               </div>
@@ -243,7 +260,8 @@
           <div :if={@selected.proof && @selected.proof.resources.sockets != []} class="notice" id="reservation-check">
             <strong>Check Spirit</strong>
             <p :for={gem <- @selected.proof.resources.sockets}>
-              {gem.name} · {if is_integer(gem.spirit), do: "#{gem.spirit} base Spirit", else: "Cost unknown"}
+              <span data-game-tip={GameTips.gem(@draft.gem_revision, gem.name)}>{gem.name}</span>
+              · {if is_integer(gem.spirit), do: "#{gem.spirit} base Spirit", else: "Cost unknown"}
             </p>
             <small>Check the actual Spirit costs in game before reserving these skills.</small>
           </div>

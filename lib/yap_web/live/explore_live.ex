@@ -14,6 +14,7 @@ defmodule YapWeb.ExploreLive do
     Improve,
     Inventory,
     ItemRules,
+    Passives,
     Results,
     SetPlanner
   }
@@ -367,14 +368,26 @@ defmodule YapWeb.ExploreLive do
         end
 
       character = tree.classes[plan["class"]]
-      branch = Enum.find(character["ascendancies"], &(&1["id"] == Explore.snapshot(workspace, at)["ascendancy"]))
+      state = Explore.snapshot(workspace, at)
+      branch = Enum.find(character["ascendancies"], &(&1["id"] == state["ascendancy"]))
+      context = Passives.context(tree, plan["class"], state, %{ascendancy: state["ascendancy"]})
 
       unresolved =
         for key <- report.coverage.passives do
-          (branch["overrides"][key] || character["overrides"][key] || tree.nodes[key])["name"]
+          node = Passives.equipped(context, set, key)
+          {node.name, node.tip}
         end
 
-      metrics = Results.metrics(report)
+      metrics = Results.metrics(report, context, set)
+      references = Passives.references(context, set, plan["gem_revision"])
+
+      references =
+        for skill <- report.skills,
+            %{triggered: true, name: name, description: text} <- skill.parts,
+            is_binary(text) and text != "",
+            into: references do
+          {name, GameTips.lines([name, skill.name, Yap.GameData.plain(text)])}
+        end
 
       skill_option =
         if socket.assigns.view == :improve and not socket.assigns.stale do
@@ -397,6 +410,7 @@ defmodule YapWeb.ExploreLive do
         set: set,
         equipped: equipped,
         report: report,
+        references: references,
         encounter: encounter,
         provisional: Yap.Calculations.Report.incomplete?(report),
         viper: not is_nil(report.viper),

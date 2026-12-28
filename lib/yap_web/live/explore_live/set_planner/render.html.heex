@@ -1,5 +1,9 @@
 <section id="weapon-sets" class="weapon-planner" data-explore-view aria-labelledby="sets-title">
   <%= if @data do %>
+    <% revision = GameTips.revision(@workspace) %>
+    <% context = Passives.context(@workspace, @at) %>
+    <% grants = grant_tips(@data.sets, @preview) %>
+    <% tips = Map.merge(@references, grants) %>
     <div class="line">
       <h2 id="sets-title">Weapon sets</h2>
       <span class="hint">Level {@workspace.level} · {@data.budget.passive} shared + {@data.budget.largest} in the largest branch</span>
@@ -20,7 +24,7 @@
         id="keep-ability"
         type="select"
         value={@data.settings["keep"]}
-        options={@data.protections}
+        options={protection_options(@data, revision, grants)}
       />
       <.input
         label="Points to plan"
@@ -47,25 +51,29 @@
         </p>
         <p :if={row.skills == [] && row.grants == []} class="hint">No active skills on this set.</p>
         <div :for={skill <- row.skills} class="ability">
-          <span>{skill.name}{if skill.reserve_all, do: " · All sets"}</span>
-          <small :if={skill.links != []}>{Enum.join(skill.links, " · ")}</small>
+          <span data-game-tip={GameTips.gem(revision, skill.key)}>{skill.name}{if skill.reserve_all, do: " · All sets"}</span>
+          <small :if={skill.links != []}><GameTips.names names={skill.links} revision={revision} /></small>
         </div>
-        <p :for={grant <- row.grants} class="ability">
+        <p :for={grant <- row.grants} class="ability" data-game-tip={grant_tip(grant)}>
           {grant.name} <small :if={grant.name != grant.provider}>{grant.provider}</small>
         </p>
         <p :for={label <- Enum.sort(Map.values(row.permissions))} class="verified">{label}</p>
         <p :if={match?({:ok, _}, row.squire)} class="ability">
-          Squire · {elem(row.squire, 1).name} <small>{elem(row.squire, 1).weapon}</small>
+          <% {:ok, attack} = row.squire %> Squire ·
+          <span data-game-tip={GameTips.gem(revision, attack.attack)}>{attack.name}</span>
+          <small>{attack.weapon}</small>
         </p>
-        <p :for={problem <- row.issues} class="warning">{problem}</p>
+        <p :for={problem <- row.issues} class="warning">{GameTips.inline(problem, tips)}</p>
         <p :if={row.id == @set && @data.availability[row.id] == :required_item} class="warning">
           A required item is missing or unusable.
         </p>
         <p :if={@data.availability[row.id] == :excluded_item} class="warning">An excluded item is equipped.</p>
-        <p :for={note <- row.notes} class="hint">{note}</p>
+        <p :for={note <- row.notes} class="hint">{GameTips.inline(note, tips)}</p>
         <details :if={row.passives != []}>
           <summary>Set passives</summary>
-          <p :for={passive <- row.passives}>{passive.name}</p>
+          <p :for={passive <- row.passives} data-game-tip={Passives.describe(context, passive.key, passive.value).tip}>
+            {passive.name}
+          </p>
         </details>
       </section>
     </div>
@@ -74,8 +82,12 @@
         <div>
           <strong>{numeral(delta.from)} → {numeral(delta.to)}</strong>
           <section>
-            <p :if={delta.lost != []}>Lose · {Enum.join(delta.lost, ", ")}</p>
-            <p :if={delta.gained != []} class="verified">Gain · {Enum.join(delta.gained, ", ")}</p>
+            <p :if={delta.lost != []}>
+              Lose · <GameTips.names names={delta.lost} separator=", " revision={revision} extra={grants} />
+            </p>
+            <p :if={delta.gained != []} class="verified">
+              Gain · <GameTips.names names={delta.gained} separator=", " revision={revision} extra={grants} />
+            </p>
             <p :if={delta.lost == [] and delta.gained == []} class="hint">Same checked skills and permissions.</p>
             <span :if={delta.reservation != 0}>Base reservation {signed(delta.reservation)} Spirit</span>
             <span :if={delta.spirit != 0}>Known Spirit bonus {signed(delta.spirit)}</span>
@@ -102,8 +114,8 @@
             id={"set-option-#{index}"}
             aria-pressed={to_string(@selected == index)}
           >
-            <strong>{option.title}</strong>
-            <small>{option.detail}</small>
+            <strong>{option_title(option, tips)}</strong>
+            <small>{GameTips.inline(option.detail, tips)}</small>
             <span class="icon fa-light-chevron-right" aria-hidden="true" />
           </button>
         </div>
@@ -115,7 +127,9 @@
             <button type="button" class="btn sm" phx-click="close" phx-target={@myself}>Cancel</button>
           <% @preview -> %>
             <div class="line">
-              <h3 id={"set-result-#{@ticket}"} tabindex="-1" phx-mounted={JS.focus()}>{@preview.title}</h3>
+              <h3 id={"set-result-#{@ticket}"} tabindex="-1" phx-mounted={JS.focus()}>
+                {option_title(@preview, tips)}
+              </h3>
               <button type="button" class="btn sm" phx-click="close" phx-target={@myself}>Close</button>
             </div>
             <p :for={swap <- @preview.swaps}>
@@ -128,11 +142,11 @@
             </p>
             <ol :if={@preview.steps != []} id="set-sequence">
               <li :for={step <- @preview.steps}>
-                <strong>{step.skill}</strong>
-                <p>{step.instruction}</p>
+                <strong data-game-tip={tips[step.skill] || GameTips.gem(revision, step.skill)}>{step.skill}</strong>
+                <p>{GameTips.inline(step.instruction, tips)}</p>
               </li>
             </ol>
-            <p :for={line <- @preview.conditions} class="hint">{line}</p>
+            <p :for={line <- @preview.conditions} class="hint">{GameTips.inline(line, tips)}</p>
             <p :if={@preview.guide_warning} class="warning">Check the Gear targets. {@preview.guide_warning}</p>
             <%= if WeaponSets.cross_set?(@preview) do %>
               <p class="hint">Combat cannot compare this rotation until we know if the vortex survives the swap.</p>
@@ -153,21 +167,30 @@
                   do: "passive change",
                   else: "passive changes"}
               </summary>
-              <p :for={node <- @preview.passives}>{group(node.group)} · {change(node)} <small>#{node.key}</small></p>
+              <p
+                :for={node <- @preview.passives}
+                data-game-tip={Passives.describe(context, node.key, node.after || node.before).tip}
+              >
+                {group(node.group)} · {change(node)} <small>#{node.key}</small>
+              </p>
             </details>
             <section :for={{delta, row} <- Enum.zip(@preview.changes, @preview.sets)} class="diff" data-weapon={row.id}>
               <strong>Set {numeral(row.id)} · {row.points} points · {row.cost.base} base Spirit{if row.cost.unknown !=
                                                                                                      [],
                                                                                                    do: " + variable"}</strong>
-              <p :if={delta.gained != []} class="verified">Gain · {Enum.join(delta.gained, ", ")}</p>
-              <p :if={delta.lost != []}>Lose · {Enum.join(delta.lost, ", ")}</p>
+              <p :if={delta.gained != []} class="verified">
+                Gain · <GameTips.names names={delta.gained} separator=", " revision={revision} extra={grants} />
+              </p>
+              <p :if={delta.lost != []}>
+                Lose · <GameTips.names names={delta.lost} separator=", " revision={revision} extra={grants} />
+              </p>
               <p :for={note <- delta.notes -- @preview.conditions} class="hint">{note}</p>
               <p :if={delta.reservation != 0}>Reservation {signed(delta.reservation)} Spirit</p>
               <p :if={delta.spirit != 0}>Known Spirit bonus {signed(delta.spirit)}</p>
             </section>
             <details>
               <summary>Compare attributes and bonuses</summary>
-              <Results.changes :for={report <- @preview.reports} change={report} />
+              <Results.changes :for={report <- @preview.reports} revision={revision} change={report} />
             </details>
             <p :for={issue <- @preview.issues} class="warning">{issue}</p>
             <p :if={@preview.excluded?} class="warning">A copy drops excluded Gear targets, including in milestones.</p>

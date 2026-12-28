@@ -53,6 +53,10 @@ export function gemLabel(gem) {
   return gem.spirit ? `${label} · ${gem.spirit} Spirit` : label;
 }
 
+export function gemTip(gem) {
+  return [gem.name, gemLabel(gem), gem.tags.join(" · "), gem.description].filter(Boolean).join("\n");
+}
+
 export function gemInfo(gem) {
   const info = element("span", "");
   info.className = "info";
@@ -94,7 +98,10 @@ export function bindGemPicker(editor, commit) {
     if (!gem) return;
     const type = element("p", gemLabel(gem));
     type.className = "type";
-    details.append(gemIcon(gem), element("h3", gem.name), type);
+    const title = element("h3", gem.name);
+    const icon = gemIcon(gem);
+    icon.dataset.gameTip = title.dataset.gameTip = gemTip(gem);
+    details.append(icon, title, type);
     const tags = [...(gem.groups ?? []), ...gem.tags];
     if (tags.length) details.append(element("p", [...new Set(tags)].join(" · ")));
     // Two published supports describe a player-only condition that their
@@ -110,7 +117,11 @@ export function bindGemPicker(editor, commit) {
     if (gem.parts && requiresAllSets(gem)) details.append(element("strong", "Must be active in all weapon sets."));
     if (gem.meta) details.append(element("p", "Meta gems can’t be exported to the game. Only their support gems can be planned here."));
     if (gem.lineage) details.append(element("p", "Lineage support · One copy per build."));
-    if (session.skill?.recommended.includes(gem.key)) details.append(element("strong", `Suggested for ${session.skill.name}`));
+    if (session.skill?.recommended.includes(gem.key)) {
+      const suggestion = element("strong", `Suggested for ${session.skill.name}`);
+      suggestion.dataset.gameTip = gemTip(session.skill);
+      details.append(suggestion);
+    }
     details.scrollTop = 0;
   }
 
@@ -144,6 +155,7 @@ export function bindGemPicker(editor, commit) {
     const options = items.map((gem, index) => {
       const li = element("li", "");
       li.id = `gem-option-${index}`;
+      li.dataset.gameTip = gemTip(gem);
       li.setAttribute("role", "option");
       li.setAttribute("aria-selected", "false");
       li.append(gemIcon(gem), gemInfo(gem));
@@ -190,6 +202,8 @@ export function bindGemPicker(editor, commit) {
     restore = null;
     session = { current, linked, plan, pool, row, rowIndex, skill, socket };
     $("gem-picker-title").textContent = skill ? `${skill.name} · ${editor.readOnly ? "Support" : "Choose support"}` : "Choose a skill";
+    if (skill) $("gem-picker-title").dataset.gameTip = gemTip(skill);
+    else delete $("gem-picker-title").dataset.gameTip;
     input.value = "";
     $("gem-search").hidden = $("gem-options").hidden = submit.hidden = editor.readOnly;
     $("filter-skill").hidden = $("filter-spirit").hidden = !!skill;

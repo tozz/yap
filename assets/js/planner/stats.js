@@ -1,5 +1,6 @@
 import { allocations, chosen } from "./allocations.js";
 import { nodeAt } from "./ascendancies.js";
+import { grantTip } from "./effects.js";
 
 // Combine only simple additive lines with identical qualifiers. Preserve
 // compound effects and "more"/"less" modifiers verbatim as separate lines.
@@ -55,7 +56,8 @@ export function totals(tree, plan, set) {
       }
       const parts = additive.exec(line);
       if (!parts || /\d| per | for every | if | while | when |against | with | for each /i.test(parts[4])) {
-        entries.push({ name: line });
+        const grant = node.effects?.find((effect) => effect.text === line && effect.description);
+        entries.push(grant ? { name: line, tip: grantTip(grant) } : { name: line });
         continue;
       }
       const [, amount, unit, operation, subject] = parts;

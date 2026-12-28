@@ -87,11 +87,17 @@ function line(tag, effect, tree) {
   return root;
 }
 
+export function grantTip(effect, includeName = true) {
+  const tabs = effect.tabs?.flatMap((tab) => [tab.name, tab.description.text]) ?? [];
+  return [includeName && effect.skill, effect.tags?.text, effect.description?.text, ...tabs].filter(Boolean).join("\n");
+}
+
 function related(name, description, tree) {
   const section = document.createElement("div");
   section.className = "related";
   const label = document.createElement("b");
   label.textContent = name;
+  if (tree && description) label.dataset.gameTip = `${name}\n${description.text}`;
   section.append(label);
   if (description) section.append(line("p", description, tree));
   return section;
@@ -99,7 +105,9 @@ function related(name, description, tree) {
 
 function skillDetails(effect, tree) {
   const disclosure = document.createElement("details");
-  disclosure.append(line("summary", effect));
+  const summary = line("summary", effect);
+  summary.dataset.gameTip = grantTip(effect);
+  disclosure.append(summary);
   if (effect.tags) disclosure.append(line("small", effect.tags, tree));
   disclosure.append(line("p", effect.description, tree));
   return disclosure;

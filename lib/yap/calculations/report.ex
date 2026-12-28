@@ -458,6 +458,7 @@ defmodule Yap.Calculations.Report do
         %{
           id: effect["id"],
           name: effect["active_skill"]["display_name"],
+          description: effect["active_skill"]["description"],
           triggered: effect != primary,
           multiplier: Viper.damage_multiplier(effect, input.viper_level),
           poison: values["global_poison_on_hit"] == 1,

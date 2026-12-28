@@ -29,7 +29,7 @@
           name={"combat[#{choice.key}]"}
           id={"#{@id}-#{choice.key}"}
           label={label(choice.key, @report.mode)}
-          options={choice.options}
+          options={GameTips.gem_options(@gem_revision, choice.options)}
           value={@pending[to_string(choice.key)] || choice.value}
         />
         <.assumption :for={f <- @fields.main} field={f} pending={@pending} id={@id} />
@@ -121,8 +121,11 @@
       <div class="pair">
         <article :for={s <- @sides}>
           <h3>{s.title}</h3>
-          <p :if={s.skill}><strong>{s.skill}</strong>{if s.level, do: " · Rank #{s.level}"}</p>
-          <p :if={s.links != []} class="links">{Enum.join(s.links, " · ")}</p>
+          <p :if={s.skill}>
+            <strong data-game-tip={GameTips.gem(@gem_revision, s.skill)}>{s.skill}</strong>{if s.level,
+              do: " · Rank #{s.level}"}
+          </p>
+          <p :if={s.links != []} class="links"><GameTips.names names={s.links} revision={@gem_revision} /></p>
           <p class="muted">{s.set} · {s.weapon || "No active weapon"}</p>
           <p :for={item <- s.items} class="muted">{item}</p>
           <p :if={s.rotation}>{s.rotation}</p>
@@ -170,7 +173,10 @@
             <strong>{s.title}</strong>
             <p :if={s.output.allies == []} class="muted">No ally included</p>
             <div :for={actor <- s.output.allies}>
-              <p>{actor.label} · {number(actor.seconds)} s{if actor.triggers, do: " · #{actor.triggers} triggers"}</p>
+              <p>
+                <span data-game-tip={GameTips.gem(@gem_revision, String.replace_prefix(actor.label, "Squire · ", ""))}>{actor.label}</span>
+                · {number(actor.seconds)} s{if actor.triggers, do: " · #{actor.triggers} triggers"}
+              </p>
               <p :if={actor.total}>{display(actor.total)} damage</p>
               <p :if={!actor.total} class="muted">Unmeasured. Enter a rate in Ally observations.</p>
             </div>

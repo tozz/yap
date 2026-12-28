@@ -74,12 +74,43 @@
         box-shadow: 0 6px 22px var(--color-shadow-strong);
       }
 
-      :scope.definition::first-line {
+      :scope.game {
+        top: var(--tip-y);
+        left: var(--tip-x);
+        max-width: min(22rem, var(--tip-space), 100dvw - 1.5rem);
+        max-height: min(28rem, 100dvh - 1.5rem, var(--tip-height));
+        padding: 0.875rem 1rem;
+        margin: 0;
+        position-area: none;
+        position-try-fallbacks: none;
+        overflow: auto;
+        overscroll-behavior: contain;
+        font-size: 0.9375rem;
+        line-height: 1.4;
+        color: var(--color-text);
+        text-align: start;
+        text-wrap: pretty;
+        white-space: pre-line;
+        background: var(--color-surface-overlay);
+        border: 1px solid var(--color-node-rim);
+        border-radius: var(--panel-radius);
+        corner-shape: var(--control-corner-shape);
+      }
+
+      :scope:is(.definition, .game)::first-line {
         font-family: var(--font-serif);
         font-size: var(--text-lg);
         font-weight: var(--font-weight-semibold);
         line-height: 1.65;
         color: var(--color-primary);
+      }
+      :scope.game::after,
+      :scope.definition[data-pinned]::after {
+        display: block;
+        margin-top: 0.5rem;
+        font-size: var(--text-sm);
+        color: var(--color-text-muted);
+        content: "Alt-click to pin";
       }
     }
 
@@ -90,6 +121,11 @@
         @starting-style {
           opacity: 0;
         }
+      }
+
+      :scope[data-pinned]::after {
+        color: var(--color-primary);
+        content: "Pinned · Esc to close";
       }
 
       @media (prefers-reduced-motion: reduce) {

@@ -2,8 +2,16 @@ defmodule YapWeb.ExploreLive.Passives do
   @moduledoc false
 
   alias Yap.Calculations.Objective
-  alias Yap.GameData
+  alias Yap.Calculations.Synergies.Links
+  alias Yap.{Explore, GameData, Trees}
   alias Yap.Trees.Graph
+  alias YapWeb.GameTips
+
+  def context(ws, at) do
+    {:ok, tree} = Trees.fetch(ws.plan["revision"])
+    snapshot = Explore.snapshot(ws, at)
+    context(tree, ws.plan["class"], snapshot, %{ascendancy: snapshot["ascendancy"]})
+  end
 
   def context(tree, class, state, goal) do
     character = tree.classes[class]
@@ -102,8 +110,11 @@ defmodule YapWeb.ExploreLive.Passives do
     name = String.trim_trailing(label, "}")
 
     case (node["grants"] || tree.grants)[name] do
-      %{"description" => text} = skill -> %{description: GameData.plain(text), tabs: tabs(tree, name, skill)}
-      nil -> nil
+      %{"description" => text} = skill ->
+        %{name: name, description: GameData.plain(text), tabs: tabs(tree, name, skill)}
+
+      nil ->
+        nil
     end
   end
 
@@ -114,7 +125,19 @@ defmodule YapWeb.ExploreLive.Passives do
       (ctx.from_class or not Objective.set_node?(ctx.state, key))
   end
 
-  def inspect_node(ctx, key, preview, set) do
+  def inspect_node(ctx, socket, preview, set) do
+    # Choice children are validated against a single parent link at import.
+    # Both the purchase and the controls for choosing an effect live there.
+    key =
+      case ctx.tree.nodes[socket] do
+        %{"isMultipleChoiceOption" => true} ->
+          [parent] = ctx.tree.links[socket]
+          parent
+
+        _ ->
+          socket
+      end
+
     targetable = available?(ctx, key)
 
     # A passive can be visible even when only another set owns it.
@@ -123,12 +146,25 @@ defmodule YapWeb.ExploreLive.Passives do
     mastery = key in ctx.tree.choices["masteries"] and ctx.tree.nodes[key]["ascendancyId"] == ctx.pool
 
     if targetable or mastery or Objective.set_node?(ctx.state, key) do
-      value = purchase(preview, set, key) || purchase(ctx.state, set, key)
+      original = purchase(ctx.state, set, key)
+      current = purchase(preview, set, key) || original
+      # The inspected child can differ from both the old and proposed
+      # purchases. Keep its description and Alt-click identity independent.
+      value = if key == socket, do: current, else: socket
       entry = describe(ctx, key, value)
       effect = travel_effect(ctx.tree, value)
       stats = if effect, do: [GameData.plain(effect)], else: entry.stats
       grants = grant_details(ctx, key, value)
-      Map.merge(entry, %{stats: stats, grants: grants, selected: value, targetable: targetable})
+      selected = if key == socket, do: current, else: current == socket
+
+      Map.merge(entry, %{
+        socket: socket,
+        stats: stats,
+        grants: grants,
+        original: original,
+        selected: selected,
+        targetable: targetable
+      })
     end
   end
 
@@ -154,6 +190,41 @@ defmodule YapWeb.ExploreLive.Passives do
 
   defp purchase(plan, set, key), do: plan["allocated"][key] || plan["sets"][set][key]
 
+  def removed_choices(state, set, removed) do
+    for key <- removed, value = purchase(state, set, key), is_binary(value), into: %{}, do: {key, value}
+  end
+
+  def equipped(ctx, set, key), do: describe(ctx, key, purchase(ctx.state, set, key))
+
+  def references(ctx, set, revision, suggestions \\ []) do
+    nodes = Map.merge(ctx.state["allocated"], ctx.state["sets"][set] || %{})
+    extra = for key <- suggestions, not is_map_key(nodes, key), available?(ctx, key), do: {key, nil}
+
+    passives =
+      for {key, value} <- Enum.concat(nodes, extra),
+          node = ctx.tree.nodes[key],
+          node["isNotable"] || node["isKeystone"] || node["ascendancyId"],
+          entry = describe(ctx, key, value) do
+        grant_names =
+          for grant <- grant_details(ctx, key, value) do
+            [
+              {grant.name, GameTips.lines([grant.name, grant.description])}
+              | Enum.map(grant.tabs, &{&1.name, GameTips.lines([&1.name, &1.description])})
+            ]
+          end
+
+        [{entry.name, entry.tip} | grant_names]
+      end
+
+    rows = Links.active(ctx.state["skills"] || [], set)
+    entries = GameTips.linked(revision, rows) ++ List.flatten(passives)
+
+    for {name, texts} <- Enum.group_by(entries, &elem(&1, 0), &elem(&1, 1)),
+        [tip] <- [Enum.uniq(texts)],
+        into: %{},
+        do: {name, tip}
+  end
+
   defp travel_effect(_, "str"), do: "+5 to Strength"
   defp travel_effect(_, "dex"), do: "+5 to Dexterity"
   defp travel_effect(_, "int"), do: "+5 to Intelligence"
@@ -162,19 +233,45 @@ defmodule YapWeb.ExploreLive.Passives do
   def describe(ctx, key, choice \\ nil) do
     original = ctx.tree.nodes[key]
     node = ctx.overrides[key] || original
-    options = ctx.tree.choices["options"][key] || []
-    choices = Enum.map(options, &option(&1, ctx))
+    options = for option <- ctx.tree.choices["options"][key] || [], do: {option["key"], option_lines(option, ctx)}
+    choices = for {id, lines} <- options, do: {Enum.join(lines, " · "), id}
     effect = Enum.find_value(choices, fn {label, value} -> if value == choice, do: label end)
+    stats = Enum.map(node["stats"], &GameData.plain/1)
+    selected = choice || ctx.state["allocated"][key]
+    tip = tip(ctx, key, node["name"], stats, options, selected)
 
     %{
       key: key,
       name: node["name"],
-      stats: Enum.map(node["stats"], &GameData.plain/1),
+      stats: stats,
+      tip: tip,
+      option_tips: for({id, _} <- options, into: %{}, do: {id, tip(ctx, key, node["name"], stats, options, id)}),
       type: type(original),
       selected: ctx.state["allocated"][key],
       options: choices,
       choice: effect || travel(original, choice)
     }
+  end
+
+  defp tip(ctx, key, name, stats, options, selected) do
+    effects =
+      case travel_effect(ctx.tree, selected) do
+        nil ->
+          case List.keyfind(options, selected, 0) do
+            {_, lines} -> [stats, lines]
+            nil -> [stats, Enum.map(options, &elem(&1, 1))]
+          end
+
+        text ->
+          GameData.plain(text)
+      end
+
+    grants =
+      for grant <- grant_details(ctx, key, selected) do
+        [grant.description, Enum.map(grant.tabs, &[&1.name, &1.description])]
+      end
+
+    GameTips.lines([name, effects, grants])
   end
 
   defp travel(%{"isGenericAttribute" => true}, value) when value in ~w(str dex int), do: String.upcase(value)
@@ -184,9 +281,9 @@ defmodule YapWeb.ExploreLive.Passives do
   defp resolve(%{"key" => key, "child" => true}, ctx), do: ctx.overrides[key] || ctx.tree.nodes[key]
   defp resolve(option, _), do: option
 
-  defp option(option, ctx) do
+  defp option_lines(option, ctx) do
     effect = resolve(option, ctx)
-    {Enum.map_join(List.wrap(effect["name"]) ++ effect["stats"], " · ", &GameData.plain/1), option["key"]}
+    Enum.map(List.wrap(effect["name"]) ++ effect["stats"], &GameData.plain/1)
   end
 
   defp type(%{"ascendancyId" => id}) when not is_nil(id), do: "Ascendancy"

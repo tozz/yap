@@ -9,6 +9,7 @@ defmodule YapWeb.ExploreLive.Estimates do
 
   attr :report, :map, required: true
   attr :partial, :boolean, required: true
+  attr :references, :map, required: true
 
   def character(assigns) do
     assigns = assign(assigns, labels: @ratings, values: assigns.report.ratings, viper: assigns.report.viper)
@@ -32,7 +33,7 @@ defmodule YapWeb.ExploreLive.Estimates do
       <details id="life-breakdown">
         <summary>How life adds up</summary>
         <%= if life.fixed do %>
-          <p>Chaos Inoculation sets maximum life to 1.</p>
+          <p><span data-game-tip={@references["Chaos Inoculation"]}>Chaos Inoculation</span> sets maximum life to 1.</p>
         <% else %>
           <dl class="totals">
             <div>
@@ -57,7 +58,7 @@ defmodule YapWeb.ExploreLive.Estimates do
         <% end %>
       </details>
       <section :if={@viper} id="viper-result">
-        <h3>Viper Strike poison</h3>
+        <h3><span data-game-tip={@references["Viper Strike"]}>Viper Strike</span> poison</h3>
         <%= if @viper.status == :calculated do %>
           <p class="hint">
             Average damage per second from one ordinary poison, before mitigation. Assumes a non-critical hit.
@@ -67,7 +68,9 @@ defmodule YapWeb.ExploreLive.Estimates do
             <dl class="totals">
               <%= for {name, hit} <- parts(hand) do %>
                 <div>
-                  <dt>{name}<small :if={hit.opening != hit.repeat}>Unpoisoned target</small></dt>
+                  <dt>
+                    {GameTips.inline(name, @references)}<small :if={hit.opening != hit.repeat}>Unpoisoned target</small>
+                  </dt>
                   <dd>{amount(hit.opening)}</dd>
                 </div>
                 <div :if={hit.repeat != hit.opening}>
@@ -91,7 +94,8 @@ defmodule YapWeb.ExploreLive.Estimates do
             Missing attribute rolls could change which items are active and how much poison you deal.
           </p>
           <p :if={@viper.lethal} class="hint">
-            Lethal Venom blocks another ordinary poison until expiry. Each has a {@viper.reapply}% chance to return as a 16 s Necrotic Poison.
+            <span data-game-tip={@references["Lethal Venom"]}>Lethal Venom</span>
+            blocks another ordinary poison until expiry. Each has a {@viper.reapply}% chance to return as a 16 s Necrotic Poison.
           </p>
           <p :if={@viper.all_damage} class="hint">{plaguefinger(Viper.elements(@viper))}</p>
           <p :if={Enum.all?(@viper.hands, &(&1.stab.eligible == 0))} class="warning">
@@ -108,7 +112,7 @@ defmodule YapWeb.ExploreLive.Estimates do
             <div :for={hand <- @viper.hands} class="hand">
               <strong :if={length(@viper.hands) > 1}>{hand_name(hand.side)}</strong>
               <%= for {name, hit} <- parts(hand) do %>
-                <p>{name}</p>
+                <p>{GameTips.inline(name, @references)}</p>
                 <dl class="totals">
                   <div :for={type <- WeaponDamage.types()} :if={Map.has_key?(hit.by_type, type)}>
                     <dt>

@@ -34,6 +34,12 @@
         width: clamp(12rem, 19vw, 17rem);
         min-width: 0;
       }
+      #paste-shortcut {
+        padding-inline-start: 0.5rem;
+        margin-inline-start: 0.125rem;
+        font: var(--text-sm) / 1 var(--font-sans);
+        border-inline-start: 1px solid currentColor;
+      }
       .paging {
         justify-content: space-between;
         margin-top: 1rem;

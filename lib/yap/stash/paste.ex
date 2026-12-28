@@ -1,8 +1,8 @@
 defmodule Yap.Stash.Paste do
   @moduledoc """
-  Turn one English item copy into a reviewable draft. The header must identify a
-  single catalogue entry. Only named displayed properties and complete, flat
-  modifier lines are read. The clipboard and unknown lines are never stored.
+  Turn one English item copy into a reviewable draft. When the header matches
+  several variants, return only those drafts so the player can choose one.
+  The clipboard and unknown lines are never stored.
   """
   alias Yap.{Gear, Stash}
   alias Yap.Calculations.{Equipment, WeaponDamage}
@@ -19,6 +19,9 @@ defmodule Yap.Stash.Paste do
     "% to cold resistance" => :cold,
     "% to lightning resistance" => :lightning,
     "% to chaos resistance" => :chaos,
+    "% to fire and cold resistances" => [:fire, :cold],
+    "% to fire and lightning resistances" => [:fire, :lightning],
+    "% to cold and lightning resistances" => [:cold, :lightning],
     "% to all elemental resistances" => :elemental_resistances,
     "% increased attack speed" => :attack_speed,
     "% chance to poison on hit" => :poison_chance
@@ -38,20 +41,21 @@ defmodule Yap.Stash.Paste do
          {header, [_ | body]} <- Enum.split_while(lines, &(&1 != "--------")),
          false <- Enum.any?(body, &String.starts_with?(&1, ["Rarity:", "Item Class:"])),
          {:ok, gear} <- Gear.fetch(pin.revision),
-         {:ok, picker} <- Picker.fetch(pin.patch, pin.revision),
-         {:ok, item, label} <- identify(header, gear, picker),
-         {:ok, details} <- Equipment.describe(gear, item.id),
-         {:ok, values} <- properties(body, details) do
-      {damage, notice} = damage(body, details.weapon)
-      {level, values} = Map.pop(values, :level)
-
-      rolls =
-        for {key, _, range} <- Equipment.fields(details), value = values[key], value in range, into: %{} do
-          {to_string(key), value}
+         {:ok, picker} <- Picker.inventory(pin.patch, pin.revision),
+         {:ok, matches, label} <- identify(header, gear, picker),
+         {:ok, totals} <- properties(body) do
+      entries =
+        for item <- matches,
+            {:ok, details} <- [Equipment.describe(gear, item.id)],
+            is_nil(totals[:level]) or totals.level >= (details.requirements.level || 0) do
+          draft(item, label, details, body, totals)
         end
 
-      data = %{"label" => label, "rolls" => rolls, "required_level" => level, "damage" => damage}
-      {:ok, %{item: item, id: nil, data: data, notice: notice}}
+      case entries do
+        [] -> {:error, :level}
+        [entry] -> {:ok, entry}
+        variants -> {:choose, variants}
+      end
     else
       {:error, _} = error -> error
       _ -> {:error, :format}
@@ -59,6 +63,20 @@ defmodule Yap.Stash.Paste do
   end
 
   def read(_, _), do: {:error, :format}
+
+  defp draft(item, label, details, body, totals) do
+    {damage, notice} = damage(body, details.weapon)
+    {level, displayed} = Map.pop(totals, :level)
+    values = Map.merge(bonuses(body, details), displayed)
+
+    rolls =
+      for {key, _, range} <- Equipment.fields(details), value = values[key], value in range, into: %{} do
+        {to_string(key), value}
+      end
+
+    data = %{"label" => label, "rolls" => rolls, "required_level" => level, "damage" => damage}
+    %{item: item, id: nil, data: data, notice: notice}
+  end
 
   defp identify(["Item Class: " <> class | body], gear, picker), do: match_header(body, gear, picker, class)
   defp identify(header, gear, picker), do: match_header(header, gear, picker, nil)
@@ -82,19 +100,40 @@ defmodule Yap.Stash.Paste do
     matches =
       for {id, %{summary: item}} <- picker.items,
           String.starts_with?(id, if(rarity == "Unique", do: "unique:", else: "base:")),
-          same_name?(item.name, name),
+          matches?(item, name, rarity, gear),
           base_matches?(gear, id, names),
           entry = Equipment.catalogue_item(picker, id),
           Stash.allowed?(entry, ""),
           compatible_class?(class, entry.class) do
-        item
+        Stash.catalogue_summary(picker, item)
       end
 
     case matches do
-      [one] -> {:ok, one, label}
       [] -> {:error, :unknown}
-      _ -> {:error, :ambiguous}
+      items -> {:ok, Enum.sort_by(items, & &1.detail), label}
     end
+  end
+
+  # A magic item's prefix and suffix share the line with its base. Match
+  # whole words and verify both names against that base's pinned pool. The
+  # affixes help identify the item, never supply a roll or a damage value.
+  defp matches?(%{id: "base:" <> key, name: base}, name, "Magic", gear) do
+    case String.split(" " <> normalize(name) <> " ", " " <> normalize(base) <> " ", parts: 2) do
+      [prefix, suffix] ->
+        pool = gear["pools"][gear["bases"][key]["pool"]]
+        affix?(String.trim(prefix), pool["prefix"], gear) and affix?(String.trim(suffix), pool["suffix"], gear)
+
+      _ ->
+        false
+    end
+  end
+
+  defp matches?(item, name, _, _), do: same_name?(item.name, name)
+
+  defp affix?("", _, _), do: true
+
+  defp affix?(name, pool, gear) do
+    Enum.any?(pool || [], fn key -> same_name?(gear["mods"][key]["name"] || "", name) end)
   end
 
   defp base_matches?(gear, "unique:" <> key, [_, base]) do
@@ -129,14 +168,13 @@ defmodule Yap.Stash.Paste do
     class |> String.downcase() |> String.replace(~r/[- ]/, "") |> String.replace("handed", "hand")
   end
 
-  defp same_name?(name, other), do: String.replace(name, "’", "'") == String.replace(other, "’", "'")
+  defp normalize(name), do: String.replace(name, "’", "'")
+  defp same_name?(name, other), do: normalize(name) == normalize(other)
 
-  defp properties(lines, details) do
-    lines = Enum.map(lines, &String.downcase/1)
-
+  defp properties(lines) do
     totals =
       for line <- lines,
-          [_, property, value] <- [displayed(line)],
+          [_, property, value] <- [displayed(String.downcase(line))],
           key = @properties[property],
           uniq: true do
         {key, String.to_integer(value)}
@@ -149,11 +187,11 @@ defmodule Yap.Stash.Paste do
       map_size(displayed) != length(totals) ->
         {:error, :conflicting_totals}
 
-      level && (level not in 1..100 or level < (details.requirements.level || 0)) ->
+      level && level not in 1..100 ->
         {:error, :level}
 
       true ->
-        {:ok, Map.merge(bonuses(lines, details), displayed)}
+        {:ok, displayed}
     end
   end
 
@@ -171,7 +209,7 @@ defmodule Yap.Stash.Paste do
     pattern = ~r/^([+-]?\d{1,5})(?:\([+-]?\d{1,5}-[+-]?\d{1,5}\))?(%? [a-z ]+?)(?: \((?:implicit|rune|enchant)\))?$/
 
     for line <- lines,
-        [_, amount, stat] <- [Regex.run(pattern, line)],
+        [_, amount, stat] <- [Regex.run(pattern, String.downcase(line))],
         key = @flat[String.trim(stat)],
         target <- targets(key, fields),
         reduce: %{} do
@@ -180,6 +218,8 @@ defmodule Yap.Stash.Paste do
         Map.update(acc, target, value, &(&1 + value))
     end
   end
+
+  defp targets(keys, fields) when is_list(keys), do: Enum.filter(keys, &(&1 in fields))
 
   defp targets(key, fields) do
     cond do

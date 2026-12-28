@@ -87,7 +87,8 @@
       <p class="hint">
         Starting equipment · Set {Results.numeral(@set)} · {Keyword.fetch!(Recipes.scenarios(), @skill_option.scenario)}
         <br />
-        {@skill_option.title} · Try {Enum.join(@skill_option.additions, ", ")}.
+        {@skill_option.title} · Try
+        <GameTips.names names={@skill_option.additions} revision={GameTips.revision(@workspace)} separator=", " />.
       </p>
       <button type="button" class="btn sm link" phx-click="improve-skills">Review skill sequence</button>
     </div>
@@ -135,6 +136,9 @@
               phx-click="preview"
               phx-value-index={index}
               phx-target={@myself}
+              data-game-tip={
+                option.kind == :support && GameTips.gem(GameTips.revision(@workspace), option.route.trial.support.name)
+              }
               aria-pressed={to_string(@selected == option)}
             >
               <strong>{title(option, @result.options)}</strong>
@@ -144,7 +148,8 @@
           </div>
         </div>
         <p :if={support = @selected.route.trial.support} id="improve-support">
-          Link <strong>{support.name}</strong> (tier {support.tier}) to {support.attack}.
+          Link <strong data-game-tip={GameTips.gem(GameTips.revision(@workspace), support.name)}>{support.name}</strong>
+          (tier {support.tier}) to <span data-game-tip={GameTips.gem(GameTips.revision(@workspace), support.attack)}>{support.attack}</span>.
           This needs one open support socket and affects every set using that skill.
         </p>
         <Experiment.substitutions

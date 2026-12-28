@@ -21,7 +21,11 @@ defmodule YapWeb.CharacterLive do
     with {:ok, draft} <- Draft.open(scope, class, params["revision"]),
          {:ok, ctx} <- Draft.load(scope, draft) do
       mechanics = for {key, label, _} <- Mechanics.outcomes(), do: {label, to_string(key)}
-      skills = for {key, label, _} <- Recipes.topics(), do: {label, "skill:#{key}"}
+
+      skills =
+        for {key, label, id} <- Recipes.topics() do
+          GameTips.option(label, "skill:#{key}", GameTips.gem(draft.gem_revision, id))
+        end
 
       {:ok,
        socket
@@ -208,11 +212,9 @@ defmodule YapWeb.CharacterLive do
   def handle_event("inspect", %{"key" => key} = params, %{assigns: %{selected: %{} = choice}} = socket)
       when is_binary(key) and byte_size(key) <= 20 do
     ctx = context(socket)
-    node = ctx.tree.nodes[key]
-    key = if node["isMultipleChoiceOption"], do: to_string(node["multipleChoiceParent"]), else: key
     passives = Passives.context(ctx.tree, ctx.draft.class, choice.plan, choice.goal)
     inspected = Passives.inspect_node(passives, key, choice.plan, "1")
-    focus = if params["focus"] == "true" && inspected, do: key
+    focus = if params["focus"] == "true" && inspected, do: inspected.socket
     {:noreply, project(socket, inspected, focus)}
   end
 
@@ -320,7 +322,7 @@ defmodule YapWeb.CharacterLive do
       |> Enum.reject(&(is_map_key(ctx.tree.choices["options"], &1.key) and not is_map_key(d.pins, &1.key)))
       |> Enum.chunk_by(& &1.branch)
       |> Enum.map(fn [first | _] = group ->
-        {"#{first.ascendancy} skills", Enum.map(group, &{&1.name, Grants.target(&1)})}
+        {"#{first.ascendancy} skills", Enum.map(group, &Options.grant_option(ctx, &1))}
       end)
 
     socket
@@ -329,7 +331,7 @@ defmodule YapWeb.CharacterLive do
       settings_form: settings_form(d),
       grants: grants,
       mechanics: socket.assigns.directions_menu ++ menu,
-      squire_skills: [{"Suggest by level", ""} | Squire.options(ctx.gems)],
+      squire_skills: [{"Suggest by level", ""} | GameTips.gem_options(d.gem_revision, Squire.options(ctx.gems))],
       recovery: Phoenix.Token.encrypt(socket, @recovery_salt, d),
       page: if(changed, do: 0, else: socket.assigns.page),
       branches: [{"Suggest one", ""} | Enum.map(branches, &{&1["name"], &1["id"]})],
@@ -414,11 +416,14 @@ defmodule YapWeb.CharacterLive do
   defp select(socket, index) do
     choice = Enum.fetch!(socket.assigns.choices, index)
     ctx = context(socket)
+    direction = Enum.fetch!(socket.assigns.directions, index)
 
     socket
     |> assign(
       index: index,
       selected: choice,
+      branch_tips: direction.branch_tips,
+      references: direction.references,
       allocated: nil,
       ticket: Ecto.UUID.generate(),
       targets: Options.targets(ctx, choice),

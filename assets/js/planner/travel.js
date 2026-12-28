@@ -6,6 +6,7 @@ export function bindTravel(editor, refresh) {
   const { tree, map, $, on } = editor;
   const field = $("attribute");
   const wrapper = field.closest(".form-element");
+  const menu = $("node-travel");
   const normal = [...field.children].filter((option) => attributes.includes(option.value));
   const extras = Object.keys(tree.choices?.wisdom?.effects ?? {});
   const keys = [...attributes, ...extras];
@@ -37,6 +38,7 @@ export function bindTravel(editor, refresh) {
   function updateOptions(enabled) {
     wisdom = enabled;
     $("wisdom-options").hidden = !wisdom;
+    $("node-wisdom").hidden = !wisdom;
     const options = [...normal];
     if (wisdom) {
       for (const key of extras) {
@@ -45,6 +47,7 @@ export function bindTravel(editor, refresh) {
         $(`bonus-${key}`).textContent = `+${amount}`;
         const option = new Option(shortText ?? text, key);
         option.title = text;
+        $(`node-travel-${key}`).textContent = shortText ?? text;
         options.push(option);
       }
     }
@@ -68,26 +71,31 @@ export function bindTravel(editor, refresh) {
         button.title = `Use ${name} for new travel nodes`;
       }
     }
-    if (!node) return;
-    wrapper.hidden = !!editor.readOnly || (route.refund ? !node.isGenericAttribute : !route.attributes || !!route.reason);
-    if (wrapper.hidden) return;
-    const label = wrapper.querySelector("label");
-    if (route.refund) {
-      label.textContent = wisdom ? "Effect for this node" : "Attribute for this node";
-      field.value = map.nodes[node.key];
-    } else {
-      label.textContent = wisdom ? "Travel effect" : "Travel attribute";
+    menu.hidden = !!editor.readOnly || !node?.isGenericAttribute || !route?.refund;
+    wrapper.hidden = !!editor.readOnly || !route?.attributes || !!route.reason;
+    if (!menu.hidden) {
+      for (const key of keys) {
+        $(`node-travel-${key}`).setAttribute("aria-pressed", String(key === map.nodes[node.key]));
+      }
+    }
+    if (!wrapper.hidden) {
+      wrapper.querySelector("label").textContent = wisdom ? "Travel effect" : "Travel attribute";
       field.value = value();
     }
+    if (!menu.hidden) return wisdom ? "Choose an effect for this node" : "Choose an attribute for this node";
   }
 
-  for (const key of keys) on(`travel-${key}`, "click", () => select(key));
+  for (const key of keys) {
+    on(`travel-${key}`, "click", () => select(key));
+    on(`node-travel-${key}`, "click", () => {
+      if (editor.readOnly || menu.hidden || !map.route?.refund || (!wisdom && extras.includes(key))) return;
+      const nodes = editor.set ? editor.plan.sets?.[editor.set] : editor.plan.allocated;
+      if (!nodes?.[map.selected] || nodes[map.selected] === key) return;
+      editor.change(replaceAllocations(editor.plan, editor.set, { ...nodes, [map.selected]: key }));
+    });
+  }
   on("attribute", "change", () => {
-    if (editor.readOnly || wrapper.hidden) return;
-    if (map.route?.refund && tree.nodes.get(map.selected)?.isGenericAttribute) {
-      const nodes = editor.set ? editor.plan.sets[editor.set] : editor.plan.allocated;
-      editor.change(replaceAllocations(editor.plan, editor.set, { ...nodes, [map.selected]: field.value }));
-    } else if (map.route?.attributes) select(field.value);
+    if (!editor.readOnly && !wrapper.hidden && map.route?.attributes) select(field.value);
   });
 
   // An unallocated travel socket previews the current Wisdom choice. Saved

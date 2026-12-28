@@ -127,7 +127,7 @@ defmodule YapWeb.ExploreLive.Encounter do
             aria-pressed={to_string(@result.scenario == key)}
           >{text}</button>
         </div>
-        <.conditions :if={!@stale} result={@result} />
+        <.conditions :if={!@stale} references={@references} result={@result} />
         <p :if={!@stale and is_struct(@source, CharacterPlan)}>
           This check uses the proposed gear. Saving equips only items from your collection.
         </p>
@@ -176,20 +176,21 @@ defmodule YapWeb.ExploreLive.Encounter do
           </.form>
         </details>
         <p :if={@error} class="problem" role="alert">{@error}</p>
-        <.results :if={!@stale} result={@result} />
+        <.results :if={!@stale} references={@references} result={@result} />
       </details>
     </div>
     """
   end
 
   attr :result, :map, required: true
+  attr :references, :map, required: true
 
   def preview(assigns) do
     ~H"""
     <div class="combat-check">
       <details id="sequence-combat" phx-mounted={JS.ignore_attributes("open")}>
         <summary>Combat check · {label(@result)}</summary>
-        <.conditions result={@result} />
+        <.conditions result={@result} references={@references} />
         <details
           :if={Enum.any?(@result.fields, &(&1.key != :ward))}
           id="sequence-assumptions"
@@ -198,7 +199,7 @@ defmodule YapWeb.ExploreLive.Encounter do
           <summary>Assumptions</summary>
           <p :for={f <- @result.fields} :if={f.key != :ward}>{f.label} · {f.value}</p>
         </details>
-        <.results result={@result} />
+        <.results result={@result} references={@references} />
       </details>
     </div>
     """
@@ -210,7 +211,8 @@ defmodule YapWeb.ExploreLive.Encounter do
       {if @result.window == 0, do: "First action", else: "#{@result.window} seconds"} from a fresh start
       with full available Life and Mana and no resources built up in combat.
       <%= if @result.viper_rank do %>
-        Viper Strike uses rank {@result.viper_rank}.
+        <span data-game-tip={@references["Viper Strike"]}>Viper Strike</span>
+        uses rank {@result.viper_rank}.
         <span :if={length(@result.results) > 1}>Other skills start at rank {@result.rank} before support bonuses.</span>
       <% else %>
         Base gem rank {@result.rank} before support bonuses.
@@ -226,13 +228,15 @@ defmodule YapWeb.ExploreLive.Encounter do
       <%= for r <- @result.results do %>
         <%= if r.lines == [] do %>
           <div class="unavailable" id={"check-#{r.key}"}>
-            <strong>{r.title}</strong>
-            <p>{r.summary}</p>
+            <strong>{GameTips.inline(r.title, @references)}</strong>
+            <p>{GameTips.inline(r.summary, @references)}</p>
           </div>
         <% else %>
           <details id={"check-#{r.key}"} phx-mounted={JS.ignore_attributes("open")}>
-            <summary>{r.title}<span>{r.summary}</span></summary>
-            <p :for={line <- r.lines}>{line}</p>
+            <summary>
+              {GameTips.inline(r.title, @references)}<span class="value">{GameTips.inline(r.summary, @references)}</span>
+            </summary>
+            <p :for={line <- r.lines}>{GameTips.inline(line, @references)}</p>
           </details>
         <% end %>
       <% end %>

@@ -2,7 +2,8 @@ defmodule YapWeb.ExploreLive.Synergies do
   use YapWeb, :live_component
   alias Yap.Explore
   alias Yap.Explore.Synergies
-  alias Yap.Calculations.Synergies.Recipes
+  alias Yap.Calculations.Synergies.{Recipes, Sequence}
+  alias YapWeb.ExploreLive.Passives
   import YapWeb.ExploreLive.Results, only: [numeral: 1]
   embed_templates "synergies/*"
 
@@ -128,7 +129,10 @@ defmodule YapWeb.ExploreLive.Synergies do
     case Explore.synergies(s.current_scope, s.workspace, s.at, s.set, topic, scenario) do
       {:ok, [first | _] = choices} ->
         choice = Enum.find(choices, first, &(&1.id == preferred))
-        socket |> assign(choices: choices, topic: choice.topic) |> select(choice, not is_nil(topic))
+        ctx = Passives.context(s.workspace, s.at)
+        current = Passives.references(ctx, s.set, choice.revision)
+        tips = Map.new(choices, &{&1.id, references(&1, current)})
+        socket |> assign(choices: choices, topic: choice.topic, tips: tips) |> select(choice, not is_nil(topic))
 
       {:error, :stale} ->
         send(self(), :stale_equipment)
@@ -146,6 +150,18 @@ defmodule YapWeb.ExploreLive.Synergies do
         error: "Could not load the saved build to check this sequence.",
         retry: {topic, scenario, preferred}
       )
+  end
+
+  # A blocked sequence can still mention a proposed skill in its title,
+  # even when there were too few free skill rows to build a preview.
+  defp references(%{preview: []} = choice, current) do
+    recipe = Recipes.get(choice.topic, choice.scenario, choice.id)
+    GameTips.with_gems(current, choice.revision, Sequence.keys(recipe))
+  end
+
+  defp references(choice, current) do
+    keys = for step <- choice.preview, gem <- [step | step.supports], do: gem.id
+    GameTips.with_gems(current, choice.revision, keys)
   end
 
   defp select(socket, choice, manual?) do
@@ -171,7 +187,15 @@ defmodule YapWeb.ExploreLive.Synergies do
         as: nil
       )
 
-    assign(socket, settings: settings, topic_form: form, selected: choice, fallback: fallback, ticket: nil, error: nil)
+    assign(socket,
+      settings: settings,
+      topic_form: form,
+      selected: choice,
+      fallback: fallback,
+      references: socket.assigns.tips[choice.id],
+      ticket: nil,
+      error: nil
+    )
   end
 
   defp copyable?(choice), do: choice.status != :blocked and Synergies.changed?(choice)

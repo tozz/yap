@@ -270,7 +270,7 @@ defmodule YapWeb.ExploreLive.Inventory do
                 <li :for={item <- @page.items}>
                   <button type="button" class="pick" phx-click="new" phx-value-id={item.id} phx-target={@myself}>
                     <span class="gear-art"><img src={item.icon} loading="lazy" alt="" /></span>
-                    <span><strong>{item.name}</strong><small>{item.detail}</small></span>
+                    <span><strong>{item.name}</strong><small>{GameTips.item(item, item.detail)}</small></span>
                     <span class="icon fa-light-plus" aria-hidden="true" />
                   </button>
                 </li>

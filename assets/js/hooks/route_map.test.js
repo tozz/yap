@@ -1,7 +1,8 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { passiveTip } from "../planner/passive_tip.js";
 import { Renderer } from "../planner/renderer.js";
-import { annotations, hoverLabel, preview, RouteMap } from "./route_map.js";
+import { annotations, preview, RouteMap } from "./route_map.js";
 
 const projection = () => ({
   added: ["c"],
@@ -124,6 +125,61 @@ test("fit includes refunds and constraints, inspection can zoom to a pin and ord
   assert.equal(map.frames.length, 2);
   assert.equal(map.set, "2");
   assert.deepEqual(map.plan, data.plan);
+});
+
+test("map hints use the refunded choice until the view moves or a replacement takes precedence", () => {
+  const map = renderer();
+  const output = { getBoundingClientRect: () => ({ height: 75, width: 180 }), style: {} };
+  const el = { dataset: {}, querySelector: () => output };
+  const data = { ...projection(), removed_choices: { b: "int" } };
+  const update = (patch = {}) => {
+    el.dataset.preview = JSON.stringify({ ...data, ...patch });
+    RouteMap.updated.call({ el, map });
+  };
+  Object.assign(map.camera, { height: 450, position: () => ({ x: 120, y: 120 }) });
+  map.tree.nodes.set("b", {
+    key: "b",
+    name: "Attribute",
+    stats: ["+5 to any Attribute"],
+    travel: new Map([
+      ["int", { text: "+5 to Intelligence" }],
+      ["str", { text: "+5 to Strength" }],
+    ]),
+  });
+  map.nodes = {};
+  map.events = {
+    hover: (node) => {
+      map.hover = node?.key;
+      output.hidden = !node;
+    },
+  };
+  preview(map, data);
+  map.hover = "b";
+  update();
+  assert.match(output.textContent, /Intelligence/);
+  map.nodes.b = "str";
+  update();
+  assert.match(output.textContent, /Strength/);
+  update({ plan: { ...data.plan, ascendancy: "Shadow2" } });
+  assert.equal(output.hidden, true);
+  assert.equal(map.hover, undefined);
+  map.hover = "b";
+  update({ focus: "a" });
+  assert.equal(map.hover, undefined);
+});
+
+test("a tall hover hint stays inside a narrow map even when neither side has room", () => {
+  const map = renderer();
+  const output = { getBoundingClientRect: () => ({ height: 320, width: 336 }), style: {} };
+  const data = projection();
+  const el = { dataset: { preview: JSON.stringify(data) }, querySelector: () => output };
+  Object.assign(map.camera, { height: 416, position: () => ({ x: 300, y: 192 }), width: 600 });
+  map.nodes = {};
+  preview(map, data);
+  map.hover = "b";
+  RouteMap.updated.call({ el, map });
+  const top = Number.parseFloat(output.style.top);
+  assert.ok(top >= 10 && top + 320 <= map.camera.height - 10);
 });
 
 test("the ignored toolbar follows the current branch and can focus it without changing the route", () => {
@@ -274,11 +330,23 @@ test("hover reports only actions from the selected variant", () => {
     effects: [],
     name: "Cadigan's Forge",
     options: new Map([
-      ["53928", { effects: [{ tabs: [{ name: "Ice Fragments" }] }], stats: [] }],
+      [
+        "53928",
+        {
+          effects: [
+            {
+              description: { text: "Create a blade" },
+              tabs: [{ description: { text: "Shatter it" }, name: "Ice Fragments" }],
+              text: "Grants Skill: Forge",
+            },
+          ],
+          stats: [],
+        },
+      ],
       ["53147", { effects: [], stats: [] }],
     ]),
   };
-  assert.equal(hoverLabel(node, "53928"), "Cadigan's Forge · Ice Fragments");
-  assert.equal(hoverLabel(node, "53147"), "Cadigan's Forge");
-  assert.equal(hoverLabel(node), "Cadigan's Forge");
+  assert.equal(passiveTip(node, "53928"), "Cadigan's Forge\nGrants Skill: Forge\nCreate a blade\nIce Fragments\nShatter it");
+  assert.equal(passiveTip(node, "53147"), "Cadigan's Forge");
+  assert.equal(passiveTip(node), "Cadigan's Forge\nChoose 1 of 2 effects");
 });

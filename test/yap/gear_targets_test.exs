@@ -158,6 +158,30 @@ defmodule Yap.GearTargetsTest do
     end
   end
 
+  test "item descriptions include only verified grant text from the same version" do
+    for {patch, revision} <- Gear.latest() do
+      {:ok, picker} = Picker.fetch(patch, revision)
+      %{items: items} = Picker.details(picker, %{"items" => ~w(unique:208 unique:323 unique:464 unique:485)})
+      effect = "Grants Skill: Level (1-20) Mana Drain"
+      assert %{^effect => "Mana Drain\nLeech Mana" <> _} = items["unique:208"].effect_tips
+      assert %{"Grants Skill: Parry" => "Parry\nReady your Sword" <> _} = items["unique:464"].effect_tips
+      assert %{"Grants Skill: Parry" => "Parry\nReady your Buckler" <> _} = items["unique:323"].effect_tips
+      assert %{"100% increased Parry Damage" => "Parry\nReady your Buckler" <> _} = items["unique:323"].effect_tips
+      refute Map.has_key?(items["unique:323"].effect_tips, "Parrying applies 10 Stacks of Critical Weakness")
+
+      # This grant has no skill description. The boots themselves explain
+      # exactly how to charge and trigger it in each catalogue.
+      boots = items["unique:485"]
+      tip = boots.effect_tips["Grants Skill: Level (1-20) Mountain's Wake"]
+      assert tip =~ "Mountain's Wake\nGain 1 Crushing Pressure"
+      assert tip =~ "Consume 1 Crushing Pressure to Trigger Mountain's Wake"
+      refute tip =~ "maximum Life"
+      assert boots.effect_tips[List.last(boots.effects)] == tip
+      refute Map.has_key?(picker.items["unique:208"].summary, :effect_tips)
+      refute JSON.encode!(items) =~ "weapon_restrictions"
+    end
+  end
+
   test "one-handed unique swords remain available before a base is verified", %{picker: picker} do
     for id <- ["unique:459", "unique:511"] do
       item = picker.items[id]

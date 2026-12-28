@@ -1,7 +1,7 @@
 defmodule YapWeb.ExploreLive.Results do
   use YapWeb, :html
   alias Yap.Calculations.Objective
-  alias YapWeb.ExploreLive.Estimates
+  alias YapWeb.ExploreLive.{Estimates, Passives}
 
   @names %{
     "helmet" => "Helmet",
@@ -89,15 +89,25 @@ defmodule YapWeb.ExploreLive.Results do
                do: {key, label, "%"}
              )
 
-  def metrics(report) do
+  def metrics(report, context, set) do
     for {key, label, unit} <- @metrics, metric = report.metrics[key], is_integer(metric.value) do
-      sources = metric.sources |> Enum.map(& &1.source.name) |> Enum.uniq() |> Enum.sort()
+      sources =
+        for {name, entries} <- Enum.sort(Enum.group_by(metric.sources, & &1.source.name)) do
+          descriptions =
+            for %{source: %{type: :passive, key: id}} <- entries, uniq: true do
+              Passives.equipped(context, set, id).tip
+            end
+
+          {name, if(descriptions != [], do: Enum.join(descriptions, "\n\n"))}
+        end
+
       %{key: key, label: label, value: display({metric.value, metric.status}, unit), sources: sources}
     end
   end
 
   attr :change, :map, required: true
   attr :weights, :map, default: %{}
+  attr :revision, :string, required: true
 
   def changes(assigns) do
     attrs =
@@ -132,7 +142,7 @@ defmodule YapWeb.ExploreLive.Results do
       <p :for={slot <- @change.unverified} class="warning">{slot_name(slot)} · Requirements unverified</p>
       <p :for={slot <- @change.unblocked}>{slot_name(slot)} now meets its known requirements.</p>
       <div :for={skill <- @change.skills}>
-        <strong>{skill.name}</strong>
+        <strong data-game-tip={GameTips.gem(@revision, skill.name)}>{skill.name}</strong>
         <.weapon_check skill={skill} />
       </div>
       <p :for={text <- @change.lost} class="hint">Removed · {text}</p>

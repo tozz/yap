@@ -25,6 +25,10 @@ defmodule YapWeb.SynergiesTest do
     assert has_element?(view, "#discover-skills[aria-pressed=true]")
     assert has_element?(view, "#sequence-close[aria-pressed=true]", "Compatible")
     assert has_element?(view, "#step-SkillGemTwister", "Multishot II")
+    assert has_element?(view, "#step-SkillGemTwister strong[data-game-tip^='Twister']", "Twister")
+    assert has_element?(view, "#step-SkillGemTwister [data-game-tip^='Multishot II']", "Multishot II")
+    assert has_element?(view, "#synergy-topic option[selected][data-game-tip^='Twister']")
+    assert has_element?(view, "#synergy-topic option[data-game-tip^='Viper Strike']")
     assert has_element?(view, "#step-SkillGemTwister img[src$='SkillGemTwister.webp']")
     view |> element("#sequence-fire") |> render_click()
     assert has_element?(view, "#sequence-detail", "30 base Spirit")
@@ -72,6 +76,29 @@ defmodule YapWeb.SynergiesTest do
     assert has_element?(view, "#current-mechanic")
     view |> form("#choose-mechanic", %{"goal" => "skills"}) |> render_change()
     assert has_element?(view, "#sequence-detail", "no adds")
+  end
+
+  test "an unselected sequence explains its own skills", %{scope: scope, conn: conn} do
+    ws = workspace(scope, shadow([]))
+    {:ok, view, _} = live(conn, ~p"/builds/#{ws.plan["id"]}/explore?view=discover&outcome=skills")
+    view |> form("#synergy-skill", %{"topic" => "blades"}) |> render_change()
+    assert has_element?(view, "#sequence-ambush[aria-pressed=true]")
+    assert has_element?(view, "#sequence-eclipse strong [data-game-tip^='Eclipse']", "Eclipse")
+    view |> element("#sequence-eclipse") |> render_click()
+    assert has_element?(view, "#sequence-eclipse strong [data-game-tip^='Eclipse']", "Eclipse")
+  end
+
+  test "a sequence still explains its skills when there is no space to preview them", %{scope: scope, conn: conn} do
+    ids =
+      ~w(SkillGemFrostbolt SkillGemIceNova SkillGemContagion SkillGemEssenceDrain SkillGemTornado SkillGemSkeletalSniper SkillGemViperStrike)
+
+    rows = for id <- ids, do: %{"id" => id, "set" => "2", "supports" => []}
+    ws = workspace(scope, %{shadow([]) | "skills" => rows})
+    {:ok, view, _} = live(conn, ~p"/builds/#{ws.plan["id"]}/explore?view=discover&outcome=skills")
+    view |> form("#synergy-skill", %{"topic" => "blades"}) |> render_change()
+    view |> element("#sequence-eclipse") |> render_click()
+    assert has_element?(view, "#sequence-detail", "10 skill rows")
+    assert has_element?(view, "#sequence-eclipse strong [data-game-tip^='Eclipse']", "Eclipse")
   end
 
   test "a settings change in another tab invalidates an open preview", %{scope: scope, conn: conn} do

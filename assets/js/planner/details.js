@@ -4,6 +4,7 @@ import { nodeAt } from "./ascendancies.js";
 import { clamp } from "./camera.js";
 import { effectLine } from "./effects.js";
 import { itemName, slotNames } from "./gear.js";
+import { passiveTip } from "./passive_tip.js";
 import { radius as nodeRadius } from "./renderer.js";
 import { element } from "./search.js";
 import { bindTravel } from "./travel.js";
@@ -185,7 +186,7 @@ export function details(editor) {
       place(panel, selected);
       if (camera.x !== x || camera.y !== y || camera.scale !== scale) map.draw();
     } else if (map.hover) {
-      place(hover, tree.nodes.get(map.hover), true);
+      place(hover, shown(map.hover), true);
     }
   }
 
@@ -202,6 +203,7 @@ export function details(editor) {
       const anchor = map.entwined?.via(node);
       if (!reason && anchor) lines.push(element("p", `Entwined Realities · ${anchor.name}`));
       hover.replaceChildren(element("strong", node.name), ...lines);
+      if (!reason) hover.append(element("small", "Alt-click to pin details"));
       place(hover, node, true);
     }
     map.draw();
@@ -215,6 +217,7 @@ export function details(editor) {
         const li = document.createElement("li");
         const button = element("button", node.name + (map.active.has(node.key) ? " · Allocated" : ""));
         button.dataset.key = node.key;
+        button.dataset.gameTip = passiveTip(node, travel.choice(node));
         li.append(button);
         return li;
       }),
@@ -248,7 +251,9 @@ export function details(editor) {
       group.setAttribute("role", "group");
       group.setAttribute("aria-label", node.name);
       const heading = editing ? "Choose one effect" : "Available effects";
-      group.append(element("strong", node === (selected.parent ?? selected) ? heading : node.name));
+      const title = element("strong", node === (selected.parent ?? selected) ? heading : node.name);
+      if (title.textContent === node.name) title.dataset.gameTip = passiveTip(node, pick);
+      group.append(title);
       for (const opt of node.options.values()) {
         const card = document.createElement("div");
         card.className = "option";
@@ -260,6 +265,7 @@ export function details(editor) {
           button.setAttribute("aria-label", opt.child ? opt.name : first.skill || first.text);
           button.setAttribute("aria-pressed", String(pick === opt.key));
           button.id = `option-${node.key}-${opt.key}`;
+          button.dataset.gameTip = passiveTip(node, opt.key);
           button.addEventListener("click", () => {
             picks[node.key] = opt.key;
             refresh();
@@ -274,7 +280,11 @@ export function details(editor) {
           card.setAttribute("aria-current", "true");
           content.append(element("small", "Allocated"));
         }
-        if (opt.child) content.append(element("strong", opt.name));
+        if (opt.child) {
+          const label = element("strong", opt.name);
+          label.dataset.gameTip = passiveTip(opt);
+          content.append(label);
+        }
         const effects = node === subject ? chosen(node, opt.key).effects : opt.effects;
         for (const effect of effects) {
           if (node !== subject || !shared.some((line) => line.text === effect.text)) content.append(effectLine(effect, tree));
@@ -298,7 +308,7 @@ export function details(editor) {
     }
     const route = preview(tree, plan, selected.key, map.ascendancy, { choices: picks, set: editor.set });
     map.route = editor.readOnly ? { ids: [], refund: false } : route;
-    travel.render(selected, route);
+    const travelPrompt = travel.render(selected, route);
     const asc = tree.ascendancies.get(selected.ascendancyId);
     const subject = !editor.readOnly && selected.parent && route.choices?.length ? selected.parent : selected;
     $("node-type").textContent = asc && asc.id !== plan.ascendancy ? `${asc.name} · Preview` : nodeType(subject);
@@ -308,7 +318,9 @@ export function details(editor) {
     const shared = sharedEffects(display);
     $("node-effects").replaceChildren(...shared.map((effect) => effectLine(effect, tree)));
     showChoices(route, subject, shared);
-    $("node-state").textContent = describe(route) + (route.unresolved && !route.reason ? " · Choose an effect first." : "");
+    $("node-state").textContent = travelPrompt
+      ? (route.set ? `Set ${route.set} · ` : "") + travelPrompt
+      : describe(route) + (route.unresolved && !route.reason ? " · Choose an effect first." : "");
     action.disabled = !!route.unresolved;
     if (editor.readOnly) {
       const attribute = selected.isGenericAttribute && attributes.includes(value) ? ` · ${value.toUpperCase()}` : "";
@@ -318,6 +330,7 @@ export function details(editor) {
     const anchor = route.via ?? (value && map.entwined?.via(selected)?.name);
     if (anchor) $("node-state").textContent += ` · Entwined Realities · ${anchor}`;
     action.hidden = !!route.reason || !!editor.readOnly;
+    action.className = travelPrompt ? "btn block" : "btn primary block";
     action.textContent = actionLabel(route);
     linkedNodes("requirements", route.requirements || []);
     $("requirements").open = !!route.requirements?.length;
@@ -416,16 +429,24 @@ export function details(editor) {
       const summary = [];
       if (route.change) summary.push("Changing this choice will also refund these passives.");
       else if (!single)
-        summary.push(`This will remove ${node.name} and ${ids.length - 1} dependent ${ids.length === 2 ? "node." : "nodes."}`);
+        summary.push(`This will refund ${node.name} and ${ids.length - 1} dependent ${ids.length === 2 ? "node." : "nodes."}`);
       if (count) {
         const subject = count === 1 ? "1 travel node" : `${count} travel nodes`;
         summary.push(`${subject} will stay allocated and switch to ${tree.defaultAttribute.toUpperCase()}.`);
       }
-      const rows = single ? [] : route.removed.map(({ key, set }) => (set ? `Set ${set} · ` : "") + shown(key).name);
+      const rows = single
+        ? []
+        : route.removed.map(({ key, set }) => {
+            const passive = shown(key);
+            const value = set ? editor.plan.sets[set][key] : editor.plan.allocated[key];
+            const item = element("li", (set ? `Set ${set} · ` : "") + passive.name);
+            item.dataset.gameTip = passiveTip(passive, value);
+            return item;
+          });
       if (route.cleared?.length) {
         summary.push("Losing weapon set III will clear these gear targets. You can undo this change.");
         for (const slot of route.cleared) {
-          rows.push(`${slotNames[slot]} · ${itemName(tree.equipment.items.get(editor.plan.gear[slot].item))}`);
+          rows.push(element("li", `${slotNames[slot]} · ${itemName(tree.equipment.items.get(editor.plan.gear[slot].item))}`));
         }
       }
       $("refund-summary").textContent = summary.join(" ");
@@ -434,21 +455,26 @@ export function details(editor) {
         const effect = (set ? `Set ${set} · ` : "") + tree.travel.get(value).text;
         switches.set(effect, (switches.get(effect) ?? 0) + 1);
       }
-      for (const [effect, n] of switches) rows.push(`${effect} × ${n}`);
-      $("refund-nodes").replaceChildren(...rows.map((row) => element("li", row)));
+      for (const [effect, n] of switches) rows.push(element("li", `${effect} × ${n}`));
+      $("refund-nodes").replaceChildren(...rows);
       pendingRefund = { plan: editor.plan, route };
       showDialog($("refund"));
     } else commit(route);
   }
 
-  function quickEdit(node) {
-    if (editor.readOnly) return select(node);
+  // Only a deliberate canvas click can spend points. Search, keyboard
+  // inspection, touch and preview maps keep their inspect-first behaviour.
+  function pick(node, { pin, quick, touch } = {}) {
+    if (!node) return dismiss(false);
+    if (pin) return selected?.key === node.key ? dismiss() : select(node);
+    if (editor.readOnly || (touch && !quick)) return select(node);
+    if (!quick && ((node.isGenericAttribute && map.nodes[node.key]) || node.options || node.parent)) return select(node);
+    const route = preview(tree, editor.plan, node.key, node.ascendancyId, { set: editor.set });
+    if (route.unresolved || route.change || (!route.refund && route.choices?.length) || (!quick && route.reason)) return select(node);
     dismiss(false);
     hint(null);
     map.focus = null;
     if (!node.ascendancyId || node.ascendancyId === map.ascendancy) keyboardKey = node.key;
-    const route = preview(tree, editor.plan, node.key, node.ascendancyId, { set: editor.set });
-    if (route.unresolved || route.change || (!route.refund && route.choices?.length)) return select(node);
     act(node, route);
   }
 
@@ -539,5 +565,5 @@ export function details(editor) {
       map.draw();
     }
   });
-  return { dismiss, goTo, hint, quickEdit, refresh, reposition, select, visible: () => !!selected };
+  return { dismiss, goTo, hint, pick, refresh, reposition, select, visible: () => !!selected };
 }

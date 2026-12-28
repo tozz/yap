@@ -111,6 +111,7 @@
     <.live_component
       :if={@view == :discover and not @stale}
       module={Discover}
+      references={@references}
       id={"discover-#{@at}-#{@set}-#{@outcome}-#{@plan["sequence"]}-#{@workspace.version}-#{@workspace.goals.version}"}
       workspace={@workspace}
       current_scope={@current_scope}
@@ -174,7 +175,7 @@
               <span class="info">
                 <span>{slot_name(slot)}</span>
                 <strong :if={current}>{current.label}</strong>
-                <small :if={current && current.detail}>{current.detail}</small>
+                <small :if={current && current.detail}>{GameTips.item(current, current.detail)}</small>
               </span>
               <span class="icon fa-light-chevron-right" aria-hidden="true" />
             </button>
@@ -231,10 +232,11 @@
             <dd id={"total-#{key}"}>{@report.attributes[key]}</dd>
           </div>
         </dl>
-        <Estimates.character report={@report} partial={@provisional} />
+        <Estimates.character report={@report} partial={@provisional} references={@references} />
         <.live_component
           :if={@encounter && !@stale}
           module={Encounter}
+          references={@references}
           id={"combat-#{@plan["id"]}-#{@at}-#{@set}-#{@plan["sequence"]}-#{@workspace.stash.id}-#{@workspace.revision}-#{@workspace.version}"}
           current_scope={@current_scope}
           source={{@workspace, @at, @set}}
@@ -250,24 +252,27 @@
         <h3>Skill requirements</h3>
         <p :if={@report.skills == []} class="hint">Choose a skill in the planner to check its weapon requirements.</p>
         <div :for={{skill, index} <- Enum.with_index(@report.skills)} class="skill" id={"requirement-#{index}"}>
-          <strong>{skill.name}</strong>
+          <strong data-game-tip={GameTips.gem(@plan["gem_revision"], skill.id)}>{skill.name}</strong>
           <Results.weapon_check skill={skill} />
           <p :if={skill.level}>
             Gem level {skill.level.level} · {skill.level.base_mana} base Mana · {skill.level.empowered} attacks empowered after an Ambush
           </p>
-          <p :if={skill.no_chaos} class="warning">Pure Brutality prevents chaos damage from this skill.</p>
+          <p :if={skill.no_chaos} class="warning">
+            {GameTips.inline("Pure Brutality prevents chaos damage from this skill.", @references)}
+          </p>
           <% poison = not skill.no_chaos and @report.poison.status == :available %>
           <p :for={part <- skill.parts} :if={part.more != nil and poison}>
-            {if part.triggered, do: "#{part.name} when triggered", else: "Initial hit"} · {part.more}% more poison magnitude
+            {if part.triggered, do: GameTips.inline("#{part.name} when triggered", @references), else: "Initial hit"} · {part.more}% more poison magnitude
           </p>
           <p :for={support <- skill.supports}>
-            {support.name}
+            <span data-game-tip={GameTips.gem(@plan["gem_revision"], support.name)}>{support.name}</span>
             <span :if={poison && support[:more]}> · {support.more}% more poison magnitude</span>
             <span :if={support[:hit]}> · {abs(support.hit)}% less hit damage</span>
             <span :if={support[:max_phys]}> · {support.max_phys}% more maximum physical hit damage</span>
             <span :if={poison && support[:extra]}>
-              · +{support.extra} ordinary poison capacity{if @report.poison.repeat_blocked,
-                do: " blocked by Lethal Venom"}
+              · +{support.extra} ordinary poison capacity<span :if={@report.poison.repeat_blocked}> blocked by <span data-game-tip={
+                @references["Lethal Venom"]
+              }>Lethal Venom</span></span>
             </span>
             <span :if={poison && support[:duration]}> · {abs(support.duration)}% less poison duration</span>
             <span :if={support[:extra_physical]}> · {support.extra_physical}% gained as extra physical damage · {abs(
@@ -279,7 +284,7 @@
         <section :if={@report.interactions != []} id="interactions">
           <h3>Interactions</h3>
           <ul>
-            <li :for={text <- @report.interactions}>{text}</li>
+            <li :for={text <- @report.interactions}>{GameTips.inline(text, @references)}</li>
           </ul>
           <div
             :if={@report.totals[:opening] && @report.poison.status == :available}
@@ -298,7 +303,10 @@
         <h3 :if={@metrics != []}>Contributions</h3>
         <dl class="totals">
           <div :for={metric <- @metrics} id={"bonus-#{metric.key}"}>
-            <dt>{metric.label}<small>{Enum.join(metric.sources, ", ")}</small></dt>
+            <dt>
+              {metric.label}
+              <small>{GameTips.labels(metric.sources)}</small>
+            </dt>
             <dd>{metric.value}</dd>
           </div>
         </dl>
@@ -309,7 +317,9 @@
           </p>
           <p :if={map_size(@unresolved) > 0}>Unverified passive effects</p>
           <ul :if={map_size(@unresolved) > 0}>
-            <li :for={{name, count} <- Enum.sort(@unresolved)}>{name}{if count > 1, do: " ×#{count}"}</li>
+            <li :for={{{name, tip}, count} <- Enum.sort(@unresolved)} data-game-tip={tip}>
+              {name}{if count > 1, do: " ×#{count}"}
+            </li>
           </ul>
           <p :if={@report.coverage.grants > 0}>Granted skills outside the totals · {@report.coverage.grants}</p>
           <p :if={@report.coverage.missing != []}>Missing skill records · {length(@report.coverage.missing)}</p>

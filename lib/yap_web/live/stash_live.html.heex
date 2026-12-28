@@ -9,7 +9,14 @@
       </.link>
     </nav>
   </:planner_bar>
-  <section class="item-stash" id="stash" aria-labelledby="stash-title">
+  <section
+    class="item-stash"
+    id="stash"
+    aria-labelledby="stash-title"
+    phx-hook="StashPaste"
+    data-stash={@stash.id}
+    data-gear={@default_pin && @default_pin.revision}
+  >
     <header class="heading">
       <h1 id="stash-title">My stash</h1>
       <p id="stash-count" role="status">
@@ -33,8 +40,17 @@
         />
       </.form>
       <button type="button" class="btn" id="manage-stash" phx-click="manage">Manage</button>
-      <button type="button" class="btn primary" id="add-item" phx-click="add" disabled={@catalogues == []}>
+      <button
+        type="button"
+        class="btn primary"
+        id="add-item"
+        phx-click="add"
+        disabled={@catalogues == []}
+        title="Find equipment or paste a copied item anywhere in My stash"
+        aria-keyshortcuts="Control+v Meta+v"
+      >
         <span class="icon fa-light-plus" aria-hidden="true" /> Add item
+        <kbd aria-hidden="true" id="paste-shortcut" phx-update="ignore">Ctrl+V</kbd>
       </button>
     </header>
     <%= if @total > 0 do %>
@@ -102,7 +118,7 @@
                 <span class="gear-art"><img alt="" src={row.item.icon} loading="lazy" /></span>
                 <span>
                   <strong>{row.item.name}</strong><span :if={row.label} class="nickname"> · {row.label}</span>
-                  <small>{item_detail(row)}</small>
+                  <small>{GameTips.item(row.item, item_detail(row))}</small>
                   <% values = measurements(row) %>
                   <span :if={values != ""} class="values">{values}</span>
                 </span>
@@ -139,7 +155,7 @@
               <div>
                 <h2>{@selected.item.name}</h2>
                 <p :if={@selected.label}>{@selected.label}</p>
-                <p class="hint">{Results.item_subtitle(@selected.item)}</p>
+                <p class="hint">{GameTips.item(@selected.item, Results.item_subtitle(@selected.item))}</p>
                 <p class="hint">Gear {@selected.pin.name}</p>
               </div>
             </div>
@@ -187,7 +203,9 @@
             <section :if={@selected.effects != []}>
               <h3>Catalogue effects</h3>
               <ul class="effects">
-                <li :for={effect <- @selected.effects}>{effect}</li>
+                <li :for={effect <- @selected.effects} data-game-tip={@selected.effect_tips[effect]}>
+                  {GameTips.item(@selected.item, effect)}
+                </li>
               </ul>
             </section>
             <button type="button" id="remove-item" class="btn ghost" phx-click="remove" phx-value-id={@selected.id}>
@@ -204,7 +222,7 @@
         <% else %>
           <h2>Keep your equipment here</h2>
           <p>
-            Paste an item from the game or look up a base or unique. Equip it in Explore on a build that uses this stash and the same Gear version.
+            Copy an item in the game and paste it here to review it. You can also use Add item to look up a base or unique.
           </p>
           <p>Your stash stays private when you share a guide.</p>
         <% end %>
@@ -229,8 +247,15 @@
     <:title>{title(@modal)}</:title>
     <div class="equipment-picker">
       <%= case @modal do %>
-        <% :find -> %>
-          <.form for={@catalogue_form} id="search-catalogue" class="stash-search" phx-change="find" phx-submit="find">
+        <% mode when mode in [:find, :variants] -> %>
+          <.form
+            :if={mode == :find}
+            for={@catalogue_form}
+            id="search-catalogue"
+            class="stash-search"
+            phx-change="find"
+            phx-submit="find"
+          >
             <.input
               field={@catalogue_form[:query]}
               id="find-item"
@@ -259,7 +284,7 @@
               options={@options}
             />
           </.form>
-          <details class="paste" id="paste-item" phx-mounted={JS.ignore_attributes("open")}>
+          <details :if={mode == :find} class="paste" id="paste-item" phx-mounted={JS.ignore_attributes("open")}>
             <summary>Paste copied item</summary>
             <.form for={@paste_form} id="read-item" phx-submit="paste">
               <.input
@@ -274,22 +299,31 @@
               />
               <div class="form-actions"><button class="btn soft" type="submit">Review item</button></div>
               <p class="hint">Matches the selected Gear version. Check the detected values before saving.</p>
-              <p :if={@error} role="alert" class="warning">{@error}</p>
             </.form>
           </details>
-          <p :if={@page.total == 0}>No matching equipment. Try another name or slot.</p>
+          <p :if={@error} id="paste-error" role="alert" class="warning">{@error}</p>
+          <p :if={mode == :variants} class="hint">
+            These items match your copy in Gear {@pin.name}. Choose one to review the copied values.
+          </p>
+          <p :if={mode == :find and @page.total == 0}>No matching equipment. Try another name or slot.</p>
           <ul id="catalogue-results" class="results">
-            <li :for={item <- @page.items}>
+            <li :for={item <- catalogue_items(@variants, @page)}>
               <button type="button" class="pick" phx-click="choose" phx-value-id={item.id}>
                 <span class="gear-art"><img alt="" src={item.icon} loading="lazy" /></span>
-                <span><strong>{item.name}</strong><small>{item.detail}</small><small :for={
-                  effect <- item[:effects] || []
-                }>{effect}</small></span>
+                <span><strong>{item.name}</strong><small>{GameTips.item(item, item.detail)}</small><small
+                  :for={effect <- item[:effects] || []}
+                  data-game-tip={item.effect_tips[effect]}
+                >{effect}</small></span>
                 <span class="icon fa-light-plus" aria-hidden="true" />
               </button>
             </li>
           </ul>
-          <div :if={@start > 0 or @page.total > length(@page.items)} class="pages" id="catalogue-pages">
+          <button :if={mode == :variants} type="button" class="btn" phx-click="back">Back to search</button>
+          <div
+            :if={mode == :find and (@start > 0 or @page.total > length(@page.items))}
+            class="pages"
+            id="catalogue-pages"
+          >
             <button
               type="button"
               class="btn"
@@ -308,7 +342,7 @@
           </div>
         <% action when action in [:edit, :new, :duplicate] -> %>
           <p :if={Map.has_key?(@entry, :notice)} class="hint">
-            Check the detected values and fill in missing bonuses. Only saved fields are kept.
+            Check the values before saving to {@stash.name} · Gear {@pin.name}. Only saved fields are kept.
           </p>
           <p :if={@entry[:notice]} class="warning">{@entry.notice}</p>
           <p :if={@modal == :duplicate}>Saving creates a separate spare. The original stays where it is.</p>
@@ -324,7 +358,10 @@
           />
         <% action when action in [:release, :delete] -> %>
           <p>
-            <strong>{@selected.item.name}</strong> {@selected.label} · {item_detail(@selected)} · Gear {@selected.pin.name}
+            <strong>{@selected.item.name}</strong> {@selected.label} · {GameTips.item(
+              @selected.item,
+              item_detail(@selected)
+            )} · Gear {@selected.pin.name}
           </p>
           <p :if={measurements(@selected) != ""}>{measurements(@selected)}</p>
           <%= if @modal == :release do %>

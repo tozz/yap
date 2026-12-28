@@ -14,12 +14,13 @@ import { DialogHook } from "./hooks/dialog";
 import { GoalPicker } from "./hooks/goal_picker";
 import { Planner } from "./hooks/planner";
 import { RouteDetails, RouteMap } from "./hooks/route_map";
+import { StashPaste } from "./hooks/stash_paste";
 import { LocalBuilds } from "./planner/saves";
 
 const csrfToken = document.querySelector("meta[name='csrf-token']").getAttribute("content");
 const liveSocket = new LiveSocket("/live", Socket, {
   ...liveSocketStorage(),
-  hooks: { ...colocatedHooks, Dialog: DialogHook, GoalPicker, LocalBuilds, Planner, RouteDetails, RouteMap },
+  hooks: { ...colocatedHooks, Dialog: DialogHook, GoalPicker, LocalBuilds, Planner, RouteDetails, RouteMap, StashPaste },
   params: { _csrf_token: csrfToken },
 });
 

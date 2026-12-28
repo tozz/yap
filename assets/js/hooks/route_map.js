@@ -1,5 +1,7 @@
+import { tipPosition } from "../components/tooltips.js";
 import { waitForWorkspace } from "../components/workspace.js";
-import { chosen } from "../planner/allocations.js";
+import { nodeAt } from "../planner/ascendancies.js";
+import { passiveTip } from "../planner/passive_tip.js";
 import { Renderer } from "../planner/renderer.js";
 import { portraitUrl } from "../planner/saves.js";
 import { loadTree } from "../planner/tree.js";
@@ -18,6 +20,7 @@ export function annotations(data) {
 
 function fit(map) {
   const { active, comparison, tree, camera } = map;
+  map.events?.hover?.(null);
   const keys = new Set([...active, ...comparison.required, ...comparison.excluded, ...comparison.removed]);
   const nodes = Array.from(keys, (key) => tree.nodes.get(key)).filter(Boolean);
   if (nodes.length <= 1) map.recenter();
@@ -26,10 +29,19 @@ function fit(map) {
   map.draw();
 }
 
-export function hoverLabel(node, value) {
-  const effects = chosen(node, value).effects;
-  const related = effects.flatMap((effect) => effect.tabs?.map((tab) => tab.name) ?? []);
-  return [node.name, ...related].join(" · ");
+function showHint(map, output, node) {
+  output.hidden = !node;
+  if (!node) return;
+  output.textContent = passiveTip(node, map.nodes[node.key] ?? map.snapshot.removed_choices?.[node.key]);
+  const { x, y } = map.camera.position(node);
+  const margin = 12;
+  const point = { bottom: y + margin, height: 2 * margin, left: x - margin, right: x + margin, top: y - margin, width: 2 * margin };
+  const bounds = output.getBoundingClientRect();
+  const pos = tipPosition(point, bounds, map.camera.width, map.camera.height);
+  // Unlike a pinned popover, the map's pointer-transparent hint cannot
+  // scroll. Let it overlap the hovered socket if the full text needs room.
+  output.style.left = `${pos.x}px`;
+  output.style.top = `${Math.min(pos.y, map.camera.height - bounds.height - 10)}px`;
 }
 
 export function preview(map, data, ascendancyButton) {
@@ -43,6 +55,7 @@ export function preview(map, data, ascendancyButton) {
   map.comparison = annotations(data);
   map.selected = data.selected;
   if (data.focus && map.tree.nodes.has(data.focus)) {
+    map.events?.hover?.(null);
     map.goTo(data.focus);
   } else if (
     !prior ||
@@ -88,6 +101,7 @@ function reveal(map, el, entering = false) {
     const right = panel.right - canvas.left;
     const above = panel.top - canvas.top;
     if (x < right + 48 && y > above - 48) {
+      map.events?.hover?.(null);
       camera.focus(node, (right + camera.width) / 2, camera.height * 0.4);
       map.draw();
     }
@@ -120,8 +134,8 @@ export const RouteMap = {
       if (signal.aborted) return;
       const portrait = new Image();
       portrait.src = portraitUrl(character);
-      const select = (node) => {
-        if (node) this.pushEventTo(this.el, "inspect", { key: node.key });
+      const select = (node, { pin } = {}) => {
+        if (node && !(pin && this.map.selected === node.key)) this.pushEventTo(this.el, "inspect", { key: node.key });
         else if (this.map.selected) this.pushEventTo(this.el, "uninspect", {});
       };
 
@@ -130,10 +144,8 @@ export const RouteMap = {
           if (this.map.hover === node?.key) return;
           this.map.hover = node?.key;
           this.map.draw();
-          output.hidden = !node;
-          if (node) output.textContent = hoverLabel(node, this.map.nodes[node.key]);
+          showHint(this.map, output, node);
         },
-        quickEdit: select,
         reposition() {},
         resized: () => {
           fit(this.map);
@@ -157,6 +169,7 @@ export const RouteMap = {
   },
   moveCamera(action) {
     const map = this.map;
+    map.events.hover?.(null);
     if (action === "fit") return fit(map);
     if (action === "ascendancy" && map.plan.ascendancy) {
       if (map.selected) map.events.select(null);
@@ -174,13 +187,11 @@ export const RouteMap = {
     const prior = this.map?.snapshot ?? this.lastPreview;
     this.lastPreview = data;
     if (this.map) {
-      const wasHovered = this.map.hover;
       preview(this.map, data, this.ascendancyButton);
-      if (wasHovered) {
-        const node = this.map.tree.nodes.get(this.map.hover);
+      if (this.map.hover) {
+        const node = nodeAt(this.map.tree, this.map.hover, data.plan.ascendancy);
         const output = this.el.querySelector("output");
-        output.hidden = !node;
-        if (node) output.textContent = hoverLabel(node, this.map.nodes[node.key]);
+        showHint(this.map, output, node);
       }
     }
     // On a stacked layout a result or inspected passive can otherwise

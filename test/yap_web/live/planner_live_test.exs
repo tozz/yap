@@ -235,11 +235,13 @@ defmodule YapWeb.PlannerLiveTest do
 
     for key <- ~w(damage defences efficiency) do
       assert has_element?(view, "#wisdom-options[hidden] button#travel-#{key} #bonus-#{key}")
+      assert has_element?(view, "#node-travel[hidden] #node-wisdom[hidden] button#node-travel-#{key}")
     end
 
     for {value, label} <- [{"str", "Strength"}, {"dex", "Dexterity"}, {"int", "Intelligence"}] do
       assert has_element?(view, "#build-inspector button#travel-#{value}[type=button][aria-pressed=false]", label)
       assert has_element?(view, "#travel-#{value} #stat-#{value}")
+      assert has_element?(view, "#node-travel button#node-travel-#{value}[aria-label='#{label}']")
       assert has_element?(view, "#node-panel #attribute option[value=#{value}]", label)
     end
 

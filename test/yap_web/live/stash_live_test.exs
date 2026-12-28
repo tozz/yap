@@ -84,12 +84,102 @@ defmodule YapWeb.StashLiveTest do
     assert refreshed.plan == ws.plan
   end
 
+  test "direct paste reviews the displayed stash and Gear version without overwriting an open draft", %{
+    conn: conn,
+    scope: scope
+  } do
+    {:ok, view, _} = live(log_in_user(conn, scope.user), ~p"/stash")
+    {:ok, %{stash: stash, catalogues: [first, second | _]}} = Stash.open(scope)
+    assert has_element?(view, "#stash[data-stash='#{stash.id}'][data-gear='#{first.revision}']")
+    text = "Item Class: Daggers\r\nRarity: Rare\r\nKnife Edge\r\nGlass Shank\r\n--------\r\nPhysical Damage: 3-17"
+    payload = %{equipment: %{text: text}, stash: stash.id, gear: first.revision}
+
+    for bad <- [%{payload | gear: second.revision}, %{payload | stash: Ecto.UUID.generate()}] do
+      render_hook(view, "paste-item", bad)
+      refute has_element?(view, "#stash-dialog")
+    end
+
+    unknown = "Rarity: Normal\nUnknown Dagger\n--------"
+    render_hook(view, "paste-item", %{payload | equipment: %{text: unknown}})
+    assert has_element?(view, "#paste-item + #paste-error[role=alert]", "No exact match")
+
+    render_hook(view, "paste-item", payload)
+    refute has_element?(view, "#paste-error")
+    assert has_element?(view, "#damage-physical-max[value='17']")
+    assert has_element?(view, "#stash-dialog", first.name)
+    render_hook(view, "paste-item", %{payload | equipment: %{text: "Rarity: Normal\nGauze Wraps\n--------"}})
+    assert has_element?(view, "#damage-physical-max[value='17']")
+    assert {:ok, %{rows: []}} = Stash.open(scope)
+    render_click(view, "close")
+    view |> element("#add-item") |> render_click()
+    view |> form("#search-catalogue", catalogue: %{gear: second.revision}) |> render_change()
+    render_hook(view, "paste-item", %{payload | gear: second.revision})
+    assert has_element?(view, "#stash-dialog", second.name)
+    view |> form("#owned-item") |> render_submit()
+    assert {:ok, %{rows: [row]}} = Stash.open(scope)
+    assert row.pin.revision == second.revision
+    assert row.label == "Knife Edge"
+  end
+
+  test "ambiguous pastes only offer matching variants and carry the measurements through the choice", ctx do
+    {:ok, view, _} = live(log_in_user(ctx.conn, ctx.scope.user), ~p"/stash")
+    view |> element("#add-item") |> render_click()
+    view |> form("#search-catalogue", catalogue: %{query: "Gloves", slot: "gloves"}) |> render_change()
+    text = "Item Class: Sceptres\nRarity: Rare\nShard Breaker\nShrine Sceptre\n--------\n+12 to Dexterity"
+    view |> form("#read-item", equipment: %{text: text}) |> render_submit()
+    assert has_element?(view, "#catalogue-results button", "Purity of Lightning")
+    assert has_element?(view, "#catalogue-results button", "Impurity")
+    refute has_element?(view, "#catalogue-results button", "Gloves")
+    render_click(view, "choose", %{"id" => dagger()})
+    refute has_element?(view, "#owned-item")
+    view |> element("#catalogue-results button", "Impurity") |> render_click()
+    assert has_element?(view, "#roll-dex[value='12']")
+    view |> element("#item-back") |> render_click()
+    view |> element("#catalogue-results button", "Purity of Lightning") |> render_click()
+    assert has_element?(view, "#selected-item", "Purity of Lightning")
+    assert has_element?(view, "#roll-dex[value='12']")
+    assert {:ok, %{rows: []}} = Stash.open(ctx.scope)
+    view |> form("#owned-item") |> render_submit()
+    assert {:ok, %{rows: [row]}} = Stash.open(ctx.scope)
+    assert row.label == "Shard Breaker"
+    assert row.data["rolls"]["dex"] == 12
+  end
+
+  test "a catalogue refresh just ahead of paste updates the destination for retry", ctx do
+    ws = workspace(ctx.scope)
+    {:ok, view, _} = live(log_in_user(ctx.conn, ctx.scope.user), ~p"/stash?#{[build: ws.plan["id"]]}")
+    {:ok, %{stash: stash}} = Stash.open(ctx.scope)
+    payload = %{equipment: %{text: "Rarity: Normal\nGlass Shank\n--------"}, stash: stash.id, gear: ws.revision}
+    revision = another_catalogue(ws, 1000)
+    render_hook(view, "paste-item", payload)
+    refute has_element?(view, "#stash-dialog")
+    assert has_element?(view, "#stash[data-gear='#{revision}']")
+    render_hook(view, "paste-item", %{payload | gear: revision})
+    assert has_element?(view, "#selected-item", "Glass Shank")
+  end
+
+  test "a rename updates the destination without resetting a pasted draft", ctx do
+    alias Yap.Stash.Rollover
+    {:ok, view, _} = live(log_in_user(ctx.conn, ctx.scope.user), ~p"/stash")
+    {:ok, %{stash: stash, catalogues: [first | _]}} = Stash.open(ctx.scope)
+    text = "Rarity: Normal\nGlass Shank\n--------\nPhysical Damage: 3-17"
+    render_hook(view, "paste-item", %{equipment: %{text: text}, stash: stash.id, gear: first.revision})
+    view |> form("#owned-item", equipment: %{label: "Edited"}) |> render_change()
+    {:ok, review} = Rollover.preview(ctx.scope, stash, {:rename, "Winter season"})
+    assert {:ok, _} = Rollover.confirm(ctx.scope, review)
+    assert has_element?(view, "#stash-dialog", "Winter season")
+    assert has_element?(view, "#owned-item input[value='Edited']")
+    assert has_element?(view, "#damage-physical-max[value='17']")
+    view |> form("#owned-item") |> render_submit()
+    assert has_element?(view, "#stash-details", "Edited")
+  end
+
   test "pasting is private and reviewable, and a stale edit cannot overwrite another tab", %{conn: conn, scope: scope} do
     conn = log_in_user(conn, scope.user)
     {:ok, view, _} = live(conn, ~p"/stash")
     view |> element("#add-item") |> render_click()
     view |> form("#read-item", equipment: %{text: "Not an item"}) |> render_submit()
-    assert has_element?(view, "#paste-item [role=alert]")
+    assert has_element?(view, "#paste-item + #paste-error[role=alert]")
     text = "Rarity: Rare\nKnife Edge\nGlass Shank\n--------\nPhysical Damage: 3-17\n+5 to Dexterity"
     view |> form("#read-item", equipment: %{text: text}) |> render_submit()
     assert has_element?(view, "#damage-physical-min[value='3']")
@@ -126,6 +216,16 @@ defmodule YapWeb.StashLiveTest do
     revision
   end
 
+  test "a pasted unique explains its granted skill during review and after saving", ctx do
+    {:ok, view, _} = live(log_in_user(ctx.conn, ctx.scope.user), ~p"/stash")
+    view |> element("#add-item") |> render_click()
+    view |> form("#read-item", equipment: %{text: "Rarity: Unique\nLifesprig\n--------"}) |> render_submit()
+    tip = "[data-game-tip^='Mana Drain'][data-game-tip*='Leech Mana']"
+    assert has_element?(view, "#owned-item .effects #{tip}", "Mana Drain")
+    view |> form("#owned-item") |> render_submit()
+    assert has_element?(view, "#stash-details .effects #{tip}", "Mana Drain")
+  end
+
   test "same-art sceptres can be found and reviewed by their different granted skills", ctx do
     lightning = "base:Metadata/Items/Weapons/OneHandWeapons/Sceptres/FourSceptre6c"
     impurity = "base:Metadata/Items/Weapons/OneHandWeapons/Sceptres/FourSceptreUnique1"
@@ -133,13 +233,22 @@ defmodule YapWeb.StashLiveTest do
     view |> element("#add-item") |> render_click()
     view |> form("#search-catalogue", catalogue: %{query: "Shrine Sceptre", slot: "main1"}) |> render_change()
     assert has_element?(view, "#catalogue-results button[phx-value-id='#{lightning}']", "Purity of Lightning")
+
+    assert has_element?(
+             view,
+             "#catalogue-results button[phx-value-id='#{lightning}'] [data-game-tip^='Purity of Lightning']",
+             "Purity of Lightning"
+           )
+
     assert has_element?(view, "#catalogue-results button[phx-value-id='#{impurity}']", "Impurity")
     view |> form("#search-catalogue", catalogue: %{query: "Purity of Lightning"}) |> render_change()
     refute has_element?(view, "#catalogue-results button[phx-value-id='#{impurity}']")
     view |> element("#catalogue-results button[phx-value-id='#{lightning}']") |> render_click()
     assert has_element?(view, "#selected-item", "Purity of Lightning")
+    assert has_element?(view, "#selected-item [data-game-tip^='Purity of Lightning']", "Purity of Lightning")
     view |> form("#owned-item") |> render_submit()
     assert has_element?(view, "#stash-details", "Purity of Lightning")
+    assert has_element?(view, "#stash-details [data-game-tip^='Purity of Lightning']", "Purity of Lightning")
     view |> form("#stash-filters", filter: %{query: "Purity of Lightning"}) |> render_change()
     assert has_element?(view, "#stash-items", "Purity of Lightning")
     assert {:ok, %{rows: [%{data: %{"item" => ^lightning}}]}} = Stash.open(ctx.scope)

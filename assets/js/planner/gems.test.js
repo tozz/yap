@@ -248,7 +248,9 @@ test("migration checks compatibility and full gem IDs in builds, milestones and 
   support.id = support.id.replace("/Gems/", "/Gem/");
   for (const plan of [draft(valid, old), source, withPath]) {
     const mismatch = compare(old, plan, target);
-    assert.match(mismatch.changes.join(" "), /Unavailable gem · Projectile Acceleration/);
+    const message = mismatch.changes.find((text) => text.endsWith("Unavailable gem · Projectile Acceleration"));
+    assert.ok(message);
+    assert.equal(mismatch.references.get(message)[0].gem, old.catalogue.gems.get(speed));
     assert.ok(!mismatch.valid);
     assert.equal(mismatch.repair, null);
   }

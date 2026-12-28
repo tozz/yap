@@ -61,7 +61,7 @@
         }
         summary {
           color: var(--color-text);
-          span {
+          > .value {
             display: block;
             margin-left: 1rem;
             font-weight: 500;

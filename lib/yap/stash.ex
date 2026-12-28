@@ -194,6 +194,7 @@ defmodule Yap.Stash do
         verified: Yap.Calculations.Requirements.verifiable?(details),
         missing: missing,
         effects: item.effects,
+        effect_tips: Picker.effect_tips(item, picker.repoe_revision),
         used: used,
         active: active,
         search: search_text(item, labels[id], data, fields, level)
@@ -280,18 +281,17 @@ defmodule Yap.Stash do
           end
         end)
 
-      items =
-        for summary <- page.items do
-          if summary[:variant] do
-            Map.put(summary, :effects, picker.items[summary.id].effects)
-          else
-            summary
-          end
-        end
-
-      %{page | items: items}
+      %{page | items: Enum.map(page.items, &catalogue_summary(picker, &1))}
     end
   end
+
+  # Same-name items can be distinguished by their implicits or granted skills.
+  def catalogue_summary(picker, %{variant: _, id: id} = summary) do
+    item = picker.items[id]
+    Map.merge(summary, %{effects: item.effects, effect_tips: Picker.effect_tips(item, picker.repoe_revision)})
+  end
+
+  def catalogue_summary(_, summary), do: summary
 
   def allowed?(item, ""), do: Enum.any?(@slots, &(&1 in item.slots))
   def allowed?(item, slot), do: slot in @slots and slot in item.slots
