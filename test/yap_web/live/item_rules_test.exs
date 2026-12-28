@@ -34,8 +34,9 @@ defmodule YapWeb.ItemRulesTest do
     render_click(view, "unequip-excluded", %{"slot" => "gloves"})
     click(view, "#unequip-excluded-main3")
     refute has_element?(view, "#excluded-equipped")
-    click(stale, "#unequip-excluded-main3")
+    refute has_element?(stale, "#unequip-excluded-main3")
     assert has_element?(stale, "#explore-stale")
+    render_click(stale, "unequip-excluded", %{"slot" => "main3"})
     {:ok, saved} = Explore.open(ctx.scope, plan["id"])
     assert saved.slots == Map.delete(ws.slots, "main3")
     assert saved.items == ws.items

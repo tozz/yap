@@ -10,6 +10,16 @@ defmodule Yap.ExploreFixtures do
 
   def dagger, do: @dagger
 
+  # Simulate the window between a committed profile change and delivery of
+  # the PubSub message. The pending browser action must still revalidate.
+  def change_level_without_notification(scope, ws, level) do
+    collection = Explore.Collection.load(scope, ws.plan)
+    id = ws.plan["id"]
+    profile = collection.loadouts[id] || %{"slots" => ws.slots}
+    profile = Map.merge(profile, %{"level" => level, "sequence" => ws.plan["sequence"]})
+    Explore.Collection.store(scope, put_in(collection.loadouts[id], profile))
+  end
+
   def measured_dagger(ranges) do
     damage = for {type, {low, high}} <- ranges, into: %{}, do: {to_string(type), %{"min" => low, "max" => high}}
     Map.put(item(@dagger), "damage", damage)

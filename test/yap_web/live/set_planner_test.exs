@@ -67,9 +67,8 @@ defmodule YapWeb.SetPlannerTest do
     assert has_element?(view, "#set-review", "Missing the protected ability")
     refute has_element?(view, "#copy-sets")
     {:ok, _} = Explore.change(scope, ws, {:level, 72})
-    view |> element("#set-options button", "Plan shared") |> render_click()
-    render_async(view)
     assert has_element?(view, "#explore-stale")
+    refute has_element?(view, "#set-options")
     refute has_element?(view, "#weapon-sets")
   end
 

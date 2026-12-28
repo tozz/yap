@@ -22,11 +22,17 @@ defmodule YapWeb.ExploreLive do
 
   @impl true
   def mount(%{"id" => id}, _session, socket) do
+    if connected?(socket) do
+      Yap.Stash.Season.subscribe(socket.assigns.current_scope)
+      Trees.subscribe()
+    end
+
     case Explore.open(socket.assigns.current_scope, id) do
       {:ok, workspace} ->
         {:ok,
          assign(socket,
            workspace: workspace,
+           stash_name: workspace.stash.name,
            page_title: "Explore · " <> workspace.plan["name"],
            at: :current,
            rules_error: nil,
@@ -182,6 +188,43 @@ defmodule YapWeb.ExploreLive do
   def handle_info({:equipped, ws}, socket), do: {:noreply, updated(socket, ws)}
   def handle_info(:stale_equipment, socket), do: {:noreply, assign(socket, slot: nil, stale: true)}
 
+  def handle_info({kind, _}, socket) when kind in [:gear_icons, :gem_icons], do: {:noreply, socket}
+
+  def handle_info(event, socket) when event in [:stash_changed, :trees_changed] do
+    s = socket.assigns
+    previous = s.workspace
+
+    case Explore.open(s.current_scope, previous.plan["id"]) do
+      {:ok, ws} ->
+        cond do
+          # A rename or an archive changes the heading only. Updating the
+          # workspace assign would reset open editors and lose pending input.
+          Explore.Routing.source(ws) == Explore.Routing.source(previous) ->
+            {:noreply, assign(socket, stash_name: ws.stash.name)}
+
+          # A different build's level can advance the shared version while
+          # every input to this item's preview stays identical.
+          not is_nil(s.slot) and ws.stash.id == previous.stash.id and
+              ws == %{previous | version: ws.version, stash: ws.stash} ->
+            {:noreply, assign(socket, workspace: ws, stash_name: ws.stash.name, undo: nil)}
+
+          s.view == :equipment and is_nil(s.slot) and not s.stale and
+            ws.plan == previous.plan and ws.goals == previous.goals ->
+            {:noreply, socket |> assign(workspace: ws, stash_name: ws.stash.name, undo: nil) |> refresh(s.at, s.set)}
+
+          true ->
+            # A picker or a proposed tree belongs to the exact previous copy.
+            # Don't silently attach it to the replacement collection.
+            {:noreply, assign(socket, slot: nil, stale: true)}
+        end
+
+      _ ->
+        {:noreply, assign(socket, slot: nil, stale: true)}
+    end
+  rescue
+    _ in [DBConnection.ConnectionError, Postgrex.Error] -> {:noreply, assign(socket, slot: nil, stale: true)}
+  end
+
   # A trip to Equipment or Combat unmounts Improve. Keep just the form values in
   # this LiveView so the return visit uses fresh reports for the same set.
   def handle_info({:improve_settings, at, set, fields}, socket) do
@@ -312,7 +355,7 @@ defmodule YapWeb.ExploreLive do
 
     with {:ok, report, encounter} <- Explore.character(socket.assigns.current_scope, workspace, at, set),
          {:ok, tree} <- Trees.fetch(plan["revision"]),
-         {:ok, picker} <- Picker.fetch(plan["version"], workspace.revision) do
+         {:ok, picker} <- Picker.inventory(plan["version"], workspace.revision, plan["gem_revision"]) do
       slots = Equipment.slots(set)
       labels = Explore.Collection.labels(workspace.items)
 
@@ -366,7 +409,15 @@ defmodule YapWeb.ExploreLive do
         version: picker.version
       )
     else
-      _ -> redirect(put_flash(socket, :error, "This snapshot could not be calculated."), to: ~p"/builds/#{plan["id"]}")
+      {:error, :stale} ->
+        if Map.has_key?(socket.assigns, :plan) do
+          assign(socket, stale: true, slot: nil)
+        else
+          redirect(socket, to: ~p"/builds/#{plan["id"]}/explore")
+        end
+
+      _ ->
+        redirect(put_flash(socket, :error, "This snapshot could not be calculated."), to: ~p"/builds/#{plan["id"]}")
     end
   end
 

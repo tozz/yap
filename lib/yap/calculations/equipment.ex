@@ -54,13 +54,15 @@ defmodule Yap.Calculations.Equipment do
 
   def catalogue_item(_, _), do: nil
 
-  def search(version, revision, slot, query, offset) when slot in @slots do
-    with {:ok, picker} <- Picker.fetch(version, revision) do
+  def search(version, revision, slot, query, offset, gem_revision \\ nil)
+
+  def search(version, revision, slot, query, offset, gem_revision) when slot in @slots do
+    with {:ok, picker} <- Picker.inventory(version, revision, gem_revision) do
       Picker.search(picker, %{"slot" => slot, "query" => query, "kind" => "all", "offset" => offset}, &allowed?/2)
     end
   end
 
-  def search(_, _, _, _, _), do: :error
+  def search(_, _, _, _, _, _), do: :error
 
   defp allowed?(%{summary: %{id: "type:" <> _}}, _), do: false
   defp allowed?(item, slot), do: slot in usable_slots(item)
@@ -135,6 +137,13 @@ defmodule Yap.Calculations.Equipment do
   defp weapon?(base), do: is_integer(base["properties"]["attack_time"])
 
   def fields(item), do: item.bonuses ++ item.defences
+
+  @doc "All searchable measurement labels, including fields specific to reviewed uniques."
+  def measurement_labels do
+    bonuses = for {key, label, _} <- @bonuses, do: {key, label}
+    defences = for {_, key, label} <- @defences, do: {key, label}
+    bonuses ++ defences ++ Yap.Calculations.Profiles.measurement_labels()
+  end
 
   defp unique_requirements(base, item, flags) do
     requirements = requirements(base, item["required_level"])

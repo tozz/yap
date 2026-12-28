@@ -392,7 +392,7 @@ defmodule YapWeb.ImproveTest do
     assert has_element?(view, "#route-controls", "Trusted Kinship")
     click(view, "route-replace")
     assert has_element?(view, "#trial-passives summary", "3 refunds · 0 added · 0 removed · 3 changed")
-    {:ok, _} = Explore.change(scope, ws, {:level, 99})
+    {:ok, _} = change_level_without_notification(scope, ws, 99)
     view |> form("#confirm-route-form") |> render_submit()
     assert has_element?(view, "#explore-stale")
     refute has_element?(view, "#improve-view")

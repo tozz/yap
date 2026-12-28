@@ -5,6 +5,9 @@
       <.link id="my-builds" href={~p"/builds"} aria-label="My builds">
         <span class="icon fa-light-bookmark" aria-hidden="true" /><span>My builds</span>
       </.link>
+      <.link :if={@current_scope} id="my-stash" href={~p"/stash?#{[build: @plan["id"]]}"} aria-label="My stash">
+        <span class="icon fa-light-gem" aria-hidden="true" /><span>My stash</span>
+      </.link>
     </nav>
   </:planner_bar>
   <div class="build-explorer" id="build-explorer">
@@ -12,7 +15,10 @@
       <img src={~p"/images/yap/#{String.downcase(@plan["class"]) <> ".webp"}"} width="64" height="64" alt="" />
       <div class="identity">
         <h1>{@plan["name"]}</h1>
-        <p>{@class_name} · Tree {@plan["version"]} · Revision {@plan["sequence"]}</p>
+        <p>
+          {@class_name} · Tree {@plan["version"]} · Revision {@plan["sequence"]} ·
+          <span id="explore-stash">{@stash_name}</span>
+        </p>
       </div>
       <div class="btn-group" role="group" aria-label="Explore build">
         <button
@@ -229,7 +235,7 @@
         <.live_component
           :if={@encounter && !@stale}
           module={Encounter}
-          id={"combat-#{@plan["id"]}-#{@at}-#{@set}-#{@plan["sequence"]}-#{@workspace.version}"}
+          id={"combat-#{@plan["id"]}-#{@at}-#{@set}-#{@plan["sequence"]}-#{@workspace.stash.id}-#{@workspace.revision}-#{@workspace.version}"}
           current_scope={@current_scope}
           source={{@workspace, @at, @set}}
           initial={@encounter}

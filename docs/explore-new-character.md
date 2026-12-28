@@ -2,6 +2,8 @@
 
 A player can start with one class and an empty collection. **Plan a character** is available to signed-in players in My builds and in the class picker. The picker carries the selected tree version into the draft. My builds starts on the newest installed tree. The server pins compatible gem and gear catalogues when the page opens.
 
+The active stash supplies new characters. When you opt in to matching items, the planner reads only that stash and the draft’s exact Gear version. Switching the active stash invalidates a preview, even if both stashes are empty. Generate fresh directions before saving. To check a previous season’s items, open **My stash**, select the archive and use **Manage → Make active**.
+
 ## From idea to private build
 
 1. Choose a class. Optionally select an Ascendancy and use **Build around** to choose a mechanic, a skill sequence or a granted skill. Choose **Packs** or **Boss without adds**. The target defaults to level 90 with all campaign and Ascendancy points. Set smaller allowances to explore an earlier point in the game.

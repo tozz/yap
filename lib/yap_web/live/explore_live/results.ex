@@ -182,6 +182,30 @@ defmodule YapWeb.ExploreLive.Results do
   def full_slot_name("off" <> set = slot), do: "Set #{numeral(set)} · #{slot_name(slot)}"
   def full_slot_name(slot), do: slot_name(slot)
 
+  # The catalogue subtitle contains the base level. A measured copy may
+  # require a higher level, so present only one requirement in each view.
+  def item_subtitle(item, level \\ nil) do
+    parts = item.detail |> String.split(" · ") |> Enum.reject(&String.starts_with?(&1, "Level "))
+    parts = if level && level > 0, do: parts ++ ["Level #{level}"], else: parts
+    Enum.join(parts, " · ")
+  end
+
+  def item_requirements(requirements, recorded, verified) do
+    level = if recorded in [nil, ""], do: requirements.level, else: recorded
+    heading = if level, do: "Requires level #{level}", else: "Level unknown"
+
+    attributes =
+      if verified do
+        for key <- [:str, :dex, :int], (requirements[key] || 0) > 0 do
+          "#{requirements[key]} #{String.upcase(to_string(key))}"
+        end
+      else
+        ["Attribute requirements unverified"]
+      end
+
+    Enum.join([heading | attributes], " · ")
+  end
+
   def item_details(item, entry) do
     damage =
       for type <- Yap.Calculations.WeaponDamage.types(), range = entry["damage"][type] do

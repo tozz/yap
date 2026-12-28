@@ -1326,7 +1326,7 @@ defmodule YapWeb.FinderTest do
     view |> element("#route-replace") |> render_click()
     render_click(with_target(view, ".route-finder"), "save", %{"nonce" => "unknown", "tree" => %{}})
     assert has_element?(view, "#confirm-route")
-    assert {:ok, _} = Explore.change(scope, ws, {:level, 6})
+    assert {:ok, _} = change_level_without_notification(scope, ws, 6)
     view |> form("#confirm-route-form") |> render_submit()
     assert has_element?(view, "#explore-stale")
     refute has_element?(view, "#route-map")

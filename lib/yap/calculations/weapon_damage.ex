@@ -163,8 +163,12 @@ defmodule Yap.Calculations.WeaponDamage do
             {:halt, :ambiguous}
 
           [type, "damage"] when type in @types ->
+            # Some copies repeat the damage type as a colour annotation.
+            # Strip only a matching tag. Conflicting types need manual review.
+            range = value |> String.trim() |> String.replace_suffix(" (#{type})", "")
+
             with false <- Map.has_key?(acc, type),
-                 [_, low, high] <- Regex.run(@range, String.trim(value)) do
+                 [_, low, high] <- Regex.run(@range, range) do
               {:cont, {:ok, Map.put(acc, type, %{"min" => low, "max" => high})}}
             else
               _ -> {:halt, :error}

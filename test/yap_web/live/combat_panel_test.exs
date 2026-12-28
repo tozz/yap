@@ -89,7 +89,7 @@ defmodule YapWeb.CombatPanelTest do
   test "changing equipment or the build elsewhere invalidates the displayed comparison", ctx do
     assert {:error, {:redirect, _}} = live(ctx.anonymous, ctx.path)
     {:ok, view, _} = live(ctx.conn, ctx.path)
-    {:ok, _} = Explore.change(ctx.scope, ctx.ws, {:level, 90})
+    {:ok, _} = change_level_without_notification(ctx.scope, ctx.ws, 90)
     view |> form("#combat-main-form", combat: %{contacts: "4"}) |> render_submit()
     assert has_element?(view, "#explore-stale")
     refute has_element?(view, "#combat-main")

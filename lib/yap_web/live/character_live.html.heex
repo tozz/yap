@@ -5,6 +5,14 @@
       <.link id="my-builds" href={~p"/builds"} aria-label="My builds">
         <span class="icon fa-light-bookmark" aria-hidden="true" /><span>My builds</span>
       </.link>
+      <.link
+        :if={@current_scope}
+        id="my-stash"
+        href={~p"/stash?#{[gear: @draft.gear_revision, stash: @stash && @stash.id]}"}
+        aria-label="My stash"
+      >
+        <span class="icon fa-light-gem" aria-hidden="true" /><span>My stash</span>
+      </.link>
     </nav>
   </:planner_bar>
   <div class="character-planner" id="character-planner">
@@ -17,9 +25,11 @@
         <div>
           <h1>{@draft.class} directions</h1>
           <p>
-            Level {@draft.level} · Tree {@draft.version} · {if @draft.availability.mode == :ssf,
-              do: "Solo self-found",
-              else: "Trade"}
+            <span :if={@stash}>{@stash.name} · </span>Level {@draft.level} · Tree {@draft.version} · {if @draft.availability.mode ==
+                                                                                                           :ssf,
+                                                                                                         do:
+                                                                                                           "Solo self-found",
+                                                                                                         else: "Trade"}
           </p>
         </div>
         <button id="edit-character" class="btn" type="button" phx-click="edit">
@@ -281,7 +291,8 @@
         <section class="setup" aria-labelledby="plan-heading">
           <h1 id="plan-heading">Plan a character</h1>
           <p class="intro">
-            Choose a class to preview trees, skills and gear. You can compare directions before saving a build.
+            Choose a class to preview trees, skills and gear.
+            <span :if={@stash} id="character-stash">New builds use <strong>{@stash.name}</strong>.</span>
           </p>
           <.form
             for={@settings_form}
@@ -369,7 +380,9 @@
               <.input
                 type="checkbox"
                 field={@settings_form[:use_owned]}
-                label="Use matching items from my collection"
+                label={
+                  if @stash, do: "Use matching items from #{@stash.name}", else: "Use matching items from my stash"
+                }
               />
             </fieldset>
           </.form>
@@ -398,8 +411,15 @@
               error={@preference_error}
             />
           </div>
-          <div :if={@issues != []} id="no-directions" class="notice" role="alert" tabindex="-1" phx-mounted={JS.focus()}>
-            <strong>No matching direction</strong>
+          <div
+            :if={@issues != [] || @fallback}
+            id="no-directions"
+            class="notice"
+            role="alert"
+            tabindex="-1"
+            phx-mounted={JS.focus()}
+          >
+            <strong>{if @issues == [], do: "Another direction to try", else: "No matching direction"}</strong>
             <p :for={issue <- @issues}>{issue.title} · {Options.message(issue.reason)}</p>
             <button
               :if={@fallback}

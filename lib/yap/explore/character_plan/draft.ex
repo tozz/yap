@@ -9,6 +9,7 @@ defmodule Yap.Explore.CharacterPlan.Draft do
   alias Yap.Explore.{Availability, Collection}
   alias Yap.Gear.Picker
   alias Yap.Users.Scope
+  alias Yap.Stash.Season
 
   @derive {Inspect, only: [:version, :class]}
   defstruct [
@@ -81,9 +82,25 @@ defmodule Yap.Explore.CharacterPlan.Draft do
 
   def load(_, _), do: {:error, :unavailable}
 
-  def inventory(scope, draft, opts \\ []) do
+  def inventory(scope, draft, opts \\ [])
+
+  def inventory(%Scope{user: %{id: owner}} = scope, %__MODULE__{owner: owner} = draft, opts) when is_binary(owner) do
     Collection.load(scope, %{"gear_revision" => draft.gear_revision}, opts)
   end
+
+  def inventory(_, _, _), do: nil
+
+  # Even a direction that ignores owned items will create its build in the
+  # previewed stash. Changing seasons invalidates that decision. Unrelated
+  # item edits need only invalidate previews that actually use those items.
+  def preview_inventory(scope, %{use_owned: false}) do
+    stash = Season.active(scope)
+    %Collection{stash: stash, stash_id: stash.id, version: nil}
+  end
+
+  def preview_inventory(scope, draft), do: inventory(scope, draft)
+
+  def version(draft, inventory), do: {inventory.stash_id, if(draft.use_owned, do: inventory.version)}
 
   def change(scope, draft, action) do
     with {:ok, ctx} <- load(scope, draft),

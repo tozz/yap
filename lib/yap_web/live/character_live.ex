@@ -15,6 +15,7 @@ defmodule YapWeb.CharacterLive do
   @impl true
   def mount(params, _, socket) do
     scope = socket.assigns.current_scope
+    if connected?(socket), do: Yap.Stash.Season.subscribe(scope)
     class = Map.get(params, "class", "Shadow")
 
     with {:ok, draft} <- Draft.open(scope, class, params["revision"]),
@@ -41,6 +42,38 @@ defmodule YapWeb.CharacterLive do
     else
       _ ->
         {:ok, socket |> put_flash(:error, Options.message(:catalogue)) |> redirect(to: ~p"/builds")}
+    end
+  end
+
+  @impl true
+  def handle_info(:stash_changed, socket) do
+    s = socket.assigns
+    {version, levels, stash} = collection(s.current_scope, s.draft)
+
+    socket =
+      cond do
+        version == s.inventory_version -> socket
+        version == :unavailable -> retire_preview(socket, :inventory)
+        s.inventory_version == :unavailable -> assign(socket, error: nil)
+        s.job || s.selected || s.fallback || s.issues != [] -> retire_preview(socket, :stale)
+        true -> socket
+      end
+
+    {:noreply,
+     assign(socket, inventory_version: version, stash: stash, levels: levels, owned: MapSet.new(Map.keys(levels)))}
+  end
+
+  defp retire_preview(socket, reason) do
+    s = socket.assigns
+    socket = if s.job, do: cancel_async(socket, s.job), else: socket
+    retired = socket |> reset_results() |> assign(job: nil, error: Options.message(reason))
+
+    # Keep the alternative goal available after retiring a drop-only preview.
+    # The fallback handler will rerun its search with the current inventory.
+    if reason == :stale and not is_nil(s.fallback) and (is_nil(s.selected) or s.selected.optional) do
+      assign(retired, fallback: s.fallback, ticket: Ecto.UUID.generate())
+    else
+      retired
     end
   end
 
@@ -232,10 +265,8 @@ defmodule YapWeb.CharacterLive do
     ctx
   end
 
-  defp collection(_, %{use_owned: false}), do: {nil, %{}}
-
   defp collection(scope, draft) do
-    inventory = Draft.inventory(scope, draft)
+    inventory = Draft.preview_inventory(scope, draft)
 
     levels =
       for {_, item} <- inventory.items, reduce: %{} do
@@ -244,10 +275,10 @@ defmodule YapWeb.CharacterLive do
           Map.update(levels, item["item"], level, &min(&1, level))
       end
 
-    {inventory.version, levels}
+    {Draft.version(draft, inventory), levels, inventory.stash}
   rescue
     # Keep a recovered draft intact if the ownership labels can't load.
-    _ in [DBConnection.ConnectionError, Postgrex.Error] -> {:unavailable, %{}}
+    _ in [DBConnection.ConnectionError, Postgrex.Error] -> {:unavailable, %{}, nil}
   end
 
   defp settings_form(draft) do
@@ -271,7 +302,7 @@ defmodule YapWeb.CharacterLive do
   defp configure(socket, %{draft: d} = ctx) do
     branches = ctx.tree.classes[d.class]["ascendancies"]
     {skills, pins} = Options.selections(ctx)
-    {version, levels} = collection(socket.assigns.current_scope, d)
+    {version, levels, stash} = collection(socket.assigns.current_scope, d)
 
     previous = socket.assigns[:draft]
     changed = previous && (previous.class != d.class or previous.ascendancy != d.ascendancy)
@@ -306,6 +337,7 @@ defmodule YapWeb.CharacterLive do
       skills: skills,
       pins: pins,
       inventory_version: version,
+      stash: stash,
       owned: MapSet.new(Map.keys(levels)),
       levels: levels,
       priorities: Options.weights(d.weights),
@@ -346,8 +378,8 @@ defmodule YapWeb.CharacterLive do
 
   defp generate(socket) do
     job = {:directions, make_ref()}
-    %{draft: draft, current_scope: scope} = socket.assigns
-    socket |> assign(job: job) |> start_async(job, fn -> CharacterPlan.generate(scope, draft) end)
+    %{draft: draft, current_scope: scope, inventory_version: version} = socket.assigns
+    socket |> assign(job: job) |> start_async(job, fn -> CharacterPlan.generate(scope, draft, version) end)
   end
 
   @impl true

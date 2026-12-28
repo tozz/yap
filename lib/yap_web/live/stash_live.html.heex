@@ -1,0 +1,348 @@
+<Layouts.app flash={@flash} current_scope={@current_scope}>
+  <:planner_bar>
+    <nav class="app-planner-nav" aria-label="Planner">
+      <.link id="my-builds" href={~p"/builds"}>
+        <span class="icon fa-light-bookmark" aria-hidden="true" /> My builds
+      </.link>
+      <.link id="my-stash" href={~p"/stash"} aria-current="page">
+        <span class="icon fa-light-gem" aria-hidden="true" /> My stash
+      </.link>
+    </nav>
+  </:planner_bar>
+  <section class="item-stash" id="stash" aria-labelledby="stash-title">
+    <header class="heading">
+      <h1 id="stash-title">My stash</h1>
+      <p id="stash-count" role="status">
+        {if @count == @total, do: @total, else: "#{@count} of #{@total}"} {if @total == 1, do: "item", else: "items"}
+      </p>
+      <.form
+        for={@switch_form}
+        id="stash-switch"
+        class="switcher"
+        phx-change="switch"
+        phx-submit="switch"
+        phx-auto-recover="ignore"
+      >
+        <.input
+          type="select"
+          field={@switch_form[:stash]}
+          id="stash-season"
+          options={Enum.map(@seasons, &{season_label(&1), &1.id})}
+          aria-label="View stash"
+          title={season_label(@stash)}
+        />
+      </.form>
+      <button type="button" class="btn" id="manage-stash" phx-click="manage">Manage</button>
+      <button type="button" class="btn primary" id="add-item" phx-click="add" disabled={@catalogues == []}>
+        <span class="icon fa-light-plus" aria-hidden="true" /> Add item
+      </button>
+    </header>
+    <%= if @total > 0 do %>
+      <.form for={@filter_form} id="stash-filters" class="filters" phx-change="filter" phx-submit="filter">
+        <.input
+          type="search"
+          field={@filter_form[:query]}
+          label="Search stash"
+          id="stash-search"
+          placeholder="Name, type or stat"
+          maxlength="80"
+          autocomplete="off"
+          phx-debounce="160"
+        />
+        <.input
+          type="select"
+          field={@filter_form[:slot]}
+          label="Slot"
+          id="stash-slot"
+          options={@slots}
+          prompt="All slots"
+        />
+        <.input
+          type="select"
+          field={@filter_form[:kind]}
+          label="Item type"
+          id="stash-kind"
+          options={[{"Base", "base"}, {"Unique", "unique"}]}
+          prompt="All types"
+        />
+        <.input
+          type="select"
+          field={@filter_form[:status]}
+          label="Status"
+          id="stash-status"
+          options={[
+            {"Equipped", "equipped"},
+            {"Spare", "spare"},
+            {"Missing values", "missing"},
+            {"Stored assignment", "stored"}
+          ]}
+          prompt="All items"
+        />
+        <.input
+          type="select"
+          field={@filter_form[:gear]}
+          label="Gear version"
+          id="stash-gear"
+          options={@options}
+          prompt="All versions"
+        />
+      </.form>
+      <div class="workspace">
+        <div>
+          <ul id="stash-items" phx-update="stream" aria-label="Owned items">
+            <li :for={{dom_id, row} <- @streams.items} id={dom_id}>
+              <button
+                type="button"
+                class="piece"
+                phx-click="select"
+                phx-value-id={row.id}
+                aria-pressed={to_string(@selected && @selected.id == row.id)}
+                aria-controls="stash-details"
+              >
+                <span class="gear-art"><img alt="" src={row.item.icon} loading="lazy" /></span>
+                <span>
+                  <strong>{row.item.name}</strong><span :if={row.label} class="nickname"> · {row.label}</span>
+                  <small>{item_detail(row)}</small>
+                  <% values = measurements(row) %>
+                  <span :if={values != ""} class="values">{values}</span>
+                </span>
+                <span class="usage">{usage(row)}</span>
+              </button>
+            </li>
+          </ul>
+          <div :if={@count > @shown} class="paging" id="stash-pages">
+            <button
+              type="button"
+              class="btn"
+              phx-click={JS.push("page") |> JS.focus(to: "#stash-search")}
+              phx-value-dir="prev"
+              disabled={@offset == 0}
+            >Previous</button>
+            <span>{@offset + 1}–{@offset + @shown} of {@count}</span>
+            <button
+              type="button"
+              class="btn"
+              phx-click={JS.push("page") |> JS.focus(to: "#stash-search")}
+              phx-value-dir="next"
+              disabled={@offset + @shown >= @count}
+            >Next</button>
+          </div>
+          <div :if={@count == 0} class="empty" id="stash-no-results">
+            <h2>No matching items</h2>
+            <button type="button" id="clear-filters" class="btn soft" phx-click="clear">Clear filters</button>
+          </div>
+        </div>
+        <div :if={@selected} id="stash-details">
+          <aside id={"inspector-#{@selected.id}"} aria-label="Selected item">
+            <div class="identity">
+              <span class="gear-art"><img src={@selected.item.icon} alt="" /></span>
+              <div>
+                <h2>{@selected.item.name}</h2>
+                <p :if={@selected.label}>{@selected.label}</p>
+                <p class="hint">{Results.item_subtitle(@selected.item)}</p>
+                <p class="hint">Gear {@selected.pin.name}</p>
+              </div>
+            </div>
+            <div class="cluster">
+              <button type="button" id="edit-item" class="btn soft" phx-click="edit" phx-value-id={@selected.id}>Edit item</button>
+              <button type="button" id="duplicate-item" class="btn" phx-click="duplicate" phx-value-id={@selected.id}>
+                <span class="icon fa-light-copy" aria-hidden="true" /> Duplicate
+              </button>
+            </div>
+            <section>
+              <h3>Used by</h3>
+              <p :if={@selected.used == []} class="hint">Spare · Equip this copy in Explore.</p>
+              <%= for assignment <- assignments(@selected) do %>
+                <%= if assignment.path do %>
+                  <.link href={assignment.path} class="build">
+                    <strong>{assignment.name}</strong>
+                    <small>{assignment.slots}</small>
+                    <span class="icon fa-light-chevron-right" aria-hidden="true" />
+                  </.link>
+                <% else %>
+                  <p>{assignment.name}<small>{assignment.slots}</small></p>
+                <% end %>
+              <% end %>
+            </section>
+            <section>
+              <h3>Item values</h3>
+              <p class="hint">
+                {Results.item_requirements(@selected.requirements, @selected.data["required_level"], @selected.verified)}
+              </p>
+              <p class="values">{measurements(@selected)}</p>
+              <p :if={map_size(@selected.data[:excluded] || %{}) > 0} class="warning">
+                Excluded from calculations · {Results.roll_summary(@selected.data[:excluded])}
+              </p>
+              <details :if={@selected.missing != []} id={"missing-#{@selected.id}"}>
+                <summary>
+                  {length(@selected.missing)} {if length(@selected.missing) == 1,
+                    do: "missing value",
+                    else: "missing values"}
+                </summary>
+                <p class="hint">
+                  {Enum.join(@selected.missing, ", ")}. Leave unknown values blank. Use zero for an absent bonus only when the field allows it.
+                </p>
+              </details>
+            </section>
+            <section :if={@selected.effects != []}>
+              <h3>Catalogue effects</h3>
+              <ul class="effects">
+                <li :for={effect <- @selected.effects}>{effect}</li>
+              </ul>
+            </section>
+            <button type="button" id="remove-item" class="btn ghost" phx-click="remove" phx-value-id={@selected.id}>
+              {if @selected.used == [], do: "Remove item", else: "Unequip everywhere"}
+            </button>
+          </aside>
+        </div>
+      </div>
+    <% else %>
+      <div class="empty" id="empty-stash">
+        <%= if @catalogues == [] do %>
+          <h2>Equipment data is unavailable</h2>
+          <p>Try again after the next catalogue sync.</p>
+        <% else %>
+          <h2>Keep your equipment here</h2>
+          <p>
+            Paste an item from the game or look up a base or unique. Equip it in Explore on a build that uses this stash and the same Gear version.
+          </p>
+          <p>Your stash stays private when you share a guide.</p>
+        <% end %>
+      </div>
+    <% end %>
+  </section>
+  <.live_component
+    :if={@modal == :manage}
+    module={YapWeb.StashLive.Management}
+    id="manage-season"
+    stash={@stash}
+    count={@total}
+    current_scope={@current_scope}
+  />
+  <.dialog
+    :if={@modal && @modal != :manage}
+    id="stash-dialog"
+    open
+    on_close={JS.push("close")}
+    size={if @modal in [:release, :delete], do: "sm", else: "md"}
+  >
+    <:title>{title(@modal)}</:title>
+    <div class="equipment-picker">
+      <%= case @modal do %>
+        <% :find -> %>
+          <.form for={@catalogue_form} id="search-catalogue" class="stash-search" phx-change="find" phx-submit="find">
+            <.input
+              field={@catalogue_form[:query]}
+              id="find-item"
+              type="search"
+              label="Find a base or unique"
+              placeholder="Search equipment"
+              maxlength="80"
+              autocomplete="off"
+              phx-debounce="160"
+              autofocus
+              phx-mounted={JS.focus()}
+            />
+            <.input
+              type="select"
+              field={@catalogue_form[:slot]}
+              label="Slot"
+              id="add-slot"
+              options={@slots}
+              prompt="All slots"
+            />
+            <.input
+              type="select"
+              field={@catalogue_form[:gear]}
+              label="Gear version"
+              id="add-gear"
+              options={@options}
+            />
+          </.form>
+          <details class="paste" id="paste-item" phx-mounted={JS.ignore_attributes("open")}>
+            <summary>Paste copied item</summary>
+            <.form for={@paste_form} id="read-item" phx-submit="paste">
+              <.input
+                type="textarea"
+                field={@paste_form[:text]}
+                id="item-text"
+                label="English item text"
+                rows="5"
+                autocomplete="off"
+                maxlength="8192"
+                required
+              />
+              <div class="form-actions"><button class="btn soft" type="submit">Review item</button></div>
+              <p class="hint">Matches the selected Gear version. Check the detected values before saving.</p>
+              <p :if={@error} role="alert" class="warning">{@error}</p>
+            </.form>
+          </details>
+          <p :if={@page.total == 0}>No matching equipment. Try another name or slot.</p>
+          <ul id="catalogue-results" class="results">
+            <li :for={item <- @page.items}>
+              <button type="button" class="pick" phx-click="choose" phx-value-id={item.id}>
+                <span class="gear-art"><img alt="" src={item.icon} loading="lazy" /></span>
+                <span><strong>{item.name}</strong><small>{item.detail}</small><small :for={
+                  effect <- item[:effects] || []
+                }>{effect}</small></span>
+                <span class="icon fa-light-plus" aria-hidden="true" />
+              </button>
+            </li>
+          </ul>
+          <div :if={@start > 0 or @page.total > length(@page.items)} class="pages" id="catalogue-pages">
+            <button
+              type="button"
+              class="btn"
+              phx-click={JS.push("results") |> JS.focus(to: "#find-item")}
+              phx-value-dir="prev"
+              disabled={@start == 0}
+            >Previous</button>
+            <span>{@start + 1}–{@start + length(@page.items)} of {@page.total}</span>
+            <button
+              type="button"
+              class="btn"
+              phx-click={JS.push("results") |> JS.focus(to: "#find-item")}
+              phx-value-dir="next"
+              disabled={@start + length(@page.items) == @page.total}
+            >Next</button>
+          </div>
+        <% action when action in [:edit, :new, :duplicate] -> %>
+          <p :if={Map.has_key?(@entry, :notice)} class="hint">
+            Check the detected values and fill in missing bonuses. Only saved fields are kept.
+          </p>
+          <p :if={@entry[:notice]} class="warning">{@entry.notice}</p>
+          <p :if={@modal == :duplicate}>Saving creates a separate spare. The original stays where it is.</p>
+          <.live_component
+            module={YapWeb.EquipmentEditor}
+            id="stash-editor"
+            current_scope={@current_scope}
+            entry={@entry}
+            stash={@pin}
+            revision={@pin.revision}
+            back={JS.push("back")}
+            submit_label={submit(@modal)}
+          />
+        <% action when action in [:release, :delete] -> %>
+          <p>
+            <strong>{@selected.item.name}</strong> {@selected.label} · {item_detail(@selected)} · Gear {@selected.pin.name}
+          </p>
+          <p :if={measurements(@selected) != ""}>{measurements(@selected)}</p>
+          <%= if @modal == :release do %>
+            <p>This copy will become a spare. These assignments will be cleared.</p>
+            <ul>
+              <li :for={assignment <- assignments(@selected)}>{assignment.name} · {assignment.slots}</li>
+            </ul>
+          <% else %>
+            <p>This permanently removes the spare from your stash. Gear targets stay intact.</p>
+          <% end %>
+          <p :if={@error} role="alert" class="warning">{@error}</p>
+          <div class="form-actions">
+            <button type="button" class="btn" phx-click="close" id="cancel-remove" phx-mounted={JS.focus()}>Cancel</button>
+            <button type="button" class="btn danger" phx-click="confirm" phx-value-id={@selected.id} id="confirm-remove">
+              {if @modal == :release, do: "Unequip everywhere", else: "Remove item"}
+            </button>
+          </div>
+      <% end %>
+    </div>
+  </.dialog>
+</Layouts.app>

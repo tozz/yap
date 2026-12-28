@@ -20,6 +20,7 @@ export const DialogHook = {
 
     this.pendingClose.abort();
     this.pendingClose = null;
+    this.el.inert = this.wasInert;
     this.el.classList.remove("closing");
     return true;
   },
@@ -37,6 +38,10 @@ export const DialogHook = {
     // server is already tracking this dialog.
     if (this.serverState() !== null) this.el.dataset.open = "false";
     this.el.classList.add("closing");
+    // The native dialog remains open during its exit. Stop keyboard and
+    // pointer activation as soon as the user dismisses it.
+    this.wasInert = this.el.inert;
+    this.el.inert = true;
 
     this.pendingClose = this.whenAnimationsFinish(() => {
       this.pendingClose = null;
@@ -44,6 +49,7 @@ export const DialogHook = {
       // close() queues its event; consume it when it actually arrives.
       this.pendingNativeCloses++;
       this.el.close();
+      this.el.inert = this.wasInert;
 
       const onClose = this.el.dataset.onClose;
       if (notify && onClose) this.liveSocket.execJS(this.el, onClose);
@@ -62,12 +68,18 @@ export const DialogHook = {
 
     this.handleOpen = () => this.open();
     this.handleClose = () => this.close();
-    this.handleClick = (event) => {
-      if (this.el.getAttribute("closedby") !== "any" || !shouldLightDismissDialog(this.el, event)) {
+    this.handleAction = (event) => {
+      // An already queued click or requestSubmit() can bypass inert. Catch
+      // it before a form, planner hook or LiveView receives the event.
+      if (this.pendingClose) {
+        event.preventDefault();
+        event.stopImmediatePropagation();
         return;
       }
 
-      this.close();
+      if (event.type === "click" && this.el.getAttribute("closedby") === "any" && shouldLightDismissDialog(this.el, event)) {
+        this.close();
+      }
     };
     this.handleCancel = (e) => {
       e.preventDefault();
@@ -91,7 +103,8 @@ export const DialogHook = {
 
     this.el.addEventListener("dialog:open", this.handleOpen);
     this.el.addEventListener("dialog:close", this.handleClose);
-    this.el.addEventListener("click", this.handleClick);
+    this.el.addEventListener("click", this.handleAction, true);
+    this.el.addEventListener("submit", this.handleAction, true);
     this.el.addEventListener("cancel", this.handleCancel);
     this.el.addEventListener("close", this.handleNativeClose);
 

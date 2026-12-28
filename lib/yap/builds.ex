@@ -3,6 +3,7 @@ defmodule Yap.Builds do
   import Ecto.Query
   alias Yap.{Repo, Trees}
   alias Yap.Users.Scope
+  alias Yap.Stash.Season
   alias Yap.Builds.{Build, Plan, Revision, Share}
   alias Yap.Trees.Snapshot
 
@@ -11,10 +12,15 @@ defmodule Yap.Builds do
   def list(%Scope{} = scope) do
     Repo.all(
       from [b, r, t] in current(scope),
+        join: s in Season,
+        on: s.id == b.stash_id and s.user_id == b.user_id,
         order_by: [desc: b.updated_at],
         select: %{
           id: b.id,
           name: r.plan["name"],
+          stash_id: s.id,
+          stash_name: s.name,
+          gear_revision: r.plan["gear_revision"],
           class: r.plan["class"],
           milestones: coalesce(fragment("jsonb_array_length(?)", r.plan["milestones"]), 0),
           version: t.version,
@@ -52,15 +58,22 @@ defmodule Yap.Builds do
       where: b.user_id == ^scope.user.id
   end
 
-  def save(%Scope{} = scope, %{"id" => id, "revision" => sha, "sequence" => seq} = input)
-      when is_integer(seq) and seq in 0..2_147_483_646 do
+  def save(scope, input), do: write(scope, input, nil)
+
+  # Only an internal copy operation can choose an existing stash. A plan or
+  # an imported guide never supplies private inventory metadata.
+  @doc false
+  def save_copy(scope, %{"sequence" => 0} = plan, id) when is_binary(id), do: write(scope, plan, id)
+
+  defp write(%Scope{} = scope, %{"id" => id, "revision" => sha, "sequence" => seq} = input, stash_id)
+       when is_integer(seq) and seq in 0..2_147_483_646 do
     with {:ok, ^id} <- Ecto.UUID.cast(id),
          {:ok, tree} <- Trees.fetch(sha),
          {:ok, plan} <- Plan.validate(tree, input) do
       next = seq + 1
 
-      Repo.transact(fn ->
-        case advance(scope, id, sha, seq, plan) do
+      save_transaction(scope, seq, fn ->
+        case advance(scope, id, sha, seq, plan, stash_id) do
           1 ->
             # SQL parameter logging bypasses Phoenix's filtering of note text.
             Repo.insert!(%Revision{build_id: id, sequence: next, plan: plan}, log: false)
@@ -70,7 +83,7 @@ defmodule Yap.Builds do
             # Acknowledgement may have been lost during a disconnect.
             case load(scope, id) do
               %{"sequence" => ^next, "revision" => ^sha} = saved ->
-                if Map.drop(saved, ~w(id sequence revision version)) == plan do
+                if Map.drop(saved, ~w(id sequence revision version)) == plan and same_stash?(scope, id, stash_id) do
                   {:ok, next}
                 else
                   {:error, :conflict}
@@ -86,7 +99,13 @@ defmodule Yap.Builds do
     end
   end
 
-  def save(_, _), do: {:error, :invalid}
+  defp write(_, _, _), do: {:error, :invalid}
+
+  defp same_stash?(_, _, nil), do: true
+  defp same_stash?(scope, id, stash_id), do: match?(%Season{id: ^stash_id}, Season.for_build(scope, id))
+
+  defp save_transaction(scope, 0, fun), do: Season.transact(scope, fun)
+  defp save_transaction(_, _, fun), do: Repo.transact(fun)
 
   @doc "Publish exactly the acknowledged account revision. Never trust a client copy of it."
   def share(scope, id, sequence, include_notes \\ false)
@@ -160,13 +179,34 @@ defmodule Yap.Builds do
 
   def shared(_, _), do: nil
 
-  defp advance(scope, id, sha, 0, _) do
+  defp advance(scope, id, sha, 0, _, stash_id) do
+    stash = if is_nil(stash_id), do: Season.active(scope), else: Season.find(scope, stash_id)
+
+    case stash do
+      nil -> 0
+      %Season{} -> insert(scope, id, sha, stash.id)
+    end
+  end
+
+  defp advance(scope, id, sha, seq, plan, nil), do: update(scope, id, sha, seq, plan)
+
+  defp insert(scope, id, sha, stash_id) do
     now = DateTime.utc_now(:microsecond)
 
     {count, _} =
       Repo.insert_all(
         Build,
-        [%{id: id, user_id: scope.user.id, revision: sha, sequence: 1, inserted_at: now, updated_at: now}],
+        [
+          %{
+            id: id,
+            user_id: scope.user.id,
+            stash_id: stash_id,
+            revision: sha,
+            sequence: 1,
+            inserted_at: now,
+            updated_at: now
+          }
+        ],
         on_conflict: :nothing,
         conflict_target: :id
       )
@@ -174,7 +214,7 @@ defmodule Yap.Builds do
     count
   end
 
-  defp advance(scope, id, sha, seq, plan) do
+  defp update(scope, id, sha, seq, plan) do
     class = plan["class"]
 
     query =

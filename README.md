@@ -146,13 +146,39 @@ The gem importer saves per-level values, weapon restrictions and stat conversion
 
 Keep the catalogue, scaling, formulas, credentials and model calls on the server. Pass only purpose-specific display results to the browser. The calculation input omits build names and notes. The public `/gear/:revision/icons/:file` endpoint serves only versioned WebPs. The planner requests paged results and display details through LiveView. The catalogue itself, calculations and model credentials stay off the client.
 
-Back up `tree_snapshots`, `gem_snapshots`, `gem_scaling`, `gem_icons`, `gem_icon_links`, `gear_snapshots`, `gear_artwork`, `gear_artwork_links`, `equipment_collections`, builds, revisions and `build_shares` together. Even device builds depend on the server retaining their pinned data. Never replace the content served for an existing revision.
+Back up `tree_snapshots`, `gem_snapshots`, `gem_scaling`, `gem_icons`, `gem_icon_links`, `gear_snapshots`, `gear_artwork`, `gear_artwork_links`, `equipment_stashes`, `equipment_collections`, `item_exclusion_lists`, builds, revisions and `build_shares` together. Even device builds depend on the server retaining their pinned data. Never replace the content served for an existing revision.
+
+## My stash
+
+Sign in and open **My stash** next to **My builds** or in the planner’s **More** menu. You can record equipment before creating a build. Search by name, nickname, item type, measured bonuses or catalogue effects. Use **+22 life**, **−7% fire** or **level 47** to match a specific value. Filter by slot, type, status or Gear version. A spare has no assignments. **Missing values** finds unrecorded measurements and rolls that need review. Leave unknown bonuses blank and enter zero when you know a bonus is absent.
+
+**Add item** uses the version selected in the filters, the Gear version of the build you came from, or the latest catalogue. Choose a base or unique for a hand, armour or jewellery slot. Same-name bases such as Shrine Sceptre show their granted skill when the export identifies it. You can search for the skill by name.
+
+Alternatively, expand **Paste copied item** and paste one English item including its rarity and name. The [reader](lib/yap/stash/paste.ex) asks you to choose the exact variant if the header matches several items. It reads supported properties, required level, named damage ranges and simple flat bonuses. Check the fields before saving, especially combined modifiers and grouped elemental damage. The crafting item level never supplies the required level. The clipboard text is discarded.
+
+Selecting a copy shows its measurements, effects and build assignments across weapon sets. Select a build to open its equipment in Explore. **Edit item** updates every assignment to that copy. **Duplicate** creates a separate spare. **Unequip everywhere** asks for confirmation and keeps the item. Only a spare can be removed.
+
+A **Stored assignment** belongs to a previous Gear version or a weapon set the build can no longer use. You can release it without changing the guide. If a third weapon set is available only at a milestone, its link opens that snapshot.
+
+### Seasons
+
+Run `mix ecto.migrate` when upgrading. Existing account builds and equipment start in **Season 1**. Choose **Manage** to rename it. **Standard** is permanent. Viewing another stash leaves the active one unchanged. **Make active** selects the default for new builds. Private build copies, including upgrades and recovery copies, keep their source stash. Explore copies can also carry equipment assignments. Copies of shared or device builds use your active stash.
+
+From the active stash, choose **Manage → Start a new season**, enter a name and review what happens to the previous stash. Expand a build to check each item, nickname, slot, weapon set and Gear version affected.
+
+- **Keep as an archive** is the default. Old builds keep their equipment. Reopen an archive to view or edit it at any time.
+- **Transfer to Standard** moves the items and builds together, including spares and older Gear versions. It closes the source stash. Standard keeps each export separate. If the combined total would exceed 300 items for one export, the transfer stops before anything moves.
+- **Wipe all items** permanently removes the previous stash’s items and clears equipment assignments across all Gear versions. The builds keep their existing stash and character settings. Enter the exact stash name to confirm.
+
+You can also transfer or wipe a stash separately under **Manage**. Transferring the active stash by itself makes Standard active. Starting a season from Standard always keeps Standard. Changes affect only your private YAP inventory. Game items, guides, milestones, goals, notes, exclusions and published links are unaffected. A Gear catalogue refresh never starts a season.
+
+Open equipment views follow changes made in other tabs. Renaming or archiving a stash preserves an open Explore editor. Changing the items behind a comparison or a character preview can require a refresh before saving.
 
 ## Explore a saved build
 
 Sign in, open a saved account build and choose **Explore**. The account route `/builds/:id/explore` checks the owner on mount and again on writes. Explore starts with the selected milestone and weapon set. Private equipment is shared across snapshots of that build so you can check what an earlier character could use. Guide targets, shares, game exports and browser saves never contain the private collection.
 
-Select a slot, search owned items and the pinned catalogue, then enter the actual bonuses including implicits. For Sylvan’s Effigy, enter the Spirit total displayed on the sceptre. Leave unknown rolls blank. Check **If equipped** for changes on each affected set before saving. Keep a spare for later or equip it now. Edits to an item follow it across builds. Each account can store 300 items per Gear revision. A build follows its guide's Gear pin or its previous equipment pin, then the latest compatible catalogue when neither exists. A stale tab must reload before it can change a collection.
+Select a slot, search owned items and the pinned catalogue, then enter the actual bonuses including implicits. For Sylvan’s Effigy, enter the Spirit total displayed on the sceptre. Leave unknown rolls blank. Check **If equipped** for changes on each affected set before saving. Keep a spare for later or equip it now. Edits to an item follow it across builds. Each stash can store 300 items per Gear revision. A build follows its guide's Gear pin or its previous equipment pin, then the latest compatible catalogue when neither exists. A stale tab must reload before it can change a collection.
 
 The server checks item levels, attributes, hand conflicts, weapon restrictions and some passive, unique and gem interactions. An item cannot enable itself. Dependencies are evaluated in waves. The [calculation report](lib/yap/calculations/report.ex) marks unverified dependencies as provisional. For example, Smith’s Masterwork excludes unique body armour. A base item stays provisional under that passive because the collection does not record its rarity.
 

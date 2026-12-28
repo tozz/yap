@@ -3,6 +3,7 @@ defmodule Yap.Builds.Build do
   @primary_key {:id, :binary_id, autogenerate: false}
   schema "builds" do
     belongs_to :user, Yap.Users.User, type: :binary_id
+    field :stash_id, :binary_id
     field :revision, :string
     field :sequence, :integer
     field :explore_goals, :map, default: %{}, redact: true

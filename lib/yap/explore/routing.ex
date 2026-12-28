@@ -44,7 +44,9 @@ defmodule Yap.Explore.Routing do
     :trial
   ]
 
-  def source(ws), do: {ws.owner, ws.plan["id"], ws.plan["sequence"], ws.revision, ws.version, ws.goals.version}
+  def source(ws),
+    do:
+      {ws.owner, ws.plan["id"], ws.plan["sequence"], ws.stash && ws.stash.id, ws.revision, ws.version, ws.goals.version}
 
   # Use one search on this server with at most two supervised workers.
   # A second tab gets a retryable result instead of an unbounded queue.

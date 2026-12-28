@@ -14,6 +14,26 @@ defmodule YapWeb.CharacterLiveTest do
   defp click(view, selector), do: view |> element(selector) |> render_click()
   defp choose(view, options), do: view |> form("#character-settings", options) |> render_change()
 
+  test "changing seasons retires a generated preview without dropping the player's draft", %{scope: scope, conn: conn} do
+    alias Yap.Stash.{Rollover, Season}
+    ws = workspace(scope)
+    {:ok, _} = Explore.change(scope, ws, {:spare, nil, item("unique:97"), "gloves", :current, "1"})
+    {:ok, view, _} = live(conn, ~p"/builds/plan")
+    click(view, "#toggle-item-rules")
+    click(view, "#item-mode-ssf")
+    run(view, mechanic: "all_hits", use_owned: "true")
+    assert has_element?(view, "#save-character")
+    assert has_element?(view, "#suggested-gear", "Owned")
+    {:ok, change} = Rollover.preview(scope, Season.active(scope), {:start, "Dawn", :archive})
+    {:ok, _} = Rollover.confirm(scope, change)
+    refute has_element?(view, "#save-character")
+    assert has_element?(view, "#character-stash", "Dawn")
+    assert has_element?(view, "#item-rules-summary", "Solo self-found")
+    assert has_element?(view, "#use_owned[checked]")
+    assert has_element?(view, "#character-error", "fresh")
+    assert length(Builds.list(scope)) == 1
+  end
+
   defp run(view, options) do
     view |> form("#character-settings", options) |> render_submit()
     render_async(view, 8_000)
@@ -214,13 +234,14 @@ defmodule YapWeb.CharacterLiveTest do
     refute has_element?(view, "#weight-life_percent")
   end
 
-  test "the inventory is refreshed after a stale preview", ctx do
+  test "a stale preview is rejected even when the LiveView missed the inventory notification", ctx do
     ws = workspace(ctx.scope)
     {:ok, ws} = Explore.change(ctx.scope, ws, {:spare, nil, item("unique:97"), "gloves", :current, "1"})
     {:ok, view, _} = live(ctx.conn, ~p"/builds/plan")
     run(view, use_owned: "true", mechanic: "all_hits")
     assert has_element?(view, "#suggested-gear", "Owned")
-    {:ok, _} = Explore.change(ctx.scope, ws, {:delete, hd(Map.keys(ws.items))})
+    inventory = Explore.Collection.load(ctx.scope, ws.plan)
+    {:ok, _} = Explore.Collection.store(ctx.scope, %{inventory | items: %{}})
     view |> form("#save-character") |> render_submit()
     assert has_element?(view, "#character-error", "changed")
     click(view, "#edit-character")

@@ -156,6 +156,11 @@ defmodule Yap.Calculations.Profiles do
 
   def fetch(_, _), do: :unreviewed
 
+  @doc false
+  def measurement_labels do
+    for {_, {_, _, rules}} <- @profiles, {_, {key, label, _}} <- rules, uniq: true, do: {key, label}
+  end
+
   # Only called for exact profile matches. Use the same pinned identifiers
   # as base weapons and passive grants so changing the provider is allowed.
   def grants(%{"game_id" => "The Flame of Hope"}), do: ["Metadata/Items/Gem/SkillGemBlazingVortex"]

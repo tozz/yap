@@ -284,6 +284,11 @@
         display: none;
       }
     }
+    @container planner (width < 88rem) {
+      &:has(.tree-workspace) .app-header:has(#my-stash) .app-game {
+        display: none;
+      }
+    }
     @media (width < 75rem) {
       #open-build {
         display: inline-flex;
@@ -304,6 +309,7 @@
     @container planner (width < 75rem) {
       &:has(.tree-workspace) {
         #my-builds,
+        #my-stash,
         .app-planner-action {
           display: none;
         }

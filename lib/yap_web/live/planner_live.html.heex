@@ -96,6 +96,13 @@
             <.link navigate={~p"/builds"} class="item">
               <span class="icon fa-light-bookmark" aria-hidden="true" /> My builds
             </.link>
+            <.link
+              :if={@current_scope}
+              href={if @live_action == :edit, do: ~p"/stash?#{[build: @build_id]}", else: ~p"/stash"}
+              class="item"
+            >
+              <span class="icon fa-light-gem" aria-hidden="true" /> My stash
+            </.link>
           </div>
         </div>
       <% end %>
@@ -106,6 +113,14 @@
         aria-label="My builds"
       >
         <span class="icon fa-light-bookmark" aria-hidden="true" /><span>My builds</span>
+      </.link>
+      <.link
+        :if={@current_scope}
+        id="my-stash"
+        href={if @live_action == :edit, do: ~p"/stash?#{[build: @build_id]}", else: ~p"/stash"}
+        aria-label="My stash"
+      >
+        <span class="icon fa-light-gem" aria-hidden="true" /><span>My stash</span>
       </.link>
     </nav>
   </:planner_bar>
@@ -189,7 +204,7 @@
               <.link navigate={~p"/builds/#{build.id}"}>
                 <img src={portrait(build.class)} width="60" height="60" alt="" />
                 <span>
-                  <strong>{build.name}</strong>{build.class} · {build.version}
+                  <strong>{build.name}</strong>{build.class} · {build.version} · {build.stash_name}
                   <span :if={build.milestones > 0}>
                     · {build.milestones} {if build.milestones == 1, do: "milestone", else: "milestones"}
                   </span>

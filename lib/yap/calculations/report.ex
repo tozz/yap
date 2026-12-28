@@ -348,10 +348,7 @@ defmodule Yap.Calculations.Report do
   end
 
   defp grant_names(item, scaling) do
-    for id <- item.grants do
-      effects = scaling[id]["effects"] || []
-      Enum.find_value(effects, "an item skill", & &1["active_skill"]["display_name"])
-    end
+    for id <- item.grants, do: Yap.Gems.Scaling.skill_name(scaling[id]) || "an item skill"
   end
 
   defp possible_restrictions(flags) do

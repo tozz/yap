@@ -140,6 +140,7 @@ defmodule Yap.Explore.CharacterPlan.Loadout do
 
     %Yap.Explore{
       owner: ctx.draft.owner,
+      stash: ctx.inventory.stash,
       plan: plan,
       revision: ctx.draft.gear_revision,
       version: ctx.inventory.version,

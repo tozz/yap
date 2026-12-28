@@ -480,8 +480,8 @@ defmodule YapWeb.ExperimentTest do
     view = open(ctx.conn, ctx.ws)
     compare(view, "effigy")
     assert {:ok, _} = Explore.change(ctx.scope, ctx.ws, {:level, 65})
-    click(view, "route-copy")
     assert has_element?(view, "#explore-stale")
+    refute has_element?(view, "#route-copy")
     refute has_element?(view, "#confirm-route")
   end
 

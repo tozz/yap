@@ -444,6 +444,9 @@
         grid-template-columns: minmax(0, 3fr) minmax(0, 2fr);
         gap: 1rem 2rem;
         align-items: start;
+        &:not(:has(#equipment-preview)) {
+          grid-template-columns: minmax(0, 1fr);
+        }
         .fields {
           display: grid;
           grid-template-columns: minmax(0, 1fr);

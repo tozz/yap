@@ -4,7 +4,7 @@ defmodule Yap.Explore do
   The planner's Gear targets, share snapshots and native export are independent.
   """
   import Ecto.Query
-  alias Yap.{Builds, Calculations, Gear, Gems, Repo, Trees}
+  alias Yap.{Builds, Calculations, Gems, Repo, Trees}
   alias Yap.Builds.{Build, Plan}
   alias Yap.Calculations.{Equipment, Interactions}
 
@@ -24,10 +24,12 @@ defmodule Yap.Explore do
 
   alias Yap.Gear.Picker
   alias Yap.Users.Scope
+  alias Yap.Stash.Season
 
   @derive {Inspect, only: [:version, :revision]}
   defstruct [
     :owner,
+    :stash,
     :plan,
     :version,
     :revision,
@@ -63,6 +65,7 @@ defmodule Yap.Explore do
 
     %__MODULE__{
       owner: collection.user_id,
+      stash: collection.stash,
       revision: collection.gear_revision,
       version: collection.version,
       plan: Plan.without_notes(plan),
@@ -106,8 +109,9 @@ defmodule Yap.Explore do
 
   def report(_, _, _, _), do: {:error, :unavailable}
 
-  def character(%Scope{user: %{id: owner}}, %__MODULE__{owner: owner} = ws, at, set) when is_binary(owner) do
-    with {:ok, input} <- Calculations.prepare_saved(ws, at, set) do
+  def character(%Scope{user: %{id: owner}} = scope, %__MODULE__{owner: owner} = ws, at, set) when is_binary(owner) do
+    with :ok <- inventory_version(scope, ws),
+         {:ok, input} <- Calculations.prepare_saved(ws, at, set) do
       report = Calculations.evaluate(input)
       {:ok, report, project_encounter(ws, at, input, report, %{})}
     end
@@ -117,7 +121,7 @@ defmodule Yap.Explore do
 
   def encounter(%Scope{user: %{id: owner}} = scope, %__MODULE__{owner: owner} = ws, at, set, params)
       when is_binary(owner) and is_map(params) do
-    with :ok <- encounter_version(scope, ws),
+    with :ok <- inventory_version(scope, ws),
          true <- set in sets(ws, at),
          {:ok, input} <- Calculations.prepare_saved(ws, at, set) do
       {:ok, project_encounter(ws, at, input, Calculations.evaluate(input), params)}
@@ -131,18 +135,25 @@ defmodule Yap.Explore do
 
   # Generated previews have no saved revision. CharacterPlan verifies
   # their inventory separately before projecting the proposed loadout.
-  defp encounter_version(_, %{plan: %{"sequence" => 0}}), do: :ok
+  defp inventory_version(_, %{plan: %{"sequence" => 0}}), do: :ok
 
-  defp encounter_version(scope, ws) do
+  defp inventory_version(scope, ws) do
     query =
       from b in Build,
         left_join: c in Collection,
-        on: c.user_id == b.user_id and c.gear_revision == ^ws.revision,
+        on: c.user_id == b.user_id and c.stash_id == b.stash_id and c.gear_revision == ^ws.revision,
         where:
-          b.id == ^ws.plan["id"] and b.user_id == ^scope.user.id and b.sequence == ^ws.plan["sequence"] and
+          b.id == ^ws.plan["id"] and b.user_id == ^scope.user.id and b.stash_id == ^ws.stash.id and
+            b.sequence == ^ws.plan["sequence"] and
             coalesce(c.version, 0) == ^ws.version
 
-    if Repo.exists?(query), do: :ok, else: {:error, :stale}
+    # A previously empty build can acquire its first loadout on a newer
+    # export without changing either the guide or the old collection.
+    if Repo.exists?(query) and Collection.revision_for(scope, ws.stash.id, ws.plan) == ws.revision do
+      :ok
+    else
+      {:error, :stale}
+    end
   end
 
   defp project_encounter(ws, at, input, report, params) do
@@ -159,21 +170,22 @@ defmodule Yap.Explore do
 
   def discover(scope, workspace, at, set, outcome \\ nil, selections \\ %{})
 
-  def discover(%Scope{user: %{id: owner}}, %__MODULE__{owner: owner} = ws, at, set, outcome, selections)
+  def discover(%Scope{user: %{id: owner}} = scope, %__MODULE__{owner: owner} = ws, at, set, outcome, selections)
       when is_binary(owner) and is_map(selections) do
-    Discovery.find(ws, at, set, outcome, selections)
+    with :ok <- inventory_version(scope, ws), do: Discovery.find(ws, at, set, outcome, selections)
   end
 
   def discover(_, _, _, _, _, _), do: {:error, :unavailable}
 
   @doc "Preview one swap, rechecking even the other sets that depend on the same item. No writes."
   def preview(
-        %Scope{user: %{id: owner}},
+        %Scope{user: %{id: owner}} = scope,
         %__MODULE__{owner: owner} = workspace,
         {:save, _, _, slot, at, set} = action
       )
       when is_binary(owner) and is_binary(slot) do
-    with {:ok, updated} <- change_equipment(workspace, action) do
+    with :ok <- inventory_version(scope, workspace),
+         {:ok, updated} <- change_equipment(workspace, action) do
       branches = sets(workspace, at)
 
       Enum.reduce_while([set | List.delete(branches, set)], {:ok, []}, fn branch, {:ok, acc} ->
@@ -197,20 +209,19 @@ defmodule Yap.Explore do
   def save_goal(scope, workspace, at, goal, edit \\ :targets),
     do: change_goals(scope, workspace, at, {:edit, goal, edit})
 
-  def change_goals(%Scope{user: %{id: owner}} = scope, %__MODULE__{owner: owner} = ws, at, action)
-      when is_binary(owner) do
-    with %{} = state <- snapshot(ws, at),
-         {:ok, tree} <- Trees.fetch(ws.plan["revision"]),
-         {:ok, data} <- Goals.change(ws, tree, state, action),
-         {:ok, goals} <- Goals.store(scope, ws.plan, ws.goals, data) do
-      {:ok, %{ws | goals: goals}}
-    else
-      nil -> {:error, :invalid}
-      error -> error
-    end
+  def change_goals(scope, expected, at, action) do
+    transact(scope, expected, fn plan, _, ws ->
+      with %{} = state <- snapshot(ws, at),
+           {:ok, tree} <- Trees.fetch(plan["revision"]),
+           {:ok, data} <- Goals.change(ws, tree, state, action),
+           {:ok, goals} <- Goals.store(scope, plan, ws.goals, data) do
+        {:ok, %{ws | goals: goals}}
+      else
+        nil -> {:error, :invalid}
+        error -> error
+      end
+    end)
   end
-
-  def change_goals(_, _, _, _), do: {:error, :unavailable}
 
   def availability(scope, expected, action) do
     transact(scope, expected, fn plan, _, ws ->
@@ -271,6 +282,7 @@ defmodule Yap.Explore do
         persist_copy(scope, collection, ws, copy, name, trial, Goals.for_snapshot(ws.goals, copy, proposal.at))
       end
     end)
+    |> Season.notify(scope)
   end
 
   def copy_sets(_, _, _, _), do: {:error, :invalid}
@@ -299,6 +311,7 @@ defmodule Yap.Explore do
         persist_copy(scope, collection, ws, copy, name, nil, Goals.for_snapshot(ws.goals, copy, proposal.at))
       end
     end)
+    |> Season.notify(scope)
   end
 
   def copy_skills(_, _, _, _), do: {:error, :invalid}
@@ -347,6 +360,7 @@ defmodule Yap.Explore do
         save_route(scope, plan, collection, ws, proposal, action)
       end
     end)
+    |> Season.notify(scope)
   end
 
   defp save_route(scope, plan, collection, ws, proposal, {:copy, name}) when is_binary(name) do
@@ -398,7 +412,7 @@ defmodule Yap.Explore do
 
     cloned = Map.put(collection.loadouts, copy["id"], profile)
 
-    with {:ok, 1} <- Builds.save(scope, copy),
+    with {:ok, 1} <- Builds.save_copy(scope, copy, collection.stash_id),
          {:ok, _} <- store_goals(scope, %{copy | "sequence" => 1}, %Goals{}, goals),
          {:ok, _} <- Collection.store(scope, %{collection | loadouts: cloned}) do
       {:ok, copy["id"]}
@@ -438,32 +452,24 @@ defmodule Yap.Explore do
         {:error, :stale}
       end
     end)
+    |> Season.notify(scope)
   end
 
   # A build can lose its third weapon set or move to another Gear revision.
   # The player can explicitly release a stranded item without editing a guide.
   def change(scope, workspace, {:release, id}) when is_binary(id) do
     transact(scope, workspace, fn plan, collection, ws ->
-      profiles =
-        Map.new(collection.loadouts, fn {build, profile} ->
-          slots = Map.reject(profile["slots"], fn {_, key} -> key == id end)
-          {build, %{profile | "slots" => slots}}
-        end)
-
-      with true <- profiles != collection.loadouts,
-           {:ok, saved} <- Collection.store(scope, %{collection | loadouts: profiles}) do
+      with {:ok, released} <- Collection.release(collection, id),
+           {:ok, saved} <- Collection.store(scope, released) do
         {:ok, workspace(plan, saved, ws.goals)}
-      else
-        false -> {:error, :invalid}
-        error -> error
       end
     end)
+    |> Season.notify(scope)
   end
 
   def change(scope, workspace, action) do
     transact(scope, workspace, fn plan, collection, current ->
-      with :ok <- removable(collection, action),
-           :ok <- capacity(collection, action),
+      with :ok <- check_change(collection, action),
            {:ok, updated} <- change_equipment(current, action),
            profile = %{
              "slots" => updated.slots,
@@ -477,15 +483,16 @@ defmodule Yap.Explore do
         {:ok, workspace(plan, saved, current.goals)}
       end
     end)
+    |> Season.notify(scope)
   end
 
   # Re-read both records under a lock. A stale browser cannot overwrite a
   # newer selection or accidentally update a guide it no longer previews.
   defp transact(%Scope{user: %{id: owner}} = scope, %__MODULE__{owner: owner} = expected, fun) when is_binary(owner) do
-    Repo.transact(fn ->
+    Season.transact(scope, fn ->
       lock =
         from b in Build,
-          where: b.id == ^expected.plan["id"] and b.user_id == ^owner,
+          where: b.id == ^expected.plan["id"] and b.user_id == ^owner and b.stash_id == ^expected.stash.id,
           lock: "FOR UPDATE",
           select: {b.sequence, b.goals_version}
 
@@ -504,20 +511,12 @@ defmodule Yap.Explore do
 
   defp transact(_, _, _), do: {:error, :unavailable}
 
-  defp removable(collection, {:delete, id}) do
-    if Enum.any?(collection.loadouts, fn {_, profile} -> id in Map.values(profile["slots"]) end) do
-      {:error, :equipped}
-    else
-      :ok
-    end
-  end
+  defp check_change(collection, {:delete, id}), do: Collection.removable(collection, id)
 
-  defp removable(_, _), do: :ok
+  defp check_change(collection, {op, id, _, _, _, _}) when op in [:save, :spare],
+    do: Collection.capacity(collection, id)
 
-  defp capacity(collection, {op, nil, _, _, _, _}) when op in [:save, :spare] and map_size(collection.items) >= 300,
-    do: {:error, :full}
-
-  defp capacity(_, _), do: :ok
+  defp check_change(_, _), do: :ok
 
   defp change_equipment(workspace, {:level, level}) when level in 1..100, do: {:ok, %{workspace | level: level}}
 
@@ -525,13 +524,8 @@ defmodule Yap.Explore do
     do: {:ok, %{workspace | viper_level: level}}
 
   defp change_equipment(workspace, {op, instance, raw, slot, at, set}) when op in [:save, :spare] do
-    key = instance || Ecto.UUID.generate()
-
-    with true <- is_nil(instance) or Map.has_key?(workspace.items, key),
-         {:ok, gear} <- Gear.fetch(workspace.revision),
-         {:ok, item} <- Equipment.validate(gear, raw),
-         true <- is_nil(instance) or item["item"] == workspace.items[key]["item"] do
-      updated = %{workspace | items: Map.put(workspace.items, key, item)}
+    with {:ok, key, items} <- Collection.put_item(workspace.items, workspace.revision, instance, raw) do
+      updated = %{workspace | items: items}
 
       case op do
         :save ->
@@ -539,15 +533,13 @@ defmodule Yap.Explore do
 
         :spare ->
           with {:ok, picker} <- Picker.fetch(workspace.plan["version"], workspace.revision),
-               %{slots: permitted} <- Equipment.catalogue_item(picker, item["item"]),
+               %{slots: permitted} <- Equipment.catalogue_item(picker, items[key]["item"]),
                true <- slot in Equipment.slots(set) and slot in permitted and set in sets(workspace, at) do
             {:ok, updated}
           else
             _ -> {:error, :invalid}
           end
       end
-    else
-      _ -> {:error, :invalid}
     end
   end
 

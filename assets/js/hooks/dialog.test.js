@@ -52,7 +52,7 @@ test("light-dismisss through the hook when browser-native behavior does not fire
   const hook = { ...DialogHook, close: () => closes++, el: element };
 
   hook.mounted();
-  listeners.get("click")({ clientX: 300, clientY: 100, target: element });
+  listeners.get("click")({ clientX: 300, clientY: 100, target: element, type: "click" });
 
   assert.equal(closes, 1);
 });
@@ -71,6 +71,7 @@ function fixture(state) {
     },
     dataset: { onClose: "close-command", ...(state === undefined ? {} : { open: state }) },
     getAttribute: () => null,
+    inert: false,
     open: false,
     showModal() {
       this.open = true;
@@ -141,11 +142,40 @@ test("reopening cancels an in-progress exit animation", () => {
   });
   hook.close();
   assert.equal(classes.has("closing"), true);
+  assert.equal(el.inert, true);
   hook.open();
   assert.equal(aborted, true);
   assert.equal(el.dataset.open, "true");
   assert.equal(el.open, true);
   assert.equal(classes.has("closing"), false);
+  assert.equal(el.inert, false);
+});
+
+test("Escape blocks queued form submissions and clicks throughout the exit animation", () => {
+  const { el, hook, listeners, notifications } = fixture("true");
+  let finish;
+  hook.whenAnimationsFinish = (done) => {
+    finish = done;
+    return { abort() {} };
+  };
+  listeners.get("cancel")({ preventDefault() {} });
+  assert.equal(el.inert, true);
+  for (const type of ["click", "submit"]) {
+    let stopped = false;
+    const event = new Event(type, { cancelable: true });
+    event.stopImmediatePropagation = () => {
+      stopped = true;
+    };
+    listeners.get(type)(event);
+    assert.ok(stopped && event.defaultPrevented);
+  }
+  finish();
+  assert.equal(notifications(), 1);
+  assert.equal(el.inert, false);
+  hook.open();
+  const valid = new Event("submit", { cancelable: true });
+  listeners.get("submit")(valid);
+  assert.equal(valid.defaultPrevented, false);
 });
 
 test("destroying a dialog cancels its pending animation callback", () => {

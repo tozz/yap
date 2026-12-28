@@ -132,6 +132,10 @@ defmodule Yap.Gems.Scaling do
     end
   end
 
+  def skill_name(row) do
+    Enum.find_value(row["effects"] || [], & &1["active_skill"]["display_name"])
+  end
+
   def fetch(_, []), do: %{}
 
   def fetch(revision, ids) do

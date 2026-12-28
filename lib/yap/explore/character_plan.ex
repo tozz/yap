@@ -4,7 +4,8 @@ defmodule Yap.Explore.CharacterPlan do
   never creates a build. On acceptance reconstruct the guide against its
   original pins and atomically save only real inventory references.
   """
-  alias Yap.{Builds, Calculations, Explore, Repo}
+  alias Yap.{Builds, Calculations, Explore}
+  alias Yap.Stash.Season
   alias Yap.Builds.{Allocation, Plan}
   alias Yap.Calculations.{Grants, Interactions, Mechanics, Objective, Progression, Routes, Squire}
   alias Yap.Calculations.Ascendancy.Effects
@@ -48,14 +49,14 @@ defmodule Yap.Explore.CharacterPlan do
          run
        )
        when is_binary(owner) do
-    inventory = if draft.use_owned, do: Draft.inventory(scope, draft), else: %{version: nil, items: %{}}
+    inventory = Draft.preview_inventory(scope, draft)
 
-    if inventory.version == preview.inventory_version do
+    if Draft.version(draft, inventory) == preview.inventory_version do
       ws = Loadout.workspace(%{draft: draft, inventory: inventory}, preview.plan, preview.equipment)
       ws = %{ws | squire_skill: preview.squire && preview.squire.attack}
       result = run.(ws)
 
-      if draft.use_owned and Draft.inventory(scope, draft).version != inventory.version do
+      if Draft.version(draft, Draft.preview_inventory(scope, draft)) != Draft.version(draft, inventory) do
         {:error, :stale}
       else
         result
@@ -67,26 +68,34 @@ defmodule Yap.Explore.CharacterPlan do
 
   defp with_preview(_, _, _), do: {:error, :unavailable}
 
-  def generate(scope, draft) do
+  def generate(scope, draft, expected \\ :latest) do
     with {:ok, ctx} <- context(scope, draft) do
       # Search directions sequentially. Each route uses the bounded CPU
       # pool already shared by Discover and Improve.
       Routing.exclusive(fn ->
-        inventory = if draft.use_owned, do: Draft.inventory(scope, draft), else: %Collection{}
-        ctx = with_inventory(ctx, inventory)
+        inventory = Draft.preview_inventory(scope, draft)
+        version = Draft.version(draft, inventory)
 
-        results = for dir <- Directions.candidates(ctx), do: {dir, generate_direction(ctx, dir)}
-        choices = for {_, {:ok, choice}} <- results, do: choice
-        issues = for {dir, {:error, reason}} <- results, do: %{title: dir.title, reason: reason}
-        fallback = fallback(ctx, choices)
+        if expected in [:latest, version] do
+          results = directions(with_inventory(ctx, inventory))
 
-        if draft.use_owned and Draft.inventory(scope, draft).version != inventory.version do
-          {:error, :stale}
+          if Draft.version(draft, Draft.preview_inventory(scope, draft)) == version do
+            {:ok, results}
+          else
+            {:error, :stale}
+          end
         else
-          {:ok, %{choices: choices, issues: issues, fallback: fallback}}
+          {:error, :stale}
         end
       end)
     end
+  end
+
+  defp directions(ctx) do
+    results = for dir <- Directions.candidates(ctx), do: {dir, generate_direction(ctx, dir)}
+    choices = for {_, {:ok, choice}} <- results, do: choice
+    issues = for {dir, {:error, reason}} <- results, do: %{title: dir.title, reason: reason}
+    %{choices: choices, issues: issues, fallback: fallback(ctx, choices)}
   end
 
   # Changing a mechanic cannot remove a required item, pin or skill.
@@ -245,7 +254,7 @@ defmodule Yap.Explore.CharacterPlan do
       {:ok,
        %__MODULE__{
          draft: draft,
-         inventory_version: if(draft.use_owned, do: ctx.inventory.version),
+         inventory_version: Draft.version(draft, ctx.inventory),
          direction: setup.direction,
          goal: goal,
          plan: plan,
@@ -478,16 +487,17 @@ defmodule Yap.Explore.CharacterPlan do
   def save(scope, draft, %__MODULE__{draft: draft, optional: false} = preview, name) when is_binary(name) do
     with true <- Plan.valid_name?(name) or {:error, :name},
          {:ok, ctx} <- context(scope, draft) do
-      Repo.transact(fn ->
+      Season.transact(scope, fn ->
         inventory = Draft.inventory(scope, draft, lock: true)
         ctx = with_inventory(ctx, inventory)
 
-        with true <- not draft.use_owned or preview.inventory_version == inventory.version or {:error, :stale},
+        with true <- preview.inventory_version == Draft.version(draft, inventory) or {:error, :stale},
              {:ok, checked} <- recheck(ctx, preview),
              {:ok, id} <- persist(scope, ctx, checked, String.trim(name)) do
           {:ok, id}
         end
       end)
+      |> Season.notify(scope)
     end
   end
 

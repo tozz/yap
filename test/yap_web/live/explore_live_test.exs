@@ -416,11 +416,38 @@ defmodule YapWeb.ExploreLiveTest do
     refute Map.has_key?(edited.items[helmet], :excluded)
   end
 
-  test "an equipment change in a second tab invalidates an open combat check", ctx do
+  test "an equipment change in a second tab immediately refreshes the combat check", ctx do
     {:ok, saved} = Explore.change(ctx.scope, ctx.ws, {:save, nil, item(dagger()), "main1", :current, "1"})
     {:ok, view, _} = live(log_in_user(ctx.conn, ctx.scope.user), ctx.path)
     assert has_element?(view, "#check-poison", "ordinary poison")
     assert {:ok, _} = Explore.change(ctx.scope, saved, {:unequip, "main1"})
+    refute has_element?(view, "#equip-main1 strong")
+    assert has_element?(view, "#check-poison", "Check the equipped weapon")
+    view |> element("#combat-boss") |> render_click()
+    refute has_element?(view, "#check-poison", "ordinary poison")
+    assert {:error, :stale} = Explore.encounter(ctx.scope, saved, :current, "1", %{})
+  end
+
+  test "switching sets after a missed inventory notification never brings back an unequipped weapon", ctx do
+    {:ok, saved} = Explore.change(ctx.scope, ctx.ws, {:save, nil, item(dagger()), "main1", :current, "1"})
+    {:ok, view, _} = live(log_in_user(ctx.conn, ctx.scope.user), ctx.path <> "?set=2")
+    inventory = Explore.Collection.load(ctx.scope, saved.plan)
+    edited = put_in(inventory.loadouts[saved.plan["id"]]["slots"], %{})
+    {:ok, _} = Explore.Collection.store(ctx.scope, edited)
+    view |> element("#explore-set-1") |> render_click()
+    refute has_element?(view, "#check-poison", "ordinary poison")
+    refute has_element?(view, "#equip-main1", "Glass Shank")
+    assert has_element?(view, "#explore-stale")
+    assert {:error, :stale} = Explore.character(ctx.scope, saved, :current, "1")
+  end
+
+  test "combat still rejects an outdated version if a notification is missed", ctx do
+    {:ok, saved} = Explore.change(ctx.scope, ctx.ws, {:save, nil, item(dagger()), "main1", :current, "1"})
+    {:ok, view, _} = live(log_in_user(ctx.conn, ctx.scope.user), ctx.path)
+    assert has_element?(view, "#check-poison", "ordinary poison")
+    inventory = Explore.Collection.load(ctx.scope, saved.plan)
+    edited = put_in(inventory.loadouts[saved.plan["id"]]["slots"], %{})
+    {:ok, _} = Explore.Collection.store(ctx.scope, edited)
     view |> element("#combat-boss") |> render_click()
     assert has_element?(view, "#combat-check [role=alert]", "Reload")
     refute has_element?(view, "#check-poison")

@@ -67,6 +67,7 @@ defmodule YapWeb.Router do
     live_session :require_authenticated_user,
       on_mount: [{YapWeb.UserAuth, :require_authenticated}] do
       live "/users/settings", UserLive.Settings, :edit
+      live "/stash", StashLive, :index
       live "/builds/plan", CharacterLive, :new
       live "/builds/:id/explore", ExploreLive, :show
     end

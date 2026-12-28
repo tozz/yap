@@ -4,6 +4,7 @@ defmodule YapWeb.PlannerLive do
   alias Yap.{Builds, Gear, Gems, Trees}
   alias Yap.Builds.Plan
   alias Yap.Gear.Picker
+  alias Yap.Stash.Season
   alias YapWeb.PlannerComponents
   require Logger
 
@@ -12,7 +13,13 @@ defmodule YapWeb.PlannerLive do
 
   @impl true
   def mount(_params, _session, socket) do
-    if connected?(socket), do: Trees.subscribe()
+    if connected?(socket) do
+      Trees.subscribe()
+
+      if socket.assigns.live_action == :library && socket.assigns.current_scope do
+        Season.subscribe(socket.assigns.current_scope)
+      end
+    end
 
     {:ok,
      socket
@@ -33,6 +40,15 @@ defmodule YapWeb.PlannerLive do
   end
 
   @impl true
+  def handle_info(:stash_changed, %{assigns: %{live_action: :library}} = socket) do
+    {:noreply, library(socket)}
+  rescue
+    _ in [DBConnection.ConnectionError, Postgrex.Error] ->
+      {:noreply, put_flash(socket, :error, "Couldn’t refresh your builds. Reload to try again.")}
+  end
+
+  def handle_info(:stash_changed, socket), do: {:noreply, socket}
+
   def handle_info({kind, revision}, socket) when kind in [:gem_icons, :gear_icons] do
     if socket.assigns.live_action in [:edit, :shared] do
       event = if kind == :gem_icons, do: "gem-icons", else: "gear-icons"
@@ -62,12 +78,7 @@ defmodule YapWeb.PlannerLive do
   end
 
   def handle_params(_, _, %{assigns: %{live_action: :library}} = socket) do
-    plans = Builds.list(socket.assigns.current_scope)
-
-    {:noreply,
-     socket
-     |> assign(page_title: "My builds", pending: nil, empty?: plans == [])
-     |> stream(:builds, plans, reset: true)}
+    {:noreply, socket |> assign(page_title: "My builds", pending: nil) |> library()}
   end
 
   def handle_params(%{"token" => token}, _, %{assigns: %{live_action: :shared}} = socket) do
@@ -200,11 +211,28 @@ defmodule YapWeb.PlannerLive do
     # Always create at sequence zero. Builds.save validates the UUID, rejects
     # collisions and recognizes an identical first revision after a lost reply.
     draft = Map.merge(plan, %{"id" => id, "sequence" => 0})
-    {:reply, save(socket.assigns.current_scope, draft), socket}
+
+    source =
+      case {socket.assigns, plan["id"]} do
+        {%{live_action: :edit, build_id: build}, build} -> build
+        _ -> nil
+      end
+
+    {:reply, save(socket.assigns.current_scope, draft, source), socket}
   end
 
-  defp save(scope, plan) do
-    case Builds.save(scope, plan) do
+  defp save(scope, plan, source \\ nil) do
+    # Recovery and upgrade copies of a private build keep its stash. Resolve
+    # that binding from the account, never from a submitted draft or share.
+    result =
+      case source && Season.for_build(scope, source) do
+        nil -> Builds.save(scope, plan)
+        stash -> Builds.save_copy(scope, plan, stash.id)
+      end
+
+    # A guide save can change the name, Gear version or Set III links
+    # shown by My stash without writing an equipment collection.
+    case Season.notify(result, scope) do
       {:ok, seq} -> %{sequence: seq, id: plan["id"]}
       {:error, reason} -> %{error: reason}
     end
@@ -212,6 +240,14 @@ defmodule YapWeb.PlannerLive do
     error in [DBConnection.ConnectionError, Postgrex.Error] ->
       Logger.warning("Build write failed (#{inspect(error.__struct__)})")
       %{error: :unavailable}
+  end
+
+  defp library(socket) do
+    plans = Builds.list(socket.assigns.current_scope)
+
+    socket
+    |> assign(empty?: plans == [])
+    |> stream(:builds, plans, reset: true)
   end
 
   defp choose(socket, revision, name) do

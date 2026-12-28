@@ -1,6 +1,6 @@
 defmodule Yap.Explore.Collection do
   @moduledoc """
-  Private account inventory at one exact item revision. A single optimistic
+  Private stash inventory at one exact item revision. A single optimistic
   version protects edits involving both a unique item instance and its slots.
   Only the owner can load a collection. It never enters a guide or a share.
   """
@@ -10,11 +10,14 @@ defmodule Yap.Explore.Collection do
   alias Yap.Calculations.Equipment
   alias Yap.Gear.Snapshot
   alias Yap.Users.Scope
+  alias Yap.Stash.Season
 
   @primary_key false
   @derive {Inspect, only: [:version]}
   schema "equipment_collections" do
     field :user_id, :binary_id, primary_key: true
+    field :stash_id, :binary_id, primary_key: true
+    field :stash, :any, virtual: true
     field :gear_revision, :string, primary_key: true
     field :version, :integer, default: 0
     field :items, :map, default: %{}
@@ -22,24 +25,80 @@ defmodule Yap.Explore.Collection do
     timestamps(type: :utc_datetime_usec)
   end
 
+  @limit 300
+  def limit, do: @limit
+
+  def release(collection, id) do
+    profiles =
+      Map.new(collection.loadouts, fn {build, profile} ->
+        slots = Map.reject(profile["slots"], fn {_, key} -> key == id end)
+        {build, %{profile | "slots" => slots}}
+      end)
+
+    if profiles != collection.loadouts do
+      {:ok, %{collection | loadouts: profiles}}
+    else
+      {:error, :invalid}
+    end
+  end
+
+  def removable(collection, id) do
+    if Enum.any?(collection.loadouts, fn {_, profile} -> id in Map.values(profile["slots"]) end) do
+      {:error, :equipped}
+    else
+      :ok
+    end
+  end
+
+  def capacity(%{items: items}, nil) when map_size(items) >= @limit, do: {:error, :full}
+  def capacity(_, _), do: :ok
+
+  def put_item(items, revision, instance, raw) do
+    with true <- is_nil(instance) or Map.has_key?(items, instance),
+         {:ok, gear} <- Gear.fetch(revision),
+         {:ok, item} <- Equipment.validate(gear, raw),
+         true <- is_nil(instance) or item["item"] == items[instance]["item"] do
+      id = instance || Ecto.UUID.generate()
+      {:ok, id, Map.put(items, id, item)}
+    else
+      _ -> {:error, :invalid}
+    end
+  end
+
+  def list(%Scope{user: %{id: owner}}, %Season{user_id: owner} = stash) when is_binary(owner) do
+    Repo.all(from(c in __MODULE__, where: c.user_id == ^owner and c.stash_id == ^stash.id), log: false)
+    |> Enum.map(&measurements/1)
+  end
+
   def load(scope, plan, opts \\ []) do
-    owner = scope.user.id
-    revision = plan["gear_revision"] || previous(scope, plan) || Gear.latest()[GameData.patch(plan["version"])]
-
-    if revision do
-      query = from c in __MODULE__, where: c.user_id == ^owner and c.gear_revision == ^revision
-
-      query =
-        if Keyword.get(opts, :lock, false) do
-          lock(query, "FOR UPDATE")
-        else
-          query
-        end
-
-      case Repo.one(query, log: false) do
-        nil -> %__MODULE__{user_id: owner, gear_revision: revision}
-        collection -> measurements(collection)
+    stash =
+      cond do
+        plan["id"] -> Season.for_build(scope, plan["id"])
+        Keyword.has_key?(opts, :stash_id) -> Season.find(scope, opts[:stash_id])
+        true -> Season.active(scope)
       end
+
+    if stash do
+      revision = revision_for(scope, stash.id, plan)
+
+      if revision, do: fetch(scope, stash, revision, opts)
+    end
+  end
+
+  def revision_for(scope, stash_id, plan) do
+    plan["gear_revision"] || previous(scope, stash_id, plan) || Gear.latest()[GameData.patch(plan["version"])]
+  end
+
+  defp fetch(scope, stash, revision, opts) do
+    query =
+      from c in __MODULE__,
+        where: c.user_id == ^scope.user.id and c.stash_id == ^stash.id and c.gear_revision == ^revision
+
+    query = if Keyword.get(opts, :lock, false), do: lock(query, "FOR UPDATE"), else: query
+
+    case Repo.one(query, log: false) do
+      nil -> %__MODULE__{user_id: scope.user.id, stash_id: stash.id, stash: stash, gear_revision: revision}
+      collection -> measurements(%{collection | stash: stash})
     end
   end
 
@@ -88,7 +147,7 @@ defmodule Yap.Explore.Collection do
 
   # A build without guide targets keeps using its own previous pin across
   # catalogue refreshes. Reading a new build never creates a database row.
-  defp previous(scope, plan) do
+  defp previous(scope, stash_id, plan) do
     patch = GameData.patch(plan["version"])
 
     Repo.one(
@@ -96,7 +155,7 @@ defmodule Yap.Explore.Collection do
         join: s in Snapshot,
         on: s.revision == c.gear_revision,
         where:
-          c.user_id == ^scope.user.id and s.patch == ^patch and
+          c.user_id == ^scope.user.id and c.stash_id == ^stash_id and s.patch == ^patch and
             fragment("jsonb_exists(?, ?)", c.loadouts, type(^plan["id"], :string)),
         # A collection is shared. Saving a different build cannot change
         # which gear pin this one most recently used.
@@ -110,7 +169,14 @@ defmodule Yap.Explore.Collection do
   end
 
   def store(%Scope{user: %{id: owner}} = scope, %__MODULE__{user_id: owner} = collection) when is_binary(owner) do
-    persist(scope, collection)
+    # A transfer reads and removes whole collections. Even a direct save
+    # must serialize with that operation, including the first item on a pin.
+    Season.transact(scope, fn ->
+      case Season.find(scope, collection.stash_id) do
+        nil -> {:error, :unavailable}
+        _ -> persist(scope, collection)
+      end
+    end)
   end
 
   def store(_, _), do: {:error, :unavailable}
@@ -120,6 +186,7 @@ defmodule Yap.Explore.Collection do
 
     row = %{
       user_id: scope.user.id,
+      stash_id: collection.stash_id,
       gear_revision: collection.gear_revision,
       version: 1,
       items: stored_items(collection.items),
@@ -138,7 +205,7 @@ defmodule Yap.Explore.Collection do
     query =
       from c in __MODULE__,
         where:
-          c.user_id == ^scope.user.id and
+          c.user_id == ^scope.user.id and c.stash_id == ^collection.stash_id and
             c.gear_revision == ^collection.gear_revision and c.version == ^collection.version
 
     update = [

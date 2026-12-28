@@ -4,7 +4,7 @@ defmodule Yap.Gear.Picker do
   numeric data on the server. A picker page contains names and artwork. Only
   selected targets need descriptions and their allowed priority labels.
   """
-  alias Yap.{GameData, Gear}
+  alias Yap.{GameData, Gear, Gems}
   alias Yap.Gear.Equipment
   import Yap.GameData, only: [plain: 1]
 
@@ -41,6 +41,32 @@ defmodule Yap.Gear.Picker do
       end
     else
       _ -> :error
+    end
+  end
+
+  @doc "Disambiguate same-name bases by their granted skills in private equipment views."
+  def inventory(version, revision, gem_revision \\ nil) do
+    with {:ok, picker} <- fetch(version, revision) do
+      # Some bases share their name, art and level. Keep the immutable Gear
+      # index independent of the gem snapshot used for these display names.
+      gems = gem_revision || picker.repoe_revision
+      ids = picker.variant_skills |> Map.values() |> Enum.concat() |> Enum.uniq()
+      skills = if gems, do: Gems.Scaling.fetch(gems, ids), else: %{}
+
+      items =
+        for {id, grants} <- picker.variant_skills,
+            item = picker.items[id],
+            names = Enum.map(grants, &Gems.Scaling.skill_name(skills[&1])),
+            Enum.all?(names, &is_binary/1),
+            into: picker.items do
+          label = Enum.join(names, ", ")
+          summary = item.summary
+          detail = subtitle([summary.detail, label])
+          variant = subtitle([summary.variant, label])
+          {id, %{item | summary: %{summary | detail: detail, variant: variant}, search: search_text(item, label)}}
+        end
+
+      {:ok, %{picker | items: items}}
     end
   end
 
@@ -238,7 +264,24 @@ defmodule Yap.Gear.Picker do
       end
 
     variants = Enum.group_by(uniques, fn {_, item} -> identity(item) end, fn {id, _} -> "unique:" <> id end)
-    %{revision: revision, version: catalogue["version"], items: Map.new(types ++ exact ++ unique), variants: variants}
+    items = Map.new(types ++ exact ++ unique)
+
+    variant_skills =
+      for id <- Map.keys(base_variants),
+          key = "base:" <> id,
+          Map.has_key?(items, key),
+          [_ | _] = grants <- [bases[id]["skills_granted"]],
+          into: %{},
+          do: {key, grants}
+
+    %{
+      revision: revision,
+      version: catalogue["version"],
+      repoe_revision: catalogue["repoe_revision"],
+      items: items,
+      variants: variants,
+      variant_skills: variant_skills
+    }
   end
 
   defp summary(id, name, detail, icon, variant \\ nil) do

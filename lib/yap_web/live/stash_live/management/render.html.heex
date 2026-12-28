@@ -1,0 +1,173 @@
+<div id={@id}>
+  <.dialog id="season-dialog" size="sm" open on_close={JS.push("close")}>
+    <:title>{title(@review, @step)}</:title>
+    <div class="season-manager">
+      <%= cond do %>
+        <% @review -> %>
+          <div class="impact" id="season-impact" tabindex="-1" phx-mounted={JS.focus()}>
+            <%= case @review.mode do %>
+              <% :rename -> %>
+                <p>
+                  <strong>{@stash.name}</strong>
+                  will become <strong>{@review.name}</strong>. Its items and assignments stay together.
+                </p>
+              <% :activate -> %>
+                <p>
+                  New builds will use <strong>{@stash.name}</strong>
+                  instead of <strong>{@review.active.name}</strong>. Existing builds keep their stashes.
+                </p>
+              <% :archive -> %>
+                <p :if={@stash.standard}>
+                  <strong>Standard</strong> keeps all {items(@review.count)} and its build assignments.
+                </p>
+                <p :if={!@stash.standard}>
+                  <strong>{@stash.name}</strong>
+                  will be archived with {items(@review.count)}. Existing builds keep using it.
+                </p>
+              <% :transfer -> %>
+                <p>
+                  Move {items(@review.count)} and {builds(@affected)} from <strong>{@stash.name}</strong>
+                  to <strong>Standard</strong>. Each copy keeps its Gear version and weapon sets.
+                </p>
+                <p>
+                  Standard will hold {items(@review.standard_count + @review.count)}. The original stash will close.
+                </p>
+                <p :if={@stash.active && !@review.name}>New builds will use Standard.</p>
+              <% :wipe -> %>
+                <p class="warning">
+                  Permanently remove {items(@review.count)} from <strong>{@stash.name}</strong>
+                  across all Gear versions. This cannot be undone.
+                </p>
+            <% end %>
+            <p :if={@review.name && @review.mode != :rename}>
+              New builds will use <strong>{@review.name}</strong>, starting with an empty stash.
+            </p>
+            <section :if={@review.mode in [:archive, :wipe, :transfer]} class="assignments">
+              <%= cond do %>
+                <% @review.assignments == 0 -> %>
+                  <p>No items are equipped.</p>
+                <% @review.mode == :wipe -> %>
+                  <h3>Clearing {slots(@review.assignments)} across {builds(@affected)}</h3>
+                <% true -> %>
+                  <h3>Keeping {slots(@review.assignments)} across {builds(@affected)}</h3>
+              <% end %>
+              <ul :if={@affected > 0} id="affected-builds" phx-update="stream">
+                <li :for={{id, build} <- @streams.impacts} id={id}>
+                  <details :if={build.slots > 0}>
+                    <summary>{build.name}<span>{slots(build.slots)}</span></summary>
+                    <dl>
+                      <div :for={assignment <- build.assignments}>
+                        <dt>{assignment.slot} · Gear {assignment.version}</dt>
+                        <dd>{assignment.label}</dd>
+                      </div>
+                    </dl>
+                  </details>
+                  <p :if={build.slots == 0}>{build.name}<span>No equipment</span></p>
+                </li>
+              </ul>
+              <p class="hint">Trees, skills, Gear targets, milestones, notes and exclusions stay intact.</p>
+            </section>
+          </div>
+          <.form for={@confirm_form} id="confirm-season" phx-target={@myself} phx-submit="confirm" autocomplete="off">
+            <.input
+              :if={@review.mode == :wipe}
+              label={"Type #{@stash.name} to confirm"}
+              field={@confirm_form[:name]}
+              id="confirm-stash-name"
+              required
+              maxlength="256"
+              autocomplete="off"
+            />
+            <p :if={@error} role="alert" class="warning">{@error}</p>
+            <div class="form-actions">
+              <button type="button" class="btn" id="cancel-season" phx-click="back" phx-target={@myself}>Back</button>
+              <button
+                type="submit"
+                class={["btn", if(@review.mode == :wipe, do: "danger", else: "primary")]}
+                id="confirm-season-change"
+                phx-disable-with="Saving…"
+              >
+                {confirm(@review)}
+              </button>
+            </div>
+          </.form>
+        <% @step in [:start, :rename] -> %>
+          <.form for={@setup_form} class="setup" id="season-setup" phx-submit="review" phx-target={@myself}>
+            <.input
+              field={@setup_form[:name]}
+              id="season-name"
+              label={if @step == :start, do: "New season name", else: "Stash name"}
+              maxlength="40"
+              required
+              autocomplete="off"
+              phx-mounted={JS.focus()}
+            />
+            <.input
+              :if={@step == :start and !@stash.standard}
+              type="select"
+              field={@setup_form[:mode]}
+              id="season-mode"
+              label={"What happens to #{@stash.name}?"}
+              options={modes(@count)}
+            />
+            <p :if={@step == :start} class="hint">
+              Your new season starts empty. Review the affected builds before confirming.
+            </p>
+            <p :if={@error} role="alert" class="warning">{@error}</p>
+            <div class="form-actions">
+              <button type="button" class="btn" id="cancel-setup" phx-click="back" phx-target={@myself}>Back</button>
+              <button type="submit" class="btn primary" id="review-season">Review changes</button>
+            </div>
+          </.form>
+        <% true -> %>
+          <div class="summary" id="season-summary" tabindex="-1" phx-mounted={JS.focus()}>
+            <h3>{@stash.name}</h3>
+            <p class="hint">
+              {items(@count)} · {if @stash.active,
+                do: "Active for new builds",
+                else: "Existing builds can still use this stash"}
+            </p>
+          </div>
+          <button
+            :if={@stash.active}
+            type="button"
+            id="new-season"
+            class="btn primary"
+            phx-click="start"
+            phx-target={@myself}
+          >Start a new season</button>
+          <button
+            :if={!@stash.active}
+            type="button"
+            id="activate-stash"
+            class="btn primary"
+            phx-click="activate"
+            phx-target={@myself}
+          >Make active</button>
+          <button
+            :if={!@stash.standard}
+            type="button"
+            id="rename-stash"
+            class="btn"
+            phx-click="rename"
+            phx-target={@myself}
+          >Rename stash</button>
+          <button
+            :if={!@stash.standard}
+            type="button"
+            id="transfer-stash"
+            class="btn"
+            phx-click="transfer"
+            phx-target={@myself}
+          >Transfer to Standard</button>
+          <p :if={@error} role="alert" class="warning">{@error}</p>
+          <div :if={@count > 0} class="removal">
+            <p class="hint">Remove all items and clear their assignments.</p>
+            <button type="button" class="btn" id="wipe-stash" phx-click="wipe" phx-target={@myself}>
+              <span class="icon fa-light-trash-can" aria-hidden="true" /> Wipe stash
+            </button>
+          </div>
+      <% end %>
+    </div>
+  </.dialog>
+</div>

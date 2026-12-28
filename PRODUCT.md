@@ -16,6 +16,10 @@ Let players see an entire path and its cost before committing points. Preserve t
 
 ## Capabilities and constraints
 
+My stash is a private inventory for signed-in players, available without a build. Show owned copies across Gear versions with artwork, recorded values, missing measurements and the builds and weapon sets using each one. Let players search the catalogue or paste an item for review. Editing a shared copy changes it everywhere. Duplicating creates a spare. Require confirmation before releasing or deleting equipment.
+
+The active stash supplies new account builds. Existing builds keep their stash across season changes. Let players view and reactivate archives, transfer a season to Standard or wipe its equipment. Default to keeping an archive. Show the affected builds and assignments before confirming. Recheck the preview under lock, require the stash name for wipes and preserve exact Gear versions, guide content, private preferences and shares.
+
 Explore is private to the owner of a saved account build. Players record real items once per compatible Gear version, mark spares, and equip them separately on each build. They can preview a swap across weapon sets at any milestone. Show known effects, missing requirements, and interactions separately. Treat missing values as unknown. Keep owned items and calculation logic out of public guides, downloads, and browser storage.
 
 Explore starts from the active snapshot. Players can generate a complete tree for a target level or connect required passives. They set priorities, exclude passives and save named goals privately on each build. Use travel choices to meet equipment requirements across weapon sets while preserving the preferred attribute where possible. Compare additions, refunds, Ascendancy decisions and known effects on each set. Explain the trade-offs and limits of the search. After previewing a tree, players can save a private copy, insert a milestone anywhere in the guide or confirm replacement of the current tree.
