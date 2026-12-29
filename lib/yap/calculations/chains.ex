@@ -7,6 +7,7 @@ defmodule Yap.Calculations.Chains do
   """
   alias Yap.Calculations.{Progression, SkillRole}
   alias Yap.Calculations.Interactions.Context
+  alias Yap.Calculations.Mechanics.Values
   alias Yap.Calculations.Synergies.{Evidence, Sequence}
   alias Yap.Gems.Scaling
 
@@ -32,7 +33,9 @@ defmodule Yap.Calculations.Chains do
     with %{"effects" => [%{"id" => "HeraldOfChayulaPlayer"} = buff, %{"id" => "HeraldOfChayulaActivePlayer"} = burst]} <-
            scaling[@herald],
          true <- burst["active_skill"]["is_manually_casted"] == true,
-         true <- String.contains?(burst["active_skill"]["description"] || "", "living target"),
+         text when is_binary(text) <- burst["active_skill"]["description"],
+         true <- String.contains?(text, "living target"),
+         true <- Values.free_at_rank?(burst, rank),
          amount when is_integer(amount) and amount > 0 <- Context.value(buff, @apply, rank),
          %{} = explosion <- part(buff, "HeraldOfChayulaExplosionPlayer"),
          1 <- Context.value(explosion, @consume),
@@ -48,14 +51,28 @@ defmodule Yap.Calculations.Chains do
   def evidence(:vortex, scaling, rank) do
     with %{"effects" => [%{"id" => "BlazingVortexPlayer"} = shot]} <- scaling[@vortex],
          true <- shot["active_skill"]["weapon_restrictions"] == ["Bow"],
-         true <- String.contains?(shot["active_skill"]["description"] || "", "cannot be copied"),
+         text when is_binary(text) <- shot["active_skill"]["description"],
+         true <- String.contains?(text, "cannot be copied"),
          %{} = nova <- part(shot, "BlazingVortexNovaPlayer"),
-         8000 <- shot["static"]["cooldown"],
+         true <- Values.single_charge?(shot, rank, 8000),
+         mana when is_integer(mana) and mana > 0 <- Values.single_cost(shot, rank),
+         60 <- Context.value(nova, "tornado_shot_projectile_range"),
+         500 <- Context.value(shot, "active_skill_fire_tornado_cooldown_ms"),
          15000 <- Context.value(nova, "base_skill_effect_duration"),
          3 <- Context.value(nova, "tornado_shot_number_of_hits_allowed"),
          copies when copies in 1..20 <- Context.value(nova, "base_number_of_projectiles", rank),
          modifier when modifier in -100..0 <- Context.value(nova, "tornado_shot_projectile_damage_+%_final", rank) do
-      %{effect: shot, copies: copies, duration: 15, cooldown: 8, limit: 3, modifier: modifier, rank: rank}
+      %{
+        effect: shot,
+        copies: copies,
+        duration: 15,
+        cooldown: 8,
+        limit: 3,
+        modifier: modifier,
+        rank: rank,
+        range_m: 6,
+        interval_ms: 500
+      }
     else
       _ -> nil
     end

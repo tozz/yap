@@ -33,4 +33,24 @@ defmodule Yap.MechanicsCoverageTaskTest do
     assert_raise Mix.Error, fn -> Coverage.run(["--json", "--version", "missing"]) end
     assert Logger.get_process_level(self()) == level
   end
+
+  test "details name effects and their conditions while gaps expose only stat identifiers and representative sources" do
+    output = capture_io(fn -> Coverage.run(["--version", "1.0.1", "--json", "--details", "--gaps"]) end)
+    report = JSON.decode!(output)
+    assert report["capabilities"]["passive"]["recognize"] > report["capabilities"]["passive"]["calculate"]
+    assert Enum.any?(report["gaps"], &(&1["kind"] == "support" and &1["count"] > 1))
+    assert Enum.any?(report["gaps"], &(&1["kind"] == "passive" and length(&1["samples"]) == 3))
+
+    records = Map.new(report["records"], &{&1["key"], &1})
+    link = records["unique:510"]["effects"]
+    assert Enum.any?(link, &(&1["owner"] == "linked_ally" and &1["requires"] == ["ally_attack"]))
+    assert Enum.any?(records["SupportGemImpendingDoomTwo"]["effects"], &(&1["triggers"] == ["curse_removed"]))
+    assert Enum.any?(records["52121"]["effects"], &(&1["conditions"] == [%{"any" => ["glory", "attack"]}]))
+    refute output =~ "mana_cost_permyriad_to_add"
+
+    for record <- report["records"], effect <- record["effects"] do
+      refute Map.has_key?(effect, "scaling")
+      refute Map.has_key?(effect, "modifies")
+    end
+  end
 end

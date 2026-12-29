@@ -51,7 +51,7 @@ defmodule Yap.Calculations.Combat.Timeline do
       if setup == :vortex do
         proof = attack.proof
         timing = Timing.granted(ctx, proof.cooldown * 1000, proof.duration * 1000)
-        stock = 1 + Context.stat(ctx, "added_cooldown_count_if_not_instant")
+        stock = 1 + Context.stat(ctx, :extra_cooldown_uses)
         %{stored: stock, seconds: timing.cooldown_ms / 1000, lifetime: timing.duration_ms}
       end
 

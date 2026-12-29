@@ -68,7 +68,8 @@ defmodule Yap.Calculations.WeaponDamage do
     if Map.get(stats, :only_fire, 0) > 0 do
       {low, high} = damage["fire"]
       rest = Enum.sum(for {type, {x, y}} <- inherent, type != "fire", do: x + y)
-      %{"fire" => (low + high + rest * 75) / 200}
+      amount = Yap.Calculations.Mechanics.Conversion.global(:only_fire).percent
+      %{"fire" => (low + high + rest * amount) / 200}
     else
       for {type, {low, high}} <- damage, into: %{} do
         maximum = if type == "physical", do: 100 + Map.get(links, :max_phys, 0), else: 100
@@ -78,14 +79,15 @@ defmodule Yap.Calculations.WeaponDamage do
   end
 
   @doc "Apply each separate gain to the same input. Results are in hundredths."
-  def gained(base, stats, extra_physical) do
+  def gained(base, stats, extra_physical, redirects \\ %{}) do
     stats =
       if extra_physical > 0, do: Map.update(stats, :extra_physical, extra_physical, &(&1 + extra_physical)), else: stats
 
     sources = gain_inputs(base)
+    converted = redirect(base, redirects)
 
     for {type, gains} <- @gains, into: %{} do
-      {low, high} = base[type]
+      {low, high} = converted[type]
 
       amount =
         for {source, key} <- gains, percentage = stats[key], reduce: {low * 100, high * 100} do
@@ -95,6 +97,17 @@ defmodule Yap.Calculations.WeaponDamage do
         end
 
       {type, amount}
+    end
+  end
+
+  # Move only the original ranges. Extra gains are calculated from
+  # those same inputs, so they cannot feed another conversion.
+  defp redirect(base, redirects) do
+    for {from, to} <- redirects, {a, b} = base[from], a + b > 0, reduce: base do
+      acc ->
+        acc
+        |> Map.update!(from, fn {x, y} -> {x - a, y - b} end)
+        |> Map.update!(to, fn {x, y} -> {x + a, y + b} end)
     end
   end
 

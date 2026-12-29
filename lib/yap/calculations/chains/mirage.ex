@@ -6,6 +6,7 @@ defmodule Yap.Calculations.Chains.Mirage do
   alias Yap.Calculations.Chains
   alias Yap.Calculations.Interactions.Context
   alias Yap.Calculations.Chains.Validation
+  alias Yap.Calculations.Mechanics.Values
   alias Yap.Calculations.Synergies.Evidence
   alias Yap.Gems.Scaling
 
@@ -16,17 +17,25 @@ defmodule Yap.Calculations.Chains.Mirage do
   def evidence(ctx) do
     with "Ranger1" <- ctx.input.ascendancy,
          %{id: "AscendancyRanger1Notable4", source: %{"granted_skill" => @id}} <- ctx.input.passives["5817"],
-         %{} <- ctx.sources["MetaMirageDeadeyePlayer"],
-         %{
+         %{} <- ctx.sources["MetaMirageDeadeyePlayer"] do
+      evidence(ctx.input.scaling, ctx.rank)
+    else
+      _ -> nil
+    end
+  end
+
+  def evidence(scaling, rank) do
+    with %{
            "effects" => [
              %{"id" => "MetaMirageDeadeyePlayer", "active_skill" => %{"weapon_restrictions" => ~w(Spear Bow Crossbow)}},
-             %{"id" => "SupportMirageDeadeyePlayer"} = support,
+             %{"id" => "SupportMirageDeadeyePlayer", "is_support" => true} = support,
              %{"id" => "MirageDeadeyeSpawnPlayer"} = spawn
            ]
-         } <- ctx.input.scaling[@id],
-         %{"cooldown" => 10000, "stored_uses" => 1} <- spawn["static"],
+         } <- scaling[@id],
+         true <- Values.single_charge?(spawn, rank, 10000),
+         1 <- Context.value(spawn, "triggered_by_lingering_mirage"),
          duration when is_integer(duration) and duration > 0 <-
-           Context.value(spawn, "base_skill_effect_duration", ctx.rank),
+           Context.value(spawn, "base_skill_effect_duration", rank),
          %{
            "allowed_types" => ~w(RangedAttack CrossbowAmmoSkill OR MirageArcherCanUse AND),
            "excluded_types" =>

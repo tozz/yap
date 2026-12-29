@@ -5,7 +5,8 @@ defmodule Yap.Calculations.Squire do
   create a second copy of a weapon in the player's equipment.
   """
 
-  alias Yap.Calculations.{Mechanics.Checks, Progression}
+  alias Yap.Calculations.Mechanics.{Checks, Parameters}
+  alias Yap.Calculations.Progression
   alias Yap.Gems.Scaling
 
   @attacks [
@@ -41,18 +42,20 @@ defmodule Yap.Calculations.Squire do
   def target(%{draft: d, gems: gems}, grant) do
     key = d.squire_skill || fallback(d.level)
     gem = gems[key]
-    level = d.level - 1
 
     with {_, _, weapon, _, minimum} <- List.keyfind(@attacks, key, 0),
          %{"id" => id} <- gem,
          data = Scaling.fetch(d.gem_revision, [grant.id, id]),
          true <- Checks.squire?(data[grant.id]["effects"]),
+         [summon | _] = data[grant.id]["effects"],
+         rule = Parameters.read(summon),
+         level = d.level - rule.levels_below_player,
          true <- verified_attack?(key, gem, data),
          weights = data[id]["weights"],
          required when is_integer(required) <- Progression.required(gem),
-         true <- level >= required or {:error, {:squire_level, gem["name"], required + 1}} do
+         true <- level >= required or {:error, {:squire_level, gem["name"], required + rule.levels_below_player}} do
       attributes = for {attr, n} <- Enum.sort(weights), n > 0, do: attr
-      bonus = if length(attributes) == 1, do: 50, else: 25
+      bonus = if length(attributes) == 1, do: rule.attribute_per_gem * 2, else: rule.attribute_per_gem
 
       {:ok,
        %{

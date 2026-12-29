@@ -4,6 +4,7 @@ defmodule Yap.Calculations.Synergies.Triggers do
   Position, thresholds and combat state are instructions for a player,
   never a guaranteed proc or an assumed permanent buff.
   """
+  alias Yap.Calculations.Mechanics.{CombatStats, SupportStats}
   alias Yap.Calculations.Report
   alias Yap.Calculations.Synergies.{Evidence, Hit}
 
@@ -225,11 +226,10 @@ defmodule Yap.Calculations.Synergies.Triggers do
 
   def timer(supports, passives) do
     Enum.find_value(supports, fn effect ->
-      with %{"cooldown" => ms, "stored_uses" => stock} when ms > 0 and stock > 0 <- effect["static"],
-           true <- "Cooldown" in (effect["support_gem"]["added_types"] || []) do
+      with %{cooldown_ms: ms, stored_uses: stock} <- SupportStats.timer(effect) do
         extra =
           Enum.sum_by(passives, fn {_, node} ->
-            node.source["stats"]["added_cooldown_count_if_not_instant"] || 0
+            node.source["stats"][CombatStats.key(:extra_cooldown_uses)] || 0
           end)
 
         %{name: Map.get(@timers, effect["id"], "Linked support"), seconds: ms / 1_000, uses: stock + extra}
@@ -248,12 +248,13 @@ defmodule Yap.Calculations.Synergies.Triggers do
         max(
           1,
           100 + Map.get(totals, :cooldown, 0) +
-            Map.get(skill.stats, "support_cooldown_reduction_cooldown_recovery_+%", 0)
+            Map.get(skill.stats, SupportStats.key(:recovery), 0) +
+            Map.get(skill.stats, SupportStats.key(:cooldown_speed), 0)
         )
 
-      speed = max(1, 100 + Map.get(skill.stats, "base_cooldown_speed_+%_final", 0))
-      stock = timer.uses + Map.get(skill.stats, "added_cooldown_count_if_not_instant", 0)
-      stored = if skill.stats["support_double_number_of_cooldown_uses"] == 1, do: stock * 2, else: stock
+      speed = max(1, 100 + Map.get(skill.stats, SupportStats.key(:recovery_final), 0))
+      stock = timer.uses + Map.get(skill.stats, SupportStats.key(:extra_uses), 0)
+      stored = if skill.stats[SupportStats.key(:double_uses)] == 1, do: stock * 2, else: stock
 
       %{support: timer.name, seconds: timer.seconds * 100 / recovery * 100 / speed, stored: stored}
     end

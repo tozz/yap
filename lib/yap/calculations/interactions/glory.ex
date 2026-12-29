@@ -6,18 +6,11 @@ defmodule Yap.Calculations.Interactions.Glory do
   """
 
   alias Yap.Calculations.Interactions.Timing
+  alias Yap.Calculations.Mechanics.Encounters
   alias Yap.Calculations.SkillRole
   import Yap.Calculations.Interactions.Context
 
-  @banners [
-    {"WarBannerReservationPlayer", "WarBannerPlayer", "base_skill_buff_attack_damage_+%_final_to_apply", 25,
-     "25% more Attack damage and 25% increased Attack speed"},
-    {"DefianceBannerReservationPlayer", "DefianceBannerPlayer", "base_skill_buff_armour_evasion_+%_final_to_apply", 30,
-     "30% more Armour and Evasion"},
-    {"DreadBannerReservationPlayer", "DreadBannerPlayer",
-     "base_skill_buff_additional_maximum_all_elemental_resistances_%_to_apply", 4,
-     "+4% to maximum elemental resistances"}
-  ]
+  @banners Encounters.banners()
   @chariot "MountedChargePlayer"
   @honour "HonourboundBladeEmpowermentPlayer"
 
@@ -26,7 +19,7 @@ defmodule Yap.Calculations.Interactions.Glory do
   end
 
   def kills?(ctx) do
-    stat(ctx, "gain_X_glory_when_an_enemy_is_killed") > 0 or
+    stat(ctx, :glory_per_kill) > 0 or
       Enum.any?(@banners, fn {id, _, _, _, _} -> kill_glory(ctx, ctx.skills[id]) > 0 end)
   end
 
@@ -70,20 +63,20 @@ defmodule Yap.Calculations.Interactions.Glory do
       boss: ctx.scenario == :boss,
       opening: ctx.scenario == :opening,
       every_two:
-        stat(ctx, "skill_glory_gain_per_2_seconds") +
+        stat(ctx, :glory_per_two_seconds) +
           if(ctx.scenario == :boss,
-            do: stat(ctx, "gain_X_glory_every_2_seconds_per_rare_unique_monster_in_presence"),
+            do: stat(ctx, :glory_per_nearby_rare_two_seconds),
             else: 0
           ),
       kills: Map.get(values, :kills, 0),
-      per_second: stat(ctx, "banners_gain_X_glory_per_second"),
-      generation: (100 + glory_bonus(ctx) + stat(ctx, "glory_generation_+%_for_banners")) / 100,
-      capacity: if(stat(ctx, "skills_maximum_glory_is_double_required_glory") == 1, do: 2, else: 1),
-      refund: stat(ctx, "on_banner_expiry_recover_%_of_required_glory")
+      per_second: stat(ctx, :banner_glory_per_second),
+      generation: (100 + glory_bonus(ctx) + stat(ctx, :banner_glory_generation)) / 100,
+      capacity: if(stat(ctx, :glory_capacity) == 1, do: 2, else: 1),
+      refund: stat(ctx, :banner_glory_refund)
     }
 
     options =
-      for {id, part, key, amount, description} <- @banners,
+      for {id, part, _, _, description} <- @banners,
           row = ctx.skills[id] do
         effect = Enum.find(row.effects, &(&1["id"] == part))
 
@@ -94,11 +87,8 @@ defmodule Yap.Calculations.Interactions.Glory do
           not reserved?(ctx, id) ->
             unavailable(id, row.name, "Requires Spirit for the reservation.")
 
-          valid?(effect) and constant?(effect, key, amount) and
-            constant?(effect, "base_skill_effect_duration", 10000) and
-            constant?(effect, "active_skill_can_generate_glory_even_if_an_instance_of_this_skill_is_active", 1) and
-            row.main["static"]["reservations"]["spirit"] == 30 and speed?(effect) ->
-            duration = 10 * duration(ctx, row, "banner_duration_+%")
+          Encounters.banner?(row.main, effect) ->
+            duration = 10 * duration(ctx, row, :banner_duration)
 
             if duration > 0 do
               banner(ctx, id, row.name, description, charge(ctx, row, modifiers, duration), modifiers)
@@ -112,7 +102,7 @@ defmodule Yap.Calculations.Interactions.Glory do
       end
 
     chariot =
-      if valid?(source(ctx, @chariot)) do
+      if Encounters.glory?(source(ctx, @chariot)) do
         p = charge(ctx, nil, modifiers, nil)
 
         result(
@@ -131,17 +121,6 @@ defmodule Yap.Calculations.Interactions.Glory do
     primary = Enum.find(options, &Map.has_key?(&1.facts, :spent))
     Enum.reject(options ++ [valour(ctx, modifiers, primary, values)], &is_nil/1)
   end
-
-  defp valid?(effect) do
-    constant?(effect, "active_skill_requires_X_glory", 100) and
-      constant?(effect, "active_skill_generates_mp_%_glory_per_attack_hit", 100) and
-      constant?(effect, "glory_generated_from_unique_monsters_+%_final", -50)
-  end
-
-  defp speed?(%{"id" => "WarBannerPlayer"} = effect),
-    do: constant?(effect, "base_skill_buff_banner_attack_speed_+%_to_apply", 25)
-
-  defp speed?(_), do: true
 
   defp banner(ctx, id, name, description, p, m) do
     where = if ctx.scenario == :opening, do: "", else: " · covers #{number(p.coverage)} of 30 s"
@@ -304,15 +283,10 @@ defmodule Yap.Calculations.Interactions.Glory do
 
   defp valour(ctx, m, primary, values) do
     if skill = source(ctx, @honour) do
-      wave = source(ctx, "HonourboundBladeShockwavePlayer")
+      wave = source(ctx, @honour, "HonourboundBladeShockwavePlayer")
 
-      if constant?(skill, "honourbound_blade_consumes_X_valour_per_attack", 5) and
-           constant?(skill, "triggered_on_reaching_max_valour", 1) and
-           constant?(skill, "skill_cannot_gain_valour_while_honourbound", 1) and
-           wave["static"]["cooldown"] == 250 and wave["static"]["stored_uses"] == 1 and
-           stat(ctx, "gain_X_valour_every_2_seconds_while_rare_unique_monster_in_presence") == 4 and
-           stat(ctx, "gain_X_valour_per_10_glory_consumed") == 4 do
-        cooldown = 25 / max(1, 100 + stat(ctx, "base_cooldown_speed_+%"))
+      if Encounters.honour?(skill, wave, ctx.stats) do
+        cooldown = 25 / max(1, 100 + stat(ctx, :cooldown_recovery))
         strikes = Timing.attempts(Map.get(values, :strikes, 0), m.strikes)
         p = honourbound(primary, m.boss, strikes, cooldown)
 

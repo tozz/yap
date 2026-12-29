@@ -15,8 +15,15 @@ defmodule Yap.Calculations.Combat.Mitigation do
 
   def ratings(ctx) do
     ratings = ctx.report.ratings
-    final = Context.stat(ctx, "master_of_elements_evasion_rating_+%_final")
+    final = Context.stat(ctx, :evasion_multiplier)
     %{ratings | evasion: round(ratings.evasion * max(0, 100 + final) / 100)}
+  end
+
+  defp cap(ctx, stat, default) do
+    case Context.stat(ctx, stat) do
+      0 -> default
+      limit -> limit
+    end
   end
 
   def profile(ctx, values, ratings) do
@@ -24,14 +31,14 @@ defmodule Yap.Calculations.Combat.Mitigation do
     parts = portions(ctx, type)
     limits = for {kind, _} <- parts, kind != "physical", into: %{}, do: {kind, resistance(ctx, kind, values)}
     shares = for {kind, _} <- parts, into: %{}, do: {kind, reductions(ctx, kind)}
-    defend = if Context.stat(ctx, "double_armour_effect") == 1, do: 2, else: 1
+    defend = if Context.stat(ctx, :armour_effect) == 1, do: 2, else: 1
 
     effective =
       for {kind, {armour, evasion}} <- shares, into: %{} do
         {kind, (ratings.armour * defend * armour + ratings.evasion * evasion) / 100}
       end
 
-    max_evade = if Context.stat(ctx, "maximum_chance_to_evade_is_50%") == 1, do: 50, else: 95
+    max_evade = cap(ctx, :evade_cap, 95)
     evade = round(100 * (1 - 0.95 * ratings.evasion / (ratings.evasion + 4 * values.accuracy)))
 
     %{
@@ -39,42 +46,42 @@ defmodule Yap.Calculations.Combat.Mitigation do
       resistances: limits,
       missing_resist: missing_resistance(ctx, limits),
       effective: effective,
-      from_shield: Context.stat(ctx, "current_energy_shield_%_as_physical_damage_reduction"),
-      physical_limit: if(Context.stat(ctx, "maximum_physical_damage_reduction_is_50%") == 1, do: 0.50, else: 0.90),
+      from_shield: Context.stat(ctx, :physical_reduction_from_shield),
+      physical_limit: cap(ctx, :physical_reduction_cap, 90) / 100,
       uses_armour: Enum.any?(shares, fn {_, {n, _}} -> n > 0 end),
       uses_evasion: Enum.any?(shares, fn {_, {_, n}} -> n > 0 end),
       avoidance: max(0, min(max_evade, 100 - evade)),
-      bypass: clamp(Context.stat(ctx, "base_all_damage_bypass_energy_shield_%"), 0, 100),
-      shield: Context.stat(ctx, "keystone_mana_shield") == 1,
-      harmony: Context.stat(ctx, "hit_damage_remove_from_mana_before_life_while_mana_higher_than_life") == 1,
-      redirect: clamp(Context.stat(ctx, "base_damage_removed_from_mana_before_life_%"), 0, 100),
-      elemental: Context.stat(ctx, "elemental_damage_removed_from_mana_before_life_%")
+      bypass: clamp(Context.stat(ctx, :shield_bypass), 0, 100),
+      shield: Context.stat(ctx, :mana_shield) == 1,
+      harmony: Context.stat(ctx, :harmony) == 1,
+      redirect: clamp(Context.stat(ctx, :mana_before_life), 0, 100),
+      elemental: Context.stat(ctx, :elemental_mana_before_life)
     }
   end
 
   defp reductions(ctx, "physical") do
-    evasion = if Context.stat(ctx, "evasion_rating_also_reduces_physical_damage") > 0, do: 100, else: 0
+    evasion = if Context.stat(ctx, :physical_reduction_from_evasion) > 0, do: 100, else: 0
     {100, evasion}
   end
 
   defp reductions(ctx, "chaos") do
-    extra = body(ctx, "body_armour_grants_base_armour_applies_to_chaos_damage") * 100
-    {Context.stat(ctx, "base_armour_%_applies_to_chaos_damage") + extra, 0}
+    extra = body(ctx, :body_chaos_armour) * 100
+    {Context.stat(ctx, :armour_for_chaos) + extra, 0}
   end
 
   defp reductions(ctx, type) do
     armour =
       Context.stat(ctx, "base_armour_%_applies_to_" <> type <> "_damage") +
-        Context.stat(ctx, "armour_%_applies_to_fire_cold_lightning_damage") +
-        body(ctx, "body_armour_grants_armour_%_applies_to_fire_cold_lightning_damage")
+        Context.stat(ctx, :armour_for_elemental) +
+        body(ctx, :body_elemental_armour)
 
-    {armour, Context.stat(ctx, "elemental_damage_reduction_%_from_evasion_rating")}
+    {armour, Context.stat(ctx, :elemental_reduction_from_evasion)}
   end
 
   defp body(%{items: %{"body" => _}} = ctx, stat), do: Context.stat(ctx, stat)
   defp body(_, _), do: 0
 
-  defp shift(ctx, "physical", "fire"), do: body(ctx, "body_armour_grants_x_physical_damage_taken_%_as_fire")
+  defp shift(ctx, "physical", "fire"), do: body(ctx, :body_physical_as_fire)
   defp shift(_, _, _), do: 0
 
   defp portions(ctx, type) do
@@ -134,11 +141,11 @@ defmodule Yap.Calculations.Combat.Mitigation do
         fixed
 
       nil when type == "chaos" ->
-        multiplier = if Context.stat(ctx, "chaos_damage_resistance_is_doubled") == 1, do: 2, else: 1
+        multiplier = if Context.stat(ctx, :double_chaos_resistance) == 1, do: 2, else: 1
         clamp(multiplier * (base + values.chaos), -200, min(90, maximum))
 
       nil ->
-        elements = Context.stat(ctx, "additional_maximum_all_elemental_resistances_%")
+        elements = Context.stat(ctx, :all_maximum_resistances)
         total = base + values.resist + fire_bonus(ctx, type)
         clamp(trunc(total), -200, min(90, maximum + elements))
     end
@@ -151,7 +158,7 @@ defmodule Yap.Calculations.Combat.Mitigation do
   # a campaign penalty. Neither is another fire modifier.
   defp fire_bonus(ctx, type) do
     if coal?(ctx, type) do
-      passive = Context.stat(ctx, "base_fire_damage_resistance_%")
+      passive = Context.stat(ctx, :fire_resistance)
 
       gear =
         for {_, item} <- ctx.items, not item.unique or item.reviewed, reduce: 0 do

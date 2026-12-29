@@ -5,13 +5,13 @@ defmodule Yap.Calculations.Mechanics.Index do
   never a promise of ownership, valid sockets, a budget or a combat score.
   """
   alias Yap.Calculations.{Objective, Passives, Profiles}
-  alias Yap.Calculations.Mechanics.{Facts, Passive}
+  alias Yap.Calculations.Mechanics.{Facts, Knowledge, Passive, Support}
   alias Yap.{GameData, Gems}
   alias Yap.Gems.Scaling
 
-  defstruct [:revision, :patch, facts: %{}, providers: %{}, changed: []]
+  defstruct [:revision, :patch, :knowledge, facts: %{}, providers: %{}, changed: []]
 
-  def reviewed?(patch), do: patch in ["1.0.0", "1.0.1"]
+  defdelegate reviewed?(patch), to: Knowledge
 
   def load(%{tree: tree, gear: gear, draft: d, gems: gems} = ctx) do
     patch = GameData.patch(tree.version)
@@ -25,7 +25,7 @@ defmodule Yap.Calculations.Mechanics.Index do
       entries = passives(ctx)
       uniques = profiles(gear)
 
-      keys = Facts.gem_keys() ++ Facts.spell_keys(ctx.gems)
+      keys = Facts.gem_keys() ++ Facts.spell_keys(ctx.gems) ++ Support.keys()
       ids = for key <- keys, id = ctx.gems[key]["id"], do: id
 
       grants = Enum.flat_map(uniques, & &1.grants) ++ Passives.granted_skills(entries)
@@ -82,38 +82,9 @@ defmodule Yap.Calculations.Mechanics.Index do
 
   @doc false
   def compile(revision, patch, gems, entries, uniques, scaling) do
-    sockets =
-      for key <- Facts.gem_keys() do
-        type = if String.starts_with?(key, "Support"), do: :support, else: :skill
-        {{type, key}, Facts.gem(key, gems, scaling)}
-      end
-
-    keys = MapSet.new(Facts.passive_keys())
-
-    passives =
-      for {key, entry} <- entries, key in keys or Passive.candidate?(entry.id) do
-        kind = if String.starts_with?(entry.id || "", "Ascendancy"), do: :ascendancy, else: :passive
-        {{kind, key}, Facts.passive(key, entry, kind, scaling, patch)}
-      end
-
-    items =
-      for u <- uniques do
-        {{:unique, u.key}, Facts.unique(u.key, u.item, u.flags, u.grants, scaling)}
-      end
-
-    known = reviewed?(patch)
-    records = sockets ++ passives ++ items
-    facts = for {id, %Facts{} = f} <- records, known, into: %{}, do: {id, f}
-    changed = for {id, f} <- records, not known or is_nil(f), do: id
-
-    casts =
-      for key <- Facts.spell_keys(gems),
-          known,
-          {:skill, key} not in changed,
-          cast <- Facts.casts(key, gems[key], scaling),
-          do: cast
-
-    %{new(casts ++ Map.values(facts)) | revision: revision, patch: patch, changed: Enum.sort(changed)}
+    knowledge = Knowledge.compile(revision, patch, gems, entries, uniques, scaling)
+    graph = new(Knowledge.interactions(knowledge))
+    %{graph | revision: revision, patch: patch, knowledge: knowledge, changed: knowledge.changed}
   end
 
   def new(facts) do
@@ -144,6 +115,7 @@ defmodule Yap.Calculations.Mechanics.Index do
           effect
           | produces: Enum.uniq(effect.produces ++ cast.produces),
             spell: cast.spell,
+            damage: Map.merge(cast.damage, effect.damage),
             conditions: Enum.uniq(effect.conditions ++ cast.conditions)
         }
       end

@@ -7,6 +7,8 @@ defmodule Yap.Explore.FeaturedBuildsTest do
   """
   use Yap.DataCase, async: false
   alias Yap.{Builds, Explore, Trees}
+  alias Yap.Calculations.Mechanics.{Index, Knowledge}
+  alias Yap.Calculations.Progression
   alias Yap.Explore.CharacterPlan
   alias Yap.Explore.CharacterPlan.Draft
   import Yap.UsersFixtures
@@ -31,6 +33,26 @@ defmodule Yap.Explore.FeaturedBuildsTest do
 
   defp row(choice, key), do: Enum.find(choice.plan["skills"] || [], &(&1["id"] == key))
   defp event(choice, key), do: Enum.find((choice.encounter && choice.encounter.results) || [], &(&1.key == key))
+
+  # Read the mechanical evidence only after generating the direction.
+  # Each source used by the search needs a recommendable effect on this pin.
+  defp knowledge(scope, c) do
+    assert {:ok, ctx} = Draft.load(scope, c.draft)
+    assert %{changed: [], knowledge: %Knowledge{} = knowledge} = Index.load(ctx)
+    assert knowledge.revision == {c.draft.revision, c.draft.gem_revision, c.draft.gear_revision}
+
+    for source <- c.direction.discovery.sources do
+      assert Enum.any?(Knowledge.effects(knowledge, source), &(:recommend in &1.capabilities)), inspect(source)
+    end
+
+    knowledge
+  end
+
+  defp interaction(knowledge, source, rank) do
+    assert effect = Enum.find(Knowledge.effects(knowledge, source, rank), &(&1.category == :interaction))
+    assert :combat in effect.capabilities
+    effect
+  end
 
   defp playable(scope, c) do
     assert c.budget.ascendancy == c.draft.ascendancy_points
@@ -72,6 +94,17 @@ defmodule Yap.Explore.FeaturedBuildsTest do
 
         assert paid > 0 and n > 0 and events > 0
 
+        data = knowledge(scope, c)
+        result = event(c, host["id"]).facts
+        curse = interaction(data, {:skill, host["id"]}, result.burst.rank)
+        ground = interaction(data, {:support, "SupportGemDoedresUndoing"}, 1)
+        removal = interaction(data, {:support, "SupportGemImpendingDoomTwo"}, 1)
+        assert result.burst.base == curse.costs.mana
+        assert n == result.zones * ground.modifies.toads_per_zone
+        assert ground.triggers == [:toad_lands]
+        assert removal.triggers == [:curse_removed]
+        assert removal.timing.delay_ms == 400
+
         playable(scope, c)
       end
     end
@@ -92,6 +125,20 @@ defmodule Yap.Explore.FeaturedBuildsTest do
         assert event(c, :eclipse).facts.uses > 0
         assert event(c, :eclipse).facts.first in 1..300
         assert event(c, :eclipse).facts.uptime > 0
+
+        data = knowledge(scope, c)
+        rank = Progression.rank(c.draft.level)
+        attack = interaction(data, {:skill, "SkillGemWhirlingBlades"}, rank)
+        eclipse = interaction(data, {:skill, "SkillGemEclipse"}, rank)
+        assert attack.triggers == [:ambush]
+        assert attack.consumes == [:darkness_gain]
+        assert eclipse.costs.glory_required == 100
+        assert eclipse.modifies.darkness_drain_per_minute / 60 == event(c, :eclipse).facts.drain
+        volley = event(c, :blades).facts
+        factor = if volley.dual, do: 100 + attack.modifies.dual_percent, else: 100
+        assert base == div(attack.modifies.base_knives * factor, 100)
+        extra = volley.darkness * attack.modifies.knives_per_darkness
+        assert full == div((attack.modifies.base_knives + extra) * factor, 100)
         playable(scope, c)
       end
     end
@@ -111,6 +158,15 @@ defmodule Yap.Explore.FeaturedBuildsTest do
         assert event(c, :swarm).facts.hits > 0
         assert event(c, :illusion).facts.conditional == event(c, :swarm).facts.hits
         assert event(c, :illusion).facts.incoming == 0
+
+        data = knowledge(scope, c)
+        sprint = interaction(data, {:ascendancy, "38813"}, Progression.rank(c.draft.level))
+        illusion = interaction(data, {:unique, "unique:38"}, 1)
+        assert :ritual_unlock in sprint.conditions
+        assert :self_hit_qualifies in illusion.conditions
+        assert sprint.damage.ranges.physical_self_hit == event(c, :swarm).facts.base
+        assert sprint.modifies.more_stun == event(c, :swarm).facts.more_stun
+        assert sprint.modifies.more_stun == if(tree.version == "1.0.1", do: 300, else: 100)
         playable(scope, c)
       end
     end
@@ -127,6 +183,16 @@ defmodule Yap.Explore.FeaturedBuildsTest do
         assert event(c, :squire).facts.shared > 0
         assert %{recipient: "Squire", player: 0, per_hit: added} = event(c, :holyflame).facts
         assert added > 0
+
+        data = knowledge(scope, c)
+        link = interaction(data, {:unique, "unique:510"}, 1)
+        squire = interaction(data, {:ascendancy, "52006"}, Progression.rank(c.draft.level))
+        assert squire.owner == :squire
+        assert link.owner == :linked_ally
+        assert :ally_attack in link.requires
+        assert link.damage.ranges.linked_fire == event(c, :holyflame).facts.base
+        assert added == div(event(c, :holyflame).facts.life * link.modifies.player_life_percent, 100)
+        assert event(c, :squire).facts.more == squire.modifies.recent_damage_percent
         playable(scope, c)
       end
     end

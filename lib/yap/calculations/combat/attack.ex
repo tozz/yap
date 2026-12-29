@@ -211,8 +211,10 @@ defmodule Yap.Calculations.Combat.Attack do
   end
 
   defp cost(ctx, row, effect, rank) do
-    case Context.mana(effect, rank) do
-      n when is_integer(n) -> Resources.attack_cost(ctx, row, n)
+    with n when is_integer(n) <- Context.mana(effect, rank),
+         %{} = paid <- Resources.attack_cost(ctx, row, n) do
+      paid
+    else
       _ -> nil
     end
   end

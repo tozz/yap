@@ -5,6 +5,8 @@ defmodule Yap.Calculations.Interactions.Context do
   """
 
   alias Yap.Calculations.{Grants, Progression, Requirements, Rules, SkillRole, Squire}
+  alias Yap.Calculations.Mechanics.{CombatStats, Knowledge, SupportStats, Values}
+  alias Yap.Calculations.Mechanics.Checks, as: Evidence
   alias Yap.Calculations.Synergies.{Checks, Links}
 
   def build(input, report, rows, gems, opts) do
@@ -20,16 +22,19 @@ defmodule Yap.Calculations.Interactions.Context do
 
     skills =
       for {row, checked} <- Enum.zip(input.skills, report.skills),
-          [%{"id" => id} = main | _] = effects <- [input.scaling[row.id]["effects"]],
+          [%{"id" => id, "is_support" => false} = main | _] = effects <- [input.scaling[row.id]["effects"]],
+          Evidence.socket_primary?(row.id, id),
           into: %{} do
         key = Path.basename(row.id)
         minimum = row.minimum
         checked = Checks.linked_skill(input, row, checked)
 
-        links = for key <- row.supports, [link | _] <- [input.scaling[key]["effects"]], do: link
+        providers = for key <- row.supports, [_ | _] = parts <- [input.scaling[key]["effects"]], do: parts
+        links = Enum.map(providers, &hd/1)
 
-        supports =
-          for key <- row.supports, effect <- input.scaling[key]["effects"] || [], into: %{}, do: {effect["id"], effect}
+        # Only the support itself can supply a related trigger. A gem
+        # on the very same row is a different provider.
+        supports = Map.new(providers, fn [main | _] = parts -> {main["id"], parts} end)
 
         reason =
           cond do
@@ -43,7 +48,7 @@ defmodule Yap.Calculations.Interactions.Context do
            key: key,
            main: main,
            name: row.name,
-           rank: Progression.rank(level) + levels(links),
+           rank: Progression.rank(level) + SupportStats.levels(links),
            checked: checked,
            effects: effects,
            links: links,
@@ -57,14 +62,16 @@ defmodule Yap.Calculations.Interactions.Context do
 
     # A triggered secondary effect inherits its provider's weapon requirement.
     # Check before indexing the effects, including item skills with no socket.
-    sources =
+    providers =
       for grant <- input.granted_skills ++ equipment_grants,
           [primary | _] = effects <- [input.scaling[grant]["effects"]],
+          Knowledge.grant(grant, input.scaling[grant]),
           {allowed, _} = Requirements.checked_weapon(primary["active_skill"], active, items, input.weapon_set, totals),
           allowed in [:matched, :unrestricted],
-          effect <- effects,
           into: %{},
-          do: {effect["id"], effect}
+          do: {primary["id"], effects}
+
+    sources = for {_, effects} <- providers, part <- effects, into: %{}, do: {part["id"], part}
 
     # Socket costs include passive grants. Equipment can add companions only
     # after checking the active set, attributes and provider's weapon.
@@ -91,6 +98,7 @@ defmodule Yap.Calculations.Interactions.Context do
       skills: skills,
       attributes: Rules.attributes(input.attributes, totals),
       sources: sources,
+      providers: providers,
       sockets: sockets,
       totals: totals,
       items: items,
@@ -107,22 +115,6 @@ defmodule Yap.Calculations.Interactions.Context do
     keys = for row <- ctx.rows, do: row["id"]
     by_key = Map.new(ctx.skills, fn {_, row} -> {row.key, row} end)
     for key <- Enum.uniq([preferred | keys]), row = by_key[key], do: row
-  end
-
-  @level_bonuses ~w(supported_active_skill_gem_level_+ supported_physical_skill_gem_level_+
-    supported_lightning_skill_gem_level_+ supported_fire_skill_gem_level_+ supported_cold_skill_gem_level_+
-    supported_chaos_skill_gem_level_+ supported_minion_skill_gem_level_+)
-
-  defp levels(links) do
-    keys =
-      case length(links) do
-        1 -> ["supported_active_skill_gem_level_+_if_no_other_supports" | @level_bonuses]
-        2 -> ["supported_active_skill_gem_level_+_if_one_other_support" | @level_bonuses]
-        3 -> ["supported_active_skill_gem_level_+_if_two_other_supports" | @level_bonuses]
-        _ -> @level_bonuses
-      end
-
-    Enum.sum_by(keys, &support(%{links: links}, &1))
   end
 
   defp squire(_, _, nil), do: nil
@@ -142,6 +134,7 @@ defmodule Yap.Calculations.Interactions.Context do
     end
   end
 
+  def stat(ctx, field) when is_atom(field), do: CombatStats.amount(field, Map.get(ctx.stats, CombatStats.key(field), 0))
   def stat(ctx, name), do: Map.get(ctx.stats, name, 0)
   def has?(ctx, id), do: Map.get(ctx.totals, id, 0) > 0
 
@@ -164,34 +157,36 @@ defmodule Yap.Calculations.Interactions.Context do
 
   def skill(ctx, id), do: get_in(ctx, [:skills, id, :main])
   def source(ctx, id), do: ctx.sources[id]
-  def linked(row, id), do: get_in(row, [:supports, id])
+  def source(ctx, provider, id), do: Enum.find(ctx.providers[provider] || [], &(&1["id"] == id))
+  def linked(row, id), do: List.first(row.supports[id] || [])
 
   # Only the primary support effect modifies the linked skill. Secondary
   # effects such as Doom Blast have their own costs and timing.
   def support(nil, _), do: 0
+  def support(row, field) when is_atom(field), do: support(row, SupportStats.key(field))
   def support(row, key), do: Enum.sum_by(row.links, &(value(&1, key) || 0))
 
   def multiplier(row, stat), do: max(0, 100 + support(row, stat)) / 100
 
   def duration(ctx, row, type) do
-    increased = max(0, 100 + stat(ctx, "skill_effect_duration_+%") + stat(ctx, type))
+    increased = max(0, 100 + stat(ctx, :skill_duration) + stat(ctx, type))
 
     increased / 100 *
-      multiplier(row, "support_more_duration_skill_effect_duration_+%_final") *
-      multiplier(row, "support_reduced_duration_skill_effect_duration_+%_final") *
-      multiplier(row, "support_limit_skill_effect_duration_+%_final") *
+      multiplier(row, :longer) *
+      multiplier(row, :shorter) *
+      multiplier(row, :limit_duration) *
       multiplier(row, "support_swift_affliction_skill_effect_and_damaging_ailment_duration_+%_final")
   end
 
-  def glory_cost(row), do: round(100 * multiplier(row, "support_glory_required_+%_final"))
+  def glory_cost(row), do: round(100 * multiplier(row, :glory_cost))
 
   def glory_bonus(ctx) do
-    armour = if ctx.items["body"], do: stat(ctx, "body_armour_grants_glory_generation_+%"), else: 0
-    stat(ctx, "glory_generation_+%") + armour
+    armour = if ctx.items["body"], do: stat(ctx, :armour_glory_generation), else: 0
+    stat(ctx, :glory_generation) + armour
   end
 
   def kill_glory(ctx, row) do
-    stat(ctx, "gain_X_glory_when_an_enemy_is_killed") + support(row, "gain_X_glory_when_an_enemy_is_killed")
+    stat(ctx, :glory_per_kill) + support(row, "gain_X_glory_when_an_enemy_is_killed")
   end
 
   def reserved?(ctx, id) do
@@ -208,43 +203,9 @@ defmodule Yap.Calculations.Interactions.Context do
     end)
   end
 
-  def constant?(effect, key, expected), do: value(effect, key) == expected
-
-  # Stats in the rank array are positional. Never borrow another effect's
-  # stat set or read an adjacent level when a value is missing.
-  def value(effect, key, rank \\ nil)
-
-  def value(%{"stat_sets" => sets, "id" => id}, key, rank) when is_list(sets) do
-    with %{} = set <- Enum.find(sets, &(&1["id"] == id)),
-         stats when is_list(stats) <- set["static"]["stats"],
-         index when is_integer(index) <- Enum.find_index(stats, &(&1["id"] == key)) do
-      case Enum.at(stats, index) do
-        %{"type" => type, "value" => n} when type in ["constant", "implicit"] and is_integer(n) ->
-          n
-
-        %{"type" => "additional", "value" => n} when is_integer(n) ->
-          # Some banners export a fixed value in the shared stat table.
-          # Treat it as fixed only if no rank supplies an override.
-          if Enum.all?(set["per_level"] || %{}, fn {_, row} ->
-               is_nil((Enum.at(row["stats"] || [], index) || %{})["value"])
-             end),
-             do: n
-
-        %{"type" => type} when type in ["additional", "float"] and is_integer(rank) ->
-          rows = set["per_level"][to_string(rank)]["stats"] || []
-          (Enum.at(rows, index) || %{})["value"]
-
-        _ ->
-          nil
-      end
-    else
-      _ -> nil
-    end
-  end
-
-  def value(_, _, _), do: nil
-
-  def mana(effect, rank), do: effect["per_level"][to_string(rank)]["costs"]["Mana"]
+  defdelegate constant?(effect, key, expected), to: Values
+  defdelegate value(effect, key, rank \\ nil), to: Values
+  def mana(effect, rank), do: Values.single_cost(effect, rank)
 
   def field(key, label, default, min..max//1), do: %{key: key, label: label, default: default, min: min, max: max}
 

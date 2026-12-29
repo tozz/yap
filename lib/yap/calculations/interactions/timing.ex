@@ -4,6 +4,7 @@ defmodule Yap.Calculations.Interactions.Timing do
   charge. Missing charges on the same skill recover in series.
   """
   alias Yap.Calculations.Interactions.Context
+  alias Yap.Calculations.Mechanics.Values
   alias Yap.Calculations.Synergies.Triggers
 
   def recharge(ctx, row) do
@@ -20,14 +21,9 @@ defmodule Yap.Calculations.Interactions.Timing do
   end
 
   defp innate(ctx, row) do
-    level = row.main["per_level"][to_string(row.rank)]
-    base = row.main["static"]
-    delay = level["cooldown"] || base["cooldown"]
-
-    if is_integer(delay) and delay > 0 do
-      uses = level["stored_uses"] || base["stored_uses"] || 1
-      extra = Context.stat(ctx, "added_cooldown_count_if_not_instant")
-      %{name: row.name, seconds: delay / 1000, uses: uses + extra}
+    if timer = Values.cooldown(row.main, row.rank) do
+      extra = Context.stat(ctx, :extra_cooldown_uses)
+      %{name: row.name, seconds: timer.cooldown_ms / 1000, uses: timer.stored_uses + extra}
     end
   end
 

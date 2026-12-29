@@ -27,7 +27,7 @@ defmodule Yap.Calculations.Combat.Pool do
         values.recovery
       end
 
-    shield = Context.stat(ctx, "keystone_mana_shield") == 1
+    shield = Context.stat(ctx, :mana_shield) == 1
     mana_rate = if shield, do: values.regen / 2, else: values.regen
 
     %{

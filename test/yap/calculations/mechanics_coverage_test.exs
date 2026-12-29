@@ -18,12 +18,32 @@ defmodule Yap.Calculations.MechanicsCoverageTest do
 
     report = Coverage.compare(current, previous, details: true)
     assert report.drift == []
-    assert report.regressions == []
+    # Potent Incantation lost its cast speed penalty. The new, conditional
+    # low-mana bonus is recognized but cannot be priced on every cast.
+    assert [
+             %{
+               key: "19125",
+               before: :numeric,
+               after: :numeric,
+               lost: [],
+               lost_effects: [%{category: :modifier, subject: :cast_speed, lost: [:recognize, :calculate]}]
+             }
+           ] =
+             report.regressions
+
+    socket = Enum.find(report.records, &(&1.kind == :passive and &1.key == "19125"))
+
+    assert Enum.any?(
+             socket.effects,
+             &match?(%{subject: :mana_cost_efficiency, conditions: [:low_mana], capabilities: [:recognize]}, &1)
+           )
+
     assert Enum.any?(report.changes, &(&1.key == "38813" and &1.change == :changed))
     assert report.counts.support.unmapped > 0
     assert report.counts.support.total == 578
     assert current.records[{:support, "SupportOlrothsConviction"}].status == :unmapped
     assert report.counts.passive.numeric > 0
+    refute Map.has_key?(report, :gaps)
     json = JSON.encode!(report)
 
     for private <- ~w(stat_sets per_level digest head_hunt_%_life_to_remove_on_self_stab) do
@@ -146,6 +166,8 @@ defmodule Yap.Calculations.MechanicsCoverageTest do
     assert report.changes == []
     assert report.validation_required
     assert report.regressions == []
+    assert current.knowledge.effects == %{}
+    for {_, counts} <- report.capabilities, do: assert(Enum.all?(counts, fn {_, count} -> count == 0 end))
     assert current.records[{:skill, "SkillGemShroud"}].status == :unverified
     assert current.records[{:unique, "unique:38"}].status == :unverified
     assert Coverage.summary(report) =~ "validation"
@@ -396,5 +418,215 @@ defmodule Yap.Calculations.MechanicsCoverageTest do
     after
       Repo.put_dynamic_repo(repo)
     end
+  end
+
+  test "the loss of a capability matters even when an indexed source and its raw data stay the same" do
+    source = {:skill, "A"}
+    row = %{key: "A", kind: :skill, name: "Skill", status: :indexed, capabilities: [:recognize, :calculate, :combat]}
+    prior = %{pin: pin(), records: %{source => row}, pending: []}
+    edited = put_in(prior, [:records, source, :capabilities], [:recognize, :combat])
+    report = Coverage.compare(edited, prior)
+    assert report.changes == []
+    assert [%{key: "A", before: :indexed, after: :indexed, lost: [:calculate]}] = report.regressions
+    assert report.capabilities.skill == %{recognize: 1, calculate: 0, recommend: 0, combat: 1}
+    assert Coverage.summary(report) =~ "1 to review"
+  end
+
+  test "the gap list ranks repeated stats by unmapped sources and keeps supports separate" do
+    rows =
+      for {kind, key, status} <- [
+            {:passive, "1", :unmapped},
+            {:passive, "2", :unmapped},
+            {:passive, "3", :numeric},
+            {:passive, "4", :drift},
+            {:support, "5", :unmapped},
+            {:support, "6", :unmapped},
+            {:support, "7", :unmapped},
+            {:support, "8", :unmapped}
+          ],
+          into: %{} do
+        {{kind, key}, %{key: key, kind: kind, name: "Name", status: status, gaps: ["x", "x", key]}}
+      end
+
+    report = Coverage.compare(%{pin: pin(), records: rows, pending: []}, nil, gaps: true)
+
+    assert report.gaps == [
+             %{kind: :support, stat: "x", count: 4, samples: ~w(5 6 7)},
+             %{kind: :passive, stat: "x", count: 2, samples: ~w(1 2)}
+           ]
+  end
+
+  test "the same effect ID on an unrelated internal skill gives it no provider" do
+    {pin, tree, gems, gear, scaling} = sample()
+    link = "Metadata/Items/Gem/SkillGemHolyflameLink"
+    copy = "Metadata/Items/Gem/SkillGemUnrelated"
+    data = Map.put(scaling, copy, Map.fetch!(scaling, link))
+    checked = Catalogue.scan(pin, tree, gems, gear, data)
+    assert checked.records[{:internal, link}].status == :indexed
+    assert checked.records[{:internal, copy}].status == :unmapped
+    assert checked.records[{:internal, copy}].capabilities == []
+  end
+
+  test "losing one effect matters even when another effect still provides every use" do
+    {pin, tree, gems, gear, scaling} = sample()
+    prior = Catalogue.scan(pin, tree, gems, gear, scaling)
+
+    revised = update_in(gear, ["passives", "10824", "stats"], &Map.delete(&1, "energy_shield_delay_-%"))
+    link = gems["SupportGemSecondWind"]["id"]
+
+    changed =
+      update_in(scaling, [link, "effects", Access.at(0), "stat_sets", Access.at(0), "static", "stats"], fn stats ->
+        Enum.reject(stats, &(&1["id"] == "support_double_number_of_cooldown_uses"))
+      end)
+
+    current = Catalogue.scan(pin, tree, gems, revised, changed)
+    report = Coverage.compare(current, prior)
+
+    for {kind, key, subject} <- [
+          {:passive, "10824", :es_recharge_start},
+          {:support, "SupportGemSecondWind", :double_uses}
+        ] do
+      id = {kind, key}
+      assert prior.records[id].capabilities == current.records[id].capabilities
+      assert prior.records[id].status == current.records[id].status
+
+      assert %{lost: [], lost_effects: [%{subject: ^subject, lost: [:recognize, :calculate, :combat]}]} =
+               Enum.find(report.regressions, &(&1.key == key))
+    end
+
+    json = JSON.encode!(report)
+    refute json =~ "energy_shield_delay_-%"
+    refute json =~ "support_double_number_of_cooldown_uses"
+  end
+
+  test "changes include starter order, allocation eligibility and newly conditional modifiers" do
+    {pin, tree, gems, gear, scaling} = sample()
+    base = Catalogue.scan(pin, tree, gems, gear, scaling)
+    reorder = update_in(gems, ["SkillGemArc", "recommended"], &Enum.reverse/1)
+    gear = put_in(gear, ["passives", "5936", "stats"], %{"elemental_damage_with_attack_skills_+%" => 10})
+
+    edited =
+      tree
+      |> put_in([Access.key!(:nodes), "5936", "stats"], [
+        "10% increased [ElementalDamage|Elemental Damage] with [Attack] Skills"
+      ])
+      |> put_in([Access.key!(:nodes), "62523", "isBlighted"], true)
+      |> update_in([Access.key!(:choices), "placeholders"], &["42226" | &1])
+
+    current = Catalogue.scan(pin, edited, reorder, gear, scaling)
+    result = Coverage.compare(current, base)
+
+    for key <- ~w(SkillGemArc 62523 42226 5936) do
+      assert Enum.any?(result.changes, &(&1.key == key)), key
+    end
+
+    blocked = current.records[{:ascendancy, "62523"}]
+    refute blocked.status in [:reviewed, :indexed, :numeric]
+    assert blocked.capabilities == []
+    assert Enum.any?(Coverage.compare(current).drift, &(&1.key == "62523"))
+    assert [:recognize] == current.records[{:passive, "42226"}].capabilities
+
+    assert %{lost_effects: [%{category: :modifier, subject: :elemental_damage}]} =
+             Enum.find(result.regressions, &(&1.key == "5936"))
+
+    reversed = Coverage.compare(base, current)
+
+    assert %{lost_effects: [%{conditions: [:attacks]}]} =
+             Enum.find(reversed.regressions, &(&1.key == "5936"))
+  end
+
+  test "a source must be available to a branch that actually uses it" do
+    {pin, tree, gems, gear, scaling} = sample()
+    locked = put_in(tree.nodes["52006"]["unlockConstraint"], %{"nodes" => [], "ascendancy" => "Duelist1"})
+    refute Yap.Calculations.Objective.available?(locked, "52006", "Duelist2", "Duelist2")
+    # An alternate branch uses its own overrides and the base branch's point pool.
+    locked = put_in(locked.nodes["23352"]["unlockConstraint"], %{"nodes" => [], "ascendancy" => "Witch3"})
+    locked = put_in(locked.nodes["34566"]["unlockConstraint"], %{"nodes" => [], "ascendancy" => "Duelist2"})
+    report = Catalogue.scan(pin, locked, gems, gear, scaling)
+
+    for child <- ~w(49874 37 1718) do
+      refute :calculate in report.records[{:ascendancy, child}].capabilities
+    end
+
+    for id <- [{:ascendancy, "52006"}, {:override, "Witch3b/23352"}] do
+      assert report.records[id].status == :drift
+      assert report.records[id].capabilities == []
+    end
+
+    refute report.records[{:ascendancy, "23352"}].status == :drift
+
+    alternate = put_in(locked.nodes["23352"]["unlockConstraint"]["ascendancy"], "Witch3b")
+    report = Catalogue.scan(pin, alternate, gems, gear, scaling)
+    assert report.records[{:override, "Witch3b/23352"}].status == :reviewed
+    refute :recommend in report.records[{:ascendancy, "23352"}].capabilities
+  end
+
+  test "changes in point conversions, third set access and allocation radius are tracked on their sources" do
+    {pin, tree, gems, gear, scaling} = sample()
+    old = Catalogue.scan(pin, tree, gems, gear, scaling)
+
+    choices =
+      tree.choices
+      |> put_in(["conversions", "50042"], 66)
+      |> Map.put("manifold", "8272")
+      |> put_in(["entwined", "radius"], 10)
+
+    current = Catalogue.scan(pin, %{tree | choices: choices}, gems, gear, scaling)
+
+    assert Enum.sort(Enum.map(Coverage.compare(current, old).changes, & &1.key)) == ~w(32905 50042 8272)
+  end
+
+  test "replacing a grant or changing a conversion destination loses the old effect without disclosing raw values" do
+    {pin, tree, gems, gear, scaling} = sample()
+    old = Catalogue.scan(pin, tree, gems, gear, scaling)
+    first = gear["passives"]["10561"]["granted_skill"]
+    second = gear["passives"]["45602"]["granted_skill"]
+
+    grants =
+      gear
+      |> put_in(["passives", "10561", "granted_skill"], second)
+      |> put_in(["passives", "45602", "granted_skill"], first)
+
+    id = gems["SkillGemEscapeShot"]["id"]
+    path = [id, "effects", Access.at(0), "stat_sets", Access.at(0), "static", "stats"]
+
+    changed =
+      update_in(scaling, path, fn stats ->
+        Enum.map(stats, fn
+          %{"id" => "active_skill_base_physical_damage_%_to_convert_to_cold"} = stat ->
+            %{stat | "id" => "active_skill_base_physical_damage_%_to_convert_to_fire"}
+
+          stat ->
+            stat
+        end)
+      end)
+
+    current = Catalogue.scan(pin, tree, gems, grants, changed)
+    report = Coverage.compare(current, old, details: true)
+
+    for key <- ~w(10561 45602) do
+      assert %{lost_effects: [%{category: :grant, subject: :active_skill}]} =
+               Enum.find(report.regressions, &(&1.key == key))
+    end
+
+    assert %{lost_effects: [%{conversion: %{from: :physical, to: :cold, scope: :primary_hit}}]} =
+             Enum.find(report.regressions, &(&1.key == "SkillGemEscapeShot"))
+
+    row = Enum.find(report.records, &(&1.key == "SkillGemEscapeShot"))
+    assert [%{conversion: conversion}] = row.effects
+    assert conversion == %{from: :physical, to: :fire, scope: :primary_hit}
+
+    for lost <- report.regressions do
+      refute JSON.encode!(lost) =~ "Metadata/"
+    end
+  end
+
+  test "a provider cannot retain credit when its grant cannot be activated" do
+    {pin, tree, gems, gear, scaling} = sample()
+    path = [gear["passives"]["52006"]["granted_skill"], "effects", Access.at(0), "active_skill"]
+    changed = update_in(scaling, path, &Map.delete(&1, "weapon_restrictions"))
+    inventory = Catalogue.scan(pin, tree, gems, gear, changed)
+    assert %{status: :drift, capabilities: []} = inventory.records[{:ascendancy, "52006"}]
+    assert Enum.any?(Coverage.compare(inventory).drift, &(&1.key == "52006"))
   end
 end

@@ -397,4 +397,42 @@ defmodule Yap.Calculations.CharacterTest do
     refute Map.has_key?(Builds.load(scope, ws.plan["id"]), "damage")
     assert {:error, :unavailable} = Explore.report(user_scope_fixture(), stored, :current, "1")
   end
+
+  test "active ring conversions precede Viper hit scaling and ordinary poison eligibility" do
+    for tree <- Trees.versions(), tree.version in ~w(1.0.0c 1.0.1) do
+      plan = put_in(assassin(tree.revision), ["skills", Access.at(0), "supports"], [])
+      main = measured_dagger(lightning: {100, 100})
+      equipped = %{"main1" => main, "ring1" => item("unique:171")}
+      poison = report(plan, equipped, level: 100)
+      assert poison.totals.elemental_to_chaos == 1
+      assert [%{stab: %{by_type: %{"chaos" => 60.0}} = stab, burst: burst}] = poison.viper.hands
+      assert stab.eligible == stab.total
+      assert burst.eligible == burst.total
+      assert_in_delta burst.opening, 18 * 0.2 * 3, 0.00001
+      assert %{value: opening} = Target.measure(poison, :viper_opening)
+      assert_in_delta opening, 60 * 0.2 * 2.2, 0.00001
+      assert Viper.elements(poison.viper) == []
+
+      cold = report(plan, %{equipped | "ring1" => item("unique:168")}, level: 100)
+      assert [%{stab: %{by_type: %{"cold" => 60.0}} = hit}] = cold.viper.hands
+      assert hit.eligible == 0
+
+      # The ring's requirements are incomplete in this export.
+      assert Target.measure(report(plan, equipped, level: 1), :viper_opening).status == :provisional
+
+      swapped =
+        report(
+          plan,
+          %{
+            "main1" => measured_dagger(cold: {40, 40}, lightning: {80, 80}),
+            "ring1" => item("unique:165"),
+            "ring2" => item("unique:168")
+          }, level: 100)
+
+      assert [%{stab: %{by_type: %{"cold" => 48.0, "lightning" => 24.0}}}] = swapped.viper.hands
+      competing = report(plan, Map.put(equipped, "ring2", item("unique:168")), level: 100)
+      refute competing.viper.status == :calculated
+      assert Target.measure(competing, :viper_opening).value == nil
+    end
+  end
 end

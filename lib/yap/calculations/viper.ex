@@ -8,7 +8,8 @@ defmodule Yap.Calculations.Viper do
   Necrotic reapplication are separate, without assumed uptime or hit order.
   """
   alias Yap.Calculations.{Requirements, WeaponDamage}
-  import Yap.Calculations.WeaponDamage, only: [base: 1, gained: 3, gain_inputs: 1]
+  alias Yap.Calculations.Mechanics.Conversion
+  import Yap.Calculations.WeaponDamage, only: [base: 1, gained: 4, gain_inputs: 1]
 
   @elements ~w(fire cold lightning)
   @types WeaponDamage.types()
@@ -21,92 +22,7 @@ defmodule Yap.Calculations.Viper do
   }
   @shared ~w(generic_damage attack_damage dagger_damage one_handed_damage one_handed_melee_damage area_damage attack_area_damage)a
 
-  # A recognized name on its own is insufficient. Verify the effect's
-  # constants and refuse to count an incomplete or changed set as covered.
-  @supports %{
-    "SupportDeadlyPoisonPlayer" =>
-      {"Deadly Poison I",
-       %{
-         "support_deadly_poison_hit_damage_+%_final" => {:hit, -25},
-         "support_deadly_poison_poison_effect_+%_final" => {:more, 75}
-       }},
-    "SupportDeadlyPoisonPlayerTwo" =>
-      {"Deadly Poison II",
-       %{
-         "support_deadly_poison_hit_damage_+%_final" => {:hit, -30},
-         "support_deadly_poison_poison_effect_+%_final" => {:more, 100}
-       }},
-    "SupportEscalatingPoisonPlayer" =>
-      {"Escalating Poison",
-       %{
-         "number_of_additional_poison_stacks" => {:extra, 1},
-         "support_multi_poison_poison_duration_+%_final" => {:duration, -20}
-       }},
-    "SupportHeftPlayer" => {"Heft", %{"support_heft_maximum_physical_damage_+%_final" => {:max_phys, 30}}},
-    "SupportSwiftAfflictionPlayer" =>
-      {"Swift Affliction I",
-       %{
-         "support_rapid_decay_damage_over_time_+%_final" => {:non_ailment, 30},
-         "support_swift_affliction_damaging_ailment_effect_+%_final" => {:more, 30},
-         "support_swift_affliction_skill_effect_and_damaging_ailment_duration_+%_final" => {:duration, -20}
-       }},
-    "SupportSwiftAfflictionPlayerTwo" =>
-      {"Swift Affliction II",
-       %{
-         "support_rapid_decay_damage_over_time_+%_final" => {:non_ailment, 30},
-         "support_swift_affliction_damaging_ailment_effect_+%_final" => {:more, 30},
-         "support_swift_affliction_skill_effect_and_damaging_ailment_duration_+%_final" => {:duration, -10}
-       }},
-    "SupportSwiftAfflictionPlayerThree" =>
-      {"Swift Affliction III",
-       %{
-         "support_swift_affliction_non_ailment_damage_over_time_+%_final_if_duration_below_1_second" =>
-           {:non_ailment, 50},
-         "support_swift_affliction_skill_effect_and_damaging_ailment_duration_+%_final" => {:duration, -30}
-       }},
-    "SupportBrutalityPlayer" =>
-      {"Brutality I",
-       %{
-         "non_skill_base_all_damage_%_to_gain_as_physical" => {:extra_physical, 25},
-         "support_steel_infusion_elemental_damage_+%_final" => {:elemental, -50}
-       }},
-    "SupportBrutalityPlayerTwo" =>
-      {"Brutality II",
-       %{
-         "non_skill_base_all_damage_%_to_gain_as_physical" => {:extra_physical, 30},
-         "support_steel_infusion_elemental_damage_+%_final" => {:elemental, -50}
-       }}
-  }
-
-  def support(id, constants) do
-    with {name, fields} <- @supports[id],
-         true <- map_size(fields) == map_size(constants),
-         true <- Enum.all?(fields, fn {key, {_, value}} -> constants[key] == value end) do
-      for {_, {stat, value}} <- fields, into: %{id: id, name: name}, do: {stat, value}
-    else
-      _ -> nil
-    end
-  end
-
-  def damage_multiplier(%{"id" => id, "stat_sets" => sets}, level) when level in 1..20 do
-    set = Enum.find(sets, &(&1["id"] == id))
-
-    case set["per_level"][to_string(level)] do
-      %{"damage_multiplier" => n} when is_integer(n) and n > 0 ->
-        n
-
-      # The reviewed export elides the default 100% in the level 7
-      # stab row. A missing row or invalid value is still unknown.
-      %{"stats" => [_ | _]} = row
-      when id == "ViperStrikePlayer" and level == 7 and not is_map_key(row, "damage_multiplier") ->
-        100
-
-      _ ->
-        nil
-    end
-  end
-
-  def damage_multiplier(_, _), do: nil
+  defdelegate damage_multiplier(effect, level), to: Yap.Calculations.Mechanics.Values
 
   # Identify the equipped gem independently of the effect export. Missing
   # game data cannot be fixed by socketing the same skill again.
@@ -150,6 +66,7 @@ defmodule Yap.Calculations.Viper do
     dual = match?(%{type: "Dagger"}, off)
     stab = Enum.find(skill.parts, &(not &1.triggered))
     burst = Enum.find(skill.parts, & &1.triggered)
+    redirects = Conversion.equipment(items)
 
     cond do
       skill.no_chaos or status == :blocked ->
@@ -176,6 +93,9 @@ defmodule Yap.Calculations.Viper do
       reason = offhand_issue(off) ->
         {:error, reason}
 
+      split?(redirects, main) or (dual and split?(redirects, off)) ->
+        {:error, :unverified}
+
       true ->
         hands = if dual, do: [main: main, off: off], else: [main: main]
         support = skill.supports
@@ -187,6 +107,7 @@ defmodule Yap.Calculations.Viper do
           burst: if(reviewed?(burst, false), do: scale_part(burst, false, support, unit)),
           hands: for({side, hand} <- hands, do: {side, base(hand.damage)}),
           weights: weights,
+          redirects: redirects,
           duration: apply_ratio(1, product(support, :duration)),
           extra: sum(support, :extra),
           extra_physical: sum(support, :extra_physical),
@@ -195,6 +116,12 @@ defmodule Yap.Calculations.Viper do
 
         {:ok, model}
     end
+  end
+
+  defp split?(redirects, hand) do
+    Enum.any?(redirects, fn {from, to} ->
+      to == :conflict and match?(%{"max" => n} when n > 0, hand.damage[from])
+    end)
   end
 
   defp reviewed?(%{poison: true, more: n, multiplier: damage} = part, dual)
@@ -280,7 +207,7 @@ defmodule Yap.Calculations.Viper do
 
     {hands, eligible} =
       Enum.map_reduce(model.hands, 0, fn {side, base}, sum ->
-        damage = gained(base, stats, model.extra_physical)
+        damage = gained(base, stats, model.extra_physical, model.redirects)
         {stab, units} = hit(damage, model.stab, stats, model, common, opening, repeat)
 
         burst =
@@ -364,12 +291,13 @@ defmodule Yap.Calculations.Viper do
 
   # For branch prices only. Sockets that differ only in unrelated stats
   # can share one hit calculation. Final reports still use every stat.
-  @rate_stats @shared ++
-                @gain_stats ++
-                Map.values(@modifiers) ++
-                ~w(dual_attack_damage melee_damage elemental_damage elemental_attack
-                   faster poison opening extra_poison double_poison lethal all_hit_damage
-                   no_elemental_damage no_damage_over_time only_fire)a
+  @rate_bonuses @shared ++
+                  @gain_stats ++
+                  Map.values(@modifiers) ++
+                  ~w(dual_attack_damage melee_damage elemental_damage elemental_attack
+                   faster poison opening extra_poison double_poison all_hit_damage)a
+  @rate_stats @rate_bonuses ++ ~w(lethal no_elemental_damage no_damage_over_time only_fire)a
+  def rate_bonus?(stat), do: stat in @rate_bonuses
   def rate_effects(bonuses), do: Map.filter(bonuses, fn {stat, _} -> stat in @rate_stats end)
 
   # Identify the passives behind new elemental damage in a comparison.

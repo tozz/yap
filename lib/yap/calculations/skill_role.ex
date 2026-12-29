@@ -220,7 +220,8 @@ defmodule Yap.Calculations.SkillRole do
           Enum.any?(row.supports, fn id ->
             case input.scaling[id]["effects"] do
               [%{"is_support" => true} = support | _] = parts ->
-                Mechanics.curse_hit?(support, Map.new(parts, &{&1["id"], &1}), scenario, mode)
+                Mechanics.distinct?(parts) and
+                  Mechanics.curse_hit?(support, Map.new(parts, &{&1["id"], &1}), scenario, mode)
 
               _ ->
                 false

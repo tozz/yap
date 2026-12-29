@@ -1,7 +1,7 @@
 defmodule Yap.Calculations.Interactions.Swarm do
   @moduledoc false
 
-  alias Yap.Calculations.Mechanics.Checks
+  alias Yap.Calculations.Mechanics.{Checks, Parameters, Values}
   import Yap.Calculations.Interactions.Context
 
   @queen "QueensProcessionReservationPlayer"
@@ -51,13 +51,11 @@ defmodule Yap.Calculations.Interactions.Swarm do
 
   defp swarm(ctx, time, scales) do
     if skill = source(ctx, @queen) do
-      more = if ctx.patch == "1.0.1", do: 300, else: 100
-
       with true <- Checks.procession?(skill, ctx.patch),
-           low when is_integer(low) <- value(skill, "active_skill_minimum_physical_self_damage_to_take", ctx.rank),
-           high when is_integer(high) <- value(skill, "active_skill_maximum_physical_self_damage_to_take", ctx.rank) do
-        speed = max(1, 100 + stat(ctx, "base_cooldown_speed_+%"))
-        hits = div(time * 1000 * speed, 300 * 100)
+           %{interval_ms: interval, more_stun: more} <- Parameters.read(skill, ctx.patch),
+           {low, high} when is_integer(low) and is_integer(high) <- Values.range(skill, :physical_self_hit, ctx.rank) do
+        speed = max(1, 100 + stat(ctx, :cooldown_recovery))
+        hits = div(time * 1000 * speed, interval * 100)
         flat = if scales, do: scales.flat, else: 0
         range = {max(0, low - flat), max(0, high - flat)}
 
@@ -72,7 +70,7 @@ defmodule Yap.Calculations.Interactions.Swarm do
           "Queen’s Procession",
           summary,
           [
-            "Requires the Ritual unlock. Count one hit every #{number(30 / speed)} s of contact after cooldown recovery, regardless of how many targets are hit.",
+            "Requires the Ritual unlock. Count one hit every #{number(interval / (10 * speed))} s of contact after cooldown recovery, regardless of how many targets are hit.",
             "Base self-hit at rank #{ctx.rank} is #{low}–#{high} Physical with #{more}% more Heavy Stun buildup. Stun thresholds, armour and interruptions are excluded.",
             if(scales,
               do:
@@ -90,7 +88,7 @@ defmodule Yap.Calculations.Interactions.Swarm do
 
   defp shade(ctx, hits, swarm) do
     if effect = source(ctx, @shade) do
-      explosion = source(ctx, "ExplodeShadowIllusionPlayer")
+      explosion = source(ctx, @shade, "ExplodeShadowIllusionPlayer")
 
       if Checks.illusion?(effect, explosion) do
         possible = get_in(swarm, [:facts, :hits]) || 0

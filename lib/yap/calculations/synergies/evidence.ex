@@ -5,7 +5,7 @@ defmodule Yap.Calculations.Synergies.Evidence do
   them against their actual granted effect on the selected revision.
   Missing or changed evidence cannot unlock a step or an automatic link.
   """
-  alias Yap.Calculations.Mechanics.Checks
+  alias Yap.Calculations.Mechanics.{Checks, Support, Values}
   alias Yap.Gems.Scaling
 
   # Some interactions (for instance the event that produces Ignited
@@ -13,9 +13,7 @@ defmodule Yap.Calculations.Synergies.Evidence do
   # Use structured stats on the named part wherever they are available.
   @checks %{
     "SkillGemDespair" => {"DespairPlayer", "lowering their Chaos Resistance", [{"curse_delay_duration_ms", 1500}]},
-    "SkillGemWhirlingBlades" =>
-      {"WhirlingBladesPlayer", "When Ambushing",
-       [{"num_additional_projectiles_per_darkness_consumed", 1}, {"inflict_impale_X_times_on_hit", 1}]},
+    "SkillGemWhirlingBlades" => {"WhirlingBladesPlayer", "When Ambushing", [{"inflict_impale_X_times_on_hit", 1}]},
     "SkillGemEtherealKnives" =>
       {"EtherealKnivesPlayer", "The spectral knives do not Hit targets or deal damage",
        [{"base_is_projectile", 1}, {"EtherealKnivesStealthPlayer", "display_statset_no_hit_damage", 1}]},
@@ -24,13 +22,7 @@ defmodule Yap.Calculations.Synergies.Evidence do
       {"GrimBargainPlayer", "when you Critically Hit",
        [{"skill_buff_grants_base_darkness_regeneration_per_minute_if_have_crit_recently", 180}]},
     "SkillGemEclipse" =>
-      {"EclipsePlayer", "every Attack you make counts as being used from Stealth",
-       [
-         {"active_skill_requires_X_glory", 100},
-         {"active_skill_generates_%_of_darkness_gained_as_glory", 100},
-         {"eclipse_duration_until_darkness_drain_starts_ms", 3000},
-         {"base_deal_no_damage", 1}
-       ]},
+      {"EclipsePlayer", "every Attack you make counts as being used from Stealth", [{"base_deal_no_damage", 1}]},
     "SkillGemLightningArrow" =>
       {"LightningArrowPlayer", "Chaining Lightning beams",
        [
@@ -132,12 +124,6 @@ defmodule Yap.Calculations.Synergies.Evidence do
     "SupportGemPrimalArmament" =>
       {"SupportElementalArmamentPlayer", nil, [{"support_attack_skills_elemental_damage_+%_final", 20}]},
     "SupportGemMagnifiedEffect" => {"SupportMagnifiedAreaPlayer", nil, [{"base_skill_area_of_effect_+%", 35}]},
-    "SupportGemSwiftAffliction" =>
-      {"SupportSwiftAfflictionPlayer", nil,
-       [
-         {"support_rapid_decay_damage_over_time_+%_final", 30},
-         {"support_swift_affliction_skill_effect_and_damaging_ailment_duration_+%_final", -20}
-       ]},
     "SupportGemMartialTempo" => {"SupportRapidAttacksPlayer", nil, [{"attack_speed_+%", 15}]},
     "SupportGemNimbleReload" => {"SupportNimbleReloadPlayer", nil, [{"reload_speed_+%", 60}]},
     "SupportGemArcaneTempo" => {"SupportRapidCastingPlayer", nil, [{"base_cast_speed_+%", 15}]},
@@ -204,12 +190,6 @@ defmodule Yap.Calculations.Synergies.Evidence do
       {"VipersBitePlayer", "all regular Poison on the target is transformed into Necrotic Poison", []},
     "SkillGemHeraldOfPlague" =>
       {"HeraldOfPlaguePlayer", "killing a Poisoned enemy spreads its Poison", [{"base_deal_no_damage", 1}]},
-    "SupportGemDeadlyPoisonTwo" =>
-      {"SupportDeadlyPoisonPlayerTwo", nil,
-       [{"support_deadly_poison_hit_damage_+%_final", -30}, {"support_deadly_poison_poison_effect_+%_final", 100}]},
-    "SupportGemComorbidity" =>
-      {"SupportEscalatingPoisonPlayer", nil,
-       [{"number_of_additional_poison_stacks", 1}, {"support_multi_poison_poison_duration_+%_final", -20}]},
     "SkillGemWolfPack" => {"WolfPackPlayer", "summon a Pack of Wolf Companions", []},
     "SkillGemTameBeast" => {"TameBeastPlayer", "summon the Beast as a Reviving Companion", []},
     "SkillGemRhoaMount" => {"RhoaMountPlayer", "mount while you're wielding a Bow or Spear", []},
@@ -224,7 +204,8 @@ defmodule Yap.Calculations.Synergies.Evidence do
        [{"feeding_frenzy_minion_damage_taken_+%_final", 20}, {"feeding_frenzy_minion_damage_+%_final", 30}]}
   }
 
-  def keys, do: Map.keys(@checks)
+  @shared_supports ~w(SupportGemSwiftAffliction SupportGemDeadlyPoisonTwo SupportGemComorbidity)
+  def keys, do: Map.keys(@checks) ++ @shared_supports
 
   @parry "Metadata/Items/Gem/SkillGemParry"
   @shields ~w(Buckler Targe)
@@ -281,6 +262,10 @@ defmodule Yap.Calculations.Synergies.Evidence do
     end
   end
 
+  def matches?(key, gem, scaling) when key in @shared_supports do
+    not is_nil(Support.socket(key, gem, scaling))
+  end
+
   def matches?(key, gem, scaling) do
     with {effect, clause, stats} <- @checks[key],
          %{"id" => id} <- gem,
@@ -314,11 +299,6 @@ defmodule Yap.Calculations.Synergies.Evidence do
   defp parry?(_), do: false
 
   defp constant?(primary, part, stat, value) do
-    Enum.any?(primary["stat_sets"] || [], fn set ->
-      set["id"] == part and
-        Enum.any?(set["static"]["stats"] || [], fn row ->
-          row["id"] == stat and row["type"] in ["constant", "implicit"] and row["value"] == value
-        end)
-    end)
+    Values.constants(primary, part)[stat] == value
   end
 end

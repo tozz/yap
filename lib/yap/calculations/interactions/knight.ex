@@ -3,7 +3,7 @@ defmodule Yap.Calculations.Interactions.Knight do
 
   alias Yap.Calculations.Interactions.{Glory, Resources}
   alias Yap.Calculations.Mechanics
-  alias Yap.Calculations.Mechanics.Checks
+  alias Yap.Calculations.Mechanics.{Checks, CombatStats, Parameters, Values}
   import Yap.Calculations.Interactions.Context
 
   @squire "SquireCompanionPlayer"
@@ -43,19 +43,20 @@ defmodule Yap.Calculations.Interactions.Knight do
   defp squire(ctx, values) do
     if summon = source(ctx, @squire) do
       with true <- squire_socket?(ctx),
-           base when is_integer(base) <- value(summon, "additional_all_attributes", ctx.rank),
+           %{recent_damage_percent: bonus, levels_below_player: below} <- Parameters.read(summon),
+           base when is_integer(base) <- Values.ranked(summon, :base_attributes, ctx.rank),
            true <- ctx.level > 1 do
         used = Map.get(values, :used, 0)
-        shared = if stat(ctx, "companions_gain_your_strength") == 1, do: ctx.attributes.str, else: 0
+        shared = if stat(ctx, :companion_strength) == 1, do: ctx.attributes.str, else: 0
         attrs = %{"strength" => base + shared, "dexterity" => base, "intelligence" => base}
         {socket, attrs} = socket(ctx.squire, attrs)
 
         result(
           :squire,
-          "Level #{ctx.level - 1} Squire",
-          "#{20 * used}% more companion damage from recent skills",
+          "Level #{ctx.level - below} Squire",
+          "#{bonus * used}% more companion damage from recent skills",
           [
-            "Each different skill the Squire uses within 8 s adds 20% more damage. Repeating a skill gives no additional credit.",
+            "Each different skill the Squire uses within 8 s adds #{bonus}% more damage. Repeating a skill gives no additional credit.",
             socket,
             "Before the Squire’s own equipment, #{attrs["strength"]} Strength, #{attrs["dexterity"]} Dexterity and #{attrs["intelligence"]} Intelligence at summon rank #{ctx.rank}.",
             if(shared > 0,
@@ -66,7 +67,7 @@ defmodule Yap.Calculations.Interactions.Knight do
             ),
             "Only the Squire’s actions count. Equip its weapon separately and check the requirements before counting any uses."
           ],
-          %{used: used, more: 20 * used, level: ctx.level - 1, shared: shared, attributes: attrs}
+          %{used: used, more: bonus * used, level: ctx.level - below, shared: shared, attributes: attrs}
         )
       else
         _ -> unavailable(:squire, "Summon Squire", "Check the summon level and socket requirements.")
@@ -99,13 +100,13 @@ defmodule Yap.Calculations.Interactions.Knight do
       recipient = if squire_socket?(ctx) and not is_nil(source(ctx, @squire)), do: "Squire", else: "ally"
 
       with true <- Checks.link?(effect),
-           low when is_integer(low) and low > 0 <- value(effect, "flame_link_minimum_fire_attack_damage", rank),
-           high when is_integer(high) and high >= low <- value(effect, "flame_link_maximum_fire_attack_damage", rank),
-           taken when is_integer(taken) <- value(effect, "flame_link_minions_take_damage_+%_final", rank),
-           per_minute when is_integer(per_minute) <- effect["static"]["costs"]["ManaPerMinute"],
+           %{player_life_percent: percent} <- Parameters.read(effect),
+           {low, high} when is_integer(low) and low > 0 and is_integer(high) <- Values.range(effect, :linked_fire, rank),
+           taken when is_integer(taken) <- Values.ranked(effect, :minion_damage_taken_percent, rank),
+           per_minute when is_integer(per_minute) <- Values.single_cost(effect, rank, "ManaPerMinute"),
            cost = Resources.continuous(ctx, per_minute, active),
            :ok <- Resources.payable(ctx, cost) do
-        life_bonus = div(life * 2, 100)
+        life_bonus = div(life * percent, 100)
 
         summary =
           if active == 0 do
@@ -119,7 +120,7 @@ defmodule Yap.Calculations.Interactions.Knight do
           "Holyflame Link",
           summary,
           [
-            "The Hallowed Monarch grants the link. At rank #{rank}, its base is #{low}–#{high}. 2% of #{life} player Life adds #{life_bonus} while linked.",
+            "The Hallowed Monarch grants the link. At rank #{rank}, its base is #{low}–#{high}. #{percent}% of #{life} player Life adds #{life_bonus} while linked.",
             "Allow #{Resources.describe(cost)} over the linked period before recovery. The player gains no added Fire. Linked minions take #{abs(taken)}% less damage while linked.",
             if(cost.life >= life, do: "This much Life requires recovery to maintain the link."),
             if(not has?(ctx, :fixed_life) and ctx.report.ratings.status.life != :known,
@@ -145,11 +146,7 @@ defmodule Yap.Calculations.Interactions.Knight do
     end
   end
 
-  defp enthusiast?(ctx) do
-    stat(ctx, "maximum_life_+%_if_10_red_supports_socketed") == 5 and
-      stat(ctx, "maximum_mana_+%_if_10_blue_supports_socketed") == 5 and
-      stat(ctx, "movement_speed_+%_if_10_green_supports_socketed") == 5
-  end
+  defp enthusiast?(ctx), do: CombatStats.matches?(ctx.stats, :enthusiast)
 
   defp gems(ctx) do
     if enthusiast?(ctx) do

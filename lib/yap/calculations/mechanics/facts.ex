@@ -8,8 +8,7 @@ defmodule Yap.Calculations.Mechanics.Facts do
   A socket, an item grant and an Ascendancy grant are different providers.
   Keep the owner of the effect separate from the character equipping it.
   """
-  alias Yap.Calculations.Interactions.Context
-  alias Yap.Calculations.Mechanics.{Checks, Passive}
+  alias Yap.Calculations.Mechanics.{Checks, Conversion, Passive, Support, Values}
   alias Yap.Calculations.Rules
   alias Yap.Calculations.Synergies.Evidence
   alias Yap.Calculations.SkillRole
@@ -20,6 +19,16 @@ defmodule Yap.Calculations.Mechanics.Facts do
     :name,
     :effect,
     :spell,
+    :origin,
+    :subject,
+    :operation,
+    category: :interaction,
+    capabilities: [:recognize],
+    triggers: [],
+    damage: %{},
+    costs: %{},
+    timing: %{},
+    scaling: %{},
     owner: :player,
     requires: [],
     produces: [],
@@ -28,6 +37,24 @@ defmodule Yap.Calculations.Mechanics.Facts do
     modifies: %{},
     conditions: []
   ]
+
+  @doc "Project only this rank. Never inherit values from a different level."
+  def at_rank(%__MODULE__{} = f, rank) when is_integer(rank) and rank > 0 do
+    case f.scaling[rank] do
+      nil ->
+        %{f | scaling: %{}}
+
+      %{costs: costs, timing: timing, ranges: ranges, modifies: modifiers} ->
+        %{
+          f
+          | costs: Map.merge(f.costs, costs),
+            modifies: Map.merge(f.modifies, modifiers),
+            timing: Map.merge(f.timing, timing),
+            damage: if(ranges == %{}, do: f.damage, else: Map.put(f.damage, :ranges, ranges)),
+            scaling: %{}
+        }
+    end
+  end
 
   defp fact(source, name, effect, outputs, options) do
     struct!(__MODULE__, [source: source, name: name, effect: effect, produces: outputs] ++ options)
@@ -61,24 +88,21 @@ defmodule Yap.Calculations.Mechanics.Facts do
        [requires: [:critical_hit], modifies: %{darkness_per_minute: 180}, conditions: [:recent_critical_hit]]},
     "SkillGemEclipse" =>
       {[:attack_from_stealth, :eclipse, :can_gain_glory],
-       [requires: [:darkness_gain], modifies: %{glory_required: 100}, conditions: [:build_glory, :maintain_darkness]]},
+       [requires: [:darkness_gain], conditions: [:build_glory, :maintain_darkness]]},
     "SkillGemWhirlingBlades" =>
       {[:extra_knives],
        [
          requires: [:attack_from_stealth],
          consumes: [:darkness_gain],
-         conditions: [:ambush],
-         modifies: %{knives_per_darkness: 1}
+         conditions: [:ambush]
        ]},
     "SupportGemPin" => {[:pin_buildup], [requires: [:physical_hit], prevents: [:stun_buildup]]},
     "SkillGemViperStrike" => {[:poison_hit, :poison_eligible], [conditions: [:hit, :dagger]]},
     "SkillGemVipersBite" =>
       {[:necrotic_conversion], [consumes: [:poison_hit], conditions: [:existing_ordinary_poison]]},
     "SkillGemHeraldOfPlague" => {[:poison_spread], [requires: [:poison_hit], conditions: [:kill, :nearby_target]]},
-    "SupportGemDeadlyPoisonTwo" =>
-      {[:stronger_poison], [requires: [:poison_hit], modifies: %{hit_damage_percent: -30, poison_effect_percent: 100}]},
-    "SupportGemComorbidity" =>
-      {[:ordinary_poison_stacks], [requires: [:poison_hit], modifies: %{extra_stacks: 1, duration_percent: -20}]},
+    "SupportGemDeadlyPoisonTwo" => {[:stronger_poison], [requires: [:poison_hit]]},
+    "SupportGemComorbidity" => {[:ordinary_poison_stacks], [requires: [:poison_hit]]},
     "SkillGemWolfPack" => {[:wolf_companion, :companion, :damageable_minion], [conditions: [:spirit_available]]},
     "SkillGemTameBeast" => {[:tamed_companion, :companion], [conditions: [:captured_beast, :spirit_available]]},
     "SkillGemRhoaMount" => {[:rhoa_companion, :companion, :damageable_minion], [conditions: [:spirit_available]]},
@@ -108,14 +132,11 @@ defmodule Yap.Calculations.Mechanics.Facts do
 
   @curse_rules %{
     "SupportGemDoedresUndoing" =>
-      {"SupportDoedresUndoingPlayer", [:curse_zone, :witchtoad],
-       [conditions: [:toad_lands], modifies: %{zones: 2, toads_per_zone: 4, spawn_ms: 250}]},
+      {"SupportDoedresUndoingPlayer", [:curse_zone, :witchtoad], [conditions: [:toad_lands]]},
     "SupportGemImpendingDoom" =>
       {"ViciousHexSupportPlayer", [:doom_blast], [conditions: [:kill], modifies: %{cooldown_ms: 150}]},
-    "SupportGemImpendingDoomTwo" =>
-      {"SupportImpendingDoomTwoPlayer", [:doom_blast],
-       [conditions: [:curse_removed], modifies: %{curse_duration_percent: -60, delay_ms: 400}]},
-    "SupportGemFocusedCurse" => {"SupportFocusedCursePlayer", [:faster_curse], [modifies: %{curse_delay_percent: -50}]}
+    "SupportGemImpendingDoomTwo" => {"SupportImpendingDoomTwoPlayer", [:doom_blast], [conditions: [:curse_removed]]},
+    "SupportGemFocusedCurse" => {"SupportFocusedCursePlayer", [:faster_curse], []}
   }
 
   @extra ~w(SkillGemArchmage SkillGemManaRemnants SkillGemLunarAssault SupportGemConceal SupportGemGloriousCarnage
@@ -150,7 +171,12 @@ defmodule Yap.Calculations.Mechanics.Facts do
         produces = if fate, do: [:fate_spell | produces], else: produces
 
         sources = SkillRole.spell_sources(main, if(hits, do: :hit, else: :any))
-        fact({:skill, key}, name, effect, produces, spell: sources, conditions: [:manual_cast, :check_links])
+
+        fact({:skill, key}, name, effect, produces,
+          origin: id,
+          spell: sources,
+          conditions: [:manual_cast, :check_links]
+        )
       end
     else
       _ -> nil
@@ -188,7 +214,7 @@ defmodule Yap.Calculations.Mechanics.Facts do
         :spell_hit not in cast.produces ->
           [cast]
 
-        Context.constant?(main, "base_all_damage_can_pin", 1) ->
+        Values.constant?(main, "base_all_damage_can_pin", 1) ->
           [%{cast | produces: [:pin_buildup | cast.produces]}, cast]
 
         SkillRole.physical_spell_hit?(gem["id"], effects, %{}, %{}) ->
@@ -210,9 +236,16 @@ defmodule Yap.Calculations.Mechanics.Facts do
          true <- tag == :support == String.starts_with?(key, "Support"),
          true <- Checks.socket?(gem, effects),
          {outputs, opts} <- rule(key, gem, primary, effects, scaling) do
-      fact({tag, key}, name, effect, outputs, opts)
+      fact({tag, key}, name, effect, outputs, [origin: id] ++ opts)
     else
       _ -> nil
+    end
+  end
+
+  defp rule(key, gem, _, _, scaling) when key in ~w(SupportGemDeadlyPoisonTwo SupportGemComorbidity) do
+    with %{} = support <- Support.socket(key, gem, scaling) do
+      {outputs, opts} = @socket_rules[key]
+      {outputs, Keyword.put(opts, :modifies, Support.poison_modifiers(support))}
     end
   end
 
@@ -234,8 +267,8 @@ defmodule Yap.Calculations.Mechanics.Facts do
   end
 
   defp rule("SkillGemLunarAssault", _, %{"id" => "LunarAssaultPlayer"} = effect, _, _) do
-    if Context.constant?(effect, "active_skill_base_physical_damage_%_to_convert_to_cold", 80) do
-      {[:damaging_hit, :elemental_hit], [conditions: [:cold_hit], modifies: %{physical_to_cold_percent: 80}]}
+    if match?(%{to: :cold, percent: 80}, Conversion.primary(effect)) do
+      {[:damaging_hit, :elemental_hit], [conditions: [:cold_hit]]}
     end
   end
 
@@ -265,7 +298,7 @@ defmodule Yap.Calculations.Mechanics.Facts do
 
   defp rule("SupportGemConceal", %{"allowed" => ["GrantsStealth"]}, %{"id" => "SupportConcealPlayer"} = effect, _, _) do
     if effect["support_gem"]["allowed_types"] == ["GrantsStealth"] and
-         Context.constant?(effect, "support_enter_shadow_gain_darkness_on_entering_stealth", 10) do
+         Values.constant?(effect, "support_enter_shadow_gain_darkness_on_entering_stealth", 10) do
       {[:darkness_on_stealth], [requires: [:grants_stealth], conditions: [:enter_stealth], modifies: %{darkness: 10}]}
     end
   end
@@ -278,14 +311,14 @@ defmodule Yap.Calculations.Mechanics.Facts do
          _
        ) do
     if effect["support_gem"]["allowed_types"] == ["CanGainGlory"] and
-         Context.constant?(effect, "gain_X_glory_when_an_enemy_is_killed", 1) do
+         Values.constant?(effect, "gain_X_glory_when_an_enemy_is_killed", 1) do
       {[:glory_on_kill], [requires: [:can_gain_glory], conditions: [:kill], modifies: %{glory_per_kill: 1}]}
     end
   end
 
   defp rule("SkillGemArchmage", _, %{"id" => "ArchmagePlayer"} = effect, _, _) do
     if effect["static"]["reservations"]["spirit"] == 100 and
-         Context.constant?(
+         Values.constant?(
            effect,
            "archmage_all_damage_%_to_gain_as_lightning_to_grant_to_non_channelling_spells_per_100_max_mana",
            4
@@ -303,7 +336,7 @@ defmodule Yap.Calculations.Mechanics.Facts do
 
   defp rule("SkillGem" <> name, gem, main, _, _) do
     if main["id"] == name <> "Player" and "Curse" in (gem["tags"] || []) and Checks.curse?(main) do
-      {[:self_cast_curse], [conditions: [:curse_applied], modifies: %{base_delay_ms: 1500}]}
+      {[:self_cast_curse], [conditions: [:curse_applied]]}
     end
   end
 
@@ -336,62 +369,58 @@ defmodule Yap.Calculations.Mechanics.Facts do
 
   @passives %{
     "8791" =>
-      {"duelist_minions11", "companions_gain_your_strength", 1, [:companion_strength],
+      {"duelist_minions11", "companions_gain_your_strength", {:companion_strength, 1}, [:companion_strength],
        [requires: [:ally_attack], owner: :squire, conditions: [:player_strength]]},
-    "63282" => {"AscendancyShadow1Notable8", "base_darkness_regeneration_per_minute", 180, [:darkness_gain], []},
+    "63282" =>
+      {"AscendancyShadow1Notable8", "base_darkness_regeneration_per_minute", {:darkness_per_minute, 180},
+       [:darkness_gain], []},
     "27667" =>
-      {"AscendancyWitch2Notable5", "enemies_cursed_by_you_have_life_regeneration_rate_+%", -100,
-       [:suppress_regeneration], [requires: [:sanguimancy, :self_cast_curse]]},
+      {"AscendancyWitch2Notable5", "enemies_cursed_by_you_have_life_regeneration_rate_+%",
+       {:cursed_life_regeneration_percent, -100}, [:suppress_regeneration],
+       [requires: [:sanguimancy, :self_cast_curse]]},
     "26383" =>
-      {"AscendancyWitch2Notable2_", "base_spell_critical_strike_chance_override_permyriad", 1500,
-       [:spell_critical_base], [requires: [:sanguimancy, :spell_hit], conditions: [:critical_hits_allowed]]},
+      {"AscendancyWitch2Notable2_", "base_spell_critical_strike_chance_override_permyriad",
+       {:spell_critical_permyriad, 1500}, [:spell_critical_base],
+       [requires: [:sanguimancy, :spell_hit], conditions: [:critical_hits_allowed]]},
     "56162" =>
-      {"AscendancyWitch2Notable7", "lose_%_of_life_loss_over_4_seconds_instead", 25, [:delayed_life_loss],
-       [requires: [:sanguimancy], conditions: [:hit_taken]]},
+      {"AscendancyWitch2Notable7", "lose_%_of_life_loss_over_4_seconds_instead", {:delayed_life_loss_percent, 25},
+       [:delayed_life_loss], [requires: [:sanguimancy], conditions: [:hit_taken]]},
     "23416" =>
-      {"AscendancyWitch2Notable6", "base_life_leech_from_all_spell_damage_permyriad", 2000, [:spell_leech],
-       [requires: [:sanguimancy, :spell_hit]]},
+      {"AscendancyWitch2Notable6", "base_life_leech_from_all_spell_damage_permyriad", {:spell_leech_permyriad, 2000},
+       [:spell_leech], [requires: [:sanguimancy, :spell_hit]]},
     "16204" =>
-      {"AscendancyDruid2Notable7", "spirit_+_per_empty_charm_slot", 40, [:spirit], [conditions: [:empty_charm_slot]]},
+      {"AscendancyDruid2Notable7", "spirit_+_per_empty_charm_slot", {:spirit_per_empty_charm, 40}, [:spirit],
+       [conditions: [:empty_charm_slot]]},
     "62523" =>
-      {"AscendancyDruid2Notable1", "non_skill_base_all_damage_%_to_gain_as_random_element", 10,
-       [:seasonal_hit, :elemental_hit], [requires: [:damaging_hit]]},
+      {"AscendancyDruid2Notable1", "non_skill_base_all_damage_%_to_gain_as_random_element",
+       {:random_element_percent, 10}, [:seasonal_hit, :elemental_hit], [requires: [:damaging_hit]]},
     "45918" =>
-      {"passive_keystone_mind_over_matter", "keystone_mana_shield", 1, [:mana_defence], [conditions: [:remaining_mana]]},
+      {"passive_keystone_mind_over_matter", "keystone_mana_shield", {:mana_shield, 1}, [:mana_defence],
+       [conditions: [:remaining_mana]]},
     "18684" =>
-      {"passive_keystone_avatar_of_fire", "keystone_avatar_of_fire", 1, [:fire_only],
+      {"passive_keystone_avatar_of_fire", "keystone_avatar_of_fire", {:only_fire, 1}, [:fire_only],
        [prevents: @restrictions.only_fire]},
     "44017" =>
-      {"passive_keystone_resolute_technique", "resolute_technique", 1, [:doubled_accuracy],
+      {"passive_keystone_resolute_technique", "resolute_technique", {:resolute_technique, 1}, [:doubled_accuracy],
        [prevents: [:critical_hit, :spell_critical_base]]},
     "59451" =>
-      {"passive_keystone_withering_disintegration", "keystone_withering_disintegration", 1, [:no_damage_over_time],
-       [prevents: @restrictions.no_damage_over_time]},
+      {"passive_keystone_withering_disintegration", "keystone_withering_disintegration", {:no_damage_over_time, 1},
+       [:no_damage_over_time], [prevents: @restrictions.no_damage_over_time]},
     "51749" =>
-      {"passive_keystone_blood_magic", "keystone_blood_magic", 1, [:life_cost], [prevents: @restrictions.no_mana]},
+      {"passive_keystone_blood_magic", "keystone_blood_magic", {:no_mana, 1}, [:life_cost],
+       [prevents: @restrictions.no_mana]},
     "42680" =>
-      {"passive_keystone_fire_spells_to_chaos", "keystone_fire_spells_become_chaos_spells", 1,
+      {"passive_keystone_fire_spells_to_chaos", "keystone_fire_spells_become_chaos_spells", {:fire_spell_chaos, 1},
        [:chaos_spell_conversion], [prevents: [:unconverted_fire_spells]]}
   }
-  @grants %{
-    "20159" => {"AscendancyShadow1Notable4", "Metadata/Items/Gems/SkillGemAssassinsMark", "AssassinsMarkPlayer"},
-    "30233" =>
-      {"AscendancyHuntress3Notable7", "Metadata/Items/Gem/SkillGemAscendancyRitualSacrifice", "RitualSacrificePlayer"},
-    "8415" => {"AscendancyWitch2Notable3", "Metadata/Items/Gem/SkillGemAscendancyLifeRemnants", "LifeRemnantsPlayer"},
-    "52006" =>
-      {"AscendancyDuelist2Notable1", "Metadata/Items/Gems/SkillGemAscendancySquireCompanion", "SquireCompanionPlayer"},
-    "38813" =>
-      {"AscendancyHuntress3Notable8", "Metadata/Items/Gem/SkillGemAscendancyQueensProcession",
-       "QueensProcessionReservationPlayer"},
-    "37782" => {"AscendancyDruid1Notable5", "Metadata/Items/Gem/SkillGemAscendancyAlignFate", "AlignFatePlayer"},
-    "28745" => {"AscendancyDruid2Notable2", "Metadata/Items/Gems/SkillGemAscendancyApocalypse", "ApocalypsePlayer"}
-  }
+  @grants Checks.passive_grants()
   @grant_keys Map.keys(@grants)
+  @grant_sockets Map.merge(@grants, Checks.encounter_grants())
 
   # A grant belongs to one Ascendancy. A moved or demoted socket can
   # retain its internal skill ID while disappearing from Grants.options.
-  def grant_socket?(key, node) when key in @grant_keys do
-    {id, _, _} = @grants[key]
+  def grant_socket?(key, node) when is_map_key(@grant_sockets, key) do
+    {id, _, _} = @grant_sockets[key]
     branch = node["ascendancyId"]
 
     node["isNotable"] == true and is_binary(branch) and String.starts_with?(id, "Ascendancy" <> branch <> "Notable")
@@ -428,18 +457,19 @@ defmodule Yap.Calculations.Mechanics.Facts do
                ^gem <- source["granted_skill"],
                %{"effects" => [%{"id" => ^effect, "active_skill" => active} = main | _]} when is_map(active) <-
                  scaling[gem],
+               true <- Checks.provider?(gem, scaling[gem]["effects"]),
                true <- effect != "SquireCompanionPlayer" or Checks.squire?(scaling[gem]["effects"]),
                {outputs, opts} <- grant(effect, main, source["stats"], patch) do
-            fact({kind, key}, name, effect, outputs, opts)
+            fact({kind, key}, name, effect, outputs, [origin: gem] ++ opts)
           else
             _ -> nil
           end
 
         rule = @passives[key] ->
-          {expected, stat, value, outputs, opts} = rule
+          {expected, stat, {field, value}, outputs, opts} = rule
 
           if id == expected and source["stats"][stat] == value and additional_stats?(key, source["stats"], entry[:text]) do
-            fact({kind, key}, name, id, outputs, [modifies: %{stat => value}] ++ opts)
+            fact({kind, key}, name, id, outputs, [modifies: %{field => value}] ++ opts)
           end
 
         Passive.candidate?(id) ->
@@ -480,15 +510,14 @@ defmodule Yap.Calculations.Mechanics.Facts do
       {[:critical_weakness],
        [
          requires: [:pin_buildup],
-         conditions: [:marked_target, :immobilised_before_expiry],
-         modifies: %{mark_ms: 4000, stacks: 10}
+         conditions: [:marked_target, :immobilised_before_expiry]
        ]}
     end
   end
 
   defp grant("RitualSacrificePlayer", effect, stats, _) do
     if stats["head_hunt_without_a_corpse"] == 1 and
-         Context.constant?(effect, "head_hunt_%_life_to_remove_on_self_stab", 20) do
+         Values.constant?(effect, "head_hunt_%_life_to_remove_on_self_stab", 20) do
       {[:ritual_sacrifice], [conditions: [:rare_corpse_or_life_cost], modifies: %{life_percent: 20}]}
     end
   end
@@ -498,13 +527,13 @@ defmodule Yap.Calculations.Mechanics.Facts do
      [
        owner: :squire,
        conditions: [:own_weapon, :own_socket],
-       modifies: %{levels_below_player: 1, recent_window_ms: 8000}
+       modifies: %{recent_window_ms: 8000}
      ]}
   end
 
   defp grant("QueensProcessionReservationPlayer", effect, _, patch) do
     if Checks.procession?(effect, patch) do
-      {[:sprint_self_hit], [conditions: [:ritual_unlock, :sprint_contact], modifies: %{interval_ms: 300}]}
+      {[:sprint_self_hit], [conditions: [:ritual_unlock, :sprint_contact]]}
     end
   end
 
@@ -524,24 +553,33 @@ defmodule Yap.Calculations.Mechanics.Facts do
   def restriction?(flag), do: is_map_key(@restrictions, flag)
 
   def unique(key, item, flags, grants, scaling) do
-    parts = for id <- grants, effect <- scaling[id]["effects"] || [], into: %{}, do: {effect["id"], effect}
+    {origin, primary, parts} =
+      with [provider] <- grants,
+           [primary | _] = effects <- scaling[provider]["effects"],
+           true <- Checks.provider?(provider, effects) do
+        {provider, primary, Map.new(effects, &{&1["id"], &1})}
+      else
+        _ -> {nil, nil, %{}}
+      end
+
     source = {:unique, key}
     name = item["name"]
 
     cond do
-      item["game_id"] == "Gloomform" and
-          Checks.illusion?(parts["ShadowIllusionPlayer"], parts["ExplodeShadowIllusionPlayer"]) ->
+      item["game_id"] == "Gloomform" and primary["id"] == "ShadowIllusionPlayer" and
+          Checks.illusion?(primary, parts["ExplodeShadowIllusionPlayer"]) ->
         fact(source, name, "ShadowIllusionPlayer", [:illusion],
+          origin: origin,
           requires: [:sprint_self_hit],
           conditions: [:self_hit_qualifies]
         )
 
-      item["game_id"] == "The Hallowed Monarch" and Checks.link?(parts["HolyflameLinkPlayer"]) ->
+      item["game_id"] == "The Hallowed Monarch" and Checks.link?(primary) ->
         fact(source, name, "HolyflameLinkPlayer", [:linked_fire],
+          origin: origin,
           owner: :linked_ally,
           requires: [:ally_attack],
-          conditions: [:maintain_link],
-          modifies: %{player_life_percent: 2}
+          conditions: [:maintain_link]
         )
 
       :all_hit_damage in flags and :no_elemental_ailments in flags ->
@@ -571,11 +609,15 @@ defmodule Yap.Calculations.Mechanics.Facts do
         fact(source, name, item["game_id"], [:two_companions], conditions: [:different_types, :spirit_available])
 
       item["game_id"] == "Nightscale" ->
-        scales = parts["SirensScalesPlayer"]
+        scales = primary
 
-        with low when is_integer(low) and low < 0 <- Context.value(scales, "skill_physical_damage_taken_+", 1),
-             cost when is_integer(cost) and cost > 0 <- Context.value(scales, "skill_mana_degeneration_per_minute", 1) do
-          fact(source, name, "SirensScalesPlayer", [:physical_reduction], conditions: [:sustained_mana])
+        with %{"id" => "SirensScalesPlayer"} <- scales,
+             low when is_integer(low) and low < 0 <- Values.value(scales, "skill_physical_damage_taken_+", 1),
+             cost when is_integer(cost) and cost > 0 <- Values.value(scales, "skill_mana_degeneration_per_minute", 1) do
+          fact(source, name, "SirensScalesPlayer", [:physical_reduction],
+            origin: origin,
+            conditions: [:sustained_mana]
+          )
         else
           _ -> nil
         end

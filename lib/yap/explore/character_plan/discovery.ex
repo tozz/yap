@@ -7,7 +7,7 @@ defmodule Yap.Explore.CharacterPlan.Discovery do
   The search, refinement and save paths all recheck the same equipment,
   allocated providers, sockets and encounter. Nothing is auto-equipped.
   """
-  alias Yap.Calculations.Mechanics.Index
+  alias Yap.Calculations.Mechanics.{Index, Uses}
   alias Yap.Calculations.{Profiles, Progression, SkillRole}
   alias Yap.Gems.Scaling
   alias Yap.Explore.CharacterPlan.Granted
@@ -55,20 +55,11 @@ defmodule Yap.Explore.CharacterPlan.Discovery do
   end
 
   defp direction(ctx, index, path, opts) do
-    finish = List.last(path)
-
-    cond do
-      :suppress_regeneration in finish.produces ->
-        curse(ctx, index, path, opts)
-
-      :extra_knives in finish.produces and produces?(path, :eclipse) ->
-        attack(ctx, index, path, opts)
-
-      :linked_fire in finish.produces or :illusion in finish.produces ->
-        granted(ctx, index, path, finish, opts)
-
-      true ->
-        []
+    case Uses.direction(path) do
+      :self_cast_curse -> curse(ctx, index, path, opts)
+      :extra_knives -> attack(ctx, index, path, opts)
+      role when role in [:linked_fire, :illusion] -> granted(ctx, index, path, List.last(path), opts)
+      nil -> []
     end
   end
 
@@ -77,6 +68,7 @@ defmodule Yap.Explore.CharacterPlan.Discovery do
   defp extensions(ctx, index, path, opts) do
     index
     |> Index.extensions(path, opts)
+    |> Enum.filter(&(:recommend in &1.capabilities))
     |> Enum.filter(fn
       %{source: {:unique, key}} ->
         entry = ctx.picker.items[key]
@@ -242,7 +234,7 @@ defmodule Yap.Explore.CharacterPlan.Discovery do
       {event, note} =
         if :linked_fire in finish.produces do
           {:linked_fire,
-           "Keep Holyflame Link on the Squire. The link adds base Fire damage to its attacks, plus 2% of your maximum Life rounded down."}
+           "Keep Holyflame Link on the Squire. The link adds base Fire damage to its attacks, plus #{finish.modifies.player_life_percent}% of your maximum Life rounded down."}
         else
           {:illusion,
            "A hit while sprinting can trigger Shadow Illusion. Verify whether mitigated self-hits count before relying on explosions."}

@@ -12,14 +12,17 @@ defmodule Yap.Calculations.Branches do
   def prepare(tree, request, profile) do
     available =
       for key <- request.ordinary,
-          node = tree.nodes[key],
-          node["isFree"] != true,
-          node["isKeystone"] != true,
-          not is_map_key(tree.choices["options"], key),
+          optional?(tree, key),
           into: MapSet.new(),
           do: key
 
     Map.put(profile, :available, available)
+  end
+
+  @doc "An ordinary socket that the planner can add without a manual choice."
+  def optional?(tree, key) do
+    node = tree.nodes[key]
+    node["isFree"] != true and node["isKeystone"] != true and not is_map_key(tree.choices["options"], key)
   end
 
   # Try the neighbourhood first. A complete tree can still reach a

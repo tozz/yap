@@ -5,6 +5,7 @@ defmodule Yap.Calculations.Synergies.Checks do
   No damage or uptime estimate is inferred from a legal socket.
   """
   alias Yap.Calculations.{Mechanics, Report, Viper}
+  alias Yap.Calculations.Mechanics.Values
   alias Yap.Calculations.Synergies.{Evidence, Hit, Sequence, Triggers}
 
   def linked_skill(input, row, skill \\ %{}) do
@@ -555,12 +556,6 @@ defmodule Yap.Calculations.Synergies.Checks do
   # Only the primary support effect modifies the linked player skill.
   # A separate triggered effect has its own damage restrictions.
   defp stats(supports) do
-    for effect <- supports,
-        set <- effect["stat_sets"],
-        set["id"] == effect["id"],
-        stat <- set["static"]["stats"] || [],
-        stat["type"] in ["constant", "implicit"],
-        into: %{},
-        do: {stat["id"], stat["value"]}
+    Enum.reduce(supports, %{}, fn effect, stats -> Map.merge(stats, Values.constants(effect)) end)
   end
 end

@@ -7,18 +7,17 @@ defmodule Yap.Calculations.Interactions.Resources do
 
   import Yap.Calculations.Interactions.Context
   alias Yap.Calculations.Interactions.Timing
+  alias Yap.Calculations.Mechanics.{Support, Uses, Values}
 
   @archmage "ArchmagePlayer"
-  @spells ~w(ArcPlayer SparkPlayer EssenceDrainPlayer ContagionPlayer IceNovaPlayer FrostboltPlayer FireballPlayer CometPlayer)
+  @spells Uses.burst_spells()
 
   def applies?(ctx), do: Enum.any?(@spells, &skill(ctx, &1))
   def kills?(_ctx), do: false
 
   def evaluate(ctx, values) do
     for id <- @spells, row = ctx.skills[id] do
-      with %{"is_manually_casted" => true, "types" => types} <- row.main["active_skill"],
-           true <- "Spell" in types and "Channel" not in types,
-           %{"Mana" => _} = costs when map_size(costs) == 1 <- row.main["per_level"][to_string(row.rank)]["costs"],
+      with true <- Uses.burst?(row.main, row.rank),
            %{} = p <- burst(ctx, values, row) do
         summary =
           if p.paid == 0 do
@@ -45,6 +44,8 @@ defmodule Yap.Calculations.Interactions.Resources do
 
   # Unknown recovery can sustain an expensive skill. It cannot cover a
   # positive Life payment when maximum Life itself is fixed at one.
+  def payable(_, {:error, _} = error), do: error
+
   def payable(ctx, %{life: life}) do
     if life > 0 and has?(ctx, :fixed_life) do
       {:error, "A Life cost cannot be paid with one maximum Life."}
@@ -59,17 +60,14 @@ defmodule Yap.Calculations.Interactions.Resources do
   def check_skills(input, %{totals: %{fixed_life: n}} = report, rows, gems) when n > 0 do
     ctx = build(input, report, rows, gems, [])
 
-    case Enum.find(ordered_skills(ctx), &requires_life?(ctx, &1)) do
-      nil -> :ok
-      row -> {:error, {:blocked, "#{row.name} costs Life. You cannot pay that cost with one maximum Life."}}
-    end
+    Enum.find_value(ordered_skills(ctx), :ok, &payment_problem(ctx, &1))
   end
 
   def check_skills(_, _, _, _), do: :ok
 
-  defp requires_life?(ctx, %{reason: nil, main: %{"active_skill" => %{"is_manually_casted" => true}}} = row) do
+  defp payment_problem(ctx, %{reason: nil, main: %{"active_skill" => %{"is_manually_casted" => true}}} = row) do
     types = row.main["active_skill"]["types"] || []
-    costs = Map.merge(row.main["static"]["costs"] || %{}, row.main["per_level"][to_string(row.rank)]["costs"] || %{})
+    costs = Values.costs(row.main, row.rank)
 
     kind =
       cond do
@@ -78,14 +76,19 @@ defmodule Yap.Calculations.Interactions.Resources do
         true -> :skill
       end
 
-    upfront = split(ctx, row, costs["Mana"] || 0, 0, kind, costs["Life"] || 0)
-    ongoing = split(ctx, row, costs["ManaPerMinute"] || 0, 0, kind, costs["LifePerMinute"] || 0)
-
-    Map.get(row.checked.stats, "supported_skill_is_triggered", 0) <= 0 and
-      (floor(upfront.life + 1.0e-8) > 0 or ongoing.life > 0)
+    with true <- Map.get(row.checked.stats, "supported_skill_is_triggered", 0) <= 0,
+         %{} = upfront <- split(ctx, row, costs["Mana"] || 0, 0, kind, costs["Life"] || 0),
+         %{} = ongoing <- split(ctx, row, costs["ManaPerMinute"] || 0, 0, kind, costs["LifePerMinute"] || 0) do
+      if floor(upfront.life + 1.0e-8) > 0 or ongoing.life > 0 do
+        {:error, {:blocked, "#{row.name} costs Life. You cannot pay that cost with one maximum Life."}}
+      end
+    else
+      {:error, reason} -> {:error, {:blocked, "#{row.name} · #{reason}"}}
+      _ -> nil
+    end
   end
 
-  defp requires_life?(_, _), do: false
+  defp payment_problem(_, _), do: nil
 
   def fields(ctx) do
     [
@@ -119,11 +122,7 @@ defmodule Yap.Calculations.Interactions.Resources do
     effect = skill(ctx, @archmage)
 
     if effect && reserved?(ctx, @archmage) && not has?(ctx, :no_mana) do
-      case value(
-             effect,
-             "archmage_max_mana_permyriad_to_add_to_non_channelled_spell_mana_cost",
-             ctx.skills[@archmage].rank
-           ) do
+      case Values.ranked(effect, :mana_cost_permyriad, ctx.skills[@archmage].rank) do
         rate when is_integer(rate) -> {:ok, values.mana * rate / 10000}
         _ -> :error
       end
@@ -133,12 +132,15 @@ defmodule Yap.Calculations.Interactions.Resources do
   end
 
   def cost(ctx, row, base, extra \\ 0) do
-    split(ctx, row, base, extra) |> Map.new(fn {k, value} -> {k, floor(value + 1.0e-8)} end)
+    rounded(split(ctx, row, base, extra))
   end
 
   def attack_cost(ctx, row, base) do
-    split(ctx, row, base, 0, :attack) |> Map.new(fn {k, value} -> {k, floor(value + 1.0e-8)} end)
+    rounded(split(ctx, row, base, 0, :attack))
   end
+
+  defp rounded({:error, _} = error), do: error
+  defp rounded(cost), do: Map.new(cost, fn {k, value} -> {k, floor(value + 1.0e-8)} end)
 
   def continuous(ctx, base, seconds) do
     split(ctx, %{links: []}, base, 0)
@@ -152,39 +154,40 @@ defmodule Yap.Calculations.Interactions.Resources do
   # Split the base cost before applying
   # resource-specific modifiers. A continuous Link pays per minute.
   defp split(ctx, row, base, extra, kind \\ :spell, life_cost \\ 0) do
-    factor =
-      Enum.reduce(row.links, multiplier(row, "support_inspiration_cost_+%_final"), fn link, f ->
-        f * (link["static"]["cost_multiplier"] || 100) / 100
-      end)
+    case Support.payment(row.links) do
+      {:error, _} = error -> error
+      payment -> amounts(ctx, payment, base, extra, kind, life_cost)
+    end
+  end
 
+  defp amounts(ctx, payment, base, extra, kind, life_cost) do
     transfer =
       if has?(ctx, :no_mana) do
         100
       else
         converted =
-          stat(ctx, "base_skill_cost_life_instead_of_mana_%") +
-            if(kind == :spell, do: stat(ctx, "spells_cost_life_instead_of_mana_%"), else: 0) +
-            support(row, "base_skill_cost_life_instead_of_mana_%")
+          stat(ctx, :cost_as_life) +
+            if(kind == :spell, do: stat(ctx, :spell_cost_as_life), else: 0) +
+            payment.transfer
 
         min(100, max(0, converted))
       end
 
-    life = if stat(ctx, "skill_cost_base_life_equal_to_base_mana") == 1, do: base, else: 0
+    life = if stat(ctx, :base_life_per_mana) == 1, do: base, else: 0
 
     mana = (base + extra) * (100 - transfer) / 100
     life = life_cost + life + (base + extra) * transfer / 100
 
     general =
-      stat(ctx, "base_skill_cost_efficiency_+%") + Map.get(ctx.totals, :cost_efficiency, 0) +
-        if(kind == :attack, do: stat(ctx, "base_attack_skill_cost_efficiency_+%"), else: 0)
+      stat(ctx, :cost_efficiency) + Map.get(ctx.totals, :cost_efficiency, 0) +
+        if(kind == :attack, do: stat(ctx, :attack_cost_efficiency), else: 0)
 
-    specific = support(row, "base_mana_cost_efficiency_+%")
-    mana_eff = max(1, 100 + general + stat(ctx, "base_mana_cost_efficiency_+%") + specific)
+    mana_eff = max(1, 100 + general + stat(ctx, :mana_cost_efficiency) + payment.mana_efficiency)
     life_eff = max(1, 100 + general)
 
     %{
-      mana: mana * factor * max(0, 100 - stat(ctx, "base_mana_cost_-%")) / mana_eff,
-      life: life * factor * max(0, 100 + stat(ctx, "base_life_cost_+%")) / life_eff
+      mana: mana * payment.factor * max(0, 100 - stat(ctx, :mana_cost_reduction)) / mana_eff,
+      life: life * payment.factor * max(0, 100 + stat(ctx, :life_cost)) / life_eff
     }
   end
 
@@ -198,14 +201,14 @@ defmodule Yap.Calculations.Interactions.Resources do
     remaining = life - cost.life * paid
 
     hit = Map.get(values, :damage, 0)
-    shield = stat(ctx, "keystone_mana_shield") == 1
-    harmony = stat(ctx, "hit_damage_remove_from_mana_before_life_while_mana_higher_than_life") == 1
+    shield = stat(ctx, :mana_shield) == 1
+    harmony = stat(ctx, :harmony) == 1
 
     redirect =
       if shield or (harmony and mana > remaining) do
         100
       else
-        min(100, stat(ctx, "base_damage_removed_from_mana_before_life_%"))
+        min(100, stat(ctx, :mana_before_life))
       end
 
     diverted = min(mana, div(hit * redirect, 100))
@@ -234,7 +237,7 @@ defmodule Yap.Calculations.Interactions.Resources do
     [
       "Estimated rank #{p.rank} cost per cast · #{describe(p.cost)}. #{p.base} base Mana" <>
         if(p.extra > 0, do: " plus #{number(p.extra)} from Archmage before other modifiers.", else: "."),
-      if(stat(ctx, "skill_cost_base_life_equal_to_base_mana") == 1,
+      if(stat(ctx, :base_life_per_mana) == 1,
         do: "Sanguimancy adds a Life cost based on the base Mana cost."
       ),
       if(p.cooldown, do: "#{p.cooldown.support} allows #{p.cooldown.stored} stored uses before waiting for recovery."),

@@ -473,4 +473,44 @@ defmodule Yap.Calculations.MechanicsIndexTest do
         into: MapSet.new(),
         do: key
   end
+
+  test "each playable branch uses only evidence in its pinned inventory, including overrides" do
+    alias Yap.Calculations.Mechanics.{Catalogue, Knowledge}
+
+    for pin <- Catalogue.pins(), pin.version in ~w(1.0.0c 1.0.1) do
+      {:ok, tree} = Trees.fetch(pin.tree)
+      {:ok, gear} = Yap.Gear.fetch(pin.gear)
+      {:ok, %{"gems" => gems}} = Gems.fetch(pin.gems)
+      inventory = Catalogue.load(pin).knowledge
+
+      for {class, character} <- tree.classes, branch <- character["ascendancies"] do
+        draft = %{
+          class: class,
+          revision: pin.tree,
+          gem_revision: pin.gems,
+          gear_revision: pin.gear,
+          version: pin.version,
+          ascendancy: branch["id"]
+        }
+
+        runtime = Index.load(%{draft: draft, gems: gems, tree: tree, gear: gear})
+        assert runtime.revision == inventory.revision
+        assert runtime.changed == []
+        assert map_size(runtime.facts) > 0
+
+        for {{kind, key} = source, entries} <- runtime.knowledge.effects, fact <- entries do
+          id =
+            cond do
+              kind not in [:ascendancy, :passive] -> source
+              branch["overrides"][key] -> {:override, branch["id"] <> "/" <> key}
+              character["overrides"][key] -> {:override, class <> "/" <> key}
+              true -> source
+            end
+
+          assert %{fact | source: id} in Knowledge.effects(inventory, id),
+                 inspect({pin.version, branch["id"], id, fact.category})
+        end
+      end
+    end
+  end
 end

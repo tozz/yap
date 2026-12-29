@@ -7,21 +7,15 @@ defmodule Yap.Explore.CombatLinks do
   alias Yap.Builds.Skills
   alias Yap.Gems
 
-  @physical ~w(SupportGemHeft SupportGemBrutalityTwo SupportGemBrutality)
-  @poison ~w(SupportGemDeadlyPoisonTwo SupportGemDeadlyPoison SupportGemComorbidity SupportGemSwiftAfflictionTwo SupportGemSwiftAffliction)
+  alias Yap.Calculations.Mechanics.Support
 
-  def available?("SkillGem" <> name) when name in ~w(WhirlingBlades EtherealKnives ViperStrike IceShot LightningArrow),
-    do: true
-
-  def available?(_), do: false
+  def available?(key), do: Support.combat_links(key) != []
 
   def options(%{supports: true, combat: %{skill: key, goal: goal, rows: rows}} = ctx) when goal != "survival" do
     with true <- available?(key),
          %{"supports" => links, "set" => set} when length(links) < 5 <- Enum.find(rows, &(&1["id"] == key)),
          {:ok, %{"gems" => gems}} <- Gems.fetch(ctx.ws.plan["gem_revision"]) do
-      ids = if key == "SkillGemViperStrike", do: @poison ++ @physical, else: @physical
-
-      for id <- ids,
+      for id <- Support.combat_links(key),
           gem = gems[id],
           support = %{skill: key, set: set, id: id, name: gem["name"], tier: gem["level"], attack: gems[key]["name"]},
           proposed = add(rows, support),

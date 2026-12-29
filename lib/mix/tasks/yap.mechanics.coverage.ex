@@ -1,19 +1,22 @@
 defmodule Mix.Tasks.Yap.Mechanics.Coverage do
   use Mix.Task
-  alias Yap.Calculations.Mechanics.{Catalogue, Coverage}
+  alias Yap.Calculations.Mechanics.{Catalogue, Coverage, Uses}
 
   @shortdoc "Report server-side mechanical coverage and changes between installed exports"
   @moduledoc """
   Compare the latest installed export with the preceding complete export.
   Use --version 1.0.0c to inspect a particular tree and its latest matching
   catalogues. Use --json to list changes, or --json --details to list every
-  source. The report never includes raw scaling, account data or builds.
+  source and the capabilities of its effects. Add --gaps to group repeated
+  unrecognized stat IDs on unmapped passives and primary supports. The
+  report never includes raw scaling, account data or builds.
   """
   @requirements ["app.start"]
 
   @impl true
   def run(args) do
-    {opts, []} = OptionParser.parse!(args, strict: [version: :string, json: :boolean, details: :boolean])
+    {opts, []} =
+      OptionParser.parse!(args, strict: [version: :string, json: :boolean, details: :boolean, gaps: :boolean])
 
     if opts[:json] do
       json(opts)
@@ -53,9 +56,25 @@ defmodule Mix.Tasks.Yap.Mechanics.Coverage do
 
     for {kind, counts} <- Enum.sort(report.counts) do
       line = counts |> Enum.sort() |> Enum.map_join(", ", fn {name, n} -> "#{name} #{n}" end)
+      coverage = Enum.map_join(Uses.all(), ", ", &"#{&1} #{report.capabilities[kind][&1]}")
       Mix.shell().info("  #{kind} · #{line}")
+      Mix.shell().info("    #{coverage}")
     end
 
-    Mix.shell().info("Use --json --details for source identities. An indexed source can still have unmodelled effects.")
+    if report.pending == [] do
+      Mix.shell().info("Each capability counts a source once. An effect can have several capabilities.")
+      Mix.shell().info("Use --json --details for individual effects or --gaps for repeated unrecognized stats.")
+
+      for change <- Enum.take(report.regressions, 10), effect <- change.lost_effects do
+        name = effect[:subject] || List.first(effect[:produces] || []) || effect.category
+        Mix.shell().info("  #{change.name} (#{change.key}) · #{name} · lost #{Enum.join(effect.lost, ", ")}")
+      end
+
+      for gap <- Enum.take(Map.get(report, :gaps, []), 20) do
+        Mix.shell().info(
+          "  #{gap.kind} · #{gap.stat} · #{gap.count} sources · examples #{Enum.join(gap.samples, ", ")}"
+        )
+      end
+    end
   end
 end

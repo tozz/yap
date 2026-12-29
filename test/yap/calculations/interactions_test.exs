@@ -922,4 +922,70 @@ defmodule Yap.Calculations.InteractionsTest do
     assert {:error, {:blocked, reason}} = check.(put_in(input, path, %{"LifePerMinute" => rate}))
     assert reason =~ "Bonestorm"
   end
+
+  test "an unverified linked payment cannot turn an impossible one-Life cast into a working Mana cast" do
+    alias Yap.Calculations.Interactions.Resources
+
+    for key <- ~w(SupportGemLifetap SupportGemAtaluiBloodletting) do
+      rows = [row("SkillGemArc", [key])]
+      input = prepare(rows, %{}, ~w(56349))
+      {:ok, %{"gems" => gems}} = Gems.fetch(input.scaling_revision)
+      check = fn input -> Resources.check_skills(input, Calculations.evaluate(input), rows, gems) end
+      assert {:error, {:blocked, _}} = check.(input)
+      assert %{paid: 0, cost: %{mana: 0, life: life}} = facts(run(input), "SkillGemArc")
+      assert life > 0
+
+      path = [gems[key]["id"], "effects", Access.at(0)]
+      changed = %{input | scaling: put_in(input.scaling, path ++ ["static", "cost_multiplier"], 120)}
+      assert {:error, {:blocked, _}} = check.(changed)
+      assert %{status: :unavailable} = facts(run(changed), "SkillGemArc")
+
+      changed = %{input | scaling: put_in(input.scaling, path ++ ["support_gem", "excluded_types"], [])}
+      assert {:error, {:blocked, _}} = check.(changed)
+      assert %{status: :unavailable} = facts(run(changed), "SkillGemArc")
+    end
+  end
+
+  test "a curse support cannot borrow a trigger from another link on the same row" do
+    rows = [row("SkillGemDespair", ~w(SupportGemImpendingDoomTwo SupportGemFocusedCurse))]
+    input = prepare(rows, %{})
+    assert %{trigger: :removal, events: 1} = facts(run(input), "SkillGemDespair")
+    [spell] = input.skills
+    doom = Enum.find(spell.supports, &String.ends_with?(&1, "ImpendingDoomTwo"))
+    focus = Enum.find(spell.supports, &String.ends_with?(&1, "FocusedCurse"))
+    [primary, trigger] = input.scaling[doom]["effects"]
+
+    changed =
+      input.scaling
+      |> put_in([doom, "effects"], [primary])
+      |> update_in([focus, "effects"], &(&1 ++ [trigger]))
+
+    assert %{status: :unavailable} = facts(run(%{input | scaling: changed}), "SkillGemDespair")
+  end
+
+  test "an on-use pool loss blocks the after-burst estimate even with a known cooldown" do
+    key = "SkillGemArc"
+    input = prepare([row(key, ~w(SupportGemHourglass SupportGemAtzirisImpatience))], %{})
+    result = run(input, :packs, %{"life" => "1000", "mana" => "1000", "casts" => "1"})
+    assert %{status: :unavailable} = facts(result, key)
+    assert Enum.find(result.results, &(&1.key == key)).summary =~ "resource loss"
+  end
+
+  test "Payload slows grenade recharge before awarding Glory for boss hits" do
+    slots = %{"main1" => item("base:Metadata/Items/Weapons/TwoHandWeapons/Crossbows/FourCrossbow1")}
+
+    for v <- Trees.versions() do
+      glory = fn supports ->
+        rows = [row("SkillGemExplosiveGrenade", supports), row("SkillGemWarBanner")]
+        input = prepare(rows, slots, [], revision: v.revision)
+        facts(run(input, :boss, %{"hits" => "2"}), "WarBannerReservationPlayer").glory
+      end
+
+      # Three stored uses and five recharges. At 30% recovery only one
+      # recharge fits, and a chance to explode twice is not a second use.
+      assert glory.([]) == 80
+      # Hits at 0, 0.5, 1 and 17 seconds. Two Glory decay in the gap.
+      assert glory.(["SupportGemPayload"]) == 38
+    end
+  end
 end

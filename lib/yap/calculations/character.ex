@@ -24,6 +24,17 @@ defmodule Yap.Calculations.Character do
     {:body_shield_as_life, "body", :shield, :life}
   ]
 
+  # A modifier may affect a calculated goal without having its own
+  # selectable weight. Its actual marginal value still depends on gear.
+  @bonuses @keys ++
+             Enum.map(@transfers, &elem(&1, 0)) ++
+             ~w(life_percent final_life life_per_four_dex life_to_shield shield_per_life
+       armour_percent evasion_percent shield_percent armour_evasion_final
+       evasion_per_ten_int evasion_as_armour armour_from_strength_requirements
+       body_armour_percent body_armour_final body_evasion_percent body_shield_percent
+       helmet_shield_percent shield_defences_percent focus_shield_percent quarterstaff_defences_percent)a
+  def rating_bonus?(stat), do: stat in @bonuses
+
   def estimates(input, assessment, gaps) do
     if supported?(input) do
       %{totals: stats, active: active, verified_totals: reliable, provisional: provisional} = assessment

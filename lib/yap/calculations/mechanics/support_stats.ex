@@ -1,0 +1,154 @@
+defmodule Yap.Calculations.Mechanics.SupportStats do
+  @moduledoc """
+  Primary support stats used by the rank, timing and encounter readers.
+  These effects can be measured in isolation. They never qualify a
+  whole support for weapon damage or select a legal host by themselves.
+  """
+
+  alias Yap.Calculations.Mechanics.{Checks, Facts, Values}
+
+  @levels [
+    rank: {"supported_active_skill_gem_level_+", :active_skill},
+    physical_rank: {"supported_physical_skill_gem_level_+", :physical_skill},
+    lightning_rank: {"supported_lightning_skill_gem_level_+", :lightning_skill},
+    fire_rank: {"supported_fire_skill_gem_level_+", :fire_skill},
+    cold_rank: {"supported_cold_skill_gem_level_+", :cold_skill},
+    chaos_rank: {"supported_chaos_skill_gem_level_+", :chaos_skill},
+    minion_rank: {"supported_minion_skill_gem_level_+", :minion_skill}
+  ]
+  @alone [
+    solo_rank: {"supported_active_skill_gem_level_+_if_no_other_supports", :only_support},
+    pair_rank: {"supported_active_skill_gem_level_+_if_one_other_support", :one_other_support},
+    trio_rank: {"supported_active_skill_gem_level_+_if_two_other_supports", :two_other_supports}
+  ]
+  @ranks for {field, {id, condition}} <- @levels ++ @alone, into: %{}, do: {field, {id, :add, condition}}
+  @stats Map.merge(@ranks, %{
+           extra_uses: {"added_cooldown_count_if_not_instant", :add, :non_instant_cooldown},
+           double_uses: {"support_double_number_of_cooldown_uses", :double, :cooldown},
+           recovery: {"support_cooldown_reduction_cooldown_recovery_+%", :increase, :cooldown},
+           cooldown_speed: {"base_cooldown_speed_+%", :increase, :cooldown},
+           recovery_final: {"base_cooldown_speed_+%_final", :multiply, :cooldown},
+           added_projectiles: {"number_of_additional_projectiles", :add, :projectiles},
+           longer: {"support_more_duration_skill_effect_duration_+%_final", :multiply, :skill_duration},
+           shorter: {"support_reduced_duration_skill_effect_duration_+%_final", :multiply, :skill_duration},
+           limit_duration: {"support_limit_skill_effect_duration_+%_final", :multiply, :skill_duration},
+           extra_limit: {"base_limit_+", :add, :curse_zone},
+           ritual_delay: {"support_ritual_curse_curse_delay_+%_final", :multiply, :curse_delay},
+           glory_cost: {"support_glory_required_+%_final", :multiply, :glory_required},
+           remnant_effect: {"remnant_effect_+%", :increase, :remnant_pickup},
+           remnant_delay_ms: {"remnant_delay_X_ms", :add, :create_remnant},
+           extra_remnant: {"chance_%_to_create_additional_remnant", :chance, :create_remnant},
+           remnant_to_allies: {"remnants_affect_allies_in_presence_instead", :transfer, :remnant_pickup}
+         })
+
+  @by_id for {field, {id, op, condition}} <- @stats, into: %{}, do: {id, {field, op, condition}}
+
+  @loss "lose_%_of_life_es_and_mana_when_skill_is_used"
+
+  def pool_loss?(%{"id" => "SupportAtzirisImpatiencePlayer"}), do: true
+  def pool_loss?(link), do: Enum.any?(Values.primary(link)["static"]["stats"] || [], &(&1["id"] == @loss))
+
+  def key(field), do: elem(Map.fetch!(@stats, field), 0)
+
+  def levels(links) do
+    extra =
+      case length(links) do
+        n when n in 1..3 -> [Enum.at(@alone, n - 1)]
+        _ -> []
+      end
+
+    for link <- links, {_, {id, _}} <- extra ++ @levels, reduce: 0 do
+      level -> level + (Values.value(link, id) || 0)
+    end
+  end
+
+  def timer(%{"static" => %{"cooldown" => ms, "stored_uses" => stock}} = effect)
+      when is_integer(ms) and ms > 0 and is_integer(stock) and stock > 0 do
+    if "Cooldown" in (effect["support_gem"]["added_types"] || []) do
+      %{cooldown_ms: ms, stored_uses: stock}
+    end
+  end
+
+  def timer(_), do: nil
+
+  def provider?(
+        key,
+        %{"id" => id, "kind" => "support"} = gem,
+        [%{"is_support" => true, "support_gem" => link} = main | _] = parts
+      )
+      when is_map(link) do
+    id in ["Metadata/Items/Gems/" <> key, "Metadata/Items/Gem/" <> key] and
+      Checks.distinct?(parts) and Checks.reservation?(gem, main) and compatible?(gem, link)
+  end
+
+  def provider?(_, _, _), do: false
+
+  def effects({:support, key} = source, %{"id" => id} = gem, [main | _] = parts) do
+    if provider?(key, gem, parts) do
+      base = %Facts{
+        source: source,
+        origin: id,
+        effect: main["id"],
+        name: gem["name"],
+        category: :support_stat,
+        capabilities: [:recognize, :calculate, :combat]
+      }
+
+      stats = Values.constants(main)
+
+      fields =
+        for {stat, n} <- stats,
+            {field, op, condition} <- [@by_id[stat]],
+            n != 0 and (op not in [:double, :transfer] or n == 1) do
+          %{
+            base
+            | subject: field,
+              operation: op,
+              conditions: [:linked_skill, condition],
+              owner: if(field == :remnant_to_allies, do: :allies, else: :player),
+              modifies: %{field => n}
+          }
+        end
+
+      # A loss on use is distinct from a skill cost. The timer can
+      # still be measured while the post-use pools remain unknown.
+      fields =
+        case stats[@loss] do
+          n when is_integer(n) and n in 1..100 ->
+            loss = %{
+              base
+              | subject: :pool_loss,
+                operation: :lose,
+                conditions: [:linked_skill],
+                triggers: [:skill_use],
+                capabilities: [:recognize],
+                modifies: %{maximum_life_percent: n, maximum_mana_percent: n, maximum_shield_percent: n}
+            }
+
+            [loss | fields]
+
+          _ ->
+            fields
+        end
+
+      case timer(main) do
+        nil ->
+          fields
+
+        timing ->
+          [%{base | subject: :cooldown, operation: :grant, conditions: [:linked_skill], timing: timing} | fields]
+      end
+    else
+      []
+    end
+  end
+
+  def effects(_, _, _), do: []
+
+  defp compatible?(gem, link) do
+    gem["allowed"] == (link["allowed_types"] || []) and
+      gem["excluded"] == (link["excluded_types"] || []) and
+      gem["adds"] == (link["added_types"] || []) and
+      gem["minions"] == (link["added_minion_types"] || [])
+  end
+end

@@ -5,6 +5,7 @@ defmodule Yap.Calculations.Grants do
   an extra gem in the player's sockets.
   """
   alias Yap.Calculations.{Objective, Passives}
+  alias Yap.Calculations.Mechanics.Knowledge
   alias Yap.Gems.Scaling
 
   def options(%{tree: tree, gear: gear, draft: d}) do
@@ -20,19 +21,18 @@ defmodule Yap.Calculations.Grants do
     scaling = Scaling.fetch(d.gem_revision, Enum.uniq(Enum.map(candidates, &elem(&1, 3))))
 
     for {branch, key, provider, id} <- candidates,
-        %{"effects" => [%{"active_skill" => active, "id" => effect} | _]} <- [scaling[id]],
-        is_binary(active["display_name"]) and is_list(active["types"]) and is_list(active["weapon_restrictions"]) do
+        grant = Knowledge.grant(id, scaling[id]) do
       %{
         key: key,
         branch: branch["id"],
         ascendancy: branch["name"],
         provider: provider,
-        name: display_name(active["display_name"], provider),
+        name: display_name(grant.name, provider),
         label: tree_label(tree, character, branch, key),
         id: id,
-        effect: effect,
-        weapons: active["weapon_restrictions"],
-        types: active["types"]
+        effect: grant.effect,
+        weapons: grant.weapons,
+        types: grant.types
       }
     end
     |> Enum.sort_by(&{&1.ascendancy, &1.name, &1.key})

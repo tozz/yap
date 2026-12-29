@@ -9,14 +9,22 @@ defmodule Yap.Calculations.Ascendancy do
 
   def verified(tree, request, entries, input) do
     for key <- request.asc,
-        node = tree.nodes[key],
-        node["isKeystone"] != true and node["isNotable"] != true and node["isFree"] != true,
-        (node["grantedPassivePoints"] || 0) == 0,
-        not is_map_key(tree.choices["conversions"], key),
-        bonuses = Rules.verified_bonuses(entries[key], input),
+        bonuses = minor_bonuses(tree, key, entries[key], input),
         map_size(bonuses) > 0,
         into: %{},
         do: {key, bonuses}
+  end
+
+  @doc "Only verified, optional minor bonuses qualify as independent Ascendancy purchases."
+  def minor_bonuses(tree, key, entry, input) do
+    node = tree.nodes[key]
+
+    if node["isKeystone"] != true and node["isNotable"] != true and node["isFree"] != true and
+         (node["grantedPassivePoints"] || 0) == 0 and not is_map_key(tree.choices["conversions"], key) do
+      Rules.verified_bonuses(entry, input)
+    else
+      %{}
+    end
   end
 
   def allocate(tree, request, profile, nodes) do

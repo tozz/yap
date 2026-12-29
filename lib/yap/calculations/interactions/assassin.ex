@@ -2,6 +2,7 @@ defmodule Yap.Calculations.Interactions.Assassin do
   @moduledoc false
 
   alias Yap.Calculations.Interactions.{Darkness, Poison, Resources}
+  alias Yap.Calculations.Mechanics.{Checks, Encounters, Parameters}
   import Yap.Calculations.Interactions.Context
 
   @eclipse "EclipsePlayer"
@@ -52,16 +53,15 @@ defmodule Yap.Calculations.Interactions.Assassin do
     shroud = ctx.skills["ShroudPlayer"]
 
     cond do
-      shroud && is_nil(shroud.reason) && shroud.main["static"]["cooldown"] == 9000 -> "Shroud"
-      source(ctx, @blood)["static"]["cooldown"] == 9000 -> "Bloodstalker"
+      shroud && is_nil(shroud.reason) && Checks.verified?("SkillGemShroud", shroud.effects) -> "Shroud"
+      Encounters.bloodstalker?(source(ctx, @blood)) -> "Bloodstalker"
       true -> nil
     end
   end
 
   defp shadows(ctx) do
     if effect = source(ctx, @shadows) do
-      if constant?(effect, "skill_into_the_shadows_triggered_when_hit", 1) and
-           constant?(effect, "skill_stealth_grace_period_override_ms", 2000) and effect["static"]["cooldown"] == 8000 do
+      if Encounters.shadows?(effect) do
         result(
           :shadows,
           "Into the Shadows",
@@ -167,20 +167,20 @@ defmodule Yap.Calculations.Interactions.Assassin do
         has?(ctx, :no_projectile_attacks) ->
           unavailable(:blades, "Whirling Blades", "Projectile attacks are disabled.")
 
-        not Yap.Calculations.Mechanics.Checks.blades?(row.main) ->
+        not Checks.blades?(row.main) ->
           unavailable(:blades, "Whirling Blades", "Check projectile scaling for this version.")
 
         true ->
-          knives(ctx, rates)
+          knives(ctx, rates, Parameters.read(row.main))
       end
     end
   end
 
-  defp knives(ctx, rates) do
-    multiplier = if ctx.report.poison.dual_daggers, do: 135, else: 100
-    base = div(20 * multiplier, 100)
+  defp knives(ctx, rates, stats) do
+    multiplier = if ctx.report.poison.dual_daggers, do: 100 + stats.dual_percent, else: 100
+    base = div(stats.base_knives * multiplier, 100)
     consumed = div(rates.max * rates.effect, 100)
-    full = div((20 + consumed) * multiplier, 100)
+    full = div((stats.base_knives + consumed * stats.knives_per_darkness) * multiplier, 100)
     method = stealth(ctx)
 
     result(
@@ -199,17 +199,13 @@ defmodule Yap.Calculations.Interactions.Assassin do
         "Spending #{rates.max} Darkness counts as #{consumed} and grants #{consumed * 2}% more ambush damage. Eclipse counts as spending the maximum while active.",
         "Base volley and dual wielding only. The number of knives that connect with one enemy is unknown."
       ],
-      %{base: base, full: full, darkness: consumed, maximum: rates.max, dual: multiplier == 135}
+      %{base: base, full: full, darkness: consumed, maximum: rates.max, dual: multiplier > 100}
     )
   end
 
   defp blood(ctx, values) do
     if effect = source(ctx, @blood) do
-      if constant?(effect, "bloodstalker_%_maximum_life_recovered_on_marked_kill", 15) and
-           effect["static"]["cooldown"] == 9000 and
-           constant?(effect, "base_skill_effect_duration", 8000) and
-           constant?(effect, "skill_reset_a_cooldown_charge_only_from_empty_on_kill_with_any_skill", 1) and
-           is_integer(mana(effect, ctx.rank)) do
+      if Encounters.bloodstalker?(effect) and is_integer(mana(effect, ctx.rank)) do
         count = min(Map.get(values, :kills, 0) * 30, Map.get(values, :prey, 0))
         recovery = div(Resources.life(ctx, values) * 15, 100)
         cost = Resources.cost(ctx, %{links: []}, mana(effect, ctx.rank))

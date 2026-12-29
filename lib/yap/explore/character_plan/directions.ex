@@ -4,8 +4,8 @@ defmodule Yap.Explore.CharacterPlan.Directions do
   independently proven on the resulting tree. Ordinary skill directions
   use gem tags and editable weights without claiming a damage estimate.
   """
-  alias Yap.Builds.Skills
   alias Yap.Calculations.{Equipment, Grants, Mechanics, Objective, Progression, SkillRole}
+  alias Yap.Calculations.Mechanics.Starters
   alias Yap.Calculations.Synergies.{Combinations, Evidence, Recipes}
   alias Yap.Explore.CharacterPlan.{Chains, Discovery, Draft, Granted, Sequences, Style}
   alias Yap.Gems.Scaling
@@ -17,26 +17,6 @@ defmodule Yap.Explore.CharacterPlan.Directions do
     SkillGemCastOnElementalAilment SkillGemCastOnMinionDeath SkillGemCastOnDodge
     SkillGemMirageArcher SkillGemElementalInvocation SkillGemCastOnCritical SkillGemFeralInvocation
     SkillGemWeaverTrap SkillGemMortarCannon SkillGemBarrierInvocation SkillGemBlasphemy)
-
-  # Use stable gem and Ascendancy identities. Availability and compatibility
-  # are checked in the selected export before anything can become a guide.
-  @starts %{
-    "Shadow" => [
-      {:stack, "Shadow1"},
-      {:all_hits, "Shadow1"},
-      {{:skill, :blades, :ambush}, "Shadow1"},
-      {"EtherealKnives", "Shadow2"}
-    ],
-    "Huntress" => [{{:skill, :twister, :close}, "Huntress1"}, {:two, "Huntress2"}, {:three, "Huntress2"}],
-    "Ranger" => [{"LightningArrow", "Ranger1"}, {"PoisonBurstArrow", "Ranger3"}],
-    "Duelist" => [{"BloodiedBlade", "Duelist1"}, {"ChargedSlash", "Duelist2"}],
-    "Mercenary" => [{"ExplosiveGrenade", "Mercenary2"}, {"PermafrostBolts", "Mercenary1"}],
-    "Sorceress" => [{"Spark", "Sorceress1"}, {"Fireball", "Sorceress2"}],
-    "Witch" => [{"EssenceDrain", "Witch3"}, {"SkeletalSniper", "Witch1"}],
-    "Warrior" => [{"RollingSlam", "Warrior1"}, {"Earthquake", "Warrior2"}],
-    "Monk" => [{"IceStrike", "Monk2"}, {"FallingThunder", "Monk1"}],
-    "Druid" => [{"LunarAssault", "Druid2"}, {"Volcano", "Druid1"}]
-  }
 
   @dependent_grants Granted.dependent()
 
@@ -69,24 +49,6 @@ defmodule Yap.Explore.CharacterPlan.Directions do
     end
   end
 
-  # These are starting attacks and spells, not skill packages. The pinned
-  # catalogue, role, level, weapon and full build validation still apply.
-  @starters %{
-    "area" => ~w(BladeConduit BladeVortex WyvernFlameBreath ToxicDomain),
-    "melee" => ~w(LunarAssault FuriousSlam WingBlast BearFuryOfTheMountain WolfCrossSlash
-      ChargedSlash BloodiedBlade Perforate RollingSlam PerfectStrike IceStrike TempestFlurry FallingThunder
-      WhirlingSlash FangsOfFrost Rake ViperStrike ShadowAssault),
-    "ranged" => ~w(LightningArrow IceShot PoisonBurstArrow PermafrostBolts ExplosiveGrenade
-      FragmentationRounds LightningSpear Twister ExplosiveSpear EtherealKnives WhirlingBlades
-      RollingMagma OilBarrage MoltenBlast),
-    "caster" => ~w(Spark Fireball IceNova Volcano Bonestorm EssenceDrain Entangle
-      Contagion Frostbolt Arc),
-    "summons" => ~w(SkeletalSniper WolfPack SkeletalReaver SkeletalFrostMage SkeletalArsonist
-      SkeletalStormMage Unearth),
-    "totems" => ~w(ShockwaveTotem ArtilleryBallista RipwireBallista DarkEffigy),
-    "traps" => ~w(FreezingTrap FireTrap ElectrocutionTrap PoisonTrap ClusterTrap)
-  }
-
   defp suggestions(%{draft: d} = ctx, fitted) do
     index = Style.index(ctx)
     required = Enum.any?(d.skills, fn key -> index[key] && index[key].style end)
@@ -101,7 +63,7 @@ defmodule Yap.Explore.CharacterPlan.Directions do
       true ->
         known = Enum.map(fitted, &List.first(&1.skills))
 
-        for suffix <- Map.get(@starters, d.style, []),
+        for suffix <- Starters.starters(d.style),
             key = "SkillGem" <> suffix,
             key not in known,
             skill = index[key],
@@ -299,7 +261,7 @@ defmodule Yap.Explore.CharacterPlan.Directions do
   defp matches_anchor?(_, dir, anchor), do: anchor in dir.skills
 
   defp starts(%{draft: d} = ctx) do
-    base = Map.get(@starts, d.class, [])
+    base = Starters.starts(d.class)
 
     with [] <- d.skills,
          nil <- d.mechanic,
@@ -482,8 +444,9 @@ defmodule Yap.Explore.CharacterPlan.Directions do
         ctx |> SkillRole.outputs(ctx.draft.skills -- @companions) |> List.first()
       end
 
-    active = requested || "SkillGemLightningSpear"
-    links = if active == "SkillGemLightningSpear", do: ~w(SupportGemLightningInfusion), else: []
+    {attack, supports} = Recipes.companion_attack()
+    active = requested || attack
+    links = if active == attack, do: supports, else: []
     names = Enum.join(grants ++ Enum.map(companions, &ctx.gems[&1]["name"]), ", ")
 
     %{
@@ -572,21 +535,13 @@ defmodule Yap.Explore.CharacterPlan.Directions do
     end)
   end
 
-  # Only change the reviewed starting suggestions. A requested spell can
-  # still provide utility or use added damage from another source.
-  @physical_alternatives %{
-    "SkillGemSpark" => "SkillGemBonestorm",
-    "SkillGemFireball" => "SkillGemBoneCage",
-    "SkillGemVolcano" => "SkillGemBonestorm"
-  }
-
   defp from_gem(ctx, id, asc, substitute \\ true) do
     blocked = blocks_elemental?(ctx)
     converted = blocked and converted?(ctx, id, asc)
 
     id =
       if substitute and blocked and not converted and ctx.draft.skills == [] do
-        Map.get(@physical_alternatives, id, id)
+        Starters.alternative(id)
       else
         id
       end
@@ -829,7 +784,7 @@ defmodule Yap.Explore.CharacterPlan.Directions do
             for key <- direction.links,
                 first in verified,
                 key in verified,
-                not unsuitable?(gems[key], ctx.effects),
+                not Starters.unsuitable?(gems[key], ctx.effects),
                 do: key
 
           put_in(rows, [Access.at(0), "supports"], links)
@@ -839,79 +794,17 @@ defmodule Yap.Explore.CharacterPlan.Directions do
           rows
 
         true ->
-          # The catalogue's order is a recommendation, not a damage ranking.
-          # Validate the resulting combination, including family exclusions.
-          minions = Enum.any?(ids, &summons_minion?(gems[&1]))
+          critical =
+            ctx.draft.ascendancy == "Sorceress1" or
+              Enum.any?([:critical_damage, :critical_unique], &(Map.get(ctx.draft.weights, &1, 0) > 0))
 
-          Enum.reduce_while(gems[first]["recommended"] || [], rows, fn id, current ->
-            gem = gems[id]
-            proposed = update_in(current, [Access.at(0), "supports"], &(&1 ++ [id]))
-
-            cond do
-              length(hd(current)["supports"]) == 2 -> {:halt, current}
-              is_nil(gem) or gem["lineage"] or not is_nil(gem["spirit"]) -> {:cont, current}
-              not minions and "Minion Pact" in gem["families"] -> {:cont, current}
-              incompatible_crit?(gem, ctx) -> {:cont, current}
-              unsuitable?(gem, ctx.effects) -> {:cont, current}
-              legal?(tree, gems, proposed) -> {:cont, proposed}
-              true -> {:cont, current}
-            end
-          end)
+          Starters.link(tree, gems, rows, ctx.effects, critical)
       end
 
-    if legal?(tree, gems, linked) do
+    if Starters.legal?(tree, gems, linked) do
       Sequences.link(ctx, direction, linked)
     else
       {:error, :skills}
     end
   end
-
-  defp incompatible_crit?(gem, %{draft: d}) do
-    (d.ascendancy == "Sorceress1" or Enum.any?([:critical_damage, :critical_unique], &(Map.get(d.weights, &1, 0) > 0))) and
-      "Controlled Destruction" in gem["families"]
-  end
-
-  defp summons_minion?(gem) do
-    Enum.any?(gem["parts"], fn %{"types" => types} ->
-      "Companion" in types or ("CreatesMinion" in types and "Offering" not in types)
-    end)
-  end
-
-  # Catalogue ordering doesn't account for item and passive restrictions.
-  # Leave charge and Combo packages to sequences with an explicit producer.
-  defp unsuitable?(gem, effects) do
-    elemental =
-      Map.get(effects, :no_elemental_damage, 0) > 0 and
-        Enum.any?(gem["tags"], &(&1 in ~w(Cold Fire Lightning Elemental)))
-
-    elemental or
-      Enum.any?(gem["families"], fn
-        "Elemental Armament" ->
-          Map.get(effects, :no_elemental_damage, 0) > 0
-
-        "Arcane Surge" ->
-          Map.get(effects, :no_mana, 0) > 0
-
-        key when key in ["Brutality", "Lightning Attunement", "Cold Attunement"] ->
-          Map.get(effects, :only_fire, 0) > 0
-
-        key when key in ["Freeze", "Ice Bite", "Cold Exposure", "Electrocute"] ->
-          Map.get(effects, :no_elemental_ailments, 0) > 0 or Map.get(effects, :no_immobilise, 0) > 0 or
-            Map.get(effects, :only_fire, 0) > 0
-
-        key when key in ["Shock", "Ignite", "Innervate", "Fire Exposure", "Lightning Exposure"] ->
-          Map.get(effects, :no_elemental_ailments, 0) > 0
-
-        "Pin" ->
-          Map.get(effects, :no_immobilise, 0) > 0 or Map.get(effects, :only_fire, 0) > 0
-
-        key when key in ["Combo Finisher", "Perpetual Charge", "Verglas"] ->
-          true
-
-        _ ->
-          false
-      end)
-  end
-
-  defp legal?(tree, gems, rows), do: Skills.valid?(tree, gems, %{"allocated" => %{}, "skills" => rows})
 end

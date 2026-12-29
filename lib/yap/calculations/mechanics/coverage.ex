@@ -5,7 +5,7 @@ defmodule Yap.Calculations.Mechanics.Coverage do
   Incomplete releases remain pending. A review failure cannot roll back
   an import, hide an older snapshot, or prevent an artwork retry.
   """
-  alias Yap.Calculations.Mechanics.Catalogue
+  alias Yap.Calculations.Mechanics.{Catalogue, Knowledge, Uses}
   require Logger
 
   def before_sync do
@@ -129,18 +129,23 @@ defmodule Yap.Calculations.Mechanics.Coverage do
     comparison = current.pending == [] and match?(%{pending: []}, prior)
     validation = Map.get(current, :validation_required, false)
 
+    groups = Enum.group_by(Map.values(rows), & &1.kind)
+
+    capabilities =
+      Map.new(groups, fn {kind, group} ->
+        values = Enum.frequencies(Enum.flat_map(group, &(&1[:capabilities] || [])))
+        {kind, Map.new(Uses.all(), &{&1, Map.get(values, &1, 0)})}
+      end)
+
     counts =
-      rows
-      |> Map.values()
-      |> Enum.group_by(& &1.kind)
-      |> Map.new(fn {kind, group} ->
+      Map.new(groups, fn {kind, group} ->
         {kind, Map.put(Enum.frequencies_by(group, & &1.status), :total, length(group))}
       end)
 
     pairs =
       if comparison do
-        now = by_identity(rows)
-        then = by_identity(prior.records)
+        now = by_identity(current)
+        then = by_identity(prior)
 
         for key <- Enum.sort(Enum.uniq(Map.keys(now) ++ Map.keys(then))) do
           {Map.get(then, key, :absent), Map.get(now, key, :absent)}
@@ -154,7 +159,11 @@ defmodule Yap.Calculations.Mechanics.Coverage do
     changes = for {old, new} <- pairs, changed?(old, new), do: change(old, new)
 
     regressions =
-      for {old, new} <- pairs, not validation, diff = change(old, new), lost_rule?(diff.before, diff.after), do: diff
+      for {old, new} <- pairs,
+          not validation,
+          diff = change(old, new),
+          lost_rule?(diff.before, diff.after) or diff.lost != [] or diff.lost_effects != [],
+          do: diff
 
     expected = Map.get(current, :expected, MapSet.new())
 
@@ -171,26 +180,78 @@ defmodule Yap.Calculations.Mechanics.Coverage do
       previous: if(comparison, do: prior.pin),
       pending: current.pending,
       counts: counts,
+      capabilities: capabilities,
       changes: changes,
       drift: drift,
       regressions: regressions
     }
 
+    report = if opts[:gaps], do: Map.put(report, :gaps, gaps(rows)), else: report
+
     if opts[:details] do
-      Map.put(report, :records, Enum.map(Enum.sort(rows), fn {_, r} -> public(r) end))
+      details = for {id, row} <- Enum.sort(rows), do: details(row, current[:knowledge], id)
+      Map.put(report, :records, details)
     else
       report
     end
   end
 
-  defp public(row), do: Map.take(row, [:kind, :key, :name, :status])
+  defp public(row), do: Map.take(row, [:kind, :key, :name, :status, :capabilities])
 
-  defp by_identity(rows) do
+  # No scaling, expressions, thresholds or private game IDs from an
+  # effect are sent to the report. Source keys are public identifiers.
+  defp details(row, knowledge, id) do
+    effects =
+      for effect <- if(knowledge, do: Knowledge.effects(knowledge, id), else: []), uniq: true do
+        Map.put(meaning(effect), :capabilities, effect.capabilities)
+      end
+
+    Map.put(public(row), :effects, Enum.sort(effects))
+  end
+
+  # Use the same public description for the comparison and its details.
+  # A narrower condition or a different consumer can remove an effect
+  # even when the numeric subject and the source's overall uses survive.
+  defp meaning(effect) do
+    effect
+    |> Map.take([:category, :owner, :subject, :operation, :requires, :produces, :consumes, :prevents, :triggers])
+    |> Map.put(:conditions, Enum.map(effect.conditions, &condition/1))
+    |> Map.put(:conversion, conversion(effect.damage))
+    |> Map.reject(fn {_, value} -> value in [nil, []] end)
+  end
+
+  defp conversion(%{conversion: fields}) when is_map(fields), do: Map.take(fields, [:scope, :from, :to])
+  defp conversion(_), do: nil
+
+  defp condition({:either, first, second}), do: %{any: [first, second]}
+  defp condition(name) when is_atom(name), do: name
+
+  # Server-only diagnostic. Count each source once per unrecognized
+  # primary stat. The same stat in a support has a different scope.
+  defp gaps(rows) do
+    families =
+      for {_, %{status: :unmapped} = row} <- rows,
+          stat <- Enum.uniq(row[:gaps] || []),
+          reduce: %{} do
+        acc -> Map.update(acc, {row.kind, stat}, [row], &[row | &1])
+      end
+
+    for {{kind, stat}, group} <- families, length(group) > 1 do
+      samples = group |> Enum.sort_by(& &1.key) |> Enum.take(3) |> Enum.map(& &1.key)
+      %{kind: kind, stat: stat, count: length(group), samples: samples}
+    end
+    |> Enum.sort_by(&{-&1.count, &1.kind, &1.stat})
+  end
+
+  defp by_identity(%{records: rows} = snapshot) do
     # Never collapse two catalogue entries if a future export reuses
     # both the game and visual identifiers.
     groups = Enum.group_by(rows, fn {id, row} -> Map.get(row, :identity, id) end)
 
     for {identity, items} <- groups, {id, row} <- items, into: %{} do
+      facts = if snapshot[:knowledge], do: Knowledge.effects(snapshot.knowledge, id), else: []
+      row = Map.put(row, :uses, uses(facts))
+
       case items do
         [_] -> {identity, row}
         _ -> {{identity, id}, row}
@@ -202,6 +263,8 @@ defmodule Yap.Calculations.Mechanics.Coverage do
   defp changed?(_, :absent), do: true
   defp changed?(a, b), do: a.name != b.name or a[:digest] != b[:digest]
 
+  defp lost_rule?(:choice, status), do: status != :choice
+  defp lost_rule?(:recognized, status), do: status not in [:indexed, :recognized, :numeric, :reviewed]
   defp lost_rule?(:indexed, status), do: status != :indexed
   defp lost_rule?(prior, status) when prior in [:reviewed, :numeric], do: status not in [:indexed, prior]
   defp lost_rule?(_, _), do: false
@@ -214,19 +277,53 @@ defmodule Yap.Calculations.Mechanics.Coverage do
         {a, b} -> {b, :changed, a.status, b.status}
       end
 
-    Map.merge(Map.take(row, [:kind, :key, :name]), %{change: what, before: from, after: to})
+    lost = capabilities(old) -- capabilities(new)
+    missing = lost_effects(old, new)
+
+    Map.merge(Map.take(row, [:kind, :key, :name]), %{
+      change: what,
+      before: from,
+      after: to,
+      lost: lost,
+      lost_effects: missing
+    })
   end
+
+  # Keep a multiset. Two combat checks on the same socket must not hide
+  # each other's removal. A grant's private identity disambiguates two
+  # otherwise identical grants, and stays out of the public description.
+  defp uses(facts) do
+    for f <- facts, description = meaning(f), use <- f.capabilities, do: {description, use, grant_identity(f)}
+  end
+
+  defp grant_identity(%{category: :grant} = f), do: {f.origin, f.effect}
+  defp grant_identity(_), do: nil
+
+  defp lost_effects(:absent, _), do: []
+  defp lost_effects(old, :absent), do: lost_effects(old, %{uses: []})
+  defp lost_effects(%{uses: same}, %{uses: same}), do: []
+
+  defp lost_effects(old, new) do
+    (old.uses -- new.uses)
+    |> Enum.group_by(&elem(&1, 0), &elem(&1, 1))
+    |> Enum.map(fn {description, lost} -> Map.put(description, :lost, lost) end)
+    |> Enum.sort()
+  end
+
+  defp capabilities(:absent), do: []
+  defp capabilities(row), do: row[:capabilities] || []
 
   def summary(%{pin: pin, pending: [_ | _] = missing}) do
     "Mechanics #{pin.version} pending · missing #{Enum.join(missing, ", ")}"
   end
 
   def summary(report) do
+    total = Enum.sum_by(report.counts, fn {_, group} -> group.total end)
+
     counts =
-      report.counts
-      |> Enum.sort()
-      |> Enum.map_join(", ", fn {kind, values} ->
-        "#{kind} #{values[:indexed] || 0}/#{values.total}"
+      Enum.map_join(Uses.all(), ", ", fn role ->
+        n = Enum.sum_by(report.capabilities, fn {_, values} -> values[role] end)
+        "#{role} #{n}"
       end)
 
     delta =
@@ -250,6 +347,6 @@ defmodule Yap.Calculations.Mechanics.Coverage do
         true -> "#{length(flagged)} to review (#{samples})"
       end
 
-    "Mechanics #{report.pin.version} · indexed #{counts} · #{delta} · #{review}"
+    "Mechanics #{report.pin.version} · #{total} sources · #{counts} · #{delta} · #{review}"
   end
 end

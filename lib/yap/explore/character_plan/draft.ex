@@ -247,7 +247,11 @@ defmodule Yap.Explore.CharacterPlan.Draft do
     for id <- ctx.draft.availability.required,
         {:ok, item} <- [Equipment.describe(ctx.gear, id)],
         flag <- item.flags,
-        into: Map.put(totals, :storm_lord, Hit.storm_lord?(entries)),
+        into:
+          Map.merge(totals, %{
+            storm_lord: Hit.storm_lord?(entries),
+            all_damage_can_shock: Hit.all_damage_can_shock?(entries)
+          }),
         do: {flag, 1}
   end
 

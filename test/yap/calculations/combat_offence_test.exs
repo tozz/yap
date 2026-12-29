@@ -339,4 +339,51 @@ defmodule Yap.Calculations.CombatOffenceTest do
     observed = compare(reaper, %{"hit_left" => "300"}).right.output
     assert observed.direct == 300 * observed.contacts
   end
+
+  test "a changed dagger conversion withdraws the weapon estimate while keeping measured hits", ctx do
+    alias Yap.Calculations.Mechanics.Encounters
+
+    for key <- ~w(SkillGemWhirlingBlades SkillGemEtherealKnives SkillGemBladeVortex SkillGemViperStrike) do
+      input = load(ctx.monk, key, %{"main1" => ctx.dagger})
+      gem = input.gems[key]
+      origin = gem["id"]
+      assert Encounters.socket({:skill, key}, gem, input.input.scaling[origin]["effects"])
+
+      stat = %{"id" => "active_skill_base_physical_damage_%_to_convert_to_cold", "type" => "constant", "value" => 100}
+
+      changed =
+        update_in(
+          input.input,
+          [Access.key!(:scaling), origin, "effects", Access.at(0), "stat_sets", Access.at(0), "static", "stats"],
+          &[stat | &1]
+        )
+
+      refute Encounters.socket({:skill, key}, gem, changed.scaling[origin]["effects"])
+      actual = Context.build(changed, Calculations.evaluate(changed), input.rows, input.gems, [])
+
+      if key == "SkillGemViperStrike" do
+        assert input.report.viper.status == :calculated
+        refute actual.report.viper.status == :calculated
+      else
+        refute compare(actual).right.accountable
+        assert compare(actual, %{"hit_left" => "100"}).right.output.direct > 0
+      end
+    end
+  end
+
+  test "combat prices Viper's converted stab only once the ring is verified" do
+    items = %{"main1" => measured_dagger(lightning: {100, 100}), "ring1" => item("unique:171")}
+    ctx = load(shadow([]), "SkillGemViperStrike", items, rank: 1)
+    assert ctx.report.viper.provisional
+    refute compare(ctx).right.output.poison
+
+    # Simulate a revision that supplies complete requirement data.
+    input = ctx.input
+    input = put_in(input.equipment.items["ring1"].requirements, %{level: 1, str: 0, dex: 0, int: 0})
+    checked = Context.build(input, Calculations.evaluate(input), ctx.rows, ctx.gems, [])
+    refute checked.report.viper.provisional
+    result = compare(checked).right.output
+    assert result.poison.eligible == 1
+    assert result.ordinary > 0
+  end
 end

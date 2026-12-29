@@ -8,6 +8,7 @@ defmodule Yap.Calculations.Combat.Damage do
   alias Yap.Calculations.Combat.Blades
   alias Yap.Calculations.Chains.Validation
   alias Yap.Calculations.Interactions.Context
+  alias Yap.Calculations.Mechanics.{Conversion, SupportStats}
 
   @elements ~w(fire cold lightning)
   @types %{
@@ -105,7 +106,7 @@ defmodule Yap.Calculations.Combat.Damage do
 
   defp ceiling(%{row: row, ctx: ctx, rank: rank}) do
     dual = Requirements.dual_wielding?(ctx.items, ctx.input.weapon_set)
-    extra = Map.get(row.checked.stats, "number_of_additional_projectiles", 0)
+    extra = Map.get(row.checked.stats, SupportStats.key(:added_projectiles), 0)
 
     case row.main["id"] do
       id when id in @blades ->
@@ -155,8 +156,8 @@ defmodule Yap.Calculations.Combat.Damage do
       ctx.report.poison.status != :available or row.checked.no_chaos or Context.has?(ctx, :necrotic_weapon) ->
         unknown("Check the restrictions on ordinary poison, chaos damage and the equipped weapons.")
 
-      match?(%{provisional: true}, poison) ->
-        unknown("Confirm equipment requirements and rolls before comparing Viper Strike.")
+      match?(%{provisional: true}, poison) or match?(%{status: :unverified}, poison) ->
+        unknown("Confirm equipment requirements, rolls and damage conversions before comparing Viper Strike.")
 
       not match?(%{status: :calculated}, poison) ->
         unknown(
@@ -179,7 +180,7 @@ defmodule Yap.Calculations.Combat.Damage do
     hands = if dual, do: [main, off], else: [main]
     skill = row.main["id"]
     level = Viper.damage_multiplier(row.main, attack.rank)
-    converted = conversion(row.main)
+    converted = Conversion.weapon(row.main)
     stats = row.checked.stats
 
     cond do
@@ -230,17 +231,6 @@ defmodule Yap.Calculations.Combat.Damage do
 
   defp reduce_elements(amounts, _), do: amounts
 
-  defp conversion(%{"id" => key} = main) when key in @arrows do
-    type = if key == "IceShotPlayer", do: "cold", else: "lightning"
-
-    case Context.value(main, "active_skill_base_physical_damage_%_to_convert_to_" <> type) do
-      80 -> {type, 80}
-      _ -> :changed
-    end
-  end
-
-  defp conversion(_), do: nil
-
   defp scale(amounts, ctx, row, values, dual, level) do
     orbit = row.main["id"] == "BladeVortexPlayer"
     knife = orbit or row.main["id"] in @blades
@@ -270,7 +260,7 @@ defmodule Yap.Calculations.Combat.Damage do
   # Reaper's Touch is a separate multiplier on the hit that supplies
   # poison. The bonus needs no kill. An observed hit already includes it.
   defp hit_multiplier(ctx, %{scenario: "boss"}) do
-    case Context.stat(ctx, "ascendancy_assassin_damage_vs_rare_and_unique_enemies_+%_final") do
+    case Context.stat(ctx, :assassin_damage) do
       15 -> 1.15
       _ -> 1
     end
@@ -293,7 +283,7 @@ defmodule Yap.Calculations.Combat.Damage do
       {element, n} ->
         pierce =
           Map.get(ctx.totals, :elemental_penetration, 0) + Map.get(ctx.totals, @penetration[element], 0) +
-            Context.stat(ctx, "base_attack_damage_penetrates_elemental_resist_%")
+            Context.stat(ctx, :attack_penetration)
 
         resist = min(values.target_elemental, max(0, values.target_elemental - pierce))
         n * multiplier * (100 - resist) / 100
@@ -313,16 +303,9 @@ defmodule Yap.Calculations.Combat.Damage do
 
   defp decay(_, _), do: nil
 
-  defp vortex(%{mechanic: :vortex, proof: %{effect: effect} = proof}, values) do
-    nova = Chains.part(effect, "BlazingVortexNovaPlayer")
-
-    with 60 <- Context.value(nova, "tornado_shot_projectile_range"),
-         500 <- Context.value(effect, "active_skill_fire_tornado_cooldown_ms") do
-      copies = if values.distance <= 6, do: min(values.copies, proof.copies), else: 0
-      %{copies: copies, cap: proof.copies, multiplier: (100 + proof.modifier) / 100, interval: 500}
-    else
-      _ -> nil
-    end
+  defp vortex(%{mechanic: :vortex, proof: %{} = proof}, values) do
+    copies = if values.distance <= proof.range_m, do: min(values.copies, proof.copies), else: 0
+    %{copies: copies, cap: proof.copies, multiplier: (100 + proof.modifier) / 100, interval: proof.interval_ms}
   end
 
   defp vortex(_, _), do: nil

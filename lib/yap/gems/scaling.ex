@@ -8,6 +8,23 @@ defmodule Yap.Gems.Scaling do
   alias Yap.{GameData, Gems, Repo}
   alias Yap.Gems.Snapshot
 
+  @doc "Use the same Spirit reservation on the public socket and private skill."
+  def reservation(effect) do
+    base = effect["static"]["reservations"]["spirit"]
+    ranks = for {_, row} <- effect["per_level"] || %{}, do: row["reservations"]["spirit"]
+    amounts = [base | ranks] |> Enum.reject(&is_nil/1) |> Enum.uniq()
+
+    # Fixed costs can be repeated or inherited. A conflicting rank must
+    # never pass as the fixed price displayed by the picker.
+    cond do
+      Enum.any?(amounts, &(not is_integer(&1) or &1 < 0)) -> :invalid
+      amounts == [] -> nil
+      length(amounts) == 1 -> hd(amounts)
+      is_nil(base) -> "variable"
+      true -> :invalid
+    end
+  end
+
   # Extra grants can include incomplete, unavailable placeholders. Keep
   # all usable grants and require every public picker entry to resolve.
   def extract!(gems, skills, catalogue \\ nil) do

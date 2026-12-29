@@ -7,7 +7,7 @@ defmodule Yap.Calculations.Ascendancy.Effects do
   alias Yap.Calculations.{Grants, Passives, Report, Requirements, Rules, SkillRole}
   alias Yap.Calculations.Ascendancy.Notables
   alias Yap.Calculations.Interactions.Context
-  alias Yap.Calculations.Mechanics.{Facts, Index}
+  alias Yap.Calculations.Mechanics.{Facts, Index, Knowledge}
   alias Yap.Gear.Equipment
   alias Yap.Calculations.Synergies.{Checks, Hit}
   alias Yap.Gems.Scaling
@@ -113,8 +113,10 @@ defmodule Yap.Calculations.Ascendancy.Effects do
   defp verified?(entry, {:mechanic, key}, grants, patch), do: mechanic?(key, entry, grants, patch)
 
   defp verified?(entry, {:grant, effect}, grants, _) do
-    case grants[entry.source["granted_skill"]]["effects"] do
-      [%{"id" => ^effect, "active_skill" => active} = main | _] when is_map(active) ->
+    origin = entry.source["granted_skill"]
+
+    case Knowledge.grant(origin, grants[origin]) do
+      %{effect: ^effect, main: main} ->
         effect != "ArchonOfChayulaPlayer" or
           (Context.constant?(main, "active_skill_requires_X_glory", 100) and
              Context.constant?(main, "active_skill_generates_mp_%_glory_per_chaos_hit", 100))

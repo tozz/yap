@@ -3,6 +3,7 @@ defmodule Yap.Calculations.Report do
   Known contributions and dependencies for one weapon set. No DPS, effective
   life, crafting validity or unconditional uptime is inferred from this report.
   """
+  alias Yap.Calculations.Mechanics.{Conversion, Support, Values}
   alias Yap.Calculations.{Character, Requirements, Rules, Viper}
 
   def toxicity_effect, do: "Overwhelming Toxicity doubles your poison limit. Poisons have 50% less duration."
@@ -453,14 +454,14 @@ defmodule Yap.Calculations.Report do
 
     parts =
       for effect <- effects, viper, effect["id"] in ~w(ViperStrikePlayer TriggeredViperStrikeNovaPlayer) do
-        values = constants(effect)
+        values = Values.constants(effect)
 
         %{
           id: effect["id"],
           name: effect["active_skill"]["display_name"],
           description: effect["active_skill"]["description"],
           triggered: effect != primary,
-          multiplier: Viper.damage_multiplier(effect, input.viper_level),
+          multiplier: if(Conversion.weapon(effect) != :changed, do: Viper.damage_multiplier(effect, input.viper_level)),
           poison: values["global_poison_on_hit"] == 1,
           more: values["active_skill_poison_effect_+%_final"],
           separate: values["display_skill_hits_with_both_weapons_when_dual_wielding"] == 1,
@@ -493,15 +494,10 @@ defmodule Yap.Calculations.Report do
   defp viper_values(_, nil), do: nil
 
   defp viper_values(primary, level) do
-    key = to_string(level)
     stat = "viper_strike_on_first_hit_from_stealth_empower_the_next_X_melee_attacks_to_trigger_poison_nova"
 
-    with %{} = set <- Enum.find(primary["stat_sets"], &(&1["id"] == primary["id"])),
-         fields when is_list(fields) <- set["static"]["stats"],
-         index when is_integer(index) <- Enum.find_index(fields, &(&1["id"] == stat)),
-         rows when is_list(rows) <- set["per_level"][key]["stats"],
-         %{"value" => attacks} when is_integer(attacks) <- Enum.at(rows, index),
-         mana when is_integer(mana) <- primary["per_level"][key]["costs"]["Mana"] do
+    with attacks when is_integer(attacks) <- Values.value(primary, stat, level),
+         mana when is_integer(mana) <- Values.single_cost(primary, level) do
       %{level: level, base_mana: mana, empowered: attacks}
     else
       _ -> nil
@@ -512,23 +508,12 @@ defmodule Yap.Calculations.Report do
   # must not suppress the poison potential of the primary skill.
   def prevents_chaos?(supports) do
     Enum.any?(supports, fn effect ->
-      effect["id"] == "SupportBrutalityPlayerThree" and constants(effect)["base_deal_no_chaos_damage"] == 1
+      effect["id"] == "SupportBrutalityPlayerThree" and Values.constants(effect)["base_deal_no_chaos_damage"] == 1
     end)
   end
 
   @doc false
-  def verified_support(%{"id" => id} = effect), do: Viper.support(id, constants(effect))
-
-  defp constants(%{"id" => id, "stat_sets" => sets}) do
-    for %{"id" => ^id, "static" => %{"stats" => stats}} <- sets,
-        is_list(stats),
-        %{"id" => key, "type" => type, "value" => value} <- stats,
-        type in ~w(constant implicit) and is_integer(value),
-        into: %{},
-        do: {key, value}
-  end
-
-  defp constants(_), do: %{}
+  defdelegate verified_support(effect), to: Support, as: :attack
 
   defp interactions(totals, skills, dual, passives, poison?) do
     lethal = totals[:lethal] == 1

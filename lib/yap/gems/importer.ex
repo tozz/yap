@@ -144,21 +144,9 @@ defmodule Yap.Gems.Importer do
   end
 
   defp reservation!(effect) do
-    case effect["static"]["reservations"]["spirit"] do
-      nil ->
-        amounts = for {_, row} <- effect["per_level"] || %{}, n = row["reservations"]["spirit"], is_integer(n), do: n
-
-        case Enum.uniq(amounts) do
-          [] -> nil
-          [n] -> n
-          _ -> "variable"
-        end
-
-      n when is_integer(n) and n >= 0 ->
-        n
-
-      _ ->
-        raise ArgumentError, "Invalid Spirit reservation"
+    case Scaling.reservation(effect) do
+      :invalid -> raise ArgumentError, "Invalid Spirit reservation"
+      cost -> cost
     end
   end
 

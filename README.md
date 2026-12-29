@@ -235,7 +235,7 @@ To try the [Poison Assassin example](test/yap/explore/upgrades_test.exs), equip 
 
 ### Plan a character
 
-Explore can [discover connected mechanics](docs/explore-mechanics.md) from the installed game data. For example, try **Witch → Blood Mage → Spellcasting** with no required skills or items. Compare curse activation and the conditions for the two triggers in **Combat check**. Run `mix yap.mechanics.coverage` to see which sources have checked effects and which changed since the preceding export.
+Explore can [discover connected mechanics](docs/explore-mechanics.md) from the installed game data. For example, try **Witch → Blood Mage → Spellcasting** with no required skills or items. Compare curse activation and the conditions for the two triggers in **Combat check**. Run `mix yap.mechanics.coverage` to see which effects Explore can recognize, calculate, recommend or check in combat. Use `--gaps` for repeated unknown stats and `--json --details` for individual sources and changes since the preceding export. See [the server’s coverage definitions](docs/explore-mechanics.md#what-each-effect-can-do).
 
 Sign in and choose **My builds → Plan a character**, or select a class and tree version in the class picker. Choose an Ascendancy and play style. Pick a weapon and form or let YAP choose. Refine the search with a preferred damage type, encounter, required skills, passives or priorities. Compare set I trees, links and Gear targets. Save a direction as a new private build, with or without suggested milestones.
 

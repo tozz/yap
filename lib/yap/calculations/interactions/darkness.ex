@@ -6,7 +6,7 @@ defmodule Yap.Calculations.Interactions.Darkness do
   Eclipse is active attacks count as spending the maximum without taking
   more out of the pool. The drain increases by its base each second.
   """
-  alias Yap.Calculations.Mechanics.Checks
+  alias Yap.Calculations.Mechanics.{Checks, Parameters, Values}
   import Yap.Calculations.Interactions.Context
   alias Yap.Calculations.Interactions.{Resources, Timing}
   @ticks 300
@@ -48,22 +48,22 @@ defmodule Yap.Calculations.Interactions.Darkness do
     implicit = Map.get(values, :dagger_darkness) || get_in(dagger_roll(ctx), [:default]) || 0
 
     %{
-      max: 30 + stat(ctx, "maximum_darkness") + implicit,
+      max: 30 + stat(ctx, :darkness_capacity) + implicit,
       implicit: implicit,
       conceal: conceal(ctx),
       shroud: if(conceal(ctx) > 0, do: Timing.recharge(ctx, ctx.skills["ShroudPlayer"])),
       pickups: get_in(ctx.darkness_pickups, [:facts, :schedule]) || %{},
-      effect: 100 + stat(ctx, "skills_count_as_consuming_darkness_amount_+%") + (more || 0),
-      steady: stat(ctx, "base_darkness_regeneration_per_minute") / 60,
+      effect: 100 + stat(ctx, :darkness_consumed) + (more || 0),
+      steady: stat(ctx, :darkness_per_minute) / 60,
       recent: if(usable and constant?(grim, regen, 180) and not has?(ctx, :no_critical_hits), do: 3, else: 0),
       critical: Map.get(values, :critical, 0) * 10,
       external: Map.get(values, :darkness, 0),
       interval: Map.get(values, :ambush, 0) * 10,
       per_kill: kill_glory(ctx, ctx.skills["EclipsePlayer"]) * Map.get(values, :kills, 0),
       passive:
-        stat(ctx, "skill_glory_gain_per_2_seconds") +
+        stat(ctx, :glory_per_two_seconds) +
           if(ctx.scenario == :boss,
-            do: stat(ctx, "gain_X_glory_every_2_seconds_per_rare_unique_monster_in_presence"),
+            do: stat(ctx, :glory_per_nearby_rare_two_seconds),
             else: 0
           ),
       factor: 1 + glory_bonus(ctx) / 100
@@ -75,11 +75,11 @@ defmodule Yap.Calculations.Interactions.Darkness do
     rank = ctx.skills["EclipsePlayer"].rank
 
     with true <- Checks.eclipse?(effect),
-         drain when is_integer(drain) and drain > 0 <- value(effect, "eclipse_base_darkness_drain_per_minute", rank),
+         drain when is_integer(drain) and drain > 0 <- Values.ranked(effect, :darkness_drain_per_minute, rank),
          base when is_integer(base) <- mana(effect, rank),
          %{} = cost <- Resources.cost(ctx, ctx.skills["EclipsePlayer"], base),
          :ok <- Resources.payable(ctx, cost) do
-      rates = Map.put(rates, :drain, drain / 60)
+      rates = Map.merge(rates, %{drain: drain / 60, eclipse: Parameters.read(effect)})
       ticks = if ctx.scenario == :opening, do: 0, else: @ticks
       normal = run(rates, ticks, false)
       bound = run(rates, ticks, true)
@@ -121,9 +121,13 @@ defmodule Yap.Calculations.Interactions.Darkness do
   end
 
   defp step(%{active: start} = state, rates, tick, gain, _) when is_integer(start) do
-    seconds = div(tick - start - 1, 10)
-    drain = max(0, seconds - 2) * rates.drain / 10
-    left = min(rates.max, state.stored + gain * 0.2 - drain)
+    rule = rates.eclipse
+    elapsed = (tick - start - 1) * 100
+    interval = rule.drain_interval_ms
+    periods = max(0, Integer.floor_div(elapsed - rule.drain_delay_ms, interval) + 1)
+    drain = periods * rule.increased_drain_percent / 100 * rates.drain / 10
+    retained = gain * (100 + rule.darkness_gain_percent) / 100
+    left = min(rates.max, state.stored + retained - drain)
     active = if left > 0.000001, do: start
     %{state | stored: if(active, do: left, else: 0.0), active: active, uptime: state.uptime + 1}
   end
@@ -136,13 +140,15 @@ defmodule Yap.Calculations.Interactions.Darkness do
     stored = min(rates.max, state.stored + gain)
     credit = if overflow, do: gain, else: stored - state.stored
     passive = if rem(tick, 20) == 0, do: rates.passive, else: 0
-    gained = (credit + passive + rates.per_kill / 10) * rates.factor
+    converted = credit * rates.eclipse.darkness_as_glory_percent / 100
+    gained = (converted + passive + rates.per_kill / 10) * rates.factor
     last = if gained > 0, do: tick, else: state.last
     decay = if tick - state.last > 150, do: 0.2, else: 0
-    glory = min(100.0, max(0.0, state.glory - decay) + gained)
+    limit = rates.eclipse.glory_required
+    glory = min(limit * 1.0, max(0.0, state.glory - decay) + gained)
 
     cond do
-      glory >= 99.999999 and stored > 0 ->
+      glory >= limit - 1.0e-6 and stored > 0 ->
         %{
           state
           | stored: stored,

@@ -319,4 +319,63 @@ defmodule Yap.Calculations.CalculatedPassivesTest do
       end
     end
   end
+
+  test "optional bonuses scored for equipment, character ratings and poison carry a recommendation" do
+    alias Yap.Calculations.{Branches, Mechanics.Catalogue}
+
+    for version <- Trees.versions() do
+      {tree, gear} = data(version)
+      pin = Enum.find(Catalogue.pins(), &(&1.tree == tree.revision))
+      records = Catalogue.load(pin).records
+      plan = assassin(tree.revision)
+      goal = %Objective{ascendancy: "Shadow1", kind: :tree, primary: :viper_opening, level: 90, campaign: 24}
+      {:ok, request} = Routes.prepare(tree, "Shadow", plan, goal)
+      items = %{"main1" => measured_dagger(physical: {20, 40}), "gloves" => item("unique:97")}
+
+      {:ok, input} =
+        Calculations.prepare(plan, gear["revision"], equipment: %{level: 90, items: items}, viper_level: 15)
+
+      for {primary, keys} <- [armour: ~w(11311 13855), shield: ~w(13855 21164), viper_opening: ~w(3419 6544)] do
+        {:ok, target} = Target.prepare(input, tree, put_in(request.goal.primary, primary))
+        priorities = Priorities.prepare(tree, gear, request, "1", target)
+        profile = Branches.prepare(tree, request, priorities)
+        for key <- keys, do: assert(Map.get(profile.prices, key, 0) > 0, key)
+        for key <- ~w(42226 34813), do: assert(Map.has_key?(profile.attributes, key), key)
+        for key <- ~w(57047 45278), do: assert(Map.has_key?(profile.modifiers, key), key)
+
+        for key <- keys ++ ~w(42226 34813 57047 45278) do
+          assert key in profile.available
+          assert :recommend in records[{:passive, key}].capabilities, key
+        end
+      end
+    end
+  end
+
+  test "Viper route prices follow the converted hit and keep gains separate" do
+    for version <- Trees.versions(), version.version in ~w(1.0.0c 1.0.1) do
+      {tree, gear} = data(version)
+      plan = put_in(assassin(tree.revision), ["skills", Access.at(0), "supports"], [])
+      goal = %Objective{ascendancy: "Shadow1", kind: :tree, primary: :viper_opening, level: 100, campaign: 24}
+      assert {:ok, request} = Routes.prepare(tree, "Shadow", plan, goal)
+      items = %{"main1" => measured_dagger(lightning: {100, 100}), "ring1" => item("unique:171")}
+
+      assert {:ok, input} =
+               Calculations.prepare(plan, gear["revision"], equipment: %{level: 100, items: items}, viper_level: 1)
+
+      assert {:ok, basis} = Target.prepare(input, tree, request)
+
+      target =
+        Target.index(basis, %{
+          "chaos" => %{chaos_damage: 100},
+          "lightning" => %{lightning_damage: 100},
+          "elemental" => %{elemental_damage: 100},
+          "extra" => %{extra_lightning: 100},
+          "gain" => %{extra_chaos: 100}
+        })
+
+      report = Calculations.evaluate(input)
+      assert_in_delta Target.estimate(target, %{}), Target.measure(report, goal.primary).value, 0.00001
+      assert Target.prices(target, %{}) == %{"chaos" => 264_000, "gain" => 264_000}
+    end
+  end
 end

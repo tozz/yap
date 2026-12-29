@@ -4,7 +4,7 @@ defmodule Yap.Calculations.Synergies.Recipes do
   to effects and situations, never to the class that first suggested them.
   """
   import Yap.Calculations.Synergies.Sequence, only: [build: 5, step: 3, step: 4]
-  alias Yap.Calculations.Synergies.Combinations
+  alias Yap.Calculations.Synergies.{Combinations, Sequence}
 
   @topics [
             {:twister, "Twister", "SkillGemTwister"},
@@ -15,6 +15,20 @@ defmodule Yap.Calculations.Synergies.Recipes do
   @scenarios [packs: "Packs", boss: "Boss without adds"]
 
   def topics, do: @topics
+
+  def companion_attack, do: {"SkillGemLightningSpear", ["SupportGemLightningInfusion"]}
+
+  def suggested_keys do
+    {skill, links} = companion_attack()
+
+    for {topic, _, _} <- topics(),
+        {scenario, _} <- scenarios(),
+        recipe <- list(topic, scenario),
+        key <- Sequence.keys(recipe),
+        into: MapSet.new([skill | links]),
+        do: key
+  end
+
   def scenarios, do: @scenarios
   def parse(key), do: Enum.find_value(@topics, fn {id, _, _} -> if key == to_string(id), do: id end)
   def main(topic), do: elem(List.keyfind(@topics, topic, 0), 2)

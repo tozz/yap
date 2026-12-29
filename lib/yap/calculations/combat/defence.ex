@@ -44,9 +44,9 @@ defmodule Yap.Calculations.Combat.Defence do
     costs = for action <- timeline.actions, pool.limited?, do: {action.start, {:pay, action.cost}}
     maximum = Mitigation.maximum(profile, first)
     {_, taken} = Mitigation.receive_hit(profile, first, values.hit)
-    rate = if restriction, do: 0, else: 0.125 * max(0, 100 + Context.stat(ctx, "energy_shield_recharge_rate_+%")) / 100
-    base = max(0, 4000 - Context.stat(ctx, "energy_shield_recharge_starts_X_ms_sooner"))
-    delay = base * 100 / max(1, 100 + Context.stat(ctx, "energy_shield_delay_-%"))
+    rate = if restriction, do: 0, else: 0.125 * max(0, 100 + Context.stat(ctx, :es_recharge_rate)) / 100
+    base = max(0, 4000 - Context.stat(ctx, :es_recharge_sooner_ms))
+    delay = base * 100 / max(1, 100 + Context.stat(ctx, :es_recharge_start))
 
     rules = %{profile: profile, ghost: ghost, hit: values.hit, max: ratings.shield, rate: rate, delay: delay}
 

@@ -8,12 +8,7 @@ defmodule Yap.Calculations.Synergies.Hit do
 
   @elements ~w(fire cold lightning)
   @goals %{"fire" => :fire_damage, "cold" => :cold_damage, "lightning" => :lightning_damage}
-  @conversions [
-    {:lightning_to_cold, ["lightning"], "cold"},
-    {:cold_to_lightning, ["cold"], "lightning"},
-    {:elemental_to_chaos, @elements, "chaos"},
-    {:voltaxic, ["lightning"], "chaos"}
-  ]
+  @conversions Yap.Calculations.Mechanics.Conversion.destinations()
 
   def sources(:fire, _), do: ~w(physical)
   def sources(:shatter, true), do: ~w(lightning)
@@ -100,8 +95,8 @@ defmodule Yap.Calculations.Synergies.Hit do
     end)
   end
 
-  defp passive?(ctx, stat) do
-    Enum.any?(ctx.input.passives, fn {_, node} -> node.source["stats"][stat] == 1 end)
+  def all_damage_can_shock?(passives) do
+    Enum.any?(passives, fn {_, node} -> node.source["stats"]["all_damage_can_shock"] == 1 end)
   end
 
   def damage_goal(type), do: Map.fetch!(@goals, type)
@@ -161,7 +156,7 @@ defmodule Yap.Calculations.Synergies.Hit do
     damage = types(ctx, key, totals)
 
     cond do
-      passive?(ctx, "all_damage_can_shock") and damage != [] ->
+      all_damage_can_shock?(ctx.input.passives) and damage != [] ->
         {:conditional, "Shaper of Storms lets all hit damage contribute to Shock chance."}
 
       totals[:elemental_shock] == 1 and Enum.any?(damage, &(&1 in @elements)) ->

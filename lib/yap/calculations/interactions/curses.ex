@@ -5,7 +5,7 @@ defmodule Yap.Calculations.Interactions.Curses do
   alias Yap.Calculations.Interactions.Resources
   alias Yap.Gems.Scaling
   alias Yap.Trees
-  alias Yap.Calculations.Mechanics.Checks
+  alias Yap.Calculations.Mechanics.{Checks, Parameters}
   import Yap.Calculations.Interactions.Context
 
   @death "ViciousHexSupportPlayer"
@@ -43,11 +43,16 @@ defmodule Yap.Calculations.Interactions.Curses do
       delay = delay(ctx, instant, row)
 
       duration =
-        time / 1000 * duration(ctx, row, "base_curse_duration_+%") *
+        time / 1000 * duration(ctx, row, :curse_duration) *
           multiplier(row, "support_impending_doom_curse_duration_+%_final")
 
-      zones = if zone?(row), do: min(burst.paid, 2 + support(row, "base_limit_+")), else: 0
-      toads = if linked(row, @ground), do: zones * 4, else: 0
+      zones =
+        if zone?(row),
+          do: min(burst.paid, support(row, "maximum_curse_zones_allowed") + support(row, :extra_limit)),
+          else: 0
+
+      ground = Parameters.read(linked(row, @ground))
+      toads = if ground, do: zones * ground.toads_per_zone, else: 0
       {trigger, events, reason} = trigger(ctx, row, values, burst, delay, duration)
 
       summary =
@@ -60,7 +65,7 @@ defmodule Yap.Calculations.Interactions.Curses do
       lines =
         [
           if(instant, do: "Windscream removes the delay, including the penalty from Whispers of Doom."),
-          if(not instant and stat(ctx, "keystone_hex_master") == 1, do: "Whispers of Doom doubles the delay."),
+          if(not instant and stat(ctx, :hex_master) == 1, do: "Whispers of Doom doubles the delay."),
           if(not instant and focused, do: "Focused Curse halves the delay after passive modifiers."),
           alternative(ctx, row, delay, focused),
           reason,
@@ -69,7 +74,7 @@ defmodule Yap.Calculations.Interactions.Curses do
           ),
           if(toads > 0,
             do:
-              "With Doedre’s Undoing each area can spawn a Witchtoad every 0.25 s up to 4. A leap must land to trigger Dark Consequences."
+              "With Doedre’s Undoing each area can spawn a Witchtoad every #{seconds(ground.spawn_ms)} s up to #{ground.toads_per_zone}. A leap must land to trigger Dark Consequences."
           ),
           if(has?(ctx, :only_fire) and (toads > 0 or trigger != nil),
             do: "Avatar of Fire prevents unconverted chaos damage. Trigger events do not prove damage."
@@ -98,8 +103,14 @@ defmodule Yap.Calculations.Interactions.Curses do
   defp checked_links?(row) do
     Enum.all?([@death, @removal, @ground, @focus], fn id ->
       case linked(row, id) do
-        nil -> true
-        effect -> Checks.support?(effect, row.supports) and (id != @ground or zone?(row))
+        nil ->
+          true
+
+        effect ->
+          parts = row.supports[id]
+
+          Checks.distinct?(parts) and Checks.support?(effect, Map.new(parts, &{&1["id"], &1})) and
+            (id != @ground or zone?(row))
       end
     end)
   end
@@ -109,11 +120,11 @@ defmodule Yap.Calculations.Interactions.Curses do
   defp delay(_, true, _), do: 0
 
   defp delay(ctx, false, row) do
-    base = 1500 * max(0, 100 + stat(ctx, "curse_delay_+%")) / 100
-    adjusted = if stat(ctx, "keystone_hex_master") == 1, do: base * 2, else: base
+    base = Parameters.read(row.main).base_delay_ms * max(0, 100 + stat(ctx, :curse_delay)) / 100
+    adjusted = if stat(ctx, :hex_master) == 1, do: base * 2, else: base
 
     adjusted * multiplier(row, "support_focus_curse_curse_delay_+%_final") *
-      multiplier(row, "support_ritual_curse_curse_delay_+%_final")
+      multiplier(row, :ritual_delay)
   end
 
   defp alternative(_, _, delay, _) when delay == 0, do: nil
@@ -132,7 +143,7 @@ defmodule Yap.Calculations.Interactions.Curses do
          {:ok, tree} <- Trees.fetch(ctx.input.tree_revision),
          true <- Skills.valid?(tree, ctx.gems, %{"skills" => rows, "allocated" => ctx.input.passives}),
          [effect] <- Scaling.fetch(ctx.input.scaling_revision, [id])[id]["effects"],
-         true <- constant?(effect, "support_focus_curse_curse_delay_+%_final", -50),
+         %{curse_delay_percent: -50} <- Parameters.read(effect),
          120 <- effect["static"]["cost_multiplier"] do
       "Focused Curse fits this row. It would leave #{seconds(delay / 2)} s delay with a 120% cost multiplier."
     else

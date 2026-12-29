@@ -5,7 +5,19 @@ defmodule Yap.Calculations.Priorities do
   of new paths before the final equipment and skill checks.
   """
 
-  alias Yap.Calculations.{Ascendancy, Objective, Passives, Routes, Rules, Target, Travel}
+  alias Yap.Calculations.{Ascendancy, Character, Objective, Passives, Routes, Rules, Target, Travel, Viper}
+
+  @attributes [:str, :dex, :int]
+
+  @doc "Can a weighted goal, measured objective or equipment fit give this bonus a positive price?"
+  def selectable?(stat, value) when is_number(value) do
+    equipment_modifier?(%{stat => value}) or
+      (value > 0 and
+         (stat in @attributes or List.keymember?(Objective.priorities(), stat, 0) or
+            Character.rating_bonus?(stat) or Viper.rate_bonus?(stat)))
+  end
+
+  def selectable?(_, _), do: false
 
   def prepare(tree, gear, request, weapon_set \\ nil, target \\ nil) do
     %{class: class, goal: goal} = request
@@ -24,7 +36,7 @@ defmodule Yap.Calculations.Priorities do
             if Travel.flexible?(request, key, candidate[key]) do
               %{travel: 1}
             else
-              Map.take(values, [:str, :dex, :int])
+              Map.take(values, @attributes)
             end
 
           modifiers = if equipment_modifier?(values), do: Map.put(modifiers, key, 1), else: modifiers

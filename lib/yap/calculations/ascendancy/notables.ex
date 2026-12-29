@@ -243,8 +243,12 @@ defmodule Yap.Calculations.Ascendancy.Notables do
     ]
   }
 
+  def criteria do
+    for {branch, rules} <- @rules, {key, _, needs, proof, _} <- rules, do: {branch, key, needs, proof}
+  end
+
   def evidence do
-    for {branch, rules} <- @rules, {key, _, _, proof, _} <- rules, do: {branch, key, proof}
+    for {branch, key, _, proof} <- criteria(), do: {branch, key, proof}
   end
 
   def reasons(asc, use) do

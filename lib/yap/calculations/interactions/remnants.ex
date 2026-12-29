@@ -70,7 +70,7 @@ defmodule Yap.Calculations.Interactions.Remnants do
       with true <- reserved?(ctx, @mana),
            true <- Checks.mana_remnants?(effect),
            true <-
-             not has?(ctx, :no_mana) or support(ctx.skills[@mana], "remnants_affect_allies_in_presence_instead") == 1,
+             not has?(ctx, :no_mana) or support(ctx.skills[@mana], :remnant_to_allies) == 1,
            raw when is_integer(raw) <- value(effect, "mana_remnants_mana_gain_per_globe", ctx.skills[@mana].rank) do
         trials = fn window ->
           seconds = min(window, values[:afflicted] || 0)
@@ -139,14 +139,14 @@ defmodule Yap.Calculations.Interactions.Remnants do
     seconds = if ctx.scenario == :opening, do: 0, else: 30
     travel = Map.get(values, :delay, 0)
     window = if travel < duration, do: max(0, seconds - travel), else: 0
-    delay = div(support(row, "remnant_delay_X_ms"), 1000)
-    effect = stat(ctx, "remnant_effect_+%") + support(row, "remnant_effect_+%")
+    delay = div(support(row, :remnant_delay_ms), 1000)
+    effect = stat(ctx, :remnant_effect) + support(row, :remnant_effect)
     amount = div(base * (100 + effect), 100)
-    extra = stat(ctx, "chance_%_to_create_additional_remnant") + support(row, "chance_%_to_create_additional_remnant")
+    extra = stat(ctx, :additional_remnant) + support(row, :extra_remnant)
     spawns = (100 + extra) / 100
     collected = spawns * Map.get(values, :collect, 0) / 100
-    duplicate = (100 + stat(ctx, "created_remnants_have_%_chance_to_duplicate_pick_up_results")) / 100
-    allies = support(row, "remnants_affect_allies_in_presence_instead") == 1
+    duplicate = (100 + stat(ctx, :duplicate_pickup)) / 100
+    allies = support(row, :remnant_to_allies) == 1
     paid = trials.(max(0, window - delay)) * collected
     gain = paid * amount * duplicate
 
@@ -183,7 +183,7 @@ defmodule Yap.Calculations.Interactions.Remnants do
       count = Map.get(values, :grasp, 0)
       trials = fn seconds -> Integer.ceil_div(count * seconds, 30) end
       p = pickup(ctx, values, trials, row, 3, 12)
-      cloak = stat(ctx, "darkness_remnants_you_create_grant_X_darkguard_stacks")
+      cloak = stat(ctx, :darkguard_stacks)
       timing = Map.get(values, :delay, 0) + p.delay
       schedule = schedule(p, count, timing)
       recipient = if p.allies, do: " for allies", else: ""
