@@ -43,6 +43,50 @@ defmodule Yap.Calculations.Interactions.Resources do
     if has?(ctx, :fixed_life), do: 1, else: Map.get(values, :life, ctx.report.ratings.life)
   end
 
+  # Unknown recovery can sustain an expensive skill. It cannot cover a
+  # positive Life payment when maximum Life itself is fixed at one.
+  def payable(ctx, %{life: life}) do
+    if life > 0 and has?(ctx, :fixed_life) do
+      {:error, "A Life cost cannot be paid with one maximum Life."}
+    else
+      :ok
+    end
+  end
+
+  # A fallback can require a skill without a dedicated encounter projection.
+  # Check the player's manual sockets at their actual ranks. Leave unknown
+  # costs, triggered effects and the Squire's own attacks out of this check.
+  def check_skills(input, %{totals: %{fixed_life: n}} = report, rows, gems) when n > 0 do
+    ctx = build(input, report, rows, gems, [])
+
+    case Enum.find(ordered_skills(ctx), &requires_life?(ctx, &1)) do
+      nil -> :ok
+      row -> {:error, {:blocked, "#{row.name} costs Life. You cannot pay that cost with one maximum Life."}}
+    end
+  end
+
+  def check_skills(_, _, _, _), do: :ok
+
+  defp requires_life?(ctx, %{reason: nil, main: %{"active_skill" => %{"is_manually_casted" => true}}} = row) do
+    types = row.main["active_skill"]["types"] || []
+    costs = Map.merge(row.main["static"]["costs"] || %{}, row.main["per_level"][to_string(row.rank)]["costs"] || %{})
+
+    kind =
+      cond do
+        "Attack" in types -> :attack
+        "Spell" in types -> :spell
+        true -> :skill
+      end
+
+    upfront = split(ctx, row, costs["Mana"] || 0, 0, kind, costs["Life"] || 0)
+    ongoing = split(ctx, row, costs["ManaPerMinute"] || 0, 0, kind, costs["LifePerMinute"] || 0)
+
+    Map.get(row.checked.stats, "supported_skill_is_triggered", 0) <= 0 and
+      (floor(upfront.life + 1.0e-8) > 0 or ongoing.life > 0)
+  end
+
+  defp requires_life?(_, _), do: false
+
   def fields(ctx) do
     [
       life_field(ctx),
@@ -107,7 +151,7 @@ defmodule Yap.Calculations.Interactions.Resources do
 
   # Split the base cost before applying
   # resource-specific modifiers. A continuous Link pays per minute.
-  defp split(ctx, row, base, extra, kind \\ :spell) do
+  defp split(ctx, row, base, extra, kind \\ :spell, life_cost \\ 0) do
     factor =
       Enum.reduce(row.links, multiplier(row, "support_inspiration_cost_+%_final"), fn link, f ->
         f * (link["static"]["cost_multiplier"] || 100) / 100
@@ -128,7 +172,7 @@ defmodule Yap.Calculations.Interactions.Resources do
     life = if stat(ctx, "skill_cost_base_life_equal_to_base_mana") == 1, do: base, else: 0
 
     mana = (base + extra) * (100 - transfer) / 100
-    life = life + (base + extra) * transfer / 100
+    life = life_cost + life + (base + extra) * transfer / 100
 
     general =
       stat(ctx, "base_skill_cost_efficiency_+%") + Map.get(ctx.totals, :cost_efficiency, 0) +

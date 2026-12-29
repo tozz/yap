@@ -19,7 +19,12 @@ defmodule Yap.GemScalingTest do
       "stats" => %{},
       "static" => %{},
       "is_support" => false,
-      "active_skill" => %{"stat_conversions" => %{"spell" => "skill"}, "weapon_restrictions" => ["Bow"]}
+      "active_skill" => %{
+        "display_name" => "Test grant",
+        "description" => "Fires an arrow",
+        "stat_conversions" => %{"spell" => "skill"},
+        "weapon_restrictions" => ["Bow"]
+      }
     }
 
     {gem, effect}
@@ -89,5 +94,27 @@ defmodule Yap.GemScalingTest do
     assert Gems.asset(@revision) == catalogue()
     assert Scaling.sync!(__MODULE__) == []
     refute_received {:read, _}
+  end
+
+  test "a partial installation is backfilled even when an auxiliary row already exists" do
+    on_exit(fn -> :persistent_term.erase({Scaling, :descriptions, @revision}) end)
+
+    Repo.insert!(%Snapshot{
+      revision: @revision,
+      patch: "1.0.1",
+      version: "1.0.1.3",
+      published_at: ~U[2026-12-25 01:00:00Z],
+      catalogue: catalogue()
+    })
+
+    Scaling.install!(@revision, %{"auxiliary" => %{"effects" => []}})
+    refute Scaling.grant_description(@revision, "Test grant", "Bow")
+    refute Map.has_key?(Scaling.inventory(), @revision)
+    assert [%{revision: @revision}] = Scaling.sync!(__MODULE__)
+    assert Map.has_key?(Scaling.fetch(@revision, [@id]), @id)
+    assert Scaling.grant_description(@revision, "Test grant", "Bow") == "Fires an arrow"
+    assert Scaling.inventory()[@revision] == 2
+    assert Scaling.sync!(__MODULE__) == []
+    assert Scaling.fetch(@revision, ["auxiliary"]) == %{"auxiliary" => %{"effects" => []}}
   end
 end

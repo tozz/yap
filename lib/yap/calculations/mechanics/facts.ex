@@ -1,0 +1,594 @@
+defmodule Yap.Calculations.Mechanics.Facts do
+  @moduledoc """
+  Small, versioned effects shared by the mechanic index and its consumers.
+  One fact describes one source, never a build or a pair of recommended
+  skills. Requirements are events. Conditions are observations the game
+  data alone cannot promise, such as a contact, pickup or unlock.
+
+  A socket, an item grant and an Ascendancy grant are different providers.
+  Keep the owner of the effect separate from the character equipping it.
+  """
+  alias Yap.Calculations.Interactions.Context
+  alias Yap.Calculations.Mechanics.{Checks, Passive}
+  alias Yap.Calculations.Rules
+  alias Yap.Calculations.Synergies.Evidence
+  alias Yap.Calculations.SkillRole
+
+  @enforce_keys [:source, :name, :effect]
+  defstruct [
+    :source,
+    :name,
+    :effect,
+    :spell,
+    owner: :player,
+    requires: [],
+    produces: [],
+    consumes: [],
+    prevents: [],
+    modifies: %{},
+    conditions: []
+  ]
+
+  defp fact(source, name, effect, outputs, options) do
+    struct!(__MODULE__, [source: source, name: name, effect: effect, produces: outputs] ++ options)
+  end
+
+  # Existing skill evidence already checks primary and secondary effect IDs,
+  # the precise stat set and, when needed, the exported description.
+  @socket_rules %{
+    "SkillGemWolfPounce" => {[:predators_mark], [conditions: [:highest_rarity_target_hit, :no_replacement_mark]]},
+    "SkillGemWolfCrossSlash" => {[:mark_activation], [consumes: [:predators_mark], conditions: [:both_gouges_hit]]},
+    "SkillGemVolcano" => {[:active_volcano], [conditions: [:channel]]},
+    "SkillGemRollingMagma" =>
+      {[:extra_eruption], [requires: [:active_volcano], conditions: [:projectile_contacts_volcano]]},
+    "SkillGemWhirlingSlash" => {[:whirlwind], [conditions: [:inside_storm]]},
+    "SkillGemWhirlwindLance" => {[:whirlwind], [conditions: [:outside_storm]]},
+    "SkillGemTwister" => {[:empowered_twister], [consumes: [:whirlwind], conditions: [:projectile_contacts_storm]]},
+    "SkillGemLightningRod" => {[:lightning_rod], []},
+    "SkillGemLightningArrow" => {[:rod_burst], [requires: [:lightning_rod], conditions: [:beam_reaches_rod]]},
+    "SkillGemFrostbolt" => {[:travelling_frostbolt], []},
+    "SkillGemIceNova" => {[:remote_nova], [requires: [:travelling_frostbolt], conditions: [:bolt_in_range]]},
+    "SkillGemEarthquake" => {[:jagged_ground], []},
+    "SkillGemShockwaveTotem" =>
+      {[:ground_eruption], [owner: :totem, consumes: [:jagged_ground], conditions: [:slam_hits_ground]]},
+    "SkillGemEssenceDrain" => {[:chaos_debuff], [conditions: [:projectile_hit]]},
+    "SkillGemContagion" => {[:spread], [requires: [:chaos_debuff], conditions: [:kill, :nearby_target]]},
+    "SkillGemDarkEffigy" =>
+      {[:totem_projectile], [owner: :totem, requires: [:chaos_debuff], conditions: [:target_in_range]]},
+    "SkillGemShroud" => {[:attack_from_stealth, :grants_stealth], [conditions: [:dash_ready]]},
+    "SkillGemGrimBargain" =>
+      {[:darkness_gain, :reserved_darkness],
+       [requires: [:critical_hit], modifies: %{darkness_per_minute: 180}, conditions: [:recent_critical_hit]]},
+    "SkillGemEclipse" =>
+      {[:attack_from_stealth, :eclipse, :can_gain_glory],
+       [requires: [:darkness_gain], modifies: %{glory_required: 100}, conditions: [:build_glory, :maintain_darkness]]},
+    "SkillGemWhirlingBlades" =>
+      {[:extra_knives],
+       [
+         requires: [:attack_from_stealth],
+         consumes: [:darkness_gain],
+         conditions: [:ambush],
+         modifies: %{knives_per_darkness: 1}
+       ]},
+    "SupportGemPin" => {[:pin_buildup], [requires: [:physical_hit], prevents: [:stun_buildup]]},
+    "SkillGemViperStrike" => {[:poison_hit, :poison_eligible], [conditions: [:hit, :dagger]]},
+    "SkillGemVipersBite" =>
+      {[:necrotic_conversion], [consumes: [:poison_hit], conditions: [:existing_ordinary_poison]]},
+    "SkillGemHeraldOfPlague" => {[:poison_spread], [requires: [:poison_hit], conditions: [:kill, :nearby_target]]},
+    "SupportGemDeadlyPoisonTwo" =>
+      {[:stronger_poison], [requires: [:poison_hit], modifies: %{hit_damage_percent: -30, poison_effect_percent: 100}]},
+    "SupportGemComorbidity" =>
+      {[:ordinary_poison_stacks], [requires: [:poison_hit], modifies: %{extra_stacks: 1, duration_percent: -20}]},
+    "SkillGemWolfPack" => {[:wolf_companion, :companion, :damageable_minion], [conditions: [:spirit_available]]},
+    "SkillGemTameBeast" => {[:tamed_companion, :companion], [conditions: [:captured_beast, :spirit_available]]},
+    "SkillGemRhoaMount" => {[:rhoa_companion, :companion, :damageable_minion], [conditions: [:spirit_available]]},
+    "SupportGemMeatShield" =>
+      {[:defensive_minion],
+       [owner: :minion, requires: [:damageable_minion], modifies: %{damage_taken_percent: -35, damage_percent: -35}]},
+    "SupportGemFeedingFrenzy" =>
+      {[:aggressive_minion],
+       [owner: :minion, requires: [:damageable_minion], modifies: %{damage_taken_percent: 20, damage_percent: 30}]}
+  }
+
+  # For constructing menus before a specific export is open. A declaration
+  # has no effect ID. Only gem/3 can establish that a source actually works.
+  @doc false
+  def declarations do
+    for {"SkillGem" <> _ = key, {outputs, opts}} <- @socket_rules do
+      %{
+        source: {:skill, key},
+        produces: outputs,
+        requires: opts[:requires] || [],
+        consumes: opts[:consumes] || [],
+        conditions: opts[:conditions] || [],
+        prevents: opts[:prevents] || []
+      }
+    end
+  end
+
+  @curse_rules %{
+    "SupportGemDoedresUndoing" =>
+      {"SupportDoedresUndoingPlayer", [:curse_zone, :witchtoad],
+       [conditions: [:toad_lands], modifies: %{zones: 2, toads_per_zone: 4, spawn_ms: 250}]},
+    "SupportGemImpendingDoom" =>
+      {"ViciousHexSupportPlayer", [:doom_blast], [conditions: [:kill], modifies: %{cooldown_ms: 150}]},
+    "SupportGemImpendingDoomTwo" =>
+      {"SupportImpendingDoomTwoPlayer", [:doom_blast],
+       [conditions: [:curse_removed], modifies: %{curse_duration_percent: -60, delay_ms: 400}]},
+    "SupportGemFocusedCurse" => {"SupportFocusedCursePlayer", [:faster_curse], [modifies: %{curse_delay_percent: -50}]}
+  }
+
+  @extra ~w(SkillGemArchmage SkillGemManaRemnants SkillGemLunarAssault SupportGemConceal SupportGemGloriousCarnage
+    SkillGemGasArrow SkillGemGasGrenade SkillGemPestilentVolley SkillGemPlagueBearer)
+  def gem_keys do
+    curses = for id <- Checks.curses(), do: "SkillGem" <> String.trim_trailing(id, "Player")
+    Enum.uniq(Map.keys(@socket_rules) ++ Map.keys(@curse_rules) ++ @extra ++ curses)
+  end
+
+  # Also consider the independent cast. For example, Ice Nova can be cast
+  # on its own even though the remote nova effect requires a Frostbolt.
+  # The same skill must pass these checks with actual links on the final set.
+  def spell_keys(gems) do
+    for {key, %{"kind" => "skill", "tags" => tags}} <- gems, "Spell" in tags, do: key
+  end
+
+  def spell(key, gem, scaling) do
+    with %{"id" => id, "kind" => "skill", "name" => name} <- gem,
+         true <- id in ["Metadata/Items/Gems/" <> key, "Metadata/Items/Gem/" <> key],
+         [%{"id" => effect, "active_skill" => %{"display_name" => ^name, "types" => types}} = main | _] <-
+           scaling[id]["effects"],
+         true <- Checks.socket?(gem, scaling[id]["effects"]) do
+      input = %{scaling: scaling}
+      row = %{id: id}
+
+      hits = SkillRole.spell_hit?(id, scaling[id]["effects"], %{}, %{})
+      fate = SkillRole.damaging_spell?(input, row, %{timer: nil, stats: %{}}, %{})
+
+      if hits or fate do
+        produces = if hits, do: [:spell_hit, :damaging_hit], else: []
+        produces = if hits and "Channel" not in types, do: [:non_channelled_spell | produces], else: produces
+        produces = if fate, do: [:fate_spell | produces], else: produces
+
+        sources = SkillRole.spell_sources(main, if(hits, do: :hit, else: :any))
+        fact({:skill, key}, name, effect, produces, spell: sources, conditions: [:manual_cast, :check_links])
+      end
+    else
+      _ -> nil
+    end
+  end
+
+  # Resolve the full set together. A ban on elemental damage can leave
+  # a converted hit intact, while two individually legal modifiers can
+  # remove the last usable source of damage.
+  @damage_rules [
+    elemental_damage: :no_elemental_damage,
+    damage_over_time: :no_damage_over_time,
+    non_fire_damage: :only_fire,
+    unconverted_fire_spells: :fire_spell_chaos,
+    unconverted_elemental_damage: :elemental_to_chaos,
+    unconverted_lightning_damage: :voltaxic
+  ]
+  def viable_casts?(steps, blocked) do
+    totals = for {lost, flag} <- @damage_rules, lost in blocked, into: %{}, do: {flag, 1}
+
+    totals == %{} or
+      Enum.all?(steps, fn
+        %{spell: {_, _} = sources} -> SkillRole.spell_damage?(sources, %{}, totals)
+        _ -> true
+      end)
+  end
+
+  # A direct hit survives even if its damage changes type or the
+  # character cannot Immobilise. Keep that cast as a separate option.
+  def casts(key, gem, scaling) do
+    with %{} = cast <- spell(key, gem, scaling) do
+      [main | _] = effects = scaling[gem["id"]]["effects"]
+
+      cond do
+        :spell_hit not in cast.produces ->
+          [cast]
+
+        Context.constant?(main, "base_all_damage_can_pin", 1) ->
+          [%{cast | produces: [:pin_buildup | cast.produces]}, cast]
+
+        SkillRole.physical_spell_hit?(gem["id"], effects, %{}, %{}) ->
+          [%{cast | produces: [:physical_hit | cast.produces]}, cast]
+
+        true ->
+          [cast]
+      end
+    else
+      nil -> []
+    end
+  end
+
+  def gem(key, gems, scaling) do
+    with %{"id" => id, "kind" => kind, "name" => name} = gem <- gems[key],
+         true <- id in ["Metadata/Items/Gems/" <> key, "Metadata/Items/Gem/" <> key],
+         %{"effects" => [%{"id" => effect} = primary | _] = effects} <- scaling[id],
+         tag = if(kind == "support", do: :support, else: :skill),
+         true <- tag == :support == String.starts_with?(key, "Support"),
+         true <- Checks.socket?(gem, effects),
+         {outputs, opts} <- rule(key, gem, primary, effects, scaling) do
+      fact({tag, key}, name, effect, outputs, opts)
+    else
+      _ -> nil
+    end
+  end
+
+  defp rule(key, gem, _, _, scaling) when is_map_key(@socket_rules, key) do
+    if Evidence.matches?(key, gem, scaling), do: @socket_rules[key]
+  end
+
+  defp rule(key, _, %{"id" => id} = main, effects, _) when is_map_key(@curse_rules, key) do
+    parts = Map.new(effects, &{&1["id"], &1})
+
+    with {^id, outputs, opts} <- @curse_rules[key],
+         true <- Checks.support?(main, parts),
+         true <- :faster_curse in outputs or Checks.curse_hit?(main, parts, :packs) do
+      outputs = if :faster_curse in outputs, do: outputs, else: outputs ++ [:spell_hit, :chaos_damage]
+      {outputs, [requires: [:self_cast_curse]] ++ opts}
+    else
+      _ -> nil
+    end
+  end
+
+  defp rule("SkillGemLunarAssault", _, %{"id" => "LunarAssaultPlayer"} = effect, _, _) do
+    if Context.constant?(effect, "active_skill_base_physical_damage_%_to_convert_to_cold", 80) do
+      {[:damaging_hit, :elemental_hit], [conditions: [:cold_hit], modifies: %{physical_to_cold_percent: 80}]}
+    end
+  end
+
+  @poison %{
+    "SkillGemPestilentVolley" =>
+      {"PestilentVolleyPlayer", ["Dagger"],
+       "Spreading the strongest Poison affecting the enemy the knife lodged in as Necrotic Poison", [:necrotic_spread],
+       [requires: [:poison_hit], conditions: [:knife_lodged]]},
+    "SkillGemGasArrow" =>
+      {"GasArrowPlayer", ["Bow"], "inflicts Necrotic Poison on enemies within it", [:necrotic_cloud],
+       [conditions: [:bow, :inside_cloud]]},
+    "SkillGemGasGrenade" =>
+      {"ToxicGrenadePlayer", ["Crossbow"], "inflicts Necrotic Poison on enemies within it", [:necrotic_cloud],
+       [conditions: [:crossbow, :inside_cloud]]},
+    "SkillGemPlagueBearer" =>
+      {"PlagueBearerPlayer", [], "unleashes the stored Poison to damage and apply Necrotic Poison", [:necrotic_release],
+       [requires: [:poison_hit], conditions: [:poison_stored]]}
+  }
+  defp rule(key, gem, %{"id" => id} = main, _, _) when is_map_key(@poison, key) do
+    {expected, weapons, text, outputs, options} = @poison[key]
+
+    if expected == id and main["active_skill"]["weapon_restrictions"] == weapons and
+         String.contains?(gem["description"] || "", text) do
+      {outputs, options}
+    end
+  end
+
+  defp rule("SupportGemConceal", %{"allowed" => ["GrantsStealth"]}, %{"id" => "SupportConcealPlayer"} = effect, _, _) do
+    if effect["support_gem"]["allowed_types"] == ["GrantsStealth"] and
+         Context.constant?(effect, "support_enter_shadow_gain_darkness_on_entering_stealth", 10) do
+      {[:darkness_on_stealth], [requires: [:grants_stealth], conditions: [:enter_stealth], modifies: %{darkness: 10}]}
+    end
+  end
+
+  defp rule(
+         "SupportGemGloriousCarnage",
+         %{"allowed" => ["CanGainGlory"]},
+         %{"id" => "SupportGloryOnKillPlayer"} = effect,
+         _,
+         _
+       ) do
+    if effect["support_gem"]["allowed_types"] == ["CanGainGlory"] and
+         Context.constant?(effect, "gain_X_glory_when_an_enemy_is_killed", 1) do
+      {[:glory_on_kill], [requires: [:can_gain_glory], conditions: [:kill], modifies: %{glory_per_kill: 1}]}
+    end
+  end
+
+  defp rule("SkillGemArchmage", _, %{"id" => "ArchmagePlayer"} = effect, _, _) do
+    if effect["static"]["reservations"]["spirit"] == 100 and
+         Context.constant?(
+           effect,
+           "archmage_all_damage_%_to_gain_as_lightning_to_grant_to_non_channelling_spells_per_100_max_mana",
+           4
+         ) do
+      {[:extra_lightning],
+       [requires: [:non_channelled_spell], conditions: [:mana_cost], modifies: %{lightning_per_100_mana: 4}]}
+    end
+  end
+
+  defp rule("SkillGemManaRemnants", _, %{"id" => "ManaRemnantsPlayer"} = effect, _, _) do
+    if Checks.mana_remnants?(effect) do
+      {[:mana_pickup], [requires: [:elemental_ailment], conditions: [:critical_hit_or_kill, :collect_remnant]]}
+    end
+  end
+
+  defp rule("SkillGem" <> name, gem, main, _, _) do
+    if main["id"] == name <> "Player" and "Curse" in (gem["tags"] || []) and Checks.curse?(main) do
+      {[:self_cast_curse], [conditions: [:curse_applied], modifies: %{base_delay_ms: 1500}]}
+    end
+  end
+
+  defp rule(_, _, _, _, _), do: nil
+
+  # Always check the resolved socket and its private game ID. Some branches
+  # override the same socket with a different skill or effect.
+  @poison_damage ~w(poison_hit poison_eligible necrotic_cloud necrotic_hit necrotic_release necrotic_spread necrotic_conversion)a
+  @restrictions %{
+    no_immobilise: [:pin_buildup, :critical_weakness],
+    only_fire: [:non_fire_damage, :chaos_damage, :chaos_debuff, :physical_hit | @poison_damage],
+    no_damage_over_time: [:damage_over_time, :chaos_debuff | @poison_damage],
+    no_mana: [:mana_pickup, :mana_defence, :extra_lightning, :physical_reduction],
+    no_elemental_damage: [:elemental_damage, :elemental_hit, :extra_lightning, :apocalypse],
+    elemental_to_chaos: [:elemental_hit, :apocalypse, :unconverted_elemental_damage],
+    voltaxic: [:unconverted_lightning_damage],
+    no_spirit: [
+      :companion,
+      :damageable_minion,
+      :wolf_companion,
+      :rhoa_companion,
+      :tamed_companion,
+      :mana_pickup,
+      :extra_lightning,
+      :reserved_darkness,
+      :poison_spread,
+      :necrotic_release
+    ]
+  }
+
+  @passives %{
+    "8791" =>
+      {"duelist_minions11", "companions_gain_your_strength", 1, [:companion_strength],
+       [requires: [:ally_attack], owner: :squire, conditions: [:player_strength]]},
+    "63282" => {"AscendancyShadow1Notable8", "base_darkness_regeneration_per_minute", 180, [:darkness_gain], []},
+    "27667" =>
+      {"AscendancyWitch2Notable5", "enemies_cursed_by_you_have_life_regeneration_rate_+%", -100,
+       [:suppress_regeneration], [requires: [:sanguimancy, :self_cast_curse]]},
+    "26383" =>
+      {"AscendancyWitch2Notable2_", "base_spell_critical_strike_chance_override_permyriad", 1500,
+       [:spell_critical_base], [requires: [:sanguimancy, :spell_hit], conditions: [:critical_hits_allowed]]},
+    "56162" =>
+      {"AscendancyWitch2Notable7", "lose_%_of_life_loss_over_4_seconds_instead", 25, [:delayed_life_loss],
+       [requires: [:sanguimancy], conditions: [:hit_taken]]},
+    "23416" =>
+      {"AscendancyWitch2Notable6", "base_life_leech_from_all_spell_damage_permyriad", 2000, [:spell_leech],
+       [requires: [:sanguimancy, :spell_hit]]},
+    "16204" =>
+      {"AscendancyDruid2Notable7", "spirit_+_per_empty_charm_slot", 40, [:spirit], [conditions: [:empty_charm_slot]]},
+    "62523" =>
+      {"AscendancyDruid2Notable1", "non_skill_base_all_damage_%_to_gain_as_random_element", 10,
+       [:seasonal_hit, :elemental_hit], [requires: [:damaging_hit]]},
+    "45918" =>
+      {"passive_keystone_mind_over_matter", "keystone_mana_shield", 1, [:mana_defence], [conditions: [:remaining_mana]]},
+    "18684" =>
+      {"passive_keystone_avatar_of_fire", "keystone_avatar_of_fire", 1, [:fire_only],
+       [prevents: @restrictions.only_fire]},
+    "44017" =>
+      {"passive_keystone_resolute_technique", "resolute_technique", 1, [:doubled_accuracy],
+       [prevents: [:critical_hit, :spell_critical_base]]},
+    "59451" =>
+      {"passive_keystone_withering_disintegration", "keystone_withering_disintegration", 1, [:no_damage_over_time],
+       [prevents: @restrictions.no_damage_over_time]},
+    "51749" =>
+      {"passive_keystone_blood_magic", "keystone_blood_magic", 1, [:life_cost], [prevents: @restrictions.no_mana]},
+    "42680" =>
+      {"passive_keystone_fire_spells_to_chaos", "keystone_fire_spells_become_chaos_spells", 1,
+       [:chaos_spell_conversion], [prevents: [:unconverted_fire_spells]]}
+  }
+  @grants %{
+    "20159" => {"AscendancyShadow1Notable4", "Metadata/Items/Gems/SkillGemAssassinsMark", "AssassinsMarkPlayer"},
+    "30233" =>
+      {"AscendancyHuntress3Notable7", "Metadata/Items/Gem/SkillGemAscendancyRitualSacrifice", "RitualSacrificePlayer"},
+    "8415" => {"AscendancyWitch2Notable3", "Metadata/Items/Gem/SkillGemAscendancyLifeRemnants", "LifeRemnantsPlayer"},
+    "52006" =>
+      {"AscendancyDuelist2Notable1", "Metadata/Items/Gems/SkillGemAscendancySquireCompanion", "SquireCompanionPlayer"},
+    "38813" =>
+      {"AscendancyHuntress3Notable8", "Metadata/Items/Gem/SkillGemAscendancyQueensProcession",
+       "QueensProcessionReservationPlayer"},
+    "37782" => {"AscendancyDruid1Notable5", "Metadata/Items/Gem/SkillGemAscendancyAlignFate", "AlignFatePlayer"},
+    "28745" => {"AscendancyDruid2Notable2", "Metadata/Items/Gems/SkillGemAscendancyApocalypse", "ApocalypsePlayer"}
+  }
+  @grant_keys Map.keys(@grants)
+
+  # A grant belongs to one Ascendancy. A moved or demoted socket can
+  # retain its internal skill ID while disappearing from Grants.options.
+  def grant_socket?(key, node) when key in @grant_keys do
+    {id, _, _} = @grants[key]
+    branch = node["ascendancyId"]
+
+    node["isNotable"] == true and is_binary(branch) and String.starts_with?(id, "Ascendancy" <> branch <> "Notable")
+  end
+
+  def grant_socket?(_, _), do: true
+
+  def passive_keys, do: Map.keys(@passives) ++ @grant_keys
+
+  def passive_kind(key) do
+    id = elem(@grants[key] || @passives[key], 0)
+    if String.starts_with?(id, "Ascendancy"), do: :ascendancy, else: :passive
+  end
+
+  @permissions %{
+    kinship: {[:two_companions], [conditions: [:different_types, :spirit_available]]},
+    easy: {[:companion_efficiency], [requires: [:companion]]},
+    tame: {[:unique_beast], [requires: [:tamed_companion], conditions: [:one_unique_beast]]},
+    lethal: {[:single_poison], [prevents: [:ordinary_poison_stacks], conditions: [:ordinary_poison_expires]]},
+    building: {[:ordinary_poison_stacks], [requires: [:poison_hit]]},
+    stacking: {[:ordinary_poison_stacks], [requires: [:poison_hit]]},
+    toxicity: {[:ordinary_poison_stacks], [requires: [:poison_hit]]},
+    bombardment: {[:ordinary_poison_stacks], [requires: [:poison_hit]]}
+  }
+
+  # The Ascendancy planner also looks up these named permissions by
+  # socket. Another valid passive cannot serve as the old explanation.
+  @expected_roles %{"22050" => :lethal, "39887" => :tame}
+  def passive(key, entry, kind, scaling, patch) do
+    with %{source: %{"id" => id} = source, id: id, name: name} <- entry do
+      cond do
+        key in @grant_keys ->
+          with {^id, gem, effect} <- @grants[key],
+               ^gem <- source["granted_skill"],
+               %{"effects" => [%{"id" => ^effect, "active_skill" => active} = main | _]} when is_map(active) <-
+                 scaling[gem],
+               true <- effect != "SquireCompanionPlayer" or Checks.squire?(scaling[gem]["effects"]),
+               {outputs, opts} <- grant(effect, main, source["stats"], patch) do
+            fact({kind, key}, name, effect, outputs, opts)
+          else
+            _ -> nil
+          end
+
+        rule = @passives[key] ->
+          {expected, stat, value, outputs, opts} = rule
+
+          if id == expected and source["stats"][stat] == value and additional_stats?(key, source["stats"], entry[:text]) do
+            fact({kind, key}, name, id, outputs, [modifies: %{stat => value}] ++ opts)
+          end
+
+        Passive.candidate?(id) ->
+          modifiers = Rules.contributions(Map.put_new(entry, :choice, nil), %{gear: %{"patch" => patch}})
+
+          with role when not is_nil(role) <- Passive.role(entry, modifiers),
+               true <- Map.get(@expected_roles, key, role) == role do
+            {outputs, options} = Map.fetch!(@permissions, role)
+            fact({kind, key}, name, id, outputs, [modifies: modifiers] ++ options)
+          else
+            _ -> nil
+          end
+
+        true ->
+          nil
+      end
+    else
+      _ -> nil
+    end
+  end
+
+  defp additional_stats?("27667", stats, _),
+    do: stats["ascendancy_whispers_of_the_flesh_cursed_enemies_have_at_least_life_reserved_%"] == 15
+
+  defp additional_stats?("62523", stats, _), do: stats["enemies_in_presence_have_exposure"] == 1
+  defp additional_stats?("63282", _, text), do: "Regenerate 3 [Darkness] per second" in (text || [])
+  defp additional_stats?(_, _, _), do: true
+
+  defp grant("LifeRemnantsPlayer", effect, stats, _) do
+    if stats["skill_cost_base_life_equal_to_base_mana"] == 1 and
+         Checks.life_remnants?(effect) do
+      {[:sanguimancy, :life_pickup], [conditions: [:pay_life_cost, :collect_remnant]]}
+    end
+  end
+
+  defp grant("AssassinsMarkPlayer", effect, _, _) do
+    if Checks.mark?(effect) do
+      {[:critical_weakness],
+       [
+         requires: [:pin_buildup],
+         conditions: [:marked_target, :immobilised_before_expiry],
+         modifies: %{mark_ms: 4000, stacks: 10}
+       ]}
+    end
+  end
+
+  defp grant("RitualSacrificePlayer", effect, stats, _) do
+    if stats["head_hunt_without_a_corpse"] == 1 and
+         Context.constant?(effect, "head_hunt_%_life_to_remove_on_self_stab", 20) do
+      {[:ritual_sacrifice], [conditions: [:rare_corpse_or_life_cost], modifies: %{life_percent: 20}]}
+    end
+  end
+
+  defp grant("SquireCompanionPlayer", _, _, _) do
+    {[:ally_attack],
+     [
+       owner: :squire,
+       conditions: [:own_weapon, :own_socket],
+       modifies: %{levels_below_player: 1, recent_window_ms: 8000}
+     ]}
+  end
+
+  defp grant("QueensProcessionReservationPlayer", effect, _, patch) do
+    if Checks.procession?(effect, patch) do
+      {[:sprint_self_hit], [conditions: [:ritual_unlock, :sprint_contact], modifies: %{interval_ms: 300}]}
+    end
+  end
+
+  defp grant("ApocalypsePlayer", effect, _, _) do
+    if Checks.apocalypse?(effect),
+      do:
+        {[:apocalypse],
+         [requires: [:seasonal_hit, :elemental_hit], conditions: [:build_glory], modifies: %{glory_required: 100}]}
+  end
+
+  defp grant("AlignFatePlayer", effect, _, _) do
+    if Checks.fate?(effect), do: {[:aligned_spell], [requires: [:fate_spell], conditions: [:match_visage]]}
+  end
+
+  defp grant(_, _, _, _), do: nil
+
+  def restriction?(flag), do: is_map_key(@restrictions, flag)
+
+  def unique(key, item, flags, grants, scaling) do
+    parts = for id <- grants, effect <- scaling[id]["effects"] || [], into: %{}, do: {effect["id"], effect}
+    source = {:unique, key}
+    name = item["name"]
+
+    cond do
+      item["game_id"] == "Gloomform" and
+          Checks.illusion?(parts["ShadowIllusionPlayer"], parts["ExplodeShadowIllusionPlayer"]) ->
+        fact(source, name, "ShadowIllusionPlayer", [:illusion],
+          requires: [:sprint_self_hit],
+          conditions: [:self_hit_qualifies]
+        )
+
+      item["game_id"] == "The Hallowed Monarch" and Checks.link?(parts["HolyflameLinkPlayer"]) ->
+        fact(source, name, "HolyflameLinkPlayer", [:linked_fire],
+          owner: :linked_ally,
+          requires: [:ally_attack],
+          conditions: [:maintain_link],
+          modifies: %{player_life_percent: 2}
+        )
+
+      :all_hit_damage in flags and :no_elemental_ailments in flags ->
+        fact(source, name, item["game_id"], [:all_damage_poison],
+          requires: [:poison_eligible],
+          prevents: [:elemental_ailment]
+        )
+
+      :extra_poison in flags ->
+        fact(source, name, item["game_id"], [:ordinary_poison_stacks],
+          requires: [:poison_hit],
+          modifies: %{extra_stacks: 1}
+        )
+
+      :necrotic_weapon in flags and :poison_weapon in flags ->
+        fact(source, name, item["game_id"], [:necrotic_hit],
+          conditions: [:hit_with_this_weapon],
+          prevents: @restrictions.no_elemental_damage
+        )
+
+      :distinct_companions in flags ->
+        fact(source, name, item["game_id"], [:distinct_companions, :two_companions],
+          conditions: [:different_types, :spirit_available]
+        )
+
+      :two_companions in flags ->
+        fact(source, name, item["game_id"], [:two_companions], conditions: [:different_types, :spirit_available])
+
+      item["game_id"] == "Nightscale" ->
+        scales = parts["SirensScalesPlayer"]
+
+        with low when is_integer(low) and low < 0 <- Context.value(scales, "skill_physical_damage_taken_+", 1),
+             cost when is_integer(cost) and cost > 0 <- Context.value(scales, "skill_mana_degeneration_per_minute", 1) do
+          fact(source, name, "SirensScalesPlayer", [:physical_reduction], conditions: [:sustained_mana])
+        else
+          _ -> nil
+        end
+
+      flag = Enum.find(flags, &restriction?/1) ->
+        outputs = if flag == :only_fire, do: [:fire_only], else: [flag]
+        fact(source, name, item["game_id"], outputs, prevents: @restrictions[flag])
+
+      item["game_id"] == "Windscream" ->
+        fact(source, name, item["game_id"], [:instant_curse], requires: [:self_cast_curse], modifies: %{delay_ms: 0})
+
+      true ->
+        nil
+    end
+  end
+end

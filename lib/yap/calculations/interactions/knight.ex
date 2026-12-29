@@ -3,6 +3,7 @@ defmodule Yap.Calculations.Interactions.Knight do
 
   alias Yap.Calculations.Interactions.{Glory, Resources}
   alias Yap.Calculations.Mechanics
+  alias Yap.Calculations.Mechanics.Checks
   import Yap.Calculations.Interactions.Context
 
   @squire "SquireCompanionPlayer"
@@ -41,9 +42,7 @@ defmodule Yap.Calculations.Interactions.Knight do
 
   defp squire(ctx, values) do
     if summon = source(ctx, @squire) do
-      with true <- constant?(summon, "dynamic_minion_skills_used_in_8_seconds_damage_+%_final", 20),
-           true <- constant?(summon, "mercenary_companion_level_equals_player_level_minus_1", 1),
-           true <- constant?(summon, "mercenary_companion_attributes_per_socketed_gem_of_attribute", 25),
+      with true <- squire_socket?(ctx),
            base when is_integer(base) <- value(summon, "additional_all_attributes", ctx.rank),
            true <- ctx.level > 1 do
         used = Map.get(values, :used, 0)
@@ -75,6 +74,10 @@ defmodule Yap.Calculations.Interactions.Knight do
     end
   end
 
+  defp squire_socket?(ctx) do
+    Enum.any?(ctx.input.granted_skills, &Checks.squire?(ctx.input.scaling[&1]["effects"]))
+  end
+
   defp socket({:ok, target}, attrs) do
     boosted = Enum.reduce(target.attributes, attrs, fn key, acc -> Map.update!(acc, key, &(&1 + target.bonus)) end)
     names = Enum.map_join(target.attributes, " and ", &String.capitalize/1)
@@ -93,16 +96,16 @@ defmodule Yap.Calculations.Interactions.Knight do
       rank = Map.get(values, :link_rank, 1)
       active = Map.get(values, :linked, 0)
       life = Resources.life(ctx, values)
-      recipient = if source(ctx, @squire), do: "Squire", else: "ally"
+      recipient = if squire_socket?(ctx) and not is_nil(source(ctx, @squire)), do: "Squire", else: "ally"
 
-      with true <- constant?(effect, "flame_link_added_fire_attack_damage_from_life_%", 2),
-           true <- constant?(effect, "link_skills_can_target_minions", 1),
-           low when is_integer(low) <- value(effect, "flame_link_minimum_fire_attack_damage", rank),
-           high when is_integer(high) <- value(effect, "flame_link_maximum_fire_attack_damage", rank),
+      with true <- Checks.link?(effect),
+           low when is_integer(low) and low > 0 <- value(effect, "flame_link_minimum_fire_attack_damage", rank),
+           high when is_integer(high) and high >= low <- value(effect, "flame_link_maximum_fire_attack_damage", rank),
            taken when is_integer(taken) <- value(effect, "flame_link_minions_take_damage_+%_final", rank),
-           per_minute when is_integer(per_minute) <- effect["static"]["costs"]["ManaPerMinute"] do
+           per_minute when is_integer(per_minute) <- effect["static"]["costs"]["ManaPerMinute"],
+           cost = Resources.continuous(ctx, per_minute, active),
+           :ok <- Resources.payable(ctx, cost) do
         life_bonus = div(life * 2, 100)
-        cost = Resources.continuous(ctx, per_minute, active)
 
         summary =
           if active == 0 do
@@ -127,6 +130,7 @@ defmodule Yap.Calculations.Interactions.Knight do
           %{
             seconds: active,
             life: life,
+            base: {low, high},
             per_hit: if(active > 0, do: life_bonus, else: 0),
             player: 0,
             mana: cost.mana,
@@ -135,6 +139,7 @@ defmodule Yap.Calculations.Interactions.Knight do
           }
         )
       else
+        {:error, reason} -> unavailable(:holyflame, "Holyflame Link", reason)
         _ -> unavailable(:holyflame, "Holyflame Link", "Check the granted skill and its rank on this helmet.")
       end
     end

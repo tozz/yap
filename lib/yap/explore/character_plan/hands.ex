@@ -4,6 +4,7 @@ defmodule Yap.Explore.CharacterPlan.Hands do
   can enable a pairing. The final equipped report rechecks the full tree.
   """
   alias Yap.Calculations.{Equipment, Requirements}
+  alias Yap.Calculations.Interactions.Darkness
   alias Yap.Calculations.Synergies.{Evidence, Hit}
   alias Yap.Explore.CharacterPlan.{Draft, Style}
   alias Yap.Explore.SkillConditions
@@ -54,8 +55,9 @@ defmodule Yap.Explore.CharacterPlan.Hands do
       sources = sources(setup.direction, setup.effects)
       ammo = Enum.any?(skills, &("CrossbowAmmoSkill" in (&1["types"] || [])))
       selected = Style.types(ctx.draft.weapon)
-      main = bases(ctx, if(selected == [], do: types, else: selected), "main1", sources, ammo)
-      offhand = bases(ctx, Enum.uniq(off), "off1", [], false)
+      effects = get_in(setup.direction, [:discovery, :outputs]) || []
+      main = bases(ctx, if(selected == [], do: types, else: selected), "main1", sources, ammo, effects)
+      offhand = bases(ctx, Enum.uniq(off), "off1", [], false, [])
 
       {:ok,
        %{
@@ -75,6 +77,7 @@ defmodule Yap.Explore.CharacterPlan.Hands do
 
   defp sources(%{grant: %{effect: "QueensProcessionReservationPlayer"}}, _), do: ["physical"]
   defp sources(%{sequence: {:blades, _}}, _), do: ["physical"]
+  defp sources(%{discovery: %{effect: :extra_knives}}, _), do: ["physical"]
 
   defp sources(%{sequence: {:viper, _}} = direction, effects) do
     if direction.mechanic == :all_hits or effects[:all_hit_damage] == 1 do
@@ -132,7 +135,7 @@ defmodule Yap.Explore.CharacterPlan.Hands do
 
   # Consider an owned base, a mid-progression one and a low-attribute
   # alternative per type. Search only bases available by the target level.
-  defp bases(ctx, types, slot, sources, ammo) do
+  defp bases(ctx, types, slot, sources, ammo, effects) do
     d = ctx.draft
     target = max(1, div(d.level, 2))
 
@@ -167,9 +170,25 @@ defmodule Yap.Explore.CharacterPlan.Hands do
             |> Enum.sort()
             |> Enum.map(&elem(&1, 1))
 
-          Enum.uniq(Enum.take(owned, 1) ++ [regular, simple])
+          bonus = if :extra_knives in effects and type == "Dagger", do: darkness_base(ctx.gear, entries)
+          Enum.uniq(Enum.take(owned, 1) ++ List.wrap(bonus) ++ [regular, simple])
       end
     end)
+  end
+
+  # Only the guaranteed low end of a verified implicit can improve
+  # the proposed weapon. Keep simpler bases for attribute shortfalls.
+  defp darkness_base(gear, entries) do
+    options =
+      for {_, "base:" <> key = id, level} <- entries,
+          {low, _} <- Darkness.dagger_bonus(gear, gear["bases"][key]["implicits"] || []) do
+        {-low, level, id}
+      end
+
+    case Enum.min(options, fn -> nil end) do
+      {_, _, id} -> id
+      nil -> nil
+    end
   end
 
   defp fits?(slots, ctx, weapons) do

@@ -33,7 +33,7 @@ defmodule Yap.Explore.CharacterPlan.Sequences do
 
   def dependencies(%{draft: %{style: nil}}, _, _, _, _, _), do: {:ok, []}
 
-  def dependencies(ctx, rows, input, report, cost, sequence) do
+  def dependencies(ctx, %{skills: rows, direction: direction}, input, report, cost, sequence) do
     index = Style.index(ctx)
     keys = Enum.map(rows, & &1["id"])
     topic = sequence && sequence.topic
@@ -64,8 +64,10 @@ defmodule Yap.Explore.CharacterPlan.Sequences do
         issues
       end
 
-    # The reviewed Eclipse sequence already covers Glory generation.
-    rows = if topic == :blades, do: Enum.reject(rows, &(&1["id"] == "SkillGemEclipse")), else: rows
+    # The sequence checks its provider. Discovery verifies a positive
+    # activation in this encounter before it can return a choice.
+    checked = topic == :blades or match?(%{discovery: %{effect: :extra_knives}}, direction)
+    rows = if checked, do: Enum.reject(rows, &(&1["id"] == "SkillGemEclipse")), else: rows
     gates = SkillConditions.check(combat, rows)
 
     case Keyword.get(issues, :blocked) || List.first(gates.blocks) do

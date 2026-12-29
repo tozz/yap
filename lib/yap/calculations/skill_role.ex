@@ -6,8 +6,10 @@ defmodule Yap.Calculations.SkillRole do
   justify personal damage weights on its own.
   """
 
+  alias Yap.Calculations.Interactions.Context
+  alias Yap.Calculations.Mechanics.Checks, as: Mechanics
   alias Yap.Calculations.Requirements
-  alias Yap.Calculations.Synergies.{Checks, Evidence}
+  alias Yap.Calculations.Synergies.{Checks, Evidence, Hit}
   alias Yap.Gems.Scaling
 
   def classify(gems, revision, keys) do
@@ -92,6 +94,9 @@ defmodule Yap.Calculations.SkillRole do
       "SkillGemColdSnap" -> :snap
       "SkillGemIncinerate" -> :fuel
       "SkillGemWyvernDevour" -> :devour
+      "SkillGemHexblast" -> :cursed
+      "SkillGemLightningWarp" -> :warp
+      "SkillGemLivingBombPlayer" -> :detonate
       key when key in ~w(SkillGemDetonateDead SkillGemProfaneRitual) -> :corpse
       _ -> condition_from_types(types)
     end
@@ -146,12 +151,116 @@ defmodule Yap.Calculations.SkillRole do
         [primary | _] = effects <- [input.scaling[skill.id]["effects"]],
         types = primary["active_skill"]["types"] || [],
         is_nil(first_use(skill.id, types)),
-        direct?(Checks.linked_skill(input, skill).stats),
-        is_nil(blocked_spell(input, skill, totals)),
-        independent_attack?(effects, main, totals) or
-          ("Spell" in types and "Hit" in types and primary["active_skill"]["is_manually_casted"] == true and
-             not setup?(effects) and damaging?(primary)),
+        stats = Checks.linked_skill(input, skill).stats,
+        direct?(stats),
+        independent_attack?(effects, main, totals) or spell_hit?(skill.id, effects, stats, totals),
         do: types
+  end
+
+  # Leech and critical strikes need a damage range on a hit that survives
+  # the linked supports. A remaining damage-over-time stat cannot supply it.
+  def spell_hit?(id, [%{"active_skill" => active} = main | _] = effects, stats, totals) do
+    types = active["types"] || []
+
+    active["is_manually_casted"] == true and "Spell" in types and "Hit" in types and
+      is_nil(first_use(id, types)) and direct?(stats) and is_nil(prerequisite(stats)) and
+      not setup?(effects) and damaging?(main) and
+      spell_damage?(spell_sources(main, :hit), stats, totals)
+  end
+
+  # A second part such as Bonestorm's explosion may require charges.
+  # Only the primary hit can establish an opening damage range.
+  def spell_sources(main, mode) do
+    fields =
+      for set <- main["stat_sets"],
+          set["id"] == main["id"],
+          %{"id" => key} <- set["static"]["stats"] || [],
+          damage_value?(main, key, mode),
+          do: key
+
+    {main["active_skill"]["types"], fields}
+  end
+
+  defp damage_value?(main, "spell_minimum_base_" <> field, _mode) do
+    spell_base_range?(main, String.replace_suffix(field, "_damage", ""))
+  end
+
+  defp damage_value?(main, "base_" <> _ = key, :any) do
+    String.ends_with?(key, "_damage_to_deal_per_minute") and
+      match?(n when is_number(n) and n > 0, Context.value(main, key, 1))
+  end
+
+  defp damage_value?(_, _, _), do: false
+
+  defp spell_base_range?(main, type) do
+    low = Context.value(main, "spell_minimum_base_#{type}_damage", 1)
+    high = Context.value(main, "spell_maximum_base_#{type}_damage", 1)
+    is_number(low) and low > 0 and is_number(high) and high >= low
+  end
+
+  def physical_spell_hit?(id, [%{"active_skill" => active} = main | _] = effects, stats, totals) do
+    spell_hit?(id, effects, stats, totals) and spell_base_range?(main, "physical") and
+      spell_range("spell_minimum_base_physical_damage", active["types"], stats, totals) == :physical
+  end
+
+  def physical_spell_hit?(_, _, _, _), do: false
+
+  @doc "A possible triggered spell hit. Does not qualify as a manual cast or an opening hit."
+  def curse_hit?(input, totals, scenario, mode \\ :any) do
+    Map.get(totals, :only_fire, 0) <= 0 and
+      (mode != :critical or Map.get(totals, :no_critical_hits, 0) <= 0) and
+      Enum.any?(input.skills, fn row ->
+        host = get_in(input.scaling, [row.id, "effects", Access.at(0)])
+
+        Mechanics.curse?(host) and
+          (mode != :critical or Map.get(Checks.linked_skill(input, row).stats, "global_cannot_crit", 0) <= 0) and
+          not Yap.Calculations.Report.prevents_chaos?(
+            Enum.flat_map(row.supports, &(input.scaling[&1]["effects"] || []))
+          ) and
+          Enum.any?(row.supports, fn id ->
+            case input.scaling[id]["effects"] do
+              [%{"is_support" => true} = support | _] = parts ->
+                Mechanics.curse_hit?(support, Map.new(parts, &{&1["id"], &1}), scenario, mode)
+
+              _ ->
+                false
+            end
+          end)
+      end)
+  end
+
+  @doc "A player hit on the very row carrying Pin, before checking the enemy's threshold."
+  def pin?(input, totals) do
+    Map.get(totals, :no_immobilise, 0) <= 0 and Enum.any?(input.skills, &pin?(input, &1, totals))
+  end
+
+  defp pin?(input, row, totals) do
+    with [primary | _] = effects <- input.scaling[row.id]["effects"],
+         stats = Checks.linked_skill(input, row).stats,
+         true <- Map.get(stats, "cannot_pin", 0) <= 0,
+         nil <- prerequisite(stats) do
+      linked = Enum.any?(row.supports, &Mechanics.pin?(get_in(input.scaling, [&1, "effects", Access.at(0)])))
+
+      cond do
+        # Chainsting's permission only applies to hits with the weapon.
+        "Attack" in (primary["active_skill"]["types"] || []) ->
+          player_hits(%{input | skills: [row]}, totals) != [] and
+            (Map.get(totals, :all_hits_pin, 0) > 0 or
+               (linked and Map.get(totals, :only_fire, 0) <= 0 and Hit.physical_attack?(input, row, stats, totals)))
+
+        # Bone Cage can Pin even after its hit is converted to fire.
+        Context.constant?(primary, "base_all_damage_can_pin", 1) ->
+          spell_hit?(row.id, effects, stats, totals)
+
+        linked ->
+          physical_spell_hit?(row.id, effects, stats, totals)
+
+        true ->
+          false
+      end
+    else
+      _ -> false
+    end
   end
 
   # A curse can carry every elemental tag. Use the actual base ranges
@@ -164,8 +273,8 @@ defmodule Yap.Calculations.SkillRole do
           effect["active_skill"]["is_manually_casted"] == true,
           types = effect["active_skill"]["types"] || [],
           "Spell" in types and "Minion" not in types,
-          set <- effect["stat_sets"],
-          %{"id" => key} <- set["static"]["stats"] || [],
+          {_, fields} = spell_sources(effect, :hit),
+          key <- fields,
           key in @elemental_ranges,
           do: {key, "Fire" in types}
 
@@ -185,7 +294,7 @@ defmodule Yap.Calculations.SkillRole do
          source when not is_nil(source) <- elemental_spell(input.scaling, row.id, totals),
          [primary | _] <- input.scaling[row.id]["effects"],
          false <-
-           allows_damage?(primary, primary["active_skill"]["types"], Checks.linked_skill(input, row).stats, totals) do
+           spell_damage?(spell_sources(primary, :any), Checks.linked_skill(input, row).stats, totals) do
       source
     else
       _ -> nil
@@ -202,7 +311,7 @@ defmodule Yap.Calculations.SkillRole do
          false <- Enum.any?(~w(Channel Buff Cooldown Triggered), &(&1 in types)),
          true <- is_nil(linked.timer) and (primary["static"]["cooldown"] || 0) <= 0,
          true <- direct?(linked.stats) do
-      allows_damage?(primary, types, linked.stats, totals)
+      spell_damage?(spell_sources(primary, :any), linked.stats, totals)
     else
       _ -> false
     end
@@ -224,15 +333,8 @@ defmodule Yap.Calculations.SkillRole do
          stats = Checks.linked_skill(input, row).stats,
          nil <- prerequisite(stats),
          true <- Map.get(stats, "global_cannot_crit", 0) <= 0 and direct?(stats) do
-      Enum.any?(primary["stat_sets"], fn set ->
-        (set["static"]["crit_chance"] || 0) > 0 and
-          Enum.any?(set["static"]["stats"] || [], fn field ->
-            case spell_range(field["id"], types, stats, totals) do
-              nil -> false
-              type -> damage == :any or type == damage
-            end
-          end)
-      end)
+      Enum.any?(primary["stat_sets"], &(&1["id"] == primary["id"] and (&1["static"]["crit_chance"] || 0) > 0)) and
+        spell_damage?(spell_sources(primary, :hit), stats, totals, damage)
     else
       _ -> false
     end
@@ -242,14 +344,18 @@ defmodule Yap.Calculations.SkillRole do
     Map.get(stats, "supported_skill_is_triggered", 0) <= 0 and Map.get(stats, "base_deal_no_damage", 0) <= 0
   end
 
-  defp allows_damage?(primary, types, stats, totals) do
-    Enum.any?(primary["stat_sets"], fn set ->
-      Enum.any?(set["static"]["stats"] || [], fn field ->
-        case field["id"] do
-          "base_" <> data -> Map.get(totals, :no_damage_over_time, 0) <= 0 and dot_source?(data, stats, totals)
-          key -> not is_nil(spell_range(key, types, stats, totals))
+  # Use these same verified sources in discovery and on the fitted
+  # character. Conversion and damage bans apply to the entire cast.
+  def spell_damage?({types, fields}, stats, totals, damage \\ :any) do
+    Enum.any?(fields, fn
+      "base_" <> data ->
+        Map.get(totals, :no_damage_over_time, 0) <= 0 and dot_source?(data, types, stats, totals)
+
+      field ->
+        case spell_range(field, types, stats, totals) do
+          nil -> false
+          type -> damage == :any or type == damage
         end
-      end)
     end)
   end
 
@@ -280,10 +386,20 @@ defmodule Yap.Calculations.SkillRole do
     Map.get(totals, :only_fire, 0) <= 0 and Map.get(stats, "base_deal_no_chaos_damage", 0) <= 0
   end
 
-  defp dot_source?("chaos_damage_to_deal_per_minute", stats, totals), do: chaos?(stats, totals)
-  defp dot_source?("physical_damage_to_deal_per_minute", _, totals), do: Map.get(totals, :only_fire, 0) <= 0
-  defp dot_source?("fire_damage_to_deal_per_minute", stats, totals), do: elemental?(stats, totals)
-  defp dot_source?(_, _, _), do: false
+  defp dot_source?("chaos_damage_to_deal_per_minute", _, stats, totals), do: chaos?(stats, totals)
+  defp dot_source?("physical_damage_to_deal_per_minute", _, _, totals), do: Map.get(totals, :only_fire, 0) <= 0
+
+  # Blackflame Covenant changes the Ignite from a Fire spell as well
+  # as its hit. A general conversion of hits alone cannot do this.
+  defp dot_source?("fire_damage_to_deal_per_minute", types, stats, totals) do
+    if "Fire" in types and Map.get(totals, :fire_spell_chaos, 0) > 0 do
+      chaos?(stats, totals)
+    else
+      elemental?(stats, totals)
+    end
+  end
+
+  defp dot_source?(_, _, _, _), do: false
 
   def ambush_attack?(input, totals) do
     main = input.equipment.items["main" <> input.weapon_set]

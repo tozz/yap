@@ -235,6 +235,8 @@ To try the [Poison Assassin example](test/yap/explore/upgrades_test.exs), equip 
 
 ### Plan a character
 
+Explore can [discover connected mechanics](docs/explore-mechanics.md) from the installed game data. For example, try **Witch → Blood Mage → Spellcasting** with no required skills or items. Compare curse activation and the conditions for the two triggers in **Combat check**. Run `mix yap.mechanics.coverage` to see which sources have checked effects and which changed since the preceding export.
+
 Sign in and choose **My builds → Plan a character**, or select a class and tree version in the class picker. Choose an Ascendancy and play style. Pick a weapon and form or let YAP choose. Refine the search with a preferred damage type, encounter, required skills, passives or priorities. Compare set I trees, links and Gear targets. Save a direction as a new private build, with or without suggested milestones.
 
 **Find build directions** runs in the background. Inspect the first verified trees as the search compares other paths and clusters. **Use results so far** ends the search and opens the results for review. **Cancel search** returns to the draft. You can leave and return through **My builds**. The server keeps the latest unsaved search for up to 30 minutes after completion. Restarting the server clears it.

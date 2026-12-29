@@ -6,6 +6,7 @@ defmodule Yap.Calculations.Interactions.Remnants do
   """
 
   import Yap.Calculations.Interactions.Context
+  alias Yap.Calculations.Mechanics.Checks
   alias Yap.Gems.Scaling
 
   @mana "ManaRemnantsPlayer"
@@ -45,9 +46,7 @@ defmodule Yap.Calculations.Interactions.Remnants do
 
   defp life(ctx, values) do
     if effect = source(ctx, @life) do
-      with true <- constant?(effect, "life_remnants_chance_to_spawn_orb_on_killing_enemy_%", 25),
-           true <- constant?(effect, "life_remnants_spawn_remnant_on_hit_vs_enemy_every_X_ms", 3000),
-           true <- valid?(effect),
+      with true <- Checks.life_remnants?(effect),
            raw when is_integer(raw) <- value(effect, "life_remnants_gain_per_globe", ctx.rank) do
         trials = fn seconds -> opportunities(seconds, values[:hit_gap], 3) + kills(values, seconds) / 4 end
 
@@ -69,9 +68,7 @@ defmodule Yap.Calculations.Interactions.Remnants do
   defp mana_remnants(ctx, values) do
     if effect = skill(ctx, @mana) do
       with true <- reserved?(ctx, @mana),
-           true <- constant?(effect, "mana_remnants_chance_to_spawn_orb_on_killing_enemy_with_elemental_ailment_%", 25),
-           true <- constant?(effect, "mana_remnants_spawn_remnant_on_crit_vs_elemental_ailment_enemy_every_X_ms", 2000),
-           true <- valid?(effect),
+           true <- Checks.mana_remnants?(effect),
            true <-
              not has?(ctx, :no_mana) or support(ctx.skills[@mana], "remnants_affect_allies_in_presence_instead") == 1,
            raw when is_integer(raw) <- value(effect, "mana_remnants_mana_gain_per_globe", ctx.skills[@mana].rank) do

@@ -9,10 +9,11 @@ defmodule Yap.Explore.CharacterPlan do
   alias Yap.Builds.{Allocation, Plan}
   alias Yap.Calculations.{Grants, Interactions, Mechanics, Objective, Progression, Routes, SkillRole, Squire}
   alias Yap.Calculations.Ascendancy.Effects
+  alias Yap.Calculations.Interactions.Resources
   alias Yap.Calculations.Mechanics.Sources
   alias Yap.Calculations.Synergies.Links
   alias Yap.Explore.{Availability, Collection, Goals, Leveling, Routing}
-  alias Yap.Explore.CharacterPlan.{Directions, Draft, Granted, Loadout, Search, Sequences, Style}
+  alias Yap.Explore.CharacterPlan.{Directions, Discovery, Draft, Granted, Loadout, Search, Sequences, Style}
 
   @derive {Inspect, only: [:budget]}
   defstruct [
@@ -225,6 +226,10 @@ defmodule Yap.Explore.CharacterPlan do
         {:ok, _} = success ->
           {:halt, success}
 
+        {:error, _} = error
+        when is_map_key(item, :discovery) and (is_map_key(item, :fallback) or item.transfers != []) ->
+          {:cont, error}
+
         {:error, reason} = error when reason in [:equipment, :hands, :weapon] ->
           {:cont, error}
 
@@ -277,14 +282,21 @@ defmodule Yap.Explore.CharacterPlan do
          :ok <- main_spell(input, report.totals, draft),
          cost = Links.cost(setup.skills, ctx.gems, input),
          {:ok, skill_warnings} <- Loadout.skill_constraints(ctx.gems, setup.skills, report, cost),
+         :ok <- Resources.check_skills(input, report, setup.skills, ctx.gems),
          {:ok, proof} <- prove(setup.direction.mechanic, tree, input, report),
          {:ok, additional} <- prove(setup.additional, tree, input, report),
          {:ok, sequence} <- Sequences.verify(ctx, setup, input, report, cost),
-         {:ok, dependencies} <- Sequences.dependencies(ctx, setup.skills, input, report, cost, sequence),
+         {:ok, dependencies} <- Sequences.dependencies(ctx, setup, input, report, cost, sequence),
          warnings = dependencies ++ skill_warnings ++ restrictions(setup.skills, input, report.totals, additional),
          plan = %{plan | "gear" => Loadout.adjust(plan["gear"], input, report, ctx.picker)},
          branches = Effects.allocated(tree, input, draft.scenario),
          :ok <- Granted.check_focus(draft, branches),
+         encounter =
+           Interactions.project(input, report, setup.skills, ctx.gems,
+             scenario: draft.scenario,
+             squire: setup.squire && setup.squire.attack
+           ),
+         :ok <- Discovery.verify(setup, report, encounter, input),
          plan = Map.put(plan, "notes", notes(setup, proof, warnings, sequence, branches)),
          {:ok, _} <- Plan.validate(tree, plan) do
       {:ok,
@@ -300,11 +312,7 @@ defmodule Yap.Explore.CharacterPlan do
          proof: proof,
          sequence: sequence,
          branches: branches,
-         encounter:
-           Interactions.project(input, report, setup.skills, ctx.gems,
-             scenario: draft.scenario,
-             squire: setup.squire && setup.squire.attack
-           ),
+         encounter: encounter,
          squire: setup.squire,
          optional: draft.availability.mode == :ssf and equipment.drops != []
        }}

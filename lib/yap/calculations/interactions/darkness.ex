@@ -6,17 +6,23 @@ defmodule Yap.Calculations.Interactions.Darkness do
   Eclipse is active attacks count as spending the maximum without taking
   more out of the pool. The drain increases by its base each second.
   """
+  alias Yap.Calculations.Mechanics.Checks
   import Yap.Calculations.Interactions.Context
   alias Yap.Calculations.Interactions.{Resources, Timing}
   @ticks 300
 
+  def dagger_bonus(gear, implicits) do
+    for id <- implicits,
+        %{"id" => "maximum_darkness", "min" => low, "max" => high} <- gear["mods"][id]["stats"] || [],
+        is_integer(low) and is_integer(high) and low > 0 and high >= low,
+        do: {low, high}
+  end
+
   def dagger_roll(ctx) do
     ranges =
       for {_, %{type: "Dagger", unique: false} = item} <- ctx.items,
-          id <- item.implicits,
-          %{"id" => "maximum_darkness", "min" => low, "max" => high} <- ctx.input.gear["mods"][id]["stats"] || [],
-          is_integer(low) and is_integer(high) and low > 0 and high >= low,
-          do: {low, high}
+          range <- dagger_bonus(ctx.input.gear, item.implicits),
+          do: range
 
     if ranges != [] do
       min = Enum.sum_by(ranges, &elem(&1, 0))
@@ -68,15 +74,11 @@ defmodule Yap.Calculations.Interactions.Darkness do
     effect = skill(ctx, "EclipsePlayer")
     rank = ctx.skills["EclipsePlayer"].rank
 
-    with true <- constant?(effect, "active_skill_requires_X_glory", 100),
-         true <- constant?(effect, "active_skill_generates_%_of_darkness_gained_as_glory", 100),
-         true <- constant?(effect, "eclipse_duration_until_darkness_drain_starts_ms", 3000),
-         true <- constant?(effect, "eclipse_darkness_drain_+%", 100),
-         true <- constant?(effect, "eclipse_darkness_drain_update_delay_ms", 1000),
-         true <- constant?(effect, "darkness_gained_+%_final_from_eclipse_to_grant", -80),
+    with true <- Checks.eclipse?(effect),
          drain when is_integer(drain) and drain > 0 <- value(effect, "eclipse_base_darkness_drain_per_minute", rank),
          base when is_integer(base) <- mana(effect, rank),
-         %{} = cost <- Resources.cost(ctx, ctx.skills["EclipsePlayer"], base) do
+         %{} = cost <- Resources.cost(ctx, ctx.skills["EclipsePlayer"], base),
+         :ok <- Resources.payable(ctx, cost) do
       rates = Map.put(rates, :drain, drain / 60)
       ticks = if ctx.scenario == :opening, do: 0, else: @ticks
       normal = run(rates, ticks, false)

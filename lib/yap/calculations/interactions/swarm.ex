@@ -1,6 +1,7 @@
 defmodule Yap.Calculations.Interactions.Swarm do
   @moduledoc false
 
+  alias Yap.Calculations.Mechanics.Checks
   import Yap.Calculations.Interactions.Context
 
   @queen "QueensProcessionReservationPlayer"
@@ -52,10 +53,7 @@ defmodule Yap.Calculations.Interactions.Swarm do
     if skill = source(ctx, @queen) do
       more = if ctx.patch == "1.0.1", do: 300, else: 100
 
-      with true <- constant?(skill, "base_cooldown_modifiable_repeat_interval_ms", 300),
-           true <- constant?(skill, "cooldown_recovery_modifiers_also_apply_to_repeat_interval", 1),
-           true <- constant?(skill, "self_hits_apply_heavy_stun", 1),
-           true <- constant?(skill, "locust_dash_self_hit_stun_multiplier_+%_final", more),
+      with true <- Checks.procession?(skill, ctx.patch),
            low when is_integer(low) <- value(skill, "active_skill_minimum_physical_self_damage_to_take", ctx.rank),
            high when is_integer(high) <- value(skill, "active_skill_maximum_physical_self_damage_to_take", ctx.rank) do
         speed = max(1, 100 + stat(ctx, "base_cooldown_speed_+%"))
@@ -94,9 +92,7 @@ defmodule Yap.Calculations.Interactions.Swarm do
     if effect = source(ctx, @shade) do
       explosion = source(ctx, "ExplodeShadowIllusionPlayer")
 
-      if String.contains?(effect["active_skill"]["description"] || "", "[Hit] while [Sprint|Sprinting]") and
-           constant?(explosion, "triggered_by_shadow_illusion_death", 1) and
-           is_nil(explosion["static"]["cooldown"]) do
+      if Checks.illusion?(effect, explosion) do
         possible = get_in(swarm, [:facts, :hits]) || 0
 
         result(

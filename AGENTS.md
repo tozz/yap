@@ -14,6 +14,10 @@ This is a web application written in Elixir using the Phoenix web framework.
 - **Always** use explicit imports from javascript libraries to help with tree shaking in the build step.
 - We manage npm packages with `pnpm`, **never** use `npm`.
 
+### Explore validation
+
+Use the [four featured mechanics](docs/explore-mechanics.md) as the standing character planning benchmark. Run `mix test test/yap/explore/featured_builds_test.exs` for changes to mechanical rules or generation. Start with only class and Ascendancy, then compare the results for packs and a lone boss. Record any unlock, equipment, resource or timing assumptions separately. The guide authors' choices are comparison points. Never feed their paths, priorities, gear or sockets to the generator as templates. Keep the Monk and other specific examples as regression tests. Expand the benchmark deliberately once the current comparisons are convincing.
+
 ### Elixir conditionals
 
 - Match on the value that distinguishes cases. Use function clauses for distinct inputs and `case` for a value or result within a function.

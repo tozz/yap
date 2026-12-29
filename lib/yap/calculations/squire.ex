@@ -5,7 +5,7 @@ defmodule Yap.Calculations.Squire do
   create a second copy of a weapon in the player's equipment.
   """
 
-  alias Yap.Calculations.Progression
+  alias Yap.Calculations.{Mechanics.Checks, Progression}
   alias Yap.Gems.Scaling
 
   @attacks [
@@ -13,6 +13,24 @@ defmodule Yap.Calculations.Squire do
     {"SkillGemIceStrike", "IceStrikePlayer", "Quarterstaff", ["Warstaff"], 17},
     {"SkillGemRollingSlam", "RollingSlamPlayer", "Mace", ["One Hand Mace", "Two Hand Mace"], 4}
   ]
+
+  def attack_keys, do: Enum.map(@attacks, &elem(&1, 0))
+
+  def verified_attack?(key, gem, scaling) do
+    with {^key, effect, _, weapons, _} <- List.keyfind(@attacks, key, 0),
+         %{"id" => id, "kind" => "skill"} <- gem,
+         true <- id == "Metadata/Items/Gems/" <> key,
+         %{"effects" => [%{"id" => ^effect, "active_skill" => active} | _] = parts, "weights" => weights}
+         when is_map(weights) <- scaling[id],
+         true <- Checks.socket?(gem, parts),
+         types = active["types"] || [],
+         true <- ~w(Attack Melee Hit) -- types == [],
+         false <- Enum.any?(~w(InbuiltTrigger SummonsTotem), &(&1 in types)) do
+      Enum.sort(active["weapon_restrictions"] || []) == weapons
+    else
+      _ -> false
+    end
+  end
 
   def options(gems) do
     for {key, _, weapon, _, _} <- @attacks, gem = gems[key], do: {"#{gem["name"]} · #{weapon}", key}
@@ -22,18 +40,15 @@ defmodule Yap.Calculations.Squire do
 
   def target(%{draft: d, gems: gems}, grant) do
     key = d.squire_skill || fallback(d.level)
-    {_, effect, weapon, weapons, minimum} = List.keyfind(@attacks, key, 0)
     gem = gems[key]
     level = d.level - 1
-    data = Scaling.fetch(d.gem_revision, [grant.id, gem["id"]])
 
-    with %{"effects" => [%{"id" => "SquireCompanionPlayer"} = summon | _]} <- data[grant.id],
-         %{"effects" => [%{"id" => ^effect, "active_skill" => active} | _], "weights" => weights} <- data[gem["id"]],
-         true <- Enum.all?(~w(Attack Melee Hit), &(&1 in active["types"])),
-         true <- Enum.sort(active["weapon_restrictions"]) == weapons,
-         true <- constant?(summon, "mercenary_companion_level_equals_player_level_minus_1", 1),
-         true <- constant?(summon, "mercenary_companion_attributes_per_socketed_gem_of_attribute", 25),
-         true <- constant?(summon, "mercenary_companion_equipment_and_skill_restriction", 1),
+    with {_, _, weapon, _, minimum} <- List.keyfind(@attacks, key, 0),
+         %{"id" => id} <- gem,
+         data = Scaling.fetch(d.gem_revision, [grant.id, id]),
+         true <- Checks.squire?(data[grant.id]["effects"]),
+         true <- verified_attack?(key, gem, data),
+         weights = data[id]["weights"],
          required when is_integer(required) <- Progression.required(gem),
          true <- level >= required or {:error, {:squire_level, gem["name"], required + 1}} do
       attributes = for {attr, n} <- Enum.sort(weights), n > 0, do: attr
@@ -59,16 +74,6 @@ defmodule Yap.Calculations.Squire do
   defp fallback(level) when level >= 42, do: "SkillGemWhirlingAssault"
   defp fallback(level) when level >= 15, do: "SkillGemIceStrike"
   defp fallback(_), do: "SkillGemRollingSlam"
-
-  defp constant?(effect, key, value) do
-    Enum.any?(effect["stat_sets"], fn set ->
-      set["id"] == effect["id"] and
-        Enum.any?(
-          set["static"]["stats"],
-          &match?(%{"id" => ^key, "value" => ^value, "type" => kind} when kind in ["constant", "implicit"], &1)
-        )
-    end)
-  end
 
   def note(squire) do
     attrs = Enum.map_join(squire.attributes, " and ", &String.capitalize/1)

@@ -49,14 +49,9 @@ defmodule Yap.Trees do
 
     case :persistent_term.get(key, nil) do
       nil ->
-        case asset(revision, :graph) do
-          nil ->
-            :error
-
-          graph ->
-            tree = graph |> :zlib.gunzip() |> JSON.decode!() |> index()
-            :persistent_term.put(key, tree)
-            {:ok, tree}
+        with {:ok, tree} <- snapshot(revision) do
+          :persistent_term.put(key, tree)
+          {:ok, tree}
         end
 
       tree ->
@@ -65,6 +60,14 @@ defmodule Yap.Trees do
   end
 
   def fetch(_), do: :error
+
+  @doc "Read a tree for offline review without populating the planner cache."
+  def snapshot(revision) do
+    case asset(revision, :graph) do
+      nil -> :error
+      graph -> {:ok, graph |> :zlib.gunzip() |> JSON.decode!() |> index()}
+    end
+  end
 
   defp index(%{"nodes" => nodes, "classes" => classes, "schema" => 2} = graph) do
     %{

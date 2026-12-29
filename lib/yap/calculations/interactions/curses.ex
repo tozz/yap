@@ -5,17 +5,17 @@ defmodule Yap.Calculations.Interactions.Curses do
   alias Yap.Calculations.Interactions.Resources
   alias Yap.Gems.Scaling
   alias Yap.Trees
+  alias Yap.Calculations.Mechanics.Checks
   import Yap.Calculations.Interactions.Context
 
-  @curses ~w(TemporalChainsPlayer DespairPlayer VulnerabilityPlayer EnfeeblePlayer ElementalWeaknessPlayer)
   @death "ViciousHexSupportPlayer"
   @removal "SupportImpendingDoomTwoPlayer"
   @ground "SupportDoedresUndoingPlayer"
   @focus "SupportFocusedCursePlayer"
   @focus_key "SupportGemFocusedCurse"
 
-  def applies?(ctx), do: Enum.any?(@curses, &skill(ctx, &1))
-  defp curses(ctx), do: for(id <- @curses, row = ctx.skills[id], do: row)
+  def applies?(ctx), do: Enum.any?(Checks.curses(), &skill(ctx, &1))
+  defp curses(ctx), do: for(id <- Checks.curses(), row = ctx.skills[id], do: row)
   def kills?(ctx), do: Enum.any?(curses(ctx), &linked(&1, @death))
 
   def fields(ctx) do
@@ -34,8 +34,7 @@ defmodule Yap.Calculations.Interactions.Curses do
   end
 
   defp cast(ctx, row, values) do
-    with true <- constant?(row.main, "curse_delay_duration_ms", 1500),
-         true <- constant?(row.main, "base_deal_no_damage", 1),
+    with true <- Checks.curse?(row.main),
          time when is_integer(time) <- value(row.main, "base_skill_effect_duration", row.rank),
          true <- checked_links?(row),
          %{} = burst <- Resources.burst(ctx, values, row) do
@@ -97,26 +96,12 @@ defmodule Yap.Calculations.Interactions.Curses do
   end
 
   defp checked_links?(row) do
-    death = linked(row, @death)
-    removal = linked(row, @removal)
-    ground = linked(row, @ground)
-    focus = linked(row, @focus)
-
-    (is_nil(death) or
-       (constant?(death, "trigger_doom_blast_when_target_is_killed", 1) and
-          linked(row, "DoomBlastPlayer")["static"]["cooldown"] == 150)) and
-      (is_nil(removal) or
-         (constant?(removal, "trigger_doom_blast_when_curse_is_removed", 1) and
-            constant?(removal, "support_impending_doom_curse_duration_+%_final", -60) and
-            constant?(removal, "vicious_hex_explosion_delay_ms_maximum", 400) and
-            constant?(linked(row, "DoomBlastPlayerTwo"), "skill_triggered_manually_by_other_skill", 1))) and
-      (is_nil(ground) or
-         (zone?(row) and
-            constant?(ground, "max_toads_per_doedre_cursed_ground", 4) and
-            constant?(ground, "doedre_cursed_ground_toad_spawn_interval_ms", 250) and
-            constant?(ground, "spawn_doedre_toads_on_cursed_ground", 1) and
-            constant?(linked(row, "ChaosFrogExplosionPlayer"), "triggered_by_chaos_frog_explosion_chance_%", 100))) and
-      (is_nil(focus) or constant?(focus, "support_focus_curse_curse_delay_+%_final", -50))
+    Enum.all?([@death, @removal, @ground, @focus], fn id ->
+      case linked(row, id) do
+        nil -> true
+        effect -> Checks.support?(effect, row.supports) and (id != @ground or zone?(row))
+      end
+    end)
   end
 
   defp seconds(ms), do: Float.round(ms / 1000, 3) |> Float.to_string()

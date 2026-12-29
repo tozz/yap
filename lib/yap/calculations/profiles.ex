@@ -128,6 +128,9 @@ defmodule Yap.Calculations.Profiles do
     "Sylvan's Effigy" => {62, 6, 0, 0, 12}
   }
 
+  @doc false
+  def reviewed_ids, do: Map.keys(@profiles)
+
   def fetch(
         %{
           "status" => "matched",
@@ -287,9 +290,10 @@ defmodule Yap.Calculations.Profiles do
 
   # This is evidence for damage types only. It cannot verify the other
   # modifiers or prove that the weapon is usable in a particular hand.
+  @cold_dagger "Winter's Bite"
   def cold_dagger?(
         %{
-          "game_id" => "Winter's Bite",
+          "game_id" => @cold_dagger,
           "visual_id" => "FourUniqueDagger1",
           "status" => "matched",
           "base" => "Metadata/Items/Weapons/OneHandWeapons/Daggers/FourDagger1",
@@ -307,10 +311,10 @@ defmodule Yap.Calculations.Profiles do
   def pending(%{"uniques" => uniques} = gear) do
     reviewed =
       for {_, item} <- uniques,
-          match?({:ok, _, _, _}, fetch(item, gear)) or
+          match?({:ok, _, _, _}, fetch(item, gear)) or cold_dagger?(item, gear) or
             (not is_map_key(@profiles, item["game_id"]) and not is_nil(restriction(item, gear))),
           do: item["game_id"]
 
-    Enum.sort(Map.keys(Map.merge(@profiles, @restrictions)) -- reviewed)
+    Enum.sort([@cold_dagger | Map.keys(Map.merge(@profiles, @restrictions))] -- reviewed)
   end
 end

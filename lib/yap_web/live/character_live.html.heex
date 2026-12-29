@@ -218,7 +218,13 @@
             current_scope={@current_scope}
             source={@selected}
           />
-          <p :if={!@selected.proof && !@selected.sequence && !@selected.direction[:grant]} class="hint">
+          <p
+            :if={
+              !@selected.proof && !@selected.sequence && !@selected.direction[:grant] &&
+                !@selected.direction[:discovery]
+            }
+            class="hint"
+          >
             Skill roles and compatible supports guide the priorities. Damage depends on the final setup.
           </p>
           <p :for={warning <- @selected.warnings} class="hint">{GameTips.inline(warning, @references)}</p>
@@ -422,7 +428,7 @@
                 description="For Summon Squire. Your companion uses its own weapon and attributes."
               />
               <.input
-                :if={@draft.grant == "38813" or is_map_key(@draft.pins, "38813")}
+                :if={@draft.ascendancy == "Huntress3"}
                 type="checkbox"
                 field={@settings_form[:ritual_unlocked]}
                 label="Plan with the endgame Ritual unlock"

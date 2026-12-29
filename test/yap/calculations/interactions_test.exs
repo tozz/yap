@@ -330,6 +330,8 @@ defmodule Yap.Calculations.InteractionsTest do
     blood = run(prepare([], slots, ~w(51749)), :boss, %{})
     assert facts(blood, :holyflame).mana == 0
     assert facts(blood, :holyflame).life_cost == 87
+    assert facts(run(prepare([], slots, ~w(51749 56349)), :boss), :holyflame).status == :unavailable
+    assert facts(run(physical(~w(51749 56349 63282)), :boss), :eclipse).status == :unavailable
     naked = prepare([], %{}, ~w(52006 8791))
     roll = prepare([], %{"ring1" => item(ring(), %{"str" => 80})}, ~w(52006 8791))
     assert facts(run(roll), :squire).shared == facts(run(naked), :squire).shared
@@ -735,5 +737,189 @@ defmodule Yap.Calculations.InteractionsTest do
       assert p.zones == zones and p.toads == toads
       assert p.events == if(zones > 0, do: 3, else: 1)
     end
+  end
+
+  test "an unchanged label alone cannot verify the sprint interaction or its dependent effects" do
+    alias Yap.Calculations.Ascendancy.Effects
+    tree_meta = Enum.find(Trees.versions(), &(&1.version == "1.0.1"))
+    {:ok, tree} = Trees.fetch(tree_meta.revision)
+    input = prepare([], %{}, ~w(38813 62804), revision: tree_meta.revision)
+    input = %{input | ascendancy: "Huntress3"}
+    verified = fn input -> for %{key: key, verified: true} <- Effects.allocated(tree, input, :boss), do: key end
+    assert Enum.sort(verified.(input)) == ~w(38813 62804)
+    grant = input.passives["38813"].source["granted_skill"]
+    edited = put_in(input, [Access.key!(:scaling), grant, "effects", Access.at(0), "stat_sets"], [])
+    assert verified.(edited) == []
+  end
+
+  test "a missing Life Remnants grant cannot verify Blood Mage dependencies" do
+    alias Yap.Calculations.Ascendancy.Effects
+    tree_meta = Enum.find(Trees.versions(), &(&1.version == "1.0.1"))
+    {:ok, tree} = Trees.fetch(tree_meta.revision)
+
+    input =
+      prepare([row("SkillGemDespair", ["SupportGemDoedresUndoing"])], %{}, ~w(8415 26383 23416 27667),
+        revision: tree_meta.revision
+      )
+
+    input = %{input | ascendancy: "Witch2"}
+    verified = fn input -> for %{key: key, verified: true} <- Effects.allocated(tree, input, :boss), do: key end
+    assert Enum.sort(verified.(input)) == ~w(23416 26383 27667 8415)
+    grant = input.passives["8415"].source["granted_skill"]
+    edited = %{input | scaling: Map.delete(input.scaling, grant)}
+    assert verified.(edited) == []
+  end
+
+  test "linked critical strike restrictions apply to the spell that would benefit from Sunder the Flesh" do
+    alias Yap.Calculations.Ascendancy.Effects
+    tree_meta = Enum.find(Trees.versions(), &(&1.version == "1.0.1"))
+    {:ok, tree} = Trees.fetch(tree_meta.revision)
+
+    nodes = fn rows ->
+      input = prepare(rows, %{}, ~w(8415 26383 23416), revision: tree_meta.revision)
+      for %{key: key, verified: true} <- Effects.allocated(tree, %{input | ascendancy: "Witch2"}, :boss), do: key
+    end
+
+    controlled = row("SkillGemSpark", ["SupportGemControlledDestruction"])
+    assert "23416" in nodes.([controlled])
+    refute "26383" in nodes.([controlled])
+    assert "26383" in nodes.([controlled, row("SkillGemFireball")])
+
+    for key <- ~w(SkillGemSpark SkillGemEssenceDrain) do
+      refute "23416" in nodes.([row(key, ["SupportGemBrutalityThree"])])
+    end
+
+    assert "23416" in nodes.([row("SkillGemBonestorm", ["SupportGemBrutalityThree"])])
+
+    for key <- ~w(SkillGemHexblast SkillGemLightningWarp SkillGemLivingBombPlayer) do
+      refute "23416" in nodes.([row(key)])
+      refute "26383" in nodes.([row(key)])
+    end
+  end
+
+  test "Pin checks the linked attack, its supports and actual weapon damage" do
+    alias Yap.Calculations.SkillRole
+    pin = row("SkillGemWhirlingBlades", ["SupportGemPin"])
+    pure = %{"main1" => measured_dagger(physical: {10, 15})}
+    assert SkillRole.pin?(prepare([pin], pure), %{})
+    conflict = row("SkillGemWhirlingBlades", ["SupportGemPin", "SupportGemBoneShrapnel"])
+    refute SkillRole.pin?(prepare([conflict], pure), %{})
+    refute SkillRole.pin?(prepare([pin], %{"main1" => item("unique:471")}), %{})
+    refute SkillRole.pin?(prepare([pin], %{"main1" => measured_dagger(cold: {10, 15})}), %{})
+    assert SkillRole.pin?(prepare([pin], %{"main1" => measured_dagger(fire: {40, 50})}), %{extra_physical: 10})
+    assert SkillRole.pin?(prepare([pin], Map.put(pure, "off1", item("unique:471"))), %{})
+    spear = item("base:Metadata/Items/Weapons/OneHandWeapons/OneHandSpears/FourSpear1")
+    assert SkillRole.pin?(prepare([row("SkillGemWhirlingSlash", ["SupportGemPin"])], %{"main1" => spear}), %{})
+    refute SkillRole.pin?(prepare([pin], pure), %{no_immobilise: 1})
+    refute SkillRole.pin?(prepare([pin], pure), %{only_fire: 1})
+  end
+
+  test "an Ascendancy explanation needs the same identity and permission as its effects" do
+    alias Yap.Calculations.Ascendancy.Effects
+    tree_meta = Enum.find(Trees.versions(), &(&1.version == "1.0.1"))
+    {:ok, tree} = Trees.fetch(tree_meta.revision)
+
+    nodes = fn input ->
+      for %{key: key, verified: true} <- Effects.allocated(tree, input, :boss), do: key
+    end
+
+    for {branch, key, pins, skill} <- [
+          {"Druid1", "37782", ~w(37782), "SkillGemSpark"},
+          {"Druid2", "28745", ~w(62523 28745), "SkillGemSpark"},
+          {"Druid2", "62523", ~w(62523 28745), "SkillGemSpark"},
+          {"Huntress2", "39887", ~w(39887), "SkillGemTameBeast"},
+          {"Shadow1", "22050", ~w(22050), "SkillGemViperStrike"},
+          {"Shadow1", "63282", ~w(63282), "SkillGemWhirlingBlades"}
+        ] do
+      slots = if branch == "Shadow1", do: %{"main1" => item(dagger())}, else: %{}
+      input = prepare([row(skill)], slots, pins, revision: tree_meta.revision)
+      input = %{input | ascendancy: branch}
+      assert key in nodes.(input), key
+
+      changed =
+        case key do
+          "22050" ->
+            update_in(
+              input.passives[key].source["stats"],
+              &Map.delete(&1, "non_necrotic_poison_%_chance_to_reapply_on_expiry")
+            )
+
+          "39887" ->
+            put_in(input.passives[key].text, [])
+
+          "63282" ->
+            put_in(input.passives[key].text, ["Regenerate 4 [Darkness] per second"])
+
+          "62523" ->
+            update_in(input.passives[key].source["stats"], &Map.delete(&1, "enemies_in_presence_have_exposure"))
+
+          _ ->
+            update_in(input.passives[key], &%{&1 | id: "other", source: Map.put(&1.source, "id", "other")})
+        end
+
+      refute key in nodes.(changed), key
+    end
+  end
+
+  test "the conditional attack belongs to the Squire only with the verified secondary permission" do
+    input = prepare([], %{}, ~w(52006))
+    opts = [squire: "SkillGemWhirlingAssault"]
+    assert facts(run(input, :boss, %{}, opts), :squire).used == 1
+    grant = input.passives["52006"].source["granted_skill"]
+    missing = update_in(input.scaling[grant]["effects"], &Enum.take(&1, 1))
+
+    changed =
+      update_in(input.scaling[grant]["effects"], fn [primary, support] ->
+        [
+          primary,
+          update_in(
+            support,
+            ["stat_sets", Access.at(0), "static", "stats"],
+            &Enum.reject(&1, fn r -> r["id"] == "used_by_squire" end)
+          )
+        ]
+      end)
+
+    for altered <- [missing, changed] do
+      encounter = run(altered, :boss, %{}, opts)
+      assert Enum.any?(encounter.results, &match?(%{key: :squire, facts: %{status: :unavailable}}, &1))
+
+      refute Yap.Calculations.Mechanics.Facts.passive(
+               "52006",
+               altered.passives["52006"],
+               :ascendancy,
+               altered.scaling,
+               altered.gear["patch"]
+             )
+    end
+  end
+
+  test "a different verified passive at the same socket cannot explain the original grant" do
+    alias Yap.Calculations.Ascendancy.Effects
+    tree_meta = Enum.find(Trees.versions(), &(&1.version == "1.0.1"))
+    {:ok, tree} = Trees.fetch(tree_meta.revision)
+    input = prepare([row("SkillGemSpark")], %{}, ~w(22050 8415), revision: tree_meta.revision)
+    input = %{input | ascendancy: "Witch2"}
+    retained = Map.take(input.passives, ["8415"])
+    working = %{input | passives: retained}
+    accepted = fn char -> Enum.any?(Effects.allocated(tree, char, :boss), &(&1.key == "8415" and &1.verified)) end
+    assert accepted.(working)
+    refute accepted.(put_in(working.passives["8415"], input.passives["22050"]))
+    refute accepted.(put_in(working.gear["patch"], "1.0.2"))
+  end
+
+  test "a manual channel with one maximum Life must also cover a direct ongoing Life payment" do
+    rows = [row("SkillGemBonestorm")]
+    input = prepare(rows, %{}, ~w(56349))
+    {:ok, %{"gems" => gems}} = Gems.fetch(input.scaling_revision)
+    check = fn input -> Interactions.Resources.check_skills(input, Calculations.evaluate(input), rows, gems) end
+    assert :ok = check.(input)
+
+    # Keep the existing channel, but change the cost type in its scaling record.
+    [skill] = input.skills
+    path = [Access.key!(:scaling), skill.id, "effects", Access.at(0), "per_level", "20", "costs"]
+    assert %{"ManaPerMinute" => rate} = get_in(input, path)
+    assert {:error, {:blocked, reason}} = check.(put_in(input, path, %{"LifePerMinute" => rate}))
+    assert reason =~ "Bonestorm"
   end
 end

@@ -167,9 +167,7 @@ defmodule Yap.Calculations.Interactions.Assassin do
         has?(ctx, :no_projectile_attacks) ->
           unavailable(:blades, "Whirling Blades", "Projectile attacks are disabled.")
 
-        not constant?(row.main, "base_number_of_projectiles", 20) or
-          not constant?(row.main, "num_additional_projectiles_per_darkness_consumed", 1) or
-            not constant?(row.main, "active_skill_projectile_count_+%_final_while_dual_wielding", 35) ->
+        not Yap.Calculations.Mechanics.Checks.blades?(row.main) ->
           unavailable(:blades, "Whirling Blades", "Check projectile scaling for this version.")
 
         true ->

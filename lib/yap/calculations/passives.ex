@@ -88,7 +88,8 @@ defmodule Yap.Calculations.Passives do
 
   defp choice(nil, _, _, _, _), do: nil
 
-  defp effect(key, %{"skill" => hash, "id" => id, "stats" => text} = node, gear) do
+  @doc false
+  def effect(key, %{"skill" => hash, "id" => id, "stats" => text} = node, gear) do
     source =
       case gear["passives"][to_string(hash)] do
         %{"id" => ^id} = matched ->

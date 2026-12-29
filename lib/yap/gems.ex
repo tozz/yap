@@ -11,13 +11,16 @@ defmodule Yap.Gems do
   defdelegate patch(version), to: Yap.GameData
 
   def latest do
+    Map.new(latest_snapshots(), &{&1.patch, &1.revision})
+  end
+
+  defp latest_snapshots do
     Repo.all(
       from s in Snapshot,
         distinct: s.patch,
         order_by: [asc: s.patch, desc: s.published_at, desc: s.revision],
-        select: {s.patch, s.revision}
+        select: map(s, [:patch, :published_at, :revision])
     )
-    |> Map.new()
   end
 
   def asset(revision) do
@@ -29,14 +32,9 @@ defmodule Yap.Gems do
 
     case :persistent_term.get(key, nil) do
       nil ->
-        case asset(revision) do
-          nil ->
-            :error
-
-          binary ->
-            catalogue = binary |> :zlib.gunzip() |> JSON.decode!()
-            :persistent_term.put(key, catalogue)
-            {:ok, catalogue}
+        with {:ok, catalogue} <- snapshot(revision) do
+          :persistent_term.put(key, catalogue)
+          {:ok, catalogue}
         end
 
       catalogue ->
@@ -46,14 +44,30 @@ defmodule Yap.Gems do
 
   def fetch(_), do: :error
 
+  @doc "Read a catalogue for offline review without populating the planner cache."
+  def snapshot(revision) do
+    case asset(revision) do
+      nil -> :error
+      data -> {:ok, data |> :zlib.gunzip() |> JSON.decode!()}
+    end
+  end
+
   def sync!(source \\ Importer) do
     patches = Trees.versions() |> Enum.map(&patch(&1.version)) |> Enum.reject(&is_nil/1) |> MapSet.new()
-    dates = Repo.all(from s in Snapshot, group_by: s.patch, select: {s.patch, max(s.published_at)}) |> Map.new()
+    installed_keys = Map.new(latest_snapshots(), &{&1.patch, order_key(&1)})
+
+    # Git timestamps have one-second precision. Break ties in the same
+    # order as the gear importer and latest_snapshots/0 without reading
+    # the whole history before installing the newest release.
+    releases =
+      source.releases!()
+      |> Stream.chunk_by(&DateTime.to_unix(&1.published_at))
+      |> Stream.flat_map(fn ties -> Enum.sort_by(ties, & &1.revision, :desc) end)
 
     # Newest first. A corrupt head can fall back to an earlier complete
     # export, and a delayed PoB release must not starve other patches.
     {_, installed, failures} =
-      Enum.reduce_while(source.releases!(), {patches, [], []}, fn release, {pending, saved, errors} = acc ->
+      Enum.reduce_while(releases, {patches, [], []}, fn release, {pending, saved, errors} = acc ->
         patch = release.patch
         rest = MapSet.delete(pending, patch)
 
@@ -62,7 +76,7 @@ defmodule Yap.Gems do
             not MapSet.member?(pending, patch) ->
               acc
 
-            dates[patch] != nil and DateTime.compare(release.published_at, dates[patch]) != :gt ->
+            installed_keys[patch] != nil and order_key(release) <= installed_keys[patch] ->
               {rest, saved, errors}
 
             true ->
@@ -86,6 +100,8 @@ defmodule Yap.Gems do
       errors -> raise "Imported #{length(installed)} gem revisions. Rejected #{Enum.join(Enum.reverse(errors), ", ")}"
     end
   end
+
+  defp order_key(release), do: {DateTime.to_unix(release.published_at), release.revision}
 
   defp download(source, release) do
     {:ok, source.download!(release)}

@@ -1,11 +1,79 @@
 defmodule Yap.Calculations.Ascendancy.Notables do
   @moduledoc """
-  Additional reviewed effects with conjunctive requirements. Match the
-  actual stat or granted effect in the pinned export before considering
-  any of these paths. More involved alternatives live in Effects.
+  Ascendancy preferences and the evidence each recommendation needs.
+  The coverage scan checks all branches regardless of play style.
+  The planner applies their eligibility conditions to one character.
   """
 
   @rules %{
+    "Shadow1" => [
+      {"42596", 48, ~w(poison)a, {"base_poison_effect_+%", 12},
+       "Increases poison magnitude without changing how ordinary poison stacks."},
+      {"19530", {:boss, 33, 40}, ~w(ambush)a, {:grant, "BloodstalkerPlayer"},
+       {:kills, "Bloodstalker enters Stealth. Kill your Prey to heal and trigger the chained dagger.",
+        "Bloodstalker can start an ambush. No Prey kill reward is assumed."}},
+      {"11312", 26, ~w(ambush)a, {:grant, "IntoTheShadowsPlayer"},
+       "Being hit can return you to Stealth. This is a second way to ambush, with no guaranteed uptime."},
+      {"63282", 46, ~w(darkness)a, {:mechanic, "63282"},
+       "Regenerate 3 Darkness per second, even without kills or critical hits."},
+      {"20159", 41, ~w(pin critical)a, {:mechanic, "20159"},
+       "Apply Assassin’s Mark before the hit. Pinning the marked target within 4 seconds can inflict Critical Weakness. Check the target’s threshold."},
+      {"12799", {:boss, 55, 38}, ~w(hit)a, {"ascendancy_assassin_damage_vs_rare_and_unique_enemies_+%_final", 15},
+       "Deal 15% more damage against rare and unique enemies. Kill rewards are separate."},
+      {"29307", 14, ~w(kills hit)a, {"gain_X_killstreak_per_monster_power_on_kill", 1},
+       "Killing enemies builds a Killstreak based on their Power."},
+      {"43404", 6, ~w(hit)a, {"hit_damage_+%_vs_unique_enemies", 20}, "Improves hits against unique targets."},
+      {"30998", 8, ~w(ambush)a, {"ambushing_skill_damage_+%", 20}, "Increases damage while ambushing."}
+    ],
+    "Duelist2" => [
+      {"39210", 48, ~w(strike)a, {:grant, "HonourboundBladeEmpowermentPlayer"},
+       "Gain Valour near rare or unique enemies or by spending Glory. Your strikes can release Waves of Justice."},
+      {"14460", 22, ~w(strike)a, {"honourbound_blade_gain_shrine_buff_for_x_seconds_when_honourbound", 20},
+       "Becoming Honourbound grants a random Shrine buff for 20 seconds. Its effect varies."},
+      {"7040", 32, ~w(attack)a, {:grant, "MountedChargePlayer"},
+       "Build Glory with attacks. Liberator’s Chariot spends it and plants a Banner after the charge."},
+      {"52121", 38, [{:either, :glory, :attack}], {"skill_glory_gain_per_2_seconds", 3},
+       "Glory skills such as Liberator’s Chariot also recharge between attacks."},
+      {"60095", 27, ~w(shield)a, {"gain_guard_equal_to_%_of_damage_blocked_on_block", 25},
+       "Blocking grants Guard based on the damage blocked."}
+    ],
+    "Huntress2" => [
+      {"39887", 48, ~w(tame)a, {:mechanic, "39887"},
+       "Tame Beast can capture a unique Beast. Its possessed Spirit changes every 20 seconds."},
+      {"62743", 40, ~w(companion spirit)a, {:grant, "WildProtectorPlayer"},
+       "The Bear Spirit fights alongside other companions without using a companion slot. Check reservation separately."},
+      {"765", 44, ~w(companion weapon spirit)a, {"weapon_damage_%_granted_to_companions", 60},
+       "Your companions’ attacks gain 60% of your main hand weapon’s damage as added damage."},
+      {"41401", 34, ~w(attack elemental)a, {:grant, "VividStampedePlayer"},
+       "Move to build Wisps, then attack to release Vivid Stampede."},
+      {"27773", 24, ~w(attack elemental)a, {"vivid_stag_damage_%_final_per_cascade", 20},
+       "Later Vivid Stampede cascades deal more damage."},
+      {"46070", 23, ~w(projectile)a, {:grant, "PrimalBountyPlayer"},
+       "Dodge with an Owl Feather to empower the next projectile skill."}
+    ],
+    "Huntress1" => [
+      {"55796", 40, ~w(hit)a, {"damage_+%_final_against_bloodlusting_enemies", 25},
+       "Reveal a rare or unique enemy’s weakness. Damage increases while it is open."},
+      {"35187", 24, ~w(hit)a, {"skill_speed_+%_against_bloodlusting_enemies", 40},
+       "Gain skill and movement speed near an open weakness."},
+      {"9294", 32, ~w(attack critical)a, {"gain_additional_crit_chance_from_%_chance_to_hit_over_100", 25},
+       "Excess chance to hit adds critical hit chance. Check accuracy against the target."},
+      {"41008", 29, ~w(attack critical weapon physical)a,
+       {"real_weapon_attack_added_physical_damage_%_of_weapon_item_accuracy", 25},
+       "Weapon accuracy adds physical damage. Check the actual weapon roll."}
+    ],
+    "Ranger1" => [
+      {"12033", 40, ~w(projectile)a, {"number_of_additional_projectiles", 1},
+       "Fire an additional projectile. Actual hits depend on the target and positioning."},
+      {"30", 38, ~w(hit)a, {"gain_tailwind_stack_on_skill_use", 1},
+       "Using a skill builds Tailwind. Continuous uptime depends on the encounter."}
+    ],
+    "Huntress3" => [
+      {"37046", 35, [{:either, :hit, :procession}], {:grant, "BloodBoilPlayer"},
+       "Nearby enemies accumulate Blood Boils. The death effect needs a kill."},
+      {"62804", 22, ~w(procession)a, {"immune_to_corrupted_blood", 1},
+       "Recover life faster as life falls and gain immunity to Corrupted Blood."}
+    ],
     "Shadow2" => [
       {"27091", 32, ~w(shroud)a, {"enemies_you_blind_have_critical_strike_chance_+%", -30},
        "Shroud can Blind nearby enemies. Blinded enemies have reduced critical hit chance."},
@@ -110,9 +178,13 @@ defmodule Yap.Calculations.Ascendancy.Notables do
        "Summon two additional Infernal Hounds."}
     ],
     "Witch2" => [
-      {"27667", 38, ~w(curse sanguimancy)a, {"enemies_cursed_by_you_have_life_regeneration_rate_+%", -100},
+      {"26383", 37, ~w(critical_spell_hit sanguimancy)a, {:mechanic, "26383"},
+       "Sets base spell critical hit chance to 15%. Triggered spells must still hit."},
+      {"56162", 28, ~w(active life sanguimancy)a, {:mechanic, "56162"},
+       "Delays 25% of Life lost to hits over four seconds. You still need to recover it."},
+      {"27667", 38, ~w(curse sanguimancy)a, {:mechanic, "27667"},
        "Your curses suppress enemy life regeneration and reserve some of their life."},
-      {"23416", 36, ~w(spell_hit sanguimancy life)a, {"base_life_leech_from_all_spell_damage_permyriad", 2000},
+      {"23416", 36, ~w(spell_hit sanguimancy life)a, {:mechanic, "23416"},
        "Spell hits can leech life. Leech needs a target and time to recover."}
     ],
     "Witch3b" => [
@@ -124,7 +196,7 @@ defmodule Yap.Calculations.Ascendancy.Notables do
        "Kills on cursed enemies can cause chaos explosions."}
     ],
     "Druid1" => [
-      {"37782", 35, ~w(fate_spell spirit)a, {:grant, "AlignFatePlayer"},
+      {"37782", 35, ~w(fate_spell spirit)a, {:mechanic, "37782"},
        "After a visage casts a spell, cast the same spell before the next visage to empower it. Channelled spells and spells with cooldowns cannot start this."},
       {"34313", 27, ~w(active)a, {"damage_taken_from_hits_is_unlucky", 1},
        "Enemy critical hit chance against you and damage from hits are unlucky."},
@@ -136,11 +208,11 @@ defmodule Yap.Calculations.Ascendancy.Notables do
     "Druid2" => [
       {"58646", 28, ~w(active)a, {"ascendancy_shaman_reactive_growth_elemental_damage_taken_+%_final", -10},
        "Take 10% less elemental damage. Further protection depends on matching Adaptations."},
-      {"28745", 32, ~w(apocalypse_hit elemental)a, {:grant, "ApocalypsePlayer"},
+      {"28745", 32, ~w(apocalypse_hit elemental)a, {:mechanic, "28745"},
        "Build 100 Glory by hitting with elemental damage. Activate Apocalypse to trigger elemental skills while the buff lasts."},
-      {"62523", 34, ~w(hit elemental)a, {"non_skill_base_all_damage_%_to_gain_as_random_element", 10},
+      {"62523", 34, ~w(hit elemental)a, {:mechanic, "62523"},
        "Gain extra damage of a random element and apply Exposure to nearby enemies."},
-      {"16204", 22, ~w(persistent spirit)a, {"spirit_+_per_empty_charm_slot", 40},
+      {"16204", 22, ~w(persistent spirit)a, {:mechanic, "16204"},
        "Empty charm slots can supply Spirit. Count only slots left empty."}
     ],
     "Monk1" => [
@@ -171,10 +243,23 @@ defmodule Yap.Calculations.Ascendancy.Notables do
     ]
   }
 
+  def evidence do
+    for {branch, rules} <- @rules, {key, _, _, proof, _} <- rules, do: {branch, key, proof}
+  end
+
   def reasons(asc, use) do
     for {key, rank, needs, evidence, reason} <- Map.get(@rules, asc, []),
-        Enum.all?(needs, &Map.fetch!(use, &1)) do
-      {key, rank, evidence, reason}
+        Enum.all?(needs, &eligible?(&1, use)) do
+      {key, value(rank, use), evidence, value(reason, use)}
     end
   end
+
+  defp eligible?({:either, first, second}, use), do: Map.fetch!(use, first) or Map.fetch!(use, second)
+  defp eligible?(condition, use), do: Map.fetch!(use, condition)
+
+  defp value({condition, yes, no}, use) do
+    if Map.fetch!(use, condition), do: yes, else: no
+  end
+
+  defp value(fixed, _), do: fixed
 end

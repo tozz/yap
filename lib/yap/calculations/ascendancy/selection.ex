@@ -12,7 +12,7 @@ defmodule Yap.Calculations.Ascendancy.Selection do
   # The minor steps on reviewed paths. Some other steps have drawbacks
   # (for example Unfurled Finger's reduced resistances) or manual choices.
   @connectors %{
-    "Shadow1" => ~w(10414 30998 40007 25344 49159 36460 42596 43404),
+    "Shadow1" => ~w(10414 30998 40007 25344 49159 36460 42596 43404 33215),
     "Duelist2" => ~w(55891 60122 60949 62406 19198 15395),
     "Huntress1" => ~w(46071 528 35033 43095),
     "Huntress2" => ~w(26294 37769 21519 45228 62424 62702),
@@ -30,7 +30,7 @@ defmodule Yap.Calculations.Ascendancy.Selection do
     "Sorceress2" => ~w(54194 27990 1579 32856),
     "Sorceress3" => ~w(30265 64223),
     "Witch1" => ~w(39470 770),
-    "Witch2" => ~w(30117 59342 30071),
+    "Witch2" => ~w(30117 59342 30071 3165),
     "Witch3" => ~w(62797 8611),
     "Witch3b" => ~w(62797 8611),
     "Druid1" => ~w(56505 25092 15275 39659),
@@ -56,7 +56,7 @@ defmodule Yap.Calculations.Ascendancy.Selection do
   # preferences into required pins. The keep and refund paths can have
   # different restrictions, for example Resolute Technique.
   def plan(tree, request, input, scenario, entries) do
-    if supported?(request) and input.gear["patch"] in ["1.0.0", "1.0.1"] do
+    if supported?(request) and Yap.Calculations.Mechanics.Index.reviewed?(input.gear["patch"]) do
       connectors =
         for key <- @connectors[request.goal.ascendancy],
             entry = entries[key],

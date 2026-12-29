@@ -1,5 +1,7 @@
 # Testing an interaction in Explore
 
+The [featured comparisons](explore-mechanics.md) show how to read an encounter result against a reference build. They keep conditional triggers, resource costs and missing effects visible.
+
 To compare two setups over the same period, use [Explore → Combat](explore-combat.md). The checks below explain individual interactions and their requirements.
 
 Open **Combat check** on a generated direction or under **Explore → Equipment** on a saved build. Expand a result to see the conditions behind it. The check appears when the selected skills, items or passives have a supported interaction. Discover also shows a read-only check for supported skill proposals.

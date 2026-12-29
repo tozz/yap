@@ -224,6 +224,7 @@ defmodule Yap.Explore.CharacterPlan.Style do
       end
   end
 
+  defp lead(%{discovery: %{effect: :self_cast_curse}}, _), do: "caster"
   defp lead(%{mechanic: key}, _) when key in [:two, :three], do: "summons"
   defp lead(%{sequence: {:flame_wall, _}}, _), do: "ranged"
   defp lead(%{grant: %{effect: "SquireCompanionPlayer"}}, _), do: "summons"

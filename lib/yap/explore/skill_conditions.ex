@@ -86,6 +86,9 @@ defmodule Yap.Explore.SkillConditions do
   defp requirement(:fuel), do: "Spend Mana on other skills to build fuel before channelling."
   defp requirement(:corpse), do: "Defeat an enemy first to create a corpse."
   defp requirement(:devour), do: "Target a corpse or a Cullable enemy."
+  defp requirement(:cursed), do: "Apply a curse before detonating it."
+  defp requirement(:warp), do: "Use a Cullable enemy or a Ball Lightning projectile as the target."
+  defp requirement(:detonate), do: "Deal enough damage with another skill or kill the target to detonate the seed."
   defp requirement(:ailment), do: "Apply Freeze, Ignite or Shock first. The initial pulse deals no damage."
   defp requirement(:other), do: "Check the activation requirement before relying on this skill."
 

@@ -491,9 +491,11 @@ defmodule Yap.Explore.CharacterPlanTest do
     draft = edit(scope, draft, {:pin, "10364", true})
     draft = edit(scope, draft, {:weight, "life_percent", 9})
     assert %{choices: choices, issues: []} = run(scope, draft)
-    assert [blades] = Enum.filter(choices, &(&1.direction.mechanic == nil))
+    assert [eclipse, blades] = Enum.filter(choices, &(&1.direction.mechanic == nil))
+    assert eclipse.direction.discovery.effect == :extra_knives
+    assert eclipse.plan["allocated"]["63282"]
     assert blades.direction.sequence == {:blades, :ambush}
-    assert [physical, elemental, necrotic] = choices -- [blades]
+    assert [physical, elemental, necrotic] = choices -- [eclipse, blades]
 
     assert :escalating in physical.proof.active
     assert :plaguefinger in elemental.proof.active
@@ -507,12 +509,15 @@ defmodule Yap.Explore.CharacterPlanTest do
     assert "LocalPhysicalDamage" in physical.plan["gear"]["main1"]["stats"]
     assert physical.plan["allocated"] != elemental.plan["allocated"]
 
-    for result <- [physical, elemental, necrotic] do
+    for result <- choices do
       assert result.plan["ascendancy"] == "Shadow1"
       assert result.plan["allocated"]["10364"]
       assert result.goal.weights.life_percent == 9
       assert result.budget.passive == 89
       assert result.budget.ascendancy <= 4
+    end
+
+    for result <- [physical, elemental, necrotic] do
       assert hd(result.plan["skills"])["id"] == "SkillGemViperStrike"
       assert hd(result.plan["skills"])["supports"] != []
     end
@@ -539,10 +544,11 @@ defmodule Yap.Explore.CharacterPlanTest do
     draft = edit(scope, draft, {:rule, {:exclude, @gloves}})
     hard = edit(scope, draft, {:settings, %{"mechanic" => "all_hits"}})
     assert %{choices: [], issues: [%{reason: {:excluded, "Plaguefinger"}}]} = run(scope, hard)
-    assert %{choices: [physical, necrotic, blades]} = run(scope, draft)
+    assert %{choices: [eclipse, physical, necrotic, blades]} = run(scope, draft)
+    assert eclipse.direction.discovery.effect == :extra_knives
     assert blades.direction.sequence == {:blades, :ambush}
 
-    for result <- [physical, necrotic, blades] do
+    for result <- [eclipse, physical, necrotic, blades] do
       refute @gloves in Map.values(result.equipment.ids)
       refute inspect(result.plan) =~ @gloves
     end

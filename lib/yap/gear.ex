@@ -45,17 +45,24 @@ defmodule Yap.Gear do
 
     case :persistent_term.get(key, nil) do
       nil ->
-        case Repo.one(from s in Snapshot, where: s.revision == ^revision, select: s.catalogue) do
-          nil ->
-            :error
-
-          data ->
-            %{"revision" => ^revision} = catalogue = data |> :zlib.gunzip() |> JSON.decode!()
-            :persistent_term.put(key, catalogue)
-            {:ok, :persistent_term.get(key)}
+        with {:ok, catalogue} <- snapshot(revision) do
+          :persistent_term.put(key, catalogue)
+          {:ok, :persistent_term.get(key)}
         end
 
       catalogue ->
+        {:ok, catalogue}
+    end
+  end
+
+  @doc "Read a catalogue for offline review without populating the planner cache."
+  def snapshot(revision) do
+    case Repo.one(from s in Snapshot, where: s.revision == ^revision, select: s.catalogue) do
+      nil ->
+        :error
+
+      data ->
+        %{"revision" => ^revision} = catalogue = data |> :zlib.gunzip() |> JSON.decode!()
         {:ok, catalogue}
     end
   end

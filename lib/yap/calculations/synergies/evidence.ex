@@ -5,6 +5,7 @@ defmodule Yap.Calculations.Synergies.Evidence do
   them against their actual granted effect on the selected revision.
   Missing or changed evidence cannot unlock a step or an automatic link.
   """
+  alias Yap.Calculations.Mechanics.Checks
   alias Yap.Gems.Scaling
 
   # Some interactions (for instance the event that produces Ignited
@@ -23,7 +24,7 @@ defmodule Yap.Calculations.Synergies.Evidence do
       {"GrimBargainPlayer", "when you Critically Hit",
        [{"skill_buff_grants_base_darkness_regeneration_per_minute_if_have_crit_recently", 180}]},
     "SkillGemEclipse" =>
-      {"EclipsePlayer", "Build Glory by gaining Darkness",
+      {"EclipsePlayer", "every Attack you make counts as being used from Stealth",
        [
          {"active_skill_requires_X_glory", 100},
          {"active_skill_generates_%_of_darkness_gained_as_glory", 100},
@@ -282,10 +283,11 @@ defmodule Yap.Calculations.Synergies.Evidence do
 
   def matches?(key, gem, scaling) do
     with {effect, clause, stats} <- @checks[key],
-         %{"id" => id, "kind" => kind} <- gem,
+         %{"id" => id} <- gem,
          true <- id in ["Metadata/Items/Gems/" <> key, "Metadata/Items/Gem/" <> key],
          %{"effects" => [%{"id" => ^effect} = primary | _] = effects} <- scaling[id],
-         true <- compatible?(kind, primary),
+         true <- Checks.socket?(gem, effects),
+         true <- Checks.verified?(key, effects),
          true <- key != "SupportGemRetort" or parry?(scaling[@parry]),
          true <- is_nil(clause) or String.contains?(gem["description"] || "", clause) do
       Enum.all?(stats, fn
@@ -302,10 +304,6 @@ defmodule Yap.Calculations.Synergies.Evidence do
       _ -> false
     end
   end
-
-  defp compatible?("support", primary), do: primary["is_support"] == true
-  defp compatible?(kind, primary) when kind in ["skill", "spirit"], do: is_map(primary["active_skill"])
-  defp compatible?(_, _), do: false
 
   defp parry?(%{"effects" => [%{"id" => "ParryPlayer", "active_skill" => active} = effect | _]}) do
     "AppliesParried" in (active["types"] || []) and

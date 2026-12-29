@@ -20,6 +20,7 @@ defmodule Yap.Calculations.Mechanics.Passive do
   @permissions ~w(two_companions unique_beast lethal reapply double_poison final_poison_duration extra_poison)a
 
   def candidate?(id), do: is_map_key(@passives, id)
+  def identities, do: Map.keys(@passives)
 
   def role(%{id: id, text: lines}, values) when is_map_key(@passives, id) do
     {role, expected} = @passives[id]

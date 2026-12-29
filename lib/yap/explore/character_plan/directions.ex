@@ -7,7 +7,7 @@ defmodule Yap.Explore.CharacterPlan.Directions do
   alias Yap.Builds.Skills
   alias Yap.Calculations.{Equipment, Grants, Mechanics, Objective, Progression, SkillRole}
   alias Yap.Calculations.Synergies.{Combinations, Evidence, Recipes}
-  alias Yap.Explore.CharacterPlan.{Chains, Draft, Granted, Sequences, Style}
+  alias Yap.Explore.CharacterPlan.{Chains, Discovery, Draft, Granted, Sequences, Style}
   alias Yap.Gems.Scaling
 
   @companions ~w(SkillGemTameBeast SkillGemWolfPack SkillGemRhoaMount)
@@ -42,7 +42,7 @@ defmodule Yap.Explore.CharacterPlan.Directions do
 
   def automatic?(d), do: d.style != nil and (d.grant in @dependent_grants or Draft.target(d) == "")
 
-  def candidates(%{draft: %{style: nil}} = ctx), do: initial(ctx)
+  def candidates(%{draft: %{style: nil}} = ctx), do: Discovery.suggestions(ctx) ++ initial(ctx)
 
   # These granted skills depend on another usable skill. Search real
   # combinations and require the provider, then validate the dependency
@@ -53,7 +53,7 @@ defmodule Yap.Explore.CharacterPlan.Directions do
   end
 
   def candidates(%{draft: d} = ctx) do
-    initial = initial(ctx)
+    initial = Discovery.suggestions(ctx) ++ initial(ctx)
     fitted = for dir <- initial, [first | _] <- [variants(ctx, dir)], do: first
 
     if d.mechanic || d.synergy || Granted.focus(ctx) do
@@ -358,7 +358,8 @@ defmodule Yap.Explore.CharacterPlan.Directions do
     Enum.sort_by(seeds, fn direction ->
       source = sources.items[direction.item]
       overlap = Enum.sum_by(draft.weights, fn {stat, n} -> n * Map.get(direction.weights, stat, 0) end)
-      {is_nil(source) or source.key not in draft.availability.required, -overlap}
+      items = Discovery.items(direction) ++ if(source, do: [source.key], else: [])
+      {Enum.all?(items, &(&1 not in draft.availability.required)), -overlap}
     end)
   end
 
@@ -509,13 +510,24 @@ defmodule Yap.Explore.CharacterPlan.Directions do
   def variants(ctx, dir) do
     ctx
     |> alternatives(dir)
+    |> Enum.flat_map(&Discovery.variants/1)
     |> Enum.filter(&(Style.matches?(ctx, &1) and Style.possible?(ctx, &1)))
   end
 
   defp alternatives(%{draft: %{skills: []}}, %{grant: grant, skills: [_ | _]} = dir)
        when grant.effect in ["SquireCompanionPlayer", "BloodstalkerPlayer", "IntoTheShadowsPlayer"] do
     fallback = %{dir | skills: [], switch: "Choose your own attack for the equipped weapon."}
-    [dir, fallback]
+
+    case dir.skills do
+      ["SkillGemChargedSlash", "SkillGemWarBanner"] ->
+        # A banner costs Spirit. The Knight can still use the sword and
+        # earn Glory when only the reservation is unavailable.
+        sword = %{dir | skills: ["SkillGemChargedSlash"], switch: "Use Charged Slash alongside your Squire."}
+        [dir, sword, fallback]
+
+      _ ->
+        [dir, fallback]
+    end
   end
 
   # Lightning Spear is a suggestion. The requested weapon, utilities and
@@ -663,7 +675,10 @@ defmodule Yap.Explore.CharacterPlan.Directions do
     weights = preferred |> Sequences.priorities(effects) |> converted_priorities(ctx, preferred, effects)
     goal = %{base | ascendancy: branch, weights: Map.merge(weights, d.weights), travel: travel}
 
+    goal = Discovery.pin(goal, direction)
+
     with {:ok, goal, grants, squire} <- Granted.setup(ctx, goal, direction),
+         :ok <- Discovery.check_grants(ctx, direction, skills, grants, squire),
          {:ok, additional} <- additional_permission(direction.mechanic, skills, grants),
          roles = List.wrap(direction.item) ++ if(additional == :three, do: [:effigy], else: []),
          true <- Enum.all?(skills, &Draft.skill?(gems, &1)) or {:error, :skills},
@@ -673,7 +688,7 @@ defmodule Yap.Explore.CharacterPlan.Directions do
          :ok <- Objective.validate(tree, d.class, %{"allocated" => %{}}, goal),
          :ok <- compatible(direction.mechanic, skills, gems, sources),
          {:ok, rows} <- linked(Map.put(ctx, :effects, effects), skills, direction) do
-      items = MapSet.new(roles, &sources.items[&1].key)
+      items = MapSet.new(roles, &sources.items[&1].key) |> then(&Enum.into(Discovery.items(direction), &1))
 
       {:ok,
        %{
@@ -802,6 +817,9 @@ defmodule Yap.Explore.CharacterPlan.Directions do
 
     linked =
       cond do
+        is_map(direction[:sockets]) ->
+          Enum.map(rows, fn row -> %{row | "supports" => Map.get(direction.sockets, row["id"], [])} end)
+
         direction.links != [] ->
           # Only the companion starter seeds an attack outside the
           # sequence. Recipe supports must go through Links.preview.

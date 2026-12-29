@@ -111,6 +111,37 @@ defmodule Yap.GemsTest do
     refute_received :trees_changed
   end
 
+  test "same-second releases use the gear and database revision order on first and later syncs" do
+    a = release("1.0.1", "c", 1)
+    b = release("1.0.1", "d", 1)
+    c = release("1.0.1", "e", 1)
+
+    Process.put(:gem_releases, [a, b])
+    assert [^b] = Gems.sync!(__MODULE__)
+    assert Gems.latest()[b.patch] == b.revision
+    assert Gems.asset(a.revision) == nil
+
+    Process.put(:gem_releases, [b, a, c])
+    assert [^c] = Gems.sync!(__MODULE__)
+    assert Gems.latest()[c.patch] == c.revision
+    assert Gems.asset(b.revision)
+    Process.put(:gem_releases, [c, b, a])
+    assert Gems.sync!(__MODULE__) == []
+  end
+
+  test "a rejected same-second head can recover after its fallback was installed" do
+    head = release("1.0.1", "b", 2)
+    fallback = release("1.0.1", "a", 2)
+    Process.put(:gem_releases, [head, fallback])
+    Process.put({:reject, head.revision}, :corrupt)
+
+    assert_raise RuntimeError, ~r/Imported 1.*corrupt rules/, fn -> Gems.sync!(__MODULE__) end
+    assert Gems.latest()[head.patch] == fallback.revision
+    Process.delete({:reject, head.revision})
+    assert [^head] = Gems.sync!(__MODULE__)
+    assert Gems.latest()[head.patch] == head.revision
+  end
+
   test "pending families and a malformed head don't block an independent patch, and both retry" do
     before = Gems.latest()
     waiting = release("1.0.1", "a", 5)

@@ -592,8 +592,14 @@ defmodule YapWeb.CharacterLiveTest do
 
   test "the Ritual unlock is explicit and the granted attack needs no fake skill row", ctx do
     {:ok, view, _} = live(ctx.conn, ~p"/builds/plan?class=Huntress")
+    refute has_element?(view, "#ritual_unlocked")
+    choose(view, ascendancy: "Huntress3", style: "area")
+    assert has_element?(view, "#ritual_unlocked:not([checked])")
+    choose(view, ritual_unlocked: "true")
+    choose(view, ascendancy: "Huntress2")
+    refute has_element?(view, "#ritual_unlocked")
     choose(view, ascendancy: "Huntress3", style: "hybrid", focus: "grant:Huntress3:38813")
-    assert has_element?(view, "#ritual_unlocked")
+    assert has_element?(view, "#ritual_unlocked:not([checked])")
     run(view, [])
     assert has_element?(view, "#no-directions", "Ritual unlock")
     run(view, ritual_unlocked: "true")
@@ -809,6 +815,10 @@ defmodule YapWeb.CharacterLiveTest do
     assert has_element?(view, "#cancel-plan")
     render_click(view, "cancel", %{"search" => Ecto.UUID.generate()})
     assert has_element?(view, "#character-pending")
+    # The coordinator discards the job immediately and lets the worker
+    # finish a checkout before stopping it. Keep the sandbox owner alive
+    # through that handoff, even if the draft has already reappeared.
+    workers = Enum.map(Task.Supervisor.children(Yap.Calculations.Supervisor), &Process.monitor/1)
     click(view, "#cancel-plan")
     assert has_element?(view, "#level[value='88']")
     assert has_element?(view, "#ascendancy option[selected]", "Oracle")
@@ -818,6 +828,7 @@ defmodule YapWeb.CharacterLiveTest do
     refute has_element?(view, "#save-character")
     assert Searches.latest(ctx.scope) == nil
     assert Builds.list(ctx.scope) == []
+    for ref <- workers, do: assert_receive({:DOWN, ^ref, :process, _, _}, 2_000)
   end
 
   test "a ready result cannot follow an account to a different season", ctx do

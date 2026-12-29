@@ -3,6 +3,7 @@ defmodule Yap.Calculations.Synergies.Combinations do
   Additional reviewed sequences. Each has a usable version that doesn't
   depend on the trigger. Class and Ascendancy are discovery hints only.
   """
+  alias Yap.Calculations.Synergies.Actions
   import Yap.Calculations.Synergies.Sequence, only: [build: 5, step: 3, step: 4]
 
   @groups [
@@ -184,16 +185,8 @@ defmodule Yap.Calculations.Synergies.Combinations do
       build(
         :frostbolt,
         "Cast on a Frostbolt",
-        :remote,
-        [
-          step("SkillGemFrostbolt", :travelling, "Send the bolt towards the target. It explodes on terrain."),
-          %{
-            nova
-            | gives: [:remote],
-              needs: [:travelling],
-              instruction: "Aim near the travelling bolt to centre the wave on it. This works without Freeze."
-          }
-        ],
+        :remote_nova,
+        Actions.steps(:remote_nova, suggestions: nova.suggestions),
         buttons: 2,
         fallback: :nova,
         checks: [:cold, :aim]
@@ -218,21 +211,8 @@ defmodule Yap.Calculations.Synergies.Combinations do
       build(
         :eruption,
         "Erupt Jagged Ground",
-        :eruption,
-        [
-          step(
-            "SkillGemEarthquake",
-            :ground,
-            "Use a mace to leave a patch of Jagged Ground. Check the patch limit first."
-          ),
-          %{
-            totem
-            | gives: [:eruption],
-              spends: [:ground],
-              instruction:
-                "Place the totem so a slam hits the patch before it detonates. Create a fresh patch for the next eruption."
-          }
-        ],
+        :ground_eruption,
+        Actions.steps(:ground_eruption, suggestions: totem.suggestions),
         buttons: 2,
         fallback: :slams,
         checks: [:totem, :aftershock, :weapon_hit]
@@ -254,20 +234,8 @@ defmodule Yap.Calculations.Synergies.Combinations do
       build(
         :magma,
         "Trigger with Rolling Magma",
-        :spray,
-        [
-          volcano,
-          step(
-            "SkillGemRollingMagma",
-            :spray,
-            "With a talisman, become a Wyvern. Land a bounce on the active volcano. This impact counts as a slam and triggers another spray.",
-            needs: [:volcano],
-            suggestions: [
-              {"SupportGemPrimalArmament",
-               "20% more elemental damage for Rolling Magma. The volcano is a separate spell."}
-            ]
-          )
-        ],
+        :extra_eruption,
+        Actions.steps(:extra_eruption, base: volcano),
         buttons: 2,
         fallback: :channel,
         checks: [:volcanic, :impact]
@@ -295,21 +263,8 @@ defmodule Yap.Calculations.Synergies.Combinations do
       build(
         :predator,
         "Activate Predator’s Mark",
-        :shockwave,
-        [
-          step(
-            "SkillGemWolfPounce",
-            :marked,
-            "Pounce on the target. With no other Mark socketed, the highest rarity enemy hit gets Predator’s Mark."
-          ),
-          step(
-            "SkillGemWolfCrossSlash",
-            :shockwave,
-            "Aim both gouges at that marked enemy to activate the Mark and create an extra shockwave.",
-            spends: [:marked],
-            suggestions: [{"SupportGemMagnifiedEffect", "35% increased area of effect for the two gouges."}]
-          )
-        ],
+        :mark_activation,
+        Actions.steps(:mark_activation),
         buttons: 2,
         checks: [:weapon_hit, :marked]
       )
@@ -321,21 +276,8 @@ defmodule Yap.Calculations.Synergies.Combinations do
       build(
         :debuff,
         "Target Essence Drain",
-        :bombard,
-        [
-          step(
-            "SkillGemEssenceDrain",
-            :dot,
-            "Hit the target with Essence Drain to inflict a chaos damage over time debuff."
-          ),
-          step(
-            "SkillGemDarkEffigy",
-            :bombard,
-            "Place the totem in range. Refresh Essence Drain before the debuff expires.",
-            needs: [:dot],
-            suggestions: [{"SupportGemPersistence", "30% more duration keeps the totem active longer."}]
-          )
-        ],
+        :totem_projectile,
+        Actions.steps(:totem_projectile),
         buttons: 2,
         checks: [:chaos_dot, :totem]
       )

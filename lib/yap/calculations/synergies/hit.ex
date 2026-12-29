@@ -65,6 +65,34 @@ defmodule Yap.Calculations.Synergies.Hit do
   defp elemental(item, type), do: item.damage |> Map.delete("physical") |> Map.put(type, :present)
   def positive?(damage, key), do: damage[key] == :present or match?(%{"max" => n} when n > 0, damage[key])
 
+  # A physical tag is neither necessary nor sufficient. Check an actual
+  # weapon on this set, including the second dagger. Unmeasured bases are
+  # possible targets. A measured weapon can also gain Physical damage.
+  def physical_attack?(input, row, stats, totals) do
+    [main | _] = input.scaling[row.id]["effects"]
+    hand = input.equipment.items["main" <> input.weapon_set]
+    off = input.equipment.items["off" <> input.weapon_set]
+    weapons = if match?(%{type: "Dagger"}, hand) and match?(%{type: "Dagger"}, off), do: [hand, off], else: [hand]
+
+    converted =
+      for %{"id" => key} = set <- main["stat_sets"] || [],
+          key == main["id"],
+          %{"id" => "active_skill_base_physical_damage_%_to_convert_to_" <> _, "value" => amount} <-
+            set["static"]["stats"] || [],
+          is_integer(amount),
+          reduce: 0 do
+        acc -> acc + amount
+      end
+
+    Enum.any?(weapons, fn weapon ->
+      measured = ranges(weapon)
+      types = if measured == %{}, do: WeaponDamage.types(), else: present(measured)
+
+      (converted < 100 and ("physical" in types or Map.get(stats, "added_physical_damage_%_ward_cost", 0) > 0)) or
+        "physical" in gains(types, totals, stats)
+    end)
+  end
+
   def storm_lord?(passives) do
     Enum.any?(passives, fn {_, node} ->
       stats = node.source["stats"]

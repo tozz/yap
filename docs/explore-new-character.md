@@ -61,6 +61,8 @@ When an Ascendancy skill needs a way to trigger it, the planner can compare up t
 
 ### Checking a direction
 
+Leave the focus and required skills blank to let the server look for [interactions with the chosen Ascendancy](explore-mechanics.md). For example, a **Huntress → Ritualist → Area attacks** search can identify a sprint trigger. Leave **Plan with the endgame Ritual unlock** unchecked until you intend to plan for that unlock. If the required item is excluded, the interaction is omitted.
+
 Open [Combat check](explore-interactions.md) to test supported interactions before saving. Changing the example leaves the generated tree alone. To generate a tree with different priorities, change **Encounter** in the planner and search again.
 
 The preview uses proposed gear and any matching owned copies you included. Saving keeps proposed pieces as Gear targets. Only owned copies enter the private equipment slots. **Explore → Equipment** checks those actual slots, so a saved character may still need a weapon or a unique to reproduce the preview.

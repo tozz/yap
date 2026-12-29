@@ -74,13 +74,12 @@ defmodule Yap.Gems.Scaling do
   # An installed public pin may predate the private rows or have been
   # published concurrently by another server. Repair it independently.
   def sync!(source \\ __MODULE__) do
+    installed = inventory()
+
     pending =
-      Repo.all(
-        from s in Snapshot,
-          as: :snapshot,
-          where: not exists(from row in "gem_scaling", where: row.revision == parent_as(:snapshot).revision, select: 1),
-          select: map(s, [:version, :revision])
-      )
+      for snapshot <- Repo.all(from s in Snapshot, select: map(s, [:version, :revision])),
+          not Map.has_key?(installed, snapshot.revision),
+          do: snapshot
 
     failures =
       for snapshot <- pending, {:error, reason} <- [sync(snapshot.revision, source)] do
@@ -91,6 +90,16 @@ defmodule Yap.Gems.Scaling do
       [] -> pending
       errors -> raise "Incomplete skill scaling. #{Enum.join(errors, ", ")}"
     end
+  end
+
+  defp complete?(revision, ids) do
+    {:ok, %{"gems" => gems}} = Gems.snapshot(revision)
+    present = MapSet.new(ids)
+    Enum.all?(gems, fn {_, gem} -> gem["id"] in present end)
+  rescue
+    # The per-snapshot sync below reports a bad picker without skipping
+    # any other revisions.
+    _ -> false
   end
 
   defp sync(revision, source) do
@@ -156,25 +165,25 @@ defmodule Yap.Gems.Scaling do
 
   def grant_description(_, _, _), do: nil
 
-  # The snapshot is immutable. Decode it once per revision and retain only
-  # the small display index, never the level tables or calculation inputs.
+  # Only a complete snapshot is immutable. Another process or server can
+  # finish a partial installation without invalidating this VM's cache.
   defp descriptions(revision) do
     key = {__MODULE__, :descriptions, revision}
 
     case :persistent_term.get(key, nil) do
       nil ->
-        rows = Repo.all(from s in "gem_scaling", where: s.revision == ^revision, select: s.data)
+        rows = snapshot(revision)
 
         entries =
-          for row <- rows,
-              effect <- JSON.decode!(:zlib.gunzip(row))["effects"],
+          for {_, row} <- rows,
+              effect <- row["effects"],
               %{"display_name" => name, "description" => text} = skill <- [effect["active_skill"]],
               is_binary(text) and text != "" do
             {name, {skill["weapon_restrictions"] || [], GameData.plain(text)}}
           end
 
         index = Enum.group_by(entries, &elem(&1, 0), &elem(&1, 1))
-        if rows != [], do: :persistent_term.put(key, index)
+        if map_size(rows) > 0 and complete?(revision, Map.keys(rows)), do: :persistent_term.put(key, index)
         index
 
       index ->
@@ -209,8 +218,27 @@ defmodule Yap.Gems.Scaling do
     for id <- ids, data = rows[id], into: %{}, do: {id, data}
   end
 
+  @doc "Count rows for complete revisions, including non-socketable grants."
+  def inventory do
+    # Auxiliary skills can hide missing picker entries even when the
+    # count looks sufficient. Sync and the coverage baseline must agree.
+    installed =
+      Repo.all(from row in "gem_scaling", select: {row.revision, row.gem})
+      |> Enum.group_by(&elem(&1, 0), &elem(&1, 1))
+
+    for {revision, ids} <- installed, complete?(revision, ids), into: %{}, do: {revision, length(ids)}
+  end
+
+  @doc false
+  def snapshot(revision) do
+    load(revision, :all)
+  end
+
   defp load(revision, ids) do
-    Repo.all(from s in "gem_scaling", where: s.revision == ^revision and s.gem in ^ids, select: {s.gem, s.data})
+    rows = from s in "gem_scaling", where: s.revision == ^revision, select: {s.gem, s.data}
+    rows = if ids == :all, do: rows, else: from(s in rows, where: s.gem in ^ids)
+
+    Repo.all(rows)
     |> Map.new(fn {id, data} -> {id, data |> :zlib.gunzip() |> JSON.decode!()} end)
   end
 end
