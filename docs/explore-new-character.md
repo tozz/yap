@@ -1,18 +1,26 @@
 # Planning a new character
 
-A player can start with one class and an empty collection. **Plan a character** is available to signed-in players in My builds and in the class picker. The picker carries the selected tree version into the draft. My builds starts on the newest installed tree. The server pins compatible gem and gear catalogues when the page opens.
+A player can plan a character with an empty collection. **Plan a character** is available to signed-in players in My builds and in the class picker. The picker carries the selected tree version into the draft. My builds starts on the newest installed tree. The server pins compatible gem and gear catalogues when the page opens.
 
 The active stash supplies new characters. When you opt in to matching items, the planner reads only that stash and the draft’s exact Gear version. Switching the active stash invalidates a preview, even if both stashes are empty. Generate fresh directions before saving. To check a previous season’s items, open **My stash**, select the archive and use **Manage → Make active**.
 
 ## From idea to private build
 
-1. Choose a class. Optionally select an Ascendancy and use **Build around** to choose a mechanic, a skill sequence or a granted skill. Choose **Packs** or **Boss without adds**. The target defaults to level 90 with all campaign and Ascendancy points. Set smaller allowances to explore an earlier point in the game.
-2. Require skills or passives, or weight a priority from 1 to 10. A weight overrides the suggested value for that goal. The planner can suggest additional skills and links.
+1. Choose your class, Ascendancy and play style. Set a weapon family and, for talismans, a form if you have one in mind. The planner respects those choices. Preferred damage helps rank suggestions and set tree weights. It cannot grant an element or a mechanic. Choose **Packs** or **Boss without adds**. The target defaults to level 90 with all campaign and Ascendancy points. Set smaller allowances to explore an earlier point in the game.
+2. Open **Skills, mechanics, passives & priorities**. Search **Mechanic or combo** by skill, effect or unique name to choose a focus. You can also require up to three skills and eight passives, or weight a priority from 1 to 10. A weight overrides the suggested value for that goal. The planner can suggest additional skills and links.
 3. **Find build directions** searches for a few complete trees. Inspect a node on the map or in the allocated list. Look for an essential unique, its level, the interim target and any missing inputs. Compare proposals by switching directions.
 4. **Exclude and replan** applies a private item rule. A required mechanic stays required until the player changes it. If an exclusion makes a request impossible, the planner explains why and can offer a different mechanic.
 5. **Save as new build** creates a private build with the chosen tree, skill links, Gear targets and overview notes. Only real opted-in item references can be equipped. The draft itself is temporary. Named exclusion lists can be saved independently.
 
-If the connection drops, the same page can recover the last accepted settings, required skills, pins, weights and rules for up to 24 hours. Generate directions again before saving. Reloading or leaving the page starts a fresh draft.
+## During the search
+
+The first trees appear as soon as they pass the character checks. Inspect a passive or switch directions while YAP tries other routes. It keeps the best verified tree for each direction separately. **Passive bonuses vs. first tree** shows the gains and losses for that direction’s priorities. These are changes to passive modifiers. Actual damage still depends on skills, equipment and the encounter.
+
+- **Use results so far** stops the calculation and opens the verified results. Review the build before deciding whether to save. An SSF direction that needs an unowned drop stays preview-only.
+- **Cancel search** discards the results and keeps the draft open. **Change plan** returns to editing after the search finishes.
+- Leave the page and return from **My builds** or reload the search URL. The latest search belongs to your account. Finished results stay in server memory for 30 minutes or until you save, discard them, start another search or restart the server. An unsaved search never appears in shared guides.
+
+The search uses your original tree version and checks the active stash again on return and before saving. Changing seasons invalidates a search even if you have closed the page. Item edits affect searches that use your collection. **Resume draft** restores your choices so you can generate a fresh tree. A dropped connection can recover the current page’s last accepted draft for up to 24 hours, even if a newer tree has since arrived.
 
 ## Item rules
 
@@ -28,23 +36,28 @@ Excluding an equipped item keeps the original build intact. Use **Unequip** in I
 | Required | A supported exact item must fit the active set. A guide may aim for an unowned item in Trade. Changing actual equipment still needs a real copy. |
 | Solo self-found | A direction relying on an unowned unique is a preview only. Include a matching owned copy or choose an alternative to save. Ordinary bases remain targets. |
 
-Owned copies must meet the target level. When three companion types or all hit damage for poison are out of reach, the planner can offer two types or ordinary poison stacks. It checks the alternative against the required items, skills and pins before offering a switch. The player chooses whether to change the mechanic.
+Owned copies must meet the target level. When three companion types or all hit damage for poison are out of reach, the planner can offer two types or ordinary poison stacks. You can inspect the first tree while YAP checks the alternative against your required items, skills and pins. Once the check finishes, **Use results so far** opens the results. Choosing the alternative starts its own search, which you can reopen from **My builds**.
 
 ## Choosing a main skill and an Ascendancy
 
-Require skills in any order. When a buff, movement skill or curse sets up an attack, the attack drives the tree. Independent damage skills can give separate directions. A sequence keeps its producers together. **Build around** fixes the focus when you already know which skill should lead.
+Require skills in any order. If you require both a companion and an attack, your play style tells YAP which one should lead. When a buff, movement skill or curse sets up an attack, the attack drives the tree. Independent damage skills can give separate directions. A sequence keeps its producers together. Choose **Mechanic or combo** to fix the focus. For a hybrid, combine different kinds of skills or use a skill with a supporting Ascendancy effect. Use **Area attacks** for attacks like Blade Vortex or Flame Breath that lack the Melee and Projectile tags.
 
-- **Shadow → Assassin → Whirling Blades** offers a dagger attack from Shroud and a later alternative with Grim Bargain and Eclipse. Choose **Boss without adds** to rule out kill rewards. Require both Whirling Blades and Viper Strike with an automatic focus to compare physical and poison directions.
-- **Duelist → Knight → Summon Squire** requires Esteemed Mentor. Select the Squire’s attack or let the planner suggest one for its level. The Squire is one level below its owner. Its own weapon and attributes determine which gems it can use. See the [official Squire fixes](https://pathofexile2.com/community/post/24252). The companion target goes into Notes and the private loadout. Its weapon never occupies a player slot. Companion gear and final attribute sufficiency still need checking in game.
-- On a Monk, search Skills for **Dreamer’s Wrath** to find **Herald of the Dreamer**. Try Whirling Blades, build Decay and consume it on a living enemy. Requiring a utility such as Blink keeps the suggested attack. If you require a bow instead, the planner looks for compatible attacks before narrowing the list.
+- **Druid → Shaman → Melee → Talisman → Werewolf** with Cold can lead with Lunar Assault. Compare Pounce marking an enemy before Cross Slash. Check the explanation for Apocalypse to see how to build Glory.
+- **Druid → Oracle → Spellcasting** with Fire can channel Volcano alone with a wand or use a talisman to trigger eruptions with Rolling Magma as a Wyvern or Furious Slam as a Bear. Align Fate requires a compatible spell. Channelling Volcano by itself does not qualify.
+- **Shadow → Assassin → Melee → Dagger** with Poison gives you a place to try **Plaguefinger**. Search for the item under **Mechanic or combo** to require all hit damage for poison.
+- **Shadow → Assassin → Ranged attacks → Dagger** with a focus on **Whirling Blades** offers a dagger attack from Shroud and a later alternative with Grim Bargain and Eclipse. Choose **Boss without adds** to rule out kill rewards. Whirling Blades fires projectiles. Switch to Melee for Viper Strike.
+- **Duelist → Knight → Minions and companions → Summon Squire** requires Esteemed Mentor. Select the Squire’s attack or let the planner suggest one for its level. The Squire is one level below its owner. Its own weapon and attributes determine which gems it can use. See the [official Squire fixes](https://pathofexile2.com/community/post/24252). The companion target goes into Notes and the private loadout. Its weapon never occupies a player slot. Companion gear and final attribute sufficiency still need checking in game.
+- On **Monk → Acolyte of Chayula → Hybrid → Dagger**, search for **Dreamer’s Wrath** to find **Herald of the Dreamer**. Try Whirling Blades with Blade Vortex, build Decay and consume it on a living enemy. Requiring a utility such as Blink keeps the suggested attack. If you require a bow instead, the planner looks for compatible attacks before narrowing the list.
 - On a Deadeye, require **The Flame of Hope** and **Ice Shot**. Compare firing into Blazing Vortex yourself with adding **Mirage Deadeye**. Choose a Projectile Proximity Specialisation to unlock Endless Munitions. See [Weapon sets](explore-weapon-sets.md) for the swap checks.
 - You can also pin **Mirage Deadeye** by itself. Try requiring a spear and Lightning Spear, or a crossbow and Permafrost Bolts. Check Notes for a second attack to socket in the Mirage. Combat keeps the Mirage’s observed damage separate and flags attacks whose timing it cannot estimate.
-- On a Shadow, searching for **Ice Fragments** lets you pin the specific option that grants it. A skill described only by a passive choice stays out of **Build around** until its scaling is available.
+- On **Shadow → Infiltrator**, searching for **Ice Fragments** lets you pin the specific option that grants it. A skill described only by a passive choice stays out of **Mechanic or combo** until its scaling is available.
 - Search for **Into the Shadows** in Skills to choose the Stealth variant. The provider becomes a required passive. **Queen’s Procession** additionally requires confirmation of its endgame Ritual unlock. A target level or a point allowance alone cannot establish that unlock.
+
+When an Ascendancy skill needs a way to trigger it, the planner can compare up to four working directions. For example, **Elemental Storm** needs one spell hit that can both crit and deal elemental damage. A physical crit on another spell won’t help a Fireball linked to Controlled Destruction. Check the first step of a boss encounter too. Detonate Dead alone needs a corpse, while a Frostbolt gives Snap a target.
 
 [Grants](../lib/yap/calculations/grants.ex) resolves each provider after class and Ascendancy overrides. A grant can be a target even if a full rotation has yet to be verified. Such a target describes the provider and flags the remaining checks. The planner never places a granted skill in a player gem socket.
 
-[Ascendancy selection](../lib/yap/calculations/ascendancy/selection.ex) checks which connected combinations can help the character. It considers the equipped weapon set, required purchases, restrictions and encounter before filling the regular tree. With empty weapon slots, planning can use the intended skill. Once you choose a weapon, recommendations check its compatibility at the target level. The combat check requires a usable weapon for weapon-specific skills. Measured objectives reserve points for attributes and other verified gains. Manual variants, transformative choices and unsupported effects can leave points open. Branch preferences affect which paths are considered. They do not add an artificial damage bonus to a calculation.
+[Ascendancy selection](../lib/yap/calculations/ascendancy/selection.ex) checks which connected combinations can help the character. It considers the equipped weapon set, required purchases, restrictions and encounter before filling the regular tree. New characters spend their Ascendancy allowance on verified branches first, then on useful minor stats. With empty weapon slots, planning can use the intended skill. Once you choose a weapon, recommendations check its compatibility at the target level. The combat check requires a usable weapon for weapon-specific skills. Measured objectives reserve points for attributes and other verified gains. Manual variants, transformative choices and unsupported effects can leave points open. Branch preferences affect which paths are considered. They do not add an artificial damage bonus to a calculation.
 
 ### Checking a direction
 
@@ -54,7 +67,13 @@ The preview uses proposed gear and any matching owned copies you included. Savin
 
 ## Current coverage
 
-[CharacterPlan](../lib/yap/explore/character_plan.ex) searches and validates on the server. [Directions](../lib/yap/explore/character_plan/directions.ex) supplies starting skills and priorities for the installed classes. The search uses the shared CPU limit and a bounded equipment shortlist. It does not rank these directions by theoretical damage or claim an optimal solution.
+[CharacterPlan](../lib/yap/explore/character_plan.ex) searches and validates on the server. [Directions](../lib/yap/explore/character_plan/directions.ex) supplies starting skills and priorities for the installed classes. The equipment shortlist is bounded. The search does not rank different skill combinations by theoretical damage or claim an optimal solution.
+
+[Searches](../lib/yap/explore/character_plan/searches.ex) runs one background search at a time on a single server with up to three calculation workers. It queues up to eight other accounts and leaves the foreground route search available. LiveView follows account-specific PubSub notifications. Each search can run for up to five minutes after it starts. A direction stops sooner if it runs out of alternatives or goes 240 passes without a verified improvement.
+
+For each direction the solver tries different branches, then compares sets of clusters sharing travel. Short trees can move straight to cluster comparisons once the local options run out. The [cluster calculation](../lib/yap/calculations/cluster_budget.ex) finds the highest-scoring combination among the paths under consideration. Other paths through the passive tree can still be better. Periodically YAP keeps a sample of valuable nodes, adds new destinations and rebuilds the connections from the class start. This lets several clusters change together.
+
+A replacement must improve the original weighted priorities, keep the same skills, equipment and Ascendancy purchases, and pass the character checks again. The tree check counter includes repeat evaluations in different passes.
 
 - **Poison Assassin** can stack ordinary poison, plan around Plaguefinger and elemental hits, or convert to Necrotic Poison. Conversion is conditional. Plaguefinger changes damage eligibility. It does not add elemental damage to a weapon.
 - **Spirit Walker** can plan two types with Trusted Kinship or three with Sylvan’s Effigy. Type permission is distinct from reservation and from the number of creatures summoned. Tame Beast can have an unknown cost. An optional Ascendancy purchase must give way to a requested path.

@@ -667,4 +667,47 @@ defmodule Yap.Explore.IdentityTest do
       end
     end
   end
+
+  test "stacked prohibitions still apply when finding a spell to trigger Align Fate", %{scope: scope} do
+    for v <- versions() do
+      {:ok, d} = Draft.open(scope, "Druid", v.revision)
+      {:ok, ctx} = Draft.load(scope, d)
+      tree = ctx.tree
+      goal = %Objective{ascendancy: "Druid1", kind: :tree, weights: %{spell_damage: 8}, pins: %{"18684" => true}}
+
+      for gear <- [%{}, %{"amulet" => %{"item" => "unique:255", "rolls" => %{}}}] do
+        skills = [%{"id" => "SkillGemContagion", "supports" => [], "set" => "all"}]
+
+        plan =
+          Builds.Plan.new(tree, "Druid", false)
+          |> Map.merge(%{"ascendancy" => "Druid1", "gem_revision" => d.gem_revision, "skills" => skills})
+
+        {:ok, input} = Calculations.prepare(plan, d.gear_revision, equipment: %{level: 90, items: gear})
+        {:ok, request} = Routes.prepare(tree, "Druid", plan, goal)
+        request = Selection.plan(tree, request, input, :boss, Selection.entries(tree, request, input.gear))
+        refute request.selection.fresh["37782"]
+      end
+    end
+  end
+
+  test "Elemental Storm needs a single spell hit that is elemental and can crit", %{scope: scope} do
+    {:ok, d} = Draft.open(scope, "Sorceress")
+    {:ok, ctx} = Draft.load(scope, d)
+    tree = ctx.tree
+    fire = %{"id" => "SkillGemFireball", "supports" => ["SupportGemControlledDestruction"], "set" => "all"}
+    physical = %{"id" => "SkillGemBonestorm", "supports" => [], "set" => "all"}
+    arc = %{"id" => "SkillGemArc", "supports" => [], "set" => "all"}
+
+    for {skills, expected} <- [{[fire], false}, {[fire, physical], false}, {[fire, arc], true}] do
+      plan =
+        Builds.Plan.new(tree, "Sorceress", false)
+        |> Map.merge(%{"ascendancy" => "Sorceress1", "gem_revision" => d.gem_revision, "skills" => skills})
+
+      {:ok, input} = Calculations.prepare(plan, d.gear_revision, equipment: %{level: 90, items: %{}})
+      goal = %Objective{ascendancy: "Sorceress1", kind: :tree, weights: %{spell_damage: 8}}
+      {:ok, request} = Routes.prepare(tree, "Sorceress", plan, goal)
+      request = Selection.plan(tree, request, input, :boss, Selection.entries(tree, request, input.gear))
+      assert Map.has_key?(request.selection.fresh, "12882") == expected
+    end
+  end
 end

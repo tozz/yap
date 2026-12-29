@@ -156,6 +156,9 @@ defmodule Yap.Calculations do
     end
   end
 
+  @doc "Bounded worker pool for independent server-side alternatives."
+  def compare(candidates, evaluate) when is_function(evaluate, 1), do: compare(candidates, evaluate, 2)
+
   @doc """
   Evaluate trusted server code for each candidate in input order. The
   caller gets one result per entry, including failures and timeouts.
@@ -164,12 +167,16 @@ defmodule Yap.Calculations do
     compare(candidates, &evaluate.(input, &1))
   end
 
-  @doc "Bounded worker pool for independent server-side alternatives."
-  def compare(candidates, evaluate) when is_function(evaluate, 1) do
+  def compare(candidates, evaluate, workers) when is_function(evaluate, 1) and workers in 1..3 do
     Yap.Calculations.Supervisor
-    |> Task.Supervisor.async_stream(candidates, &candidate(evaluate, &1),
+    |> Task.Supervisor.async_stream(
+      candidates,
+      fn value ->
+        if workers == 3, do: Process.flag(:priority, :low)
+        candidate(evaluate, value)
+      end,
       ordered: true,
-      max_concurrency: min(System.schedulers_online(), 2),
+      max_concurrency: min(System.schedulers_online(), workers),
       timeout: 10_000,
       on_timeout: :kill_task
     )

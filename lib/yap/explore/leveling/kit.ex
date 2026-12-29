@@ -67,7 +67,7 @@ defmodule Yap.Explore.Leveling.Kit do
 
   defp adjust(ws, gear, picker) do
     with {:ok, input} <- Calculations.prepare_saved(ws, :current, "1") do
-      Loadout.adjust(gear, Calculations.evaluate(input), picker)
+      Loadout.adjust(gear, input, Calculations.evaluate(input), picker)
     else
       _ -> %{}
     end
@@ -159,7 +159,7 @@ defmodule Yap.Explore.Leveling.Kit do
            Enum.all?(combat.skills, fn {_, skill} ->
              Validation.skill(combat, skill) == :ok and is_nil(Validation.hit_blocker(combat, skill))
            end) do
-      gear = Loadout.adjust(option.targets, report, ctx.picker)
+      gear = Loadout.adjust(option.targets, input, report, ctx.picker)
 
       %{
         id: set,

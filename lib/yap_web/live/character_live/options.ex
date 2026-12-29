@@ -1,8 +1,9 @@
 defmodule YapWeb.CharacterLive.Options do
   @moduledoc false
 
-  alias Yap.Calculations.{Grants, Objective}
-  alias Yap.Explore.CharacterPlan.Draft
+  alias Yap.Calculations.{Grants, Mechanics, Objective}
+  alias Yap.Calculations.Synergies.Recipes
+  alias Yap.Explore.CharacterPlan.{Draft, Sequences, Style}
   alias YapWeb.ExploreLive.{ItemRules, Passives, Results}
   alias YapWeb.GameTips
 
@@ -15,10 +16,36 @@ defmodule YapWeb.CharacterLive.Options do
     Passives.context(tree, d.class, %{"allocated" => %{}}, Draft.objective(d))
   end
 
-  def grant_option(ctx, grant) do
-    passives = passive_context(%{ctx | draft: %{ctx.draft | ascendancy: grant.branch}})
-    node = Passives.describe(passives, grant.key, ctx.draft.pins[grant.key])
-    GameTips.option(grant.name, Grants.target(grant), node.tip)
+  def portrait(class, nil), do: "/images/yap/#{String.downcase(class)}.webp"
+
+  def portrait(_, name) do
+    slug = name |> String.downcase() |> String.replace(" ", "-")
+    "/images/yap/ascendancies/#{slug}.webp"
+  end
+
+  def action("goal", _), do: "Add"
+  def action("focus", nil), do: "Choose"
+  def action("focus", _), do: "Replace"
+  def action(_, _), do: "Require"
+
+  def focus(%{draft: %{grant: nil, mechanic: nil, synergy: nil}}), do: nil
+
+  def focus(ctx) do
+    id = Draft.target(ctx.draft)
+    Enum.find(focuses(ctx), &(&1.id == id))
+  end
+
+  def matches(ctx, "focus", query, page) do
+    query = normalize(query)
+    index = Style.index(ctx)
+
+    ctx
+    |> focuses()
+    |> Enum.filter(&String.contains?(normalize(&1.label <> " " <> &1.detail <> " " <> &1.search), query))
+    |> Enum.sort_by(
+      &{relevance(index, ctx.draft, &1), not String.starts_with?(normalize(&1.label), query), &1.label, &1.id}
+    )
+    |> limit(page)
   end
 
   def matches(ctx, "passive", query, page) do
@@ -27,12 +54,13 @@ defmodule YapWeb.CharacterLive.Options do
   end
 
   def matches(ctx, "skill", query, page) do
-    query = query |> String.trim() |> String.downcase() |> String.replace("’", "'")
+    query = normalize(query)
+    index = if query == "", do: %{}, else: Style.index(ctx)
 
     direct = Map.get(ctx, :grants, [])
 
     grants =
-      for grant <- direct ++ Grants.variants(ctx, direct),
+      for grant <- direct ++ variants(ctx, direct),
           query != "",
           match = match_grant(ctx, grant, query),
           do: match
@@ -40,11 +68,13 @@ defmodule YapWeb.CharacterLive.Options do
     for {id, gem} <- ctx.gems,
         query != "",
         Draft.skill?(ctx.gems, id),
-        String.contains?(String.downcase(gem["name"]), query) do
+        String.contains?(normalize(gem["name"]), query) do
       skill(gem, id)
     end
     |> Enum.concat(grants)
-    |> Enum.sort_by(&{not String.starts_with?(String.downcase(&1.label), query), &1.label, &1.id})
+    |> Enum.sort_by(
+      &{not String.starts_with?(normalize(&1.label), query), relevance(index, ctx.draft, &1), &1.label, &1.id}
+    )
     |> limit(page)
   end
 
@@ -60,14 +90,130 @@ defmodule YapWeb.CharacterLive.Options do
     |> limit(page)
   end
 
+  defp normalize(text), do: text |> String.trim() |> String.downcase() |> String.replace("’", "'")
+
+  defp variants(%{draft: %{ascendancy: nil}}, _), do: []
+  defp variants(ctx, direct), do: Grants.variants(ctx, direct)
+
+  defp relevance(_, _, %{id: "grant:" <> _}), do: 0
+
+  defp relevance(index, draft, entry) do
+    skill = index[Map.get(entry, :main, entry.id)]
+
+    cond do
+      is_nil(skill) -> 2
+      skill.minimum > draft.level -> 4
+      not Style.fits_weapon?(skill, draft) -> 3
+      draft.form && skill.form && draft.form != skill.form -> 3
+      draft.style in [nil, "hybrid", skill.style] -> 1
+      true -> 2
+    end
+  end
+
+  # Look up the actual providers and related skills in the pinned export.
+  # A search hit is a request. Generation still has to prove it works.
+  defp focuses(%{draft: d} = ctx) do
+    catalogue =
+      Mechanics.Sources.load(ctx.tree, %{
+        gear: ctx.gear,
+        class: d.class,
+        ascendancy: d.ascendancy,
+        scaling_revision: d.gem_revision
+      })
+
+    mechanics =
+      for {key, label, _} <- Mechanics.outcomes(),
+          main = Recipes.main(if key in [:two, :three], do: :companions, else: :viper),
+          gem = ctx.gems[main] do
+        sources = Mechanics.sources(catalogue, key)
+        providers = Enum.map_join(sources, " ", & &1.name)
+        detail = Enum.join(["Mechanic", ctx.gems[main]["name"] | for(s <- sources, s.kind == :item, do: s.name)], " · ")
+
+        %{
+          label: label,
+          id: to_string(key),
+          detail: detail,
+          options: [],
+          search: providers,
+          main: main,
+          tip: GameTips.gem(gem)
+        }
+      end
+
+    sequences =
+      for {key, label, id} <- Recipes.topics(), gem = ctx.gems[id] do
+        {detail, search} = sequence_details(ctx, key, id)
+
+        %{
+          label: label,
+          id: "skill:#{key}",
+          detail: detail,
+          options: [],
+          search: search,
+          main: id,
+          tip: GameTips.gem(gem)
+        }
+      end
+
+    granted =
+      for grant <- ctx.grants,
+          not is_map_key(ctx.tree.choices["options"], grant.key) or is_map_key(d.pins, grant.key),
+          entry = match_grant(ctx, grant, "") do
+        Map.merge(entry, %{options: [], other_choice: false, search: ""})
+      end
+
+    granted ++ sequences ++ mechanics
+  end
+
+  # A sequence is a family of alternatives. Never advertise a producer
+  # that the chosen weapon or form rules out, even as a search keyword.
+  defp sequence_details(%{draft: d} = ctx, topic, main) do
+    index = Style.index(ctx)
+
+    recipes =
+      for recipe <- Sequences.options(d, topic),
+          skills = Enum.uniq([main | Enum.map(recipe.steps, & &1.skill)]),
+          Enum.all?(skills, &Map.has_key?(index, &1)),
+          dir = %{
+            skills: skills,
+            branch: d.ascendancy,
+            mechanic: Sequences.mechanic(topic, recipe.id),
+            sequence: {topic, recipe.id}
+          },
+          Style.matches?(ctx, dir) and Style.possible?(ctx, dir) do
+        level = Enum.max(for skill <- skills, do: index[skill].minimum || 1)
+        {level, recipe.title, skills -- [main]}
+      end
+
+    case recipes do
+      [] ->
+        {"Skill sequence · Check play style, weapon and requirements", ""}
+
+      _ ->
+        {minimum, _, _} = Enum.min(recipes)
+        ready = Enum.filter(recipes, fn {level, _, _} -> level <= d.level end)
+        names = for {_, _, skills} <- ready, skill <- skills, uniq: true, do: ctx.gems[skill]["name"]
+        titles = for {_, title, _} <- ready, do: title
+
+        detail =
+          case titles do
+            [] -> "Requires level #{minimum}"
+            [title] -> title
+            _ -> "#{length(titles)} combinations"
+          end
+
+        {Enum.join(["Skill sequence", detail], " · "), Enum.join(names ++ titles, " ")}
+    end
+  end
+
   defp match_grant(ctx, grant, query) do
     label = grant[:label] || grant.name
-    shared = Enum.any?([grant.name, label, grant.provider], &String.contains?(String.downcase(&1), query))
+    shared = Enum.any?([grant.name, label, grant.provider], &String.contains?(normalize(&1), query))
 
     matches =
       for {button, skill} <- grant_choices(ctx, grant, label),
           names = Enum.map(Passives.tabs(ctx.tree, label, skill), & &1.name),
-          shared or Enum.any?(names, &String.contains?(String.downcase(&1), query)),
+          shared or Enum.any?(names, &String.contains?(normalize(&1), query)),
           do: {button, names}
 
     if matches != [] do
@@ -189,6 +335,55 @@ defmodule YapWeb.CharacterLive.Options do
 
   def branch(branches, id), do: Map.get(branches, id, "No Ascendancy")
 
+  def stage(%{status: :queued}), do: "Waiting to start"
+  def stage(%{progress: %{stage: :preparing}}), do: "Checking your choices"
+  def stage(%{progress: %{stage: :comparing}}), do: "Comparing builds"
+  def stage(%{progress: %{stage: :alternative}}), do: "Checking an alternative"
+  def stage(%{progress: %{stage: :refining}}), do: "Refining paths"
+  def stage(%{progress: %{stage: :clusters}}), do: "Comparing clusters"
+
+  def activity(%{status: :queued}), do: "Another search is running. Yours will start automatically."
+  def activity(%{progress: %{stage: :preparing}}), do: "Looking for skills and equipment that fit this character."
+
+  def activity(%{progress: %{stage: :comparing}}),
+    do: "Checking skill combinations, gear requirements and passive costs."
+
+  def activity(%{progress: %{stage: :alternative}}),
+    do: "Checking whether you can start without this item while keeping your requirements."
+
+  def activity(%{progress: %{stage: :refining}}),
+    do: "Trying different routes to valuable passives while keeping your requirements."
+
+  def activity(%{progress: %{stage: :clusters}}),
+    do: "Looking for clusters that can share travel points and improve your priorities."
+
+  def passive_changes(%{progress: progress}, choice) do
+    case Map.get(progress.changes, choice.plan["id"], []) do
+      [] -> nil
+      changes -> Results.benefits(changes)
+    end
+  end
+
+  def passive_changes(_, _), do: nil
+
+  def duration(ms) when ms < 1000, do: "<1s"
+  def duration(ms) when ms < 60_000, do: "#{div(ms, 1000)}s"
+  def duration(ms), do: "#{div(ms, 60_000)}m #{rem(div(ms, 1000), 60)}s"
+
+  def search_summary(%{reason: reason, progress: p, elapsed: ms}) do
+    status =
+      case reason do
+        :early -> "Finished early"
+        :timeout -> "Time limit reached. Showing the best results so far"
+        reason when reason in [:interrupted, :database] -> "Search interrupted. Showing the best results so far"
+        nil -> "Search complete"
+      end
+
+    gain = if p.improved == 1, do: "1 improvement", else: "#{p.improved} improvements"
+    failures = if p.failures > 0, do: "Some alternatives couldn’t be checked"
+    [status, duration(ms), if(p.checked > 0, do: gain), failures] |> Enum.reject(&is_nil/1) |> Enum.join(" · ")
+  end
+
   def remaining(budget) do
     case budget.ascendancy_limit - budget.ascendancy do
       1 -> "1 Ascendancy point left."
@@ -219,6 +414,18 @@ defmodule YapWeb.CharacterLive.Options do
       "Shadow1" when not is_map_key(nodes, "11312") ->
         "Into the Shadows needs a Stealth variant. Search for the skill to choose one."
 
+      "Druid2" when not is_map_key(nodes, "28745") ->
+        "Bringer of the Apocalypse needs elemental hits for Glory. Check the hit source before pinning this branch."
+
+      "Druid2" when not is_map_key(nodes, "16204") ->
+        "Sacred Flow grants Spirit for empty charm slots. Consider it if you plan to leave slots empty."
+
+      "Druid1" when not is_map_key(nodes, "37782") ->
+        "Align Fate needs a damaging spell without a cooldown. A channelled spell cannot trigger it."
+
+      "Druid1" when not is_map_key(nodes, "52374") ->
+        "Unnamed Heartwood is useful with a totem. Pin another passive if you have a different setup in mind."
+
       _ ->
         "Pin another passive or choose how to spend them in the editor."
     end
@@ -232,6 +439,7 @@ defmodule YapWeb.CharacterLive.Options do
 
       %{
         index: index,
+        id: choice.plan["id"],
         title: dir.title,
         branch: dir.branch,
         optional: choice.optional,
@@ -289,6 +497,7 @@ defmodule YapWeb.CharacterLive.Options do
 
   def preview(choice, inspected, index, focus) do
     JSON.encode!(%{
+      direction: choice.plan["id"],
       plan: Map.take(choice.plan, ~w(allocated sets ascendancy)),
       set: "1",
       added: [],
@@ -309,7 +518,7 @@ defmodule YapWeb.CharacterLive.Options do
   def message({:ascendancy_limit, cost}),
     do: "Path needs #{cost.ascendancy} Ascendancy points. You have #{cost.ascendancy_limit}."
 
-  def message(:database), do: "Couldn’t reach your account. Please try saving again."
+  def message(:database), do: "Couldn’t reach your account. Please try again."
   def message(:inventory), do: "Couldn’t load your collection. Try planning again or turn off matching items."
   def message({:mechanic, _, [reason | _]}), do: reason
 
@@ -329,6 +538,13 @@ defmodule YapWeb.CharacterLive.Options do
   def message(:allowance), do: "Check the target level, campaign points and Ascendancy points."
   def message(:class), do: "Choose a class in this tree."
   def message(:ascendancy), do: "Choose an Ascendancy for this class."
+  def message(:style), do: "Choose a play style before planning."
+  def message(:weapon_choice), do: "Choose a weapon that fits your play style."
+  def message(:form_choice), do: "Choose a form that fits your weapon and play style."
+
+  def message(:style_conflict),
+    do: "No verified setup fits these choices. Try a different weapon, play style or required skill."
+
   def message(:socket), do: "A required passive isn’t available. Check the Ascendancy or remove the passive."
   def message(:choice), do: "Choose a valid effect for this passive."
   def message(:limit), do: "There’s no room for all the required passives and mechanic sources. Remove a pin."
@@ -355,7 +571,11 @@ defmodule YapWeb.CharacterLive.Options do
 
   def message(:equipment), do: "Couldn’t meet the equipment requirements. Adjust the target level or item rules."
   def message(:unverified_item), do: "This item has unverified requirements. Remove it from required items."
-  def message(:busy), do: "Another search is running. Please try again in a moment."
+  def message(:running), do: "You already have a search in progress."
+  def message(:saving), do: "Another tab is saving this search. Wait for it to finish."
+  def message(:discarded), do: "This search has ended or expired. Your choices are still here."
+  def message(:expired), do: "This search is no longer available. Start a new search to try again."
+  def message(:busy), do: "The search queue is full. Please try again in a moment."
   def message(:timeout), do: "The search reached its time limit. Try fewer pins."
   def message(:stale), do: "The preview or your equipment changed. Generate fresh directions before saving."
   def message(:name), do: "Enter a build name between 1 and 60 characters."

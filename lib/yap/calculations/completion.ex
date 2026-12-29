@@ -8,7 +8,7 @@ defmodule Yap.Calculations.Completion do
 
   alias Yap.Builds.Allocation
   alias Yap.Calculations
-  alias Yap.Calculations.{Ascendancy, Branches, Detours, Priorities, Routes, Target}
+  alias Yap.Calculations.{Ascendancy, Branches, ClusterBudget, Detours, Priorities, Routes, Target}
   alias Yap.Calculations.Ascendancy.Selection
 
   # Widening a greedy search can change its very first purchase. Keep
@@ -16,6 +16,8 @@ defmodule Yap.Calculations.Completion do
   @standard %{depth: 8, shortlist: 4, exchanges: 4, swaps: 4}
   @deep %{depth: 12, shortlist: 8, exchanges: 8, swaps: 8}
   @exchange_size 12
+  @local_passes 54
+  @wide %{depth: 18, shortlist: 14, exchanges: 12, swaps: 12}
 
   def search(tree, request, profile, routes, recheck) do
     # Give completed trees access to the same alternate paths as Connect
@@ -74,6 +76,182 @@ defmodule Yap.Calculations.Completion do
     Enum.uniq_by(proposals, & &1.tree)
   end
 
+  def strategy(round) when round < @local_passes, do: :refining
+  def strategy(_), do: :clusters
+
+  # Exhausting the local list says nothing about cuts across entire clusters.
+  def next_round(round, 0) when round < @local_passes, do: @local_passes
+  def next_round(_, 0), do: nil
+  def next_round(round, _), do: round + 1
+
+  @doc """
+  Challenge one verified complete tree from three starting positions.
+  Keep the original Ascendancy, all mandatory purchases and every manual
+  choice. The caller refits equipment and scores with the original weights.
+  """
+  def challenge(tree, request, profile, route, round) do
+    nodes = route.tree["allocated"]
+    limit = Detours.capacity(route)
+    room = limit - route.budget.passive
+    fixed = protected(profile, request, nodes)
+    active = Priorities.active(profile, nodes)
+    front = Branches.options(tree, request, active, nodes, min(limit, 32))
+
+    moves =
+      case strategy(round) do
+        _ when room <= 0 and map_size(fixed) == map_size(nodes) ->
+          []
+
+        :refining ->
+          # Compare efficient branches with more distant prizes.
+          spread = Priorities.spread(active, nodes)
+          balanced = Branches.options(tree, request, spread, nodes, min(limit, 32))
+          distant = Enum.sort_by(balanced, &{-&1.score, &1.cost, &1.key})
+
+          [
+            {:extend, Enum.at(front, round), active},
+            {:extend, Enum.at(distant, round), spread},
+            {:rebuild, remove_branch(tree, request, active, fixed, nodes, round), active}
+          ]
+          |> Enum.reject(&is_nil(elem(&1, 1)))
+
+        :clusters ->
+          reroutes(active, nodes, fixed, front, round - @local_passes)
+      end
+
+    results =
+      Calculations.compare(
+        moves,
+        fn
+          {:extend, step, priced} ->
+            expanded = Routes.purchases(tree, request, nodes, step.path)
+            keep = Map.put(fixed, step.key, true)
+
+            case trim(tree, request, priced, keep, expanded, step.cost - room) do
+              nil -> []
+              seed -> improve(tree, request, priced, keep, seed, limit)
+            end
+
+          {:regrow, keys, priced} ->
+            case cut(tree, request, priced, fixed, nodes, keys, limit) do
+              {_, _, _, lost} ->
+                seed = Map.drop(nodes, lost)
+                grown = ClusterBudget.extend(tree, request, priced, seed, room + length(lost))
+                improve(tree, request, priced, fixed, grown, limit)
+
+              _ ->
+                []
+            end
+
+          {method, anchors, priced} when method in [:reroute, :reconnect] ->
+            required = Routes.purchases(tree, request, fixed, anchors)
+
+            case Routes.efficient(tree, %{request | required: required}, priced.scores) do
+              {:ok, seed} ->
+                base = seed.tree["allocated"]
+
+                nodes =
+                  case method do
+                    :reroute -> ClusterBudget.extend(tree, request, priced, base, limit - seed.budget.passive)
+                    :reconnect -> base
+                  end
+
+                improve(tree, request, priced, fixed, nodes, limit)
+
+              _ ->
+                []
+            end
+
+          {:rebuild, {base, avoid}, priced} ->
+            remaining = limit - Allocation.budget(tree, base).passive
+            alternative = %{priced | available: MapSet.delete(priced.available, avoid)}
+            {seed, _} = grow(tree, request, alternative, base, remaining, :clusters, @wide)
+            improve(tree, request, priced, fixed, seed, limit)
+        end,
+        3
+      )
+
+    proposals = plans(results) |> Enum.reject(&(&1.tree["allocated"] == nodes))
+    failures = Enum.count(results, &match?({:error, _}, &1))
+    {proposals, length(moves), failures}
+  end
+
+  # Vary how much of the leading tree is retained. A cut dropping an
+  # entire cluster can also make room for several better ones. Reconnect
+  # small groups of endpoints from scratch or test larger alternatives together.
+  defp reroutes(active, nodes, fixed, front, round) do
+    movable = Map.keys(nodes) -- Map.keys(fixed)
+    useful = Enum.filter(movable, &(Map.get(active.scores, &1, 0) > 0))
+
+    moves =
+      if rem(round, 6) == 5 and length(useful) >= 10 do
+        # A few valuable clusters separated by long stretches of travel
+        # can survive any one branch cut. Preserve a sample of the good
+        # nodes, add two new destinations, then reconnect from scratch.
+        # Pairwise pathfinding gets costly, so batch these trials together
+        # and keep the number of extra terminals bounded.
+        exits = Enum.take(front, 40) |> Enum.map(& &1.key)
+        size = min(24, div(length(useful) * 3, 10))
+
+        for offset <- 0..2 do
+          seed = 3 * div(round, 6) + offset
+          anchors = sample(exits, seed, 2) ++ sample(useful, seed, size)
+          {:reconnect, anchors, active}
+        end
+      else
+        step = if length(useful) >= 10, do: round - div(round, 6), else: round
+        exits = Enum.take(front, 24) |> Enum.map(& &1.key)
+
+        [
+          {:regrow, sample(useful, step, 2 + rem(step, 5)), active},
+          {:regrow, sample(movable, step, 3 + rem(step, 10)), active},
+          {:reroute, sample(useful ++ exits, step, if(movable == [], do: 1, else: rem(step, 5))), active}
+        ]
+      end
+
+    moves
+    |> Enum.reject(&(elem(&1, 1) == []))
+    |> Enum.uniq()
+  end
+
+  defp sample(keys, round, size) do
+    keys |> Enum.sort_by(&{:erlang.phash2({round, &1}), &1}) |> Enum.take(size)
+  end
+
+  # Vary branch sizes before testing another cut of the same size. This
+  # escapes local optima that require returning more than twelve points.
+  defp remove_branch(tree, request, profile, fixed, nodes, round) do
+    cuts =
+      for key <- Map.keys(nodes) -- Map.keys(fixed),
+          trial = cut(tree, request, profile, fixed, nodes, [key], map_size(nodes)),
+          do: trial
+
+    ranked = Enum.sort(cuts)
+    distinct = Enum.uniq_by(ranked, &elem(&1, 1))
+
+    case Enum.at(Enum.uniq(distinct ++ ranked), round) do
+      {_, _, [key], lost} -> {Map.drop(nodes, lost), key}
+      nil -> nil
+    end
+  end
+
+  defp improve(tree, request, profile, fixed, seed, limit) do
+    remaining = limit - Allocation.budget(tree, seed).passive
+    {grown, room} = grow(tree, request, profile, seed, remaining, :clusters, @wide)
+    revised = exchange(tree, request, profile, fixed, grown, room, @wide)
+    final = swap(tree, request, profile, fixed, revised, @wide.swaps)
+
+    for candidate <- Enum.uniq([grown, revised, final]),
+        {:ok, result} <- [Routes.finish(tree, request, :complete, candidate)],
+        do: result
+  end
+
+  defp protected(profile, request, nodes) do
+    Map.reject(nodes, fn {key, _} ->
+      MapSet.member?(profile.available, key) and not is_map_key(request.required, key)
+    end)
+  end
+
   # A full tree may need to give up several small branches to reach one
   # better cluster. Try buying first, then make room. Reprice the finished
   # tree so a new source of damage can compete with established bonuses.
@@ -91,10 +269,7 @@ defmodule Yap.Calculations.Completion do
 
     # Keep pins, all Ascendancy purchases and anything the automatic
     # branch search cannot buy, including manually selected keystones.
-    fixed =
-      Map.reject(nodes, fn {key, _} ->
-        MapSet.member?(priced.available, key) and not is_map_key(request.required, key)
-      end)
+    fixed = protected(priced, request, nodes)
 
     for step <- branches, do: {step, nodes, room, fixed, priced}
   end
@@ -152,7 +327,7 @@ defmodule Yap.Calculations.Completion do
       for route <- plans,
           route.budget.ascendancy < route.budget.ascendancy_limit,
           nodes = route.tree["allocated"],
-          updated = Ascendancy.allocate(tree, request, Priorities.spread(profile, nodes), route),
+          updated = Ascendancy.allocate(tree, request, Priorities.spread(profile, nodes), nodes),
           updated != nodes,
           {:ok, result} <- [Routes.finish(tree, request, :complete, updated)],
           do: result
@@ -160,8 +335,15 @@ defmodule Yap.Calculations.Completion do
     Enum.uniq_by(plans ++ upgraded, & &1.tree)
   end
 
+  # A new character is built around the chosen Ascendancy. Reserve the
+  # connected, verified branches before buying individual stat bonuses.
+  defp seed(tree, %{purpose: :character} = request, %{target: nil} = profile, route) do
+    nodes = Selection.extend(tree, request, route.tree["allocated"])
+    {Ascendancy.allocate(tree, request, profile, nodes), Detours.capacity(route)}
+  end
+
   defp seed(tree, request, profile, route) do
-    nodes = Ascendancy.allocate(tree, request, profile, route)
+    nodes = Ascendancy.allocate(tree, request, profile, route.tree["allocated"])
     # Weighted and measured bonuses take precedence. For a calculated
     # objective, reserve room for gear requirements and new damage sources
     # until the fitted result has been checked.

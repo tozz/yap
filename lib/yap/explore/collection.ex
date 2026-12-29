@@ -85,6 +85,24 @@ defmodule Yap.Explore.Collection do
     end
   end
 
+  # Compare a running search's inventory snapshot without loading the
+  # account's items or parsing their rolls again. A new stash defaults
+  # to collection version zero until its first write.
+  def current?(%Scope{user: %{id: owner}}, revision, {stash_id, version}) do
+    active = from s in Season, where: s.user_id == ^owner and s.id == ^stash_id and s.active
+
+    if is_nil(version) do
+      Repo.exists?(active)
+    else
+      Repo.exists?(
+        from s in active,
+          left_join: c in __MODULE__,
+          on: c.user_id == s.user_id and c.stash_id == s.id and c.gear_revision == ^revision,
+          where: coalesce(c.version, 0) == ^version
+      )
+    end
+  end
+
   def revision_for(scope, stash_id, plan) do
     plan["gear_revision"] || previous(scope, stash_id, plan) || Gear.latest()[GameData.patch(plan["version"])]
   end

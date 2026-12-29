@@ -4,7 +4,7 @@ defmodule Yap.Explore.CharacterPlan.Loadout do
   targets stay separate. Generic stat priorities are guide instructions,
   never numerical bonuses used to solve requirements.
   """
-  alias Yap.Calculations.{Equipment, Mechanics, Requirements}
+  alias Yap.Calculations.{Equipment, Mechanics, Requirements, SkillRole}
   alias Yap.Explore.Availability
   alias Yap.Calculations.Synergies.{Checks, Hit}
   alias Yap.Explore.CharacterPlan.Hands
@@ -167,7 +167,10 @@ defmodule Yap.Explore.CharacterPlan.Loadout do
       )
 
     poison =
-      Enum.any?(ids, &(&1 in ~w(SkillGemViperStrike SkillGemPoisonBurstArrow SkillGemVipersBite SkillGemPlagueBearer)))
+      Enum.any?(
+        ids,
+        &(&1 in ~w(SkillGemViperStrike SkillGemPoisonBurstArrow SkillGemVipersBite SkillGemPlagueBearer SkillGemPoisonTrap))
+      )
 
     cond do
       not Mechanics.companions_allowed?(report, cost.companions) ->
@@ -184,7 +187,10 @@ defmodule Yap.Explore.CharacterPlan.Loadout do
         {:error, {:blocked, hd(report.blockers.poison)}}
 
       Map.get(report.totals, :no_damage_over_time, 0) > 0 ->
-        check_damage_over_time(Enum.map(skills, &catalogue[&1["id"]]))
+        check_damage_over_time(Enum.map(skills, &catalogue[&1["id"]]), :all)
+
+      Map.get(report.totals, :only_fire, 0) > 0 ->
+        check_damage_over_time(Enum.map(skills, &catalogue[&1["id"]]), :chaos)
 
       true ->
         {:ok, []}
@@ -192,22 +198,25 @@ defmodule Yap.Explore.CharacterPlan.Loadout do
   end
 
   # A mixed spell can still hit, and a secondary skill can supply
-  # utility. Only reject a dedicated damage-over-time spell on its own.
-  defp check_damage_over_time(skills) do
+  # utility. Adding a buff doesn't turn a blocked lead into a damage source.
+  defp check_damage_over_time(skills, kind) do
     names =
       for skill <- skills,
           "Minion" not in skill["tags"],
+          kind == :all or "Chaos" in skill["tags"],
           Enum.any?(skill["parts"], &("DamageOverTime" in &1["types"])),
           do: skill["name"]
 
-    message = "Withering Disintegration prevents damage over time from #{Enum.join(names, ", ")}."
+    source = if kind == :all, do: "Withering Disintegration", else: "Avatar of Fire"
+    message = "#{source} prevents damage over time from #{Enum.join(names, ", ")}."
 
     case {skills, names} do
       {_, []} ->
         {:ok, []}
 
-      {[%{"parts" => parts}], _} ->
-        if Enum.all?(parts, &("DegenOnlySpellDamage" in &1["types"] and "GeneratesCharges" not in &1["types"])) do
+      {[%{"name" => name, "parts" => parts} | _], _} ->
+        if name in names and
+             Enum.all?(parts, &("DegenOnlySpellDamage" in &1["types"] and "GeneratesCharges" not in &1["types"])) do
           {:error, {:blocked, message}}
         else
           {:ok, [message]}
@@ -254,9 +263,15 @@ defmodule Yap.Explore.CharacterPlan.Loadout do
     "MovementVelocity" => :movement_speed
   }
 
-  def adjust(gear, report, picker) do
+  def adjust(gear, input, report, picker) do
+    priorities = %{
+      totals: report.totals,
+      blockers: report.blockers,
+      spell_crit: SkillRole.critical_spell?(input, report.totals, :any)
+    }
+
     for {slot, target} <- gear, into: %{} do
-      {slot, adjust_target(target, slot, report, picker)}
+      {slot, adjust_target(target, slot, priorities, picker)}
     end
   end
 
@@ -293,7 +308,7 @@ defmodule Yap.Explore.CharacterPlan.Loadout do
               (is_map_key(totals, :no_spirit) or is_map_key(totals, :no_item_spirit)),
        do: []
 
-  defp priorities("SpellCriticalStrikeChance", %{totals: %{no_critical_hits: 1}}), do: []
+  defp priorities("SpellCriticalStrikeChance", %{spell_crit: false}), do: ~w(IncreasedMana ManaRegeneration)
 
   defp priorities(stat, report) do
     if Map.has_key?(report.blockers, @priority_effects[stat]), do: [], else: [stat]
@@ -342,10 +357,48 @@ defmodule Yap.Explore.CharacterPlan.Loadout do
         setup.direction.mechanic || setup.direction[:sequence]
       end
 
-    preferences = Enum.uniq(source_stats(slot, setup.sources) ++ stats(slot, entry.class, key))
+    preferences = Enum.uniq(source_stats(slot, setup.sources) ++ preferred_stats(ctx, setup, slot, entry.class, key))
     stats = preferences |> Enum.filter(&Map.has_key?(entry.stats, &1)) |> Enum.take(4)
     %{"item" => id, "stats" => stats}
   end
+
+  defp preferred_stats(ctx, setup, "main1", type, key) do
+    players = for row <- setup.skills, do: ctx.gems[row["id"]]["tags"]
+    # The direction puts the main skill first. A setup skill such as
+    # Pounce, or a companion alongside an attack, must not take its place.
+    lead = List.first(players, [])
+    summons = "Minion" in lead or "Companion" in lead
+    caster = "Spell" in lead and not Enum.any?(players, &("Attack" in &1))
+
+    cond do
+      type == "TrapTool" ->
+        ~w(GlobalIncreaseTrapSkillGemLevelWeapon TrapCooldownRecoveryWeapon TrapGlobalLimit LocalPhysicalDamage)
+
+      type in ~w(Wand Staff) and not summons ->
+        casting = type <> "MoreSpellDamage"
+        generic = ~w(GlobalIncreaseSpellSkillGemLevelWeapon IncreasedCastSpeed)
+
+        if match?({topic, _} when topic in [:dark_effigy, :essence_drain], key) do
+          [casting | generic] ++ ~w(IncreasedMana ManaRegeneration)
+        else
+          [casting | generic] ++ ~w(SpellCriticalStrikeChance IncreasedMana)
+        end
+
+      summons and type == "Sceptre" ->
+        stats("main1", type, key)
+
+      summons and type in ~w(Staff Wand) ->
+        ~w(GlobalIncreaseMinionSpellSkillGemLevelWeapon IncreasedMana Intelligence ManaRegeneration LocalAttributeRequirements)
+
+      caster ->
+        ~w(LocalIncreasedSpiritPercent Intelligence IncreasedMana ManaRegeneration LocalAttributeRequirements)
+
+      true ->
+        stats("main1", type, key)
+    end
+  end
+
+  defp preferred_stats(_, _, slot, type, key), do: stats(slot, type, key)
 
   # With The Three Dragons the usual physical conversion no longer
   # supplies the ailment. Ask for the missing element on the weapon.
@@ -356,15 +409,6 @@ defmodule Yap.Explore.CharacterPlan.Loadout do
   defp stats(_, "Sceptre", _),
     do:
       ~w(LocalIncreasedSpiritPercent AlliesInPresenceAllDamage GlobalIncreaseMinionSpellSkillGemLevelWeapon MinionLife)
-
-  defp stats("main1", "Wand", {:essence_drain, _}),
-    do: ~w(WandMoreSpellDamage GlobalIncreaseChaosSpellSkillGemLevelWeapon IncreasedCastSpeed WeaponSpellDamage)
-
-  defp stats("main1", "Wand", {:ice_nova, _}),
-    do: ~w(WandMoreSpellDamage GlobalIncreaseColdSpellSkillGemLevelWeapon IncreasedCastSpeed SpellCriticalStrikeChance)
-
-  defp stats("main1", "Wand", {:volcano, _}),
-    do: ~w(WandMoreSpellDamage GlobalIncreaseFireSpellSkillGemLevelWeapon IncreasedCastSpeed SpellCriticalStrikeChance)
 
   defp stats(_, "Wand", _),
     do: ~w(WandMoreSpellDamage GlobalIncreaseSpellSkillGemLevelWeapon IncreasedCastSpeed SpellCriticalStrikeChance)

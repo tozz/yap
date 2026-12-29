@@ -5,8 +5,9 @@ defmodule Yap.Calculations.Ascendancy.Effects do
   enter damage, equipment checks or the player's passive weights.
   """
   alias Yap.Calculations.{Grants, Passives, Report, Requirements, Rules, SkillRole}
+  alias Yap.Calculations.Interactions.Context
   alias Yap.Gear.Equipment
-  alias Yap.Calculations.Synergies.Hit
+  alias Yap.Calculations.Synergies.{Checks, Hit}
   alias Yap.Gems.Scaling
 
   def reviewed(tree, request, input, scenario, entries, required) do
@@ -16,6 +17,7 @@ defmodule Yap.Calculations.Ascendancy.Effects do
     {totals, _, _} = Rules.passives(%{input | passives: fixed})
     grants = Scaling.fetch(input.scaling_revision, Passives.granted_skills(entries))
     input = put_in(input.equipment.level, request.goal.level || input.equipment.level)
+    input = %{input | ascendancy: asc}
     # Empty hands leave the intended weapon open. A selected item that
     # fails level or hand constraints must not create that exception.
     open_hands = not Enum.any?(["main", "off"], &Map.has_key?(input.equipment.items, &1 <> input.weapon_set))
@@ -26,6 +28,7 @@ defmodule Yap.Calculations.Ascendancy.Effects do
         is_integer(rank) and rank > 0,
         source = entries[key] && entries[key].source,
         verified?(source, stat, grants),
+        prerequisites?(key, entries),
         usable?(source, grants, input, totals),
         into: %{} do
       {key, %{key: key, rank: rank, name: entries[key].name, reason: reason}}
@@ -50,10 +53,17 @@ defmodule Yap.Calculations.Ascendancy.Effects do
         |> get_in([grant, "effects", Access.at(0), "active_skill", "display_name"])
         |> Grants.display_name(entry.name)
 
-      reason = detail(key, reasons, entry.source, input.scaling, name)
-      %{key: key, name: entry.name, grant: name, reason: reason}
+      reason = if prerequisites?(key, input.passives), do: detail(key, reasons, entry.source, input.scaling, name)
+      guidance = reason || if(grant && name, do: "Grants #{name}. Check its conditions before use.")
+      %{key: key, name: entry.name, grant: name, reason: guidance, verified: is_binary(reason)}
     end
   end
+
+  defp prerequisites?("28745", entries) do
+    match?(%{source: %{"stats" => %{"non_skill_base_all_damage_%_to_gain_as_random_element" => 10}}}, entries["62523"])
+  end
+
+  defp prerequisites?(_, _), do: true
 
   defp detail("22050", _, %{"stats" => %{"cannot_poison_enemies_poisoned_by_non_necrotic_poison" => 1}}, _, _),
     do: "An ordinary poison must expire before another can apply. It can return as Necrotic Poison."
@@ -64,20 +74,33 @@ defmodule Yap.Calculations.Ascendancy.Effects do
   defp detail("38813", _, _, _, "Queen's Procession"),
     do: "Requires the endgame Ritual unlock. Sprinting through enemies can hit both them and you."
 
-  defp detail(key, reasons, source, scaling, grant) do
+  defp detail(key, reasons, source, scaling, _) do
     case List.keyfind(reasons, key, 0) do
       {_, rank, stat, reason} when is_integer(rank) and rank > 0 ->
         if verified?(source, stat, scaling), do: reason, else: nil
 
       _ ->
-        if grant, do: "Grants #{grant}. Check its conditions before use."
+        nil
     end
   end
 
-  defp verified?(source, {:grant, "ArchonOfChayulaPlayer"}, grants) do
-    with [%{"id" => "ArchonOfChayulaPlayer"} = archon | _] <- grants[source["granted_skill"]]["effects"] do
-      Yap.Calculations.Interactions.Context.constant?(archon, "active_skill_requires_X_glory", 100) and
-        Yap.Calculations.Interactions.Context.constant?(archon, "active_skill_generates_mp_%_glory_per_chaos_hit", 100)
+  defp verified?(source, {:grant, id}, grants) when id in ["ApocalypsePlayer", "ArchonOfChayulaPlayer"] do
+    with [%{"id" => ^id, "active_skill" => active} = effect | _] when is_map(active) <-
+           grants[source["granted_skill"]]["effects"] do
+      damage = if id == "ApocalypsePlayer", do: "elemental", else: "chaos"
+
+      Context.constant?(effect, "active_skill_requires_X_glory", 100) and
+        Context.constant?(effect, "active_skill_generates_mp_%_glory_per_#{damage}_hit", 100)
+    else
+      _ -> false
+    end
+  end
+
+  defp verified?(source, {:grant, "AlignFatePlayer"}, grants) do
+    with [%{"id" => "AlignFatePlayer", "active_skill" => %{"description" => text}} = effect | _]
+         when is_binary(text) <- grants[source["granted_skill"]]["effects"] do
+      String.contains?(text, "non-[Channelling], non-[Buff] [Spell|Spells] you could cast that have no cooldown") and
+        Context.constant?(effect, "spellflux_spell_damage_+%_final_if_matching_flux_cast", 30)
     else
       _ -> false
     end
@@ -132,6 +155,8 @@ defmodule Yap.Calculations.Ascendancy.Effects do
 
     %{
       active: parts != [] or persistent != [],
+      fate_spell: input.ascendancy == "Druid1" and fate_spell?(input, totals),
+      apocalypse_hit: input.ascendancy == "Druid2" and apocalypse_hit?(input, totals),
       hit: hits != [],
       attack: attack,
       strike: has?(attacks, "Strike"),
@@ -140,8 +165,7 @@ defmodule Yap.Calculations.Ascendancy.Effects do
       slam: has?(attacks, "Slam"),
       spell: has?(player, "Spell"),
       spell_hit: has?(hits, "Spell"),
-      elemental_spell_hit:
-        Enum.any?(hits, &("Spell" in &1 and Enum.any?(~w(Fire Cold Lightning), fn key -> key in &1 end))),
+      elemental_spell_hit: input.ascendancy == "Sorceress1" and SkillRole.critical_spell?(input, totals, :elemental),
       curse: has?(player, "AppliesCurse"),
       persistent: persistent != [],
       persistent_buff: has?(persistent, "Buff"),
@@ -163,7 +187,9 @@ defmodule Yap.Calculations.Ascendancy.Effects do
       immobilise: Map.get(totals, :no_immobilise, 0) <= 0,
       kills: scenario == :packs,
       boss: scenario == :boss,
-      ambush: viper or blades or (stealth and attack),
+      ambush:
+        viper or blades or (stealth and attack) or
+          (input.ascendancy == "Shadow1" and SkillRole.ambush_attack?(input, totals)),
       darkness: viper or blades or "SkillGemEclipse" in ids,
       poison: poison and Map.get(totals, :no_damage_over_time, 0) <= 0 and Map.get(totals, :only_fire, 0) <= 0,
       companion: Enum.any?(ids, &(&1 in ~w(SkillGemTameBeast SkillGemWolfPack SkillGemRhoaMount))),
@@ -174,6 +200,27 @@ defmodule Yap.Calculations.Ascendancy.Effects do
       sanguimancy: Map.has_key?(fixed, "8415"),
       glory: has?(player, "CanGainGlory") or Map.has_key?(fixed, "7040")
     }
+  end
+
+  # Consider one independently usable skill at a time. A second spell
+  # cannot supply missing damage, bypass a cooldown or negate a support.
+  defp fate_spell?(input, totals) do
+    Enum.any?(input.skills, fn row ->
+      linked = Checks.linked_skill(input, row)
+      SkillRole.damaging_spell?(input, row, linked, totals)
+    end)
+  end
+
+  defp apocalypse_hit?(input, totals) do
+    # Turning of the Seasons is the prerequisite and adds elemental
+    # damage to hits. A prohibition on that same hit still wins.
+    Map.get(totals, :elemental_to_chaos, 0) <= 0 and
+      Enum.any?(input.skills, fn row ->
+        stats = Checks.linked_skill(input, row).stats
+
+        Map.get(stats, "deal_no_elemental_damage", 0) <= 0 and
+          SkillRole.player_hits(%{input | skills: [row]}, totals) != []
+      end)
   end
 
   defp damaging_weapon?(%{weapon: true} = item) do

@@ -4,7 +4,8 @@ defmodule Yap.Explore.CharacterPlan.Chains do
   to seed character planning. Recheck the chain against the resulting tree.
   """
   alias Yap.Calculations.{Chains, Equipment, SkillRole}
-  alias Yap.Calculations.Chains.{Mirage, Validation}
+  alias Yap.Calculations.Chains.{Mirage, Orbit, Validation}
+  alias Yap.Explore.CharacterPlan.Style
   alias Yap.Calculations.Interactions.Context
   alias Yap.Explore.{Availability, CharacterPlan.Granted}
 
@@ -64,15 +65,28 @@ defmodule Yap.Explore.CharacterPlan.Chains do
     weapons =
       case kind do
         :vortex -> ["Bow"]
+        _ when not is_nil(d.weapon) -> Style.types(d.weapon)
         _ -> Availability.required_weapons(d.availability, ctx.picker)
       end
 
-    pool = Chains.discover(kind, ctx.gems, d.gem_revision, d.level, attacks, weapons)
+    orbit = kind == :decay and d.style == "hybrid" and Orbit.consumer() in attacks
+    preferred = if orbit, do: [Orbit.producer() | attacks], else: attacks
+    pool = Chains.discover(kind, ctx.gems, d.gem_revision, d.level, preferred, weapons)
+
+    pool =
+      if d.style in [nil, "hybrid"] do
+        pool
+      else
+        index = Style.index(ctx)
+        Enum.filter(pool, &(index[&1.key] && index[&1.key].style == d.style))
+      end
+
     required = Enum.filter(pool, &(&1.key in attacks))
     # An inferred payoff should use the player's chosen damage skill.
     # An explicit grant can justify finding a second, compatible attack.
     selected =
       cond do
+        orbit -> Enum.filter(pool, &(&1.key == Orbit.producer()))
         required != [] -> required
         attacks != [] and max_count == 1 -> []
         true -> (Enum.uniq_by(pool, & &1.weapons) ++ pool) |> Enum.uniq_by(& &1.key)
@@ -81,7 +95,22 @@ defmodule Yap.Explore.CharacterPlan.Chains do
     selected
     |> Enum.take(max_count)
     |> Enum.map(&direction(ctx, kind, grant, &1))
+    |> Enum.flat_map(&orbit(ctx, &1))
   end
+
+  defp orbit(%{draft: d} = ctx, %{chain: :decay, skills: [key]} = dir) do
+    blade = Orbit.consumer()
+
+    if (d.style == "hybrid" or blade in d.skills) and key == Orbit.producer() and is_map(ctx.gems[blade]) and
+         d.level >= Yap.Calculations.Progression.required(ctx.gems[blade]) do
+      combo = %{dir | skills: [key, blade], title: "Dreamer's Wrath · Blade Vortex"}
+      if blade in d.skills, do: [combo], else: [combo, dir]
+    else
+      [dir]
+    end
+  end
+
+  defp orbit(_, dir), do: [dir]
 
   defp direction(ctx, :decay, grant, attack) do
     ctx
@@ -129,10 +158,11 @@ defmodule Yap.Explore.CharacterPlan.Chains do
     }
   end
 
-  def verify(ctx, %{direction: %{chain: kind, skills: [attack]} = dir, skills: rows}, input, report, cost) do
+  def verify(ctx, %{direction: %{chain: kind, skills: [attack | rest]} = dir, skills: rows}, input, report, cost) do
     combat = Context.build(input, report, rows, ctx.gems, scenario: ctx.draft.scenario)
 
     with {:ok, path} <- path(kind, combat, attack),
+         {:ok, path} <- extraction(combat, path, rest),
          {:ok, companion} <- payload(dir, combat, attack) do
       steps =
         for step <- path.steps, do: %{name: step.skill, skill: step.skill, instruction: step.instruction, links: []}
@@ -141,6 +171,14 @@ defmodule Yap.Explore.CharacterPlan.Chains do
       {:ok, %{topic: kind, id: attack, scenario: ctx.draft.scenario, cost: cost, steps: steps, issues: issues}}
     else
       {:error, reason} -> {:error, {:blocked, reason}}
+    end
+  end
+
+  defp extraction(_, path, []), do: {:ok, path}
+
+  defp extraction(combat, path, ["SkillGemBladeVortex"]) do
+    with {:ok, _} <- Orbit.check(combat) do
+      {:ok, %{path | steps: Orbit.steps(path.steps)}}
     end
   end
 

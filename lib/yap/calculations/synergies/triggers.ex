@@ -104,7 +104,7 @@ defmodule Yap.Calculations.Synergies.Triggers do
         nil ->
           [
             {:blocked,
-             "Cannons, Ready! requires an attack projectile before the totem can slam. Add a usable projectile attack to this set."}
+             "Cannons, Ready! requires an attack projectile before the totem can act. Add a usable projectile attack to this set."}
           ]
 
         skill ->
@@ -129,7 +129,7 @@ defmodule Yap.Calculations.Synergies.Triggers do
 
   def check(:volcanic, ctx) do
     cond do
-      ctx.report.totals[:fire_spell_chaos] != 1 ->
+      Map.get(ctx.report.totals, :fire_spell_chaos, 0) <= 0 ->
         element(ctx, "SkillGemVolcano", :fire_damage)
 
       Hit.fire_only?(ctx.report) ->
@@ -155,6 +155,37 @@ defmodule Yap.Calculations.Synergies.Triggers do
   def check(:impact, ctx) do
     element(ctx, "SkillGemRollingMagma", :fire_damage) ++
       [{:conditional, "Only a bounce that lands on the volcano while it is active triggers the extra spray."}]
+  end
+
+  def check(:slam_overlap, ctx) do
+    [_, slam] = ctx.recipe.steps
+    id = ctx.skills[slam.skill].id
+    [effect | _] = ctx.input.scaling[id]["effects"]
+
+    if "Slam" in (effect["active_skill"]["types"] || []) do
+      [{:conditional, "The slam must overlap the active volcano. Its projectiles and aftershocks are not counted."}]
+    else
+      [{:blocked, "This attack has no verified slam to trigger Volcano."}]
+    end
+  end
+
+  def check(:marked, _) do
+    [
+      {:conditional,
+       "Both gouges need to hit the same enemy while the Mark is active. Check which enemy Pounce marked."}
+    ]
+  end
+
+  def check(:wall, ctx) do
+    [_, shot] = ctx.recipe.steps
+    skill = ctx.skills[shot.skill]
+
+    if Evidence.projectile_attack?(ctx.input.scaling[skill.id]["effects"], :player) do
+      element(ctx, shot.skill, :fire_damage) ++
+        [{:conditional, "Only projectiles crossing an active wall gain its bonus. Check their path to the target."}]
+    else
+      [{:blocked, "The chosen attack has no verified projectile to fire through Flame Wall."}]
+    end
   end
 
   def check(:flurry_shock, ctx) do

@@ -7,6 +7,7 @@ defmodule Yap.Explore.CharacterPlan.Draft do
   alias Yap.Calculations.{Equipment, Grants, Mechanics, Objective, Passives, Rules, Squire}
   alias Yap.Calculations.Synergies.{Hit, Recipes}
   alias Yap.Explore.{Availability, Collection}
+  alias Yap.Explore.CharacterPlan.Style
   alias Yap.Gear.Picker
   alias Yap.Users.Scope
   alias Yap.Stash.Season
@@ -16,6 +17,10 @@ defmodule Yap.Explore.CharacterPlan.Draft do
     :owner,
     :class,
     :ascendancy,
+    :style,
+    :weapon,
+    :form,
+    :damage,
     :revision,
     :version,
     :gear_revision,
@@ -110,7 +115,11 @@ defmodule Yap.Explore.CharacterPlan.Draft do
     end
   end
 
-  def validate(%{draft: d, tree: tree, gems: gems, picker: picker} = ctx) do
+  def validate(ctx) do
+    with :ok <- Style.validate(ctx.draft), do: validate_choices(ctx)
+  end
+
+  defp validate_choices(%{draft: d, tree: tree, gems: gems, picker: picker} = ctx) do
     goal = objective(d)
     supported = Enum.map(Objective.available_priorities(d.ascendancy), &elem(&1, 0)) -- [:refunds]
 
@@ -160,6 +169,15 @@ defmodule Yap.Explore.CharacterPlan.Draft do
   end
 
   def objective(d) do
+    pins = if d.grant, do: Map.put_new(d.pins, d.grant, true), else: d.pins
+
+    pins =
+      if d.style != nil and d.ascendancy == "Duelist2" and d.squire_skill != nil do
+        Map.put_new(pins, "52006", true)
+      else
+        pins
+      end
+
     %Objective{
       kind: :tree,
       ascendancy: d.ascendancy,
@@ -167,7 +185,7 @@ defmodule Yap.Explore.CharacterPlan.Draft do
       campaign: d.campaign,
       ascendancy_points: d.ascendancy_points,
       weights: d.weights,
-      pins: if(d.grant, do: Map.put_new(d.pins, d.grant, true), else: d.pins)
+      pins: pins
     }
   end
 
@@ -239,7 +257,14 @@ defmodule Yap.Explore.CharacterPlan.Draft do
     end
   end
 
+  defp edit(_, %{draft: %{ascendancy: nil}}, {:focus, "grant:" <> _}), do: {:error, :ascendancy}
+
+  defp edit(scope, ctx, {:focus, value}) when is_binary(value) do
+    edit(scope, ctx, {:settings, %{"mechanic" => value}})
+  end
+
   defp edit(_, %{draft: draft}, {:settings, fields}) when is_map(fields) do
+    draft = Style.change(draft, fields)
     class = Map.get(fields, "class", draft.class)
     branch = if class == draft.class, do: Map.get(fields, "ascendancy", draft.ascendancy)
     value = Map.get(fields, "mechanic", target(draft))
@@ -259,7 +284,11 @@ defmodule Yap.Explore.CharacterPlan.Draft do
          | class: class,
            ascendancy: asc,
            grant: grant,
-           squire_skill: if(asc == "Duelist2" and squire != "", do: squire),
+           squire_skill:
+             if asc == "Duelist2" and squire != "" and
+                  (value in ["", "grant:Duelist2:52006"] or is_map_key(draft.pins, "52006")) do
+               squire
+             end,
            ritual_unlocked: asc == "Huntress3" and ritual == "true",
            mechanic: mechanic,
            synergy: synergy,
@@ -285,6 +314,7 @@ defmodule Yap.Explore.CharacterPlan.Draft do
 
     case provider do
       nil -> {:error, :grant}
+      grant when not is_nil(d.ascendancy) and d.ascendancy != grant.branch -> {:error, :ascendancy}
       grant -> {:ok, %{d | ascendancy: grant.branch, pins: Map.put_new(d.pins, grant.key, choice)}}
     end
   end
@@ -293,8 +323,10 @@ defmodule Yap.Explore.CharacterPlan.Draft do
   defp edit(_, %{draft: d}, {:remove_skill, id}), do: {:ok, %{d | skills: List.delete(d.skills, id)}}
   defp edit(_, %{draft: d}, {:pin, id, choice}), do: {:ok, %{d | pins: Map.put(d.pins, id, choice)}}
 
-  defp edit(_, %{draft: d}, {:unpin, id}) do
-    grant = if id == d.grant, do: nil, else: d.grant
+  defp edit(_, %{draft: d, tree: tree}, {:unpin, id}) do
+    # A focus can require its provider on its own. Only a variant loses
+    # its identity when the player removes the choice on that passive.
+    grant = if id == d.grant and is_map_key(tree.choices["options"], id), do: nil, else: d.grant
     {:ok, %{d | pins: Map.delete(d.pins, id), grant: grant}}
   end
 

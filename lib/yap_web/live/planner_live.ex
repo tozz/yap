@@ -3,6 +3,7 @@ defmodule YapWeb.PlannerLive do
 
   alias Yap.{Builds, Gear, Gems, Trees}
   alias Yap.Builds.Plan
+  alias Yap.Explore.CharacterPlan.Searches
   alias Yap.Gear.Picker
   alias Yap.Stash.Season
   alias YapWeb.PlannerComponents
@@ -18,6 +19,7 @@ defmodule YapWeb.PlannerLive do
 
       if socket.assigns.live_action == :library && socket.assigns.current_scope do
         Season.subscribe(socket.assigns.current_scope)
+        Searches.subscribe(socket.assigns.current_scope)
       end
     end
 
@@ -40,6 +42,12 @@ defmodule YapWeb.PlannerLive do
   end
 
   @impl true
+  def handle_info(:character_search_changed, %{assigns: %{live_action: :library}} = socket) do
+    {:noreply, assign(socket, character_search: Searches.latest(socket.assigns.current_scope))}
+  end
+
+  def handle_info(:character_search_changed, socket), do: {:noreply, socket}
+
   def handle_info(:stash_changed, %{assigns: %{live_action: :library}} = socket) do
     {:noreply, library(socket)}
   rescue
@@ -246,9 +254,14 @@ defmodule YapWeb.PlannerLive do
     plans = Builds.list(socket.assigns.current_scope)
 
     socket
-    |> assign(empty?: plans == [])
+    |> assign(empty?: plans == [], character_search: Searches.latest(socket.assigns.current_scope))
     |> stream(:builds, plans, reset: true)
   end
+
+  defp search_action(:queued), do: "Search queued"
+  defp search_action(:running), do: "View search"
+  defp search_action(:ready), do: "Review results"
+  defp search_action(status) when status in [:failed, :stale], do: "Resume draft"
 
   defp choose(socket, revision, name) do
     {:ok, tree} = Trees.fetch(revision)

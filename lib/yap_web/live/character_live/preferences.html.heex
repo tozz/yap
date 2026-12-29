@@ -1,13 +1,16 @@
 <details id="plan-preferences" class="character-preferences" phx-mounted={JS.ignore_attributes("open")}>
   <summary>
-    Skills, passives &amp; priorities
+    Skills, mechanics, passives &amp; priorities
+    <small :if={@focus} id="focus-label" data-game-tip={@focus[:tip]}>{@focus.label}</small>
     <small :if={@skills != [] or @pins != [] or @priorities != []}>
       {Options.counts(@skills, @pins, @priorities)}
     </small>
   </summary>
-  <p>Require up to three skills and eight passives. Set weights from 1 to 10 to override suggested priorities.</p>
+  <p>
+    Choose one mechanic or skill sequence. Require up to three skills and eight passives. Priorities override suggested weights.
+  </p>
   <ul id="plan-requirements">
-    <%= for {kind, entries} <- [{"skill", @skills}, {"passive", @pins}, {"goal", @priorities}] do %>
+    <%= for {kind, entries} <- [{"focus", List.wrap(@focus)}, {"skill", @skills}, {"passive", @pins}, {"goal", @priorities}] do %>
       <li :for={item <- entries}>
         <%= if kind == "goal" do %>
           <.form for={%{}} id={"weight-#{item.id}"} phx-change="weight" phx-submit="weight" phx-auto-recover="ignore">
@@ -20,7 +23,7 @@
             />
           </.form>
         <% else %>
-          <div class="name" data-game-tip={item.tip}>
+          <div class="name" data-game-tip={item[:tip]}>
             <strong>{item.label}</strong>
             <small>{item.detail}</small>
           </div>
@@ -45,14 +48,21 @@
       name="kind"
       label="Find a"
       value={@kind}
-      options={[{"Skill", "skill"}, {"Passive", "passive"}, {"Priority", "goal"}]}
+      options={[{"Skill", "skill"}, {"Mechanic or combo", "focus"}, {"Passive", "passive"}, {"Priority", "goal"}]}
     />
     <.input
       type="search"
       name="query"
       id="requirement-query"
       label="Search"
-      placeholder={%{"skill" => "Skill name", "passive" => "Name or effect", "goal" => "Bonus to improve"}[@kind]}
+      placeholder={
+        %{
+          "skill" => "Skill name",
+          "focus" => "Skill, effect or unique",
+          "passive" => "Name or effect",
+          "goal" => "Bonus to improve"
+        }[@kind]
+      }
       value={@query}
       phx-debounce="150"
       maxlength="80"
@@ -95,9 +105,9 @@
             phx-click="add"
             phx-value-kind={@kind}
             phx-value-key={item.id}
-            aria-label={"#{if @kind == "goal", do: "Add", else: "Require"} #{item.label}"}
+            aria-label={"#{Options.action(@kind, @focus)} #{item.label}"}
           >
-            {if @kind == "goal", do: "Add", else: "Require"}
+            {Options.action(@kind, @focus)}
           </button>
       <% end %>
     </li>

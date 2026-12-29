@@ -197,8 +197,18 @@
           </div>
         </header>
         <%= if @current_scope do %>
+          <.link
+            :if={@character_search}
+            id="resume-search"
+            href={~p"/builds/plan?#{[search: @character_search.id]}"}
+            class="resume"
+          >
+            <span :if={@character_search.status in [:queued, :running]} class="spinner sm" aria-hidden="true" />
+            {@character_search.class} · {search_action(@character_search.status)}
+            <span class="icon fa-light-arrow-right" aria-hidden="true" />
+          </.link>
           <h2>Saved to your account</h2>
-          <p :if={@empty?}>Your first build will appear here when you start planning.</p>
+          <p :if={@empty?}>Your first build will appear here when you save it.</p>
           <ul id="account-builds" phx-update="stream">
             <li :for={{dom_id, build} <- @streams.builds} id={dom_id}>
               <.link navigate={~p"/builds/#{build.id}"}>

@@ -19,9 +19,8 @@ defmodule Yap.Calculations.Ascendancy do
         do: {key, bonuses}
   end
 
-  def allocate(tree, request, profile, route) do
-    nodes = route.tree["allocated"]
-    room = route.budget.ascendancy_limit - route.budget.ascendancy
+  def allocate(tree, request, profile, nodes) do
+    room = request.limits["ascendancy"] - Yap.Builds.Allocation.budget(tree, nodes).ascendancy
     active = Priorities.active(profile, nodes)
 
     # Keep several connected combinations while there is room. At equal

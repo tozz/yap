@@ -427,4 +427,25 @@ defmodule Yap.Calculations.RoutesTest do
     blocked = %{goal | excluded: MapSet.new(["28272"])}
     assert {:error, :conflict} = Routes.prepare(tree, "Shadow", plan, blocked)
   end
+
+  test "a reroute via Path of the Renegade pays for a missing prerequisite and respects exclusions" do
+    revision = Enum.find(Trees.versions(), &(&1.version == "1.0.1")).revision
+    {:ok, tree} = Trees.fetch(revision)
+    start = Plan.new(tree, "Shadow", false)
+    goal = %Objective{ascendancy: "Shadow1", pins: %{"50239" => true, "61309" => true}}
+    {:ok, request} = Routes.prepare(tree, "Shadow", start, goal)
+    required = Routes.purchases(tree, request, request.required, ["51850"])
+    refute Map.has_key?(required, "9535")
+
+    for result <- [Routes.efficient(tree, %{request | required: required}, %{}), Routes.via(tree, request, "51850")] do
+      assert {:ok, route} = result
+      assert route.tree["allocated"]["51850"]
+      assert route.tree["allocated"]["9535"]
+      assert Allocation.valid?(tree, tree.classes["Shadow"], route.tree)
+    end
+
+    blocked = %{goal | excluded: MapSet.new(["9535"])}
+    {:ok, request} = Routes.prepare(tree, "Shadow", start, blocked)
+    assert {:error, :conflict} = Routes.via(tree, request, "51850")
+  end
 end

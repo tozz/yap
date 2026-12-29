@@ -103,7 +103,7 @@
       <%= if @experiment do %>
         <Experiment.overview option={@experiment} set={@set} />
         <p :if={@selected.insights && @selected.insights.benefits != []} class="hint">
-          {benefits(@selected.insights.benefits)} from shared and Ascendancy passives.
+          {Results.benefits(@selected.insights.benefits)} from shared and Ascendancy passives.
         </p>
       <% else %>
         <div class="line">
@@ -147,7 +147,7 @@
                 <% [] -> %>
                   {if route.target, do: "No matching tie-breaker modifiers", else: "No matching known bonuses"}
                 <% bonuses -> %>
-                  {benefits(bonuses)}
+                  {Results.benefits(bonuses)}
               <% end %>
             </small>
           </button>
@@ -258,7 +258,7 @@
                 do: "poison/s",
                 else: String.downcase(Objective.primary_label(@goal.primary))}
             </small>
-            <small :if={entry.benefits != []}>{benefits(entry.benefits)}</small>
+            <small :if={entry.benefits != []}>{Results.benefits(entry.benefits)}</small>
           </span>
           <span class="icon fa-light-crosshairs" aria-hidden="true" />
         </button>
@@ -299,7 +299,9 @@
           <span>
             {entry.name}
             <small>
-              <span :if={group == "decision" and entry.target != entry.key}>Leads to </span>{benefits(entry.benefits)}
+              <span :if={group == "decision" and entry.target != entry.key}>Leads to </span>{Results.benefits(
+                entry.benefits
+              )}
             </small>
           </span>
           <span class="price">+{entry.cost} {if entry.cost == 1, do: "pt", else: "pts"}</span>

@@ -10,7 +10,12 @@ defmodule Yap.Explore.CharacterPlan.Granted do
 
   def focus(%{draft: d} = ctx) do
     key = d.grant || pinned_focus(d)
-    if key, do: Enum.find(options(ctx), &(&1.key == key and &1.branch == d.ascendancy))
+
+    # A Knight can specify the Squire's own attack while still planning
+    # the player's weapon and main skill independently.
+    if key && (key != "52006" or d.style in [nil, "summons", "hybrid"]) do
+      Enum.find(options(ctx), &(&1.key == key and &1.branch == d.ascendancy))
+    end
   end
 
   defp pinned_focus(%{ascendancy: "Duelist2", mechanic: nil, synergy: nil, squire_skill: skill})
@@ -99,7 +104,13 @@ defmodule Yap.Explore.CharacterPlan.Granted do
   end
 
   defp strategy(%{effect: effect}, draft) when effect in ["BloodstalkerPlayer", "IntoTheShadowsPlayer"] do
-    attack = if draft.level >= 22, do: "SkillGemWhirlingBlades", else: "SkillGemViperStrike"
+    attack =
+      if draft.level >= 22 and draft.style != "melee" do
+        "SkillGemWhirlingBlades"
+      else
+        "SkillGemViperStrike"
+      end
+
     skills = if draft.skills == [], do: [attack], else: []
 
     {skills, %{attack_damage: 8, physical_damage: 8, evasion_percent: 5, life_percent: 4},
@@ -151,6 +162,31 @@ defmodule Yap.Explore.CharacterPlan.Granted do
     case Enum.find(grants, &(&1.effect == "SquireCompanionPlayer")) do
       nil -> {:ok, nil}
       grant -> Squire.target(ctx, grant)
+    end
+  end
+
+  # These grants need a compatible skill, even if the provider is
+  # connected and the character has enough points to buy it.
+  @dependencies [
+    {"28745", "Apocalypse needs a hit that can deal elemental damage to build Glory."},
+    {"37782", "Align Fate needs a damaging spell you can cast without channelling or a cooldown."},
+    {"4197", "Moment of Vulnerability needs a hit and a target primed for immobilisation."},
+    {"12882", "Elemental Storm needs a spell that can deal elemental damage and critically hit."}
+  ]
+
+  def dependent, do: Enum.map(@dependencies, &elem(&1, 0))
+
+  def check_focus(draft, branches) do
+    requested = [draft.grant | Map.keys(draft.pins)]
+
+    missing =
+      Enum.find(@dependencies, fn {key, _} ->
+        key in requested and not Enum.any?(branches, &(&1.key == key and &1.verified))
+      end)
+
+    case missing do
+      nil -> :ok
+      {_, reason} -> {:error, {:blocked, reason}}
     end
   end
 

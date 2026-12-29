@@ -8,30 +8,8 @@ defmodule Yap.Explore.SkillConditions do
   alias Yap.Calculations.Interactions.Context
   alias Yap.Calculations.Synergies.Evidence
 
-  def condition(%{"id" => id, "parts" => [%{"types" => types} | _]}) do
-    # A corpse can be optional for other skills such as Unearth.
-    # Snap shares Sundering's ailment tags but also accepts a Frostbolt.
-    case Path.basename(id) do
-      "SkillGemColdSnap" -> :snap
-      "SkillGemIncinerate" -> :fuel
-      "SkillGemWyvernDevour" -> :devour
-      key when key in ~w(SkillGemDetonateDead SkillGemProfaneRitual) -> :corpse
-      _ -> condition_from_types(types)
-    end
-  end
-
+  def condition(%{"id" => id, "parts" => [%{"types" => types} | _]}), do: SkillRole.first_use(id, types)
   def condition(_), do: nil
-
-  defp condition_from_types(types) do
-    cond do
-      "ComboStacking" in types and "HasUsageCondition" in types -> :combo
-      "CanGainGlory" in types and "HasUsageCondition" in types -> :glory
-      "ConsumesCharges" in types and "HasUsageCondition" in types -> :charges
-      "HasUsageCondition" in types -> :other
-      Enum.all?(~w(SkillConsumesFreeze SkillConsumesIgnite SkillConsumesShock), &(&1 in types)) -> :ailment
-      true -> nil
-    end
-  end
 
   def strike?(%{"parts" => [%{"types" => types} | _]} = gem) do
     "Strike" in types and "Attack" in types and "Hit" in types and is_nil(condition(gem))

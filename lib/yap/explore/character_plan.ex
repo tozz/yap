@@ -7,12 +7,12 @@ defmodule Yap.Explore.CharacterPlan do
   alias Yap.{Builds, Calculations, Explore}
   alias Yap.Stash.Season
   alias Yap.Builds.{Allocation, Plan}
-  alias Yap.Calculations.{Grants, Interactions, Mechanics, Objective, Progression, Routes, Squire}
+  alias Yap.Calculations.{Grants, Interactions, Mechanics, Objective, Progression, Routes, SkillRole, Squire}
   alias Yap.Calculations.Ascendancy.Effects
   alias Yap.Calculations.Mechanics.Sources
   alias Yap.Calculations.Synergies.Links
   alias Yap.Explore.{Availability, Collection, Goals, Leveling, Routing}
-  alias Yap.Explore.CharacterPlan.{Directions, Draft, Granted, Loadout, Sequences}
+  alias Yap.Explore.CharacterPlan.{Directions, Draft, Granted, Loadout, Search, Sequences, Style}
 
   @derive {Inspect, only: [:budget]}
   defstruct [
@@ -74,52 +74,76 @@ defmodule Yap.Explore.CharacterPlan do
 
   defp with_preview(_, _, _), do: {:error, :unavailable}
 
+  @doc "Start a player-requested search only after both required choices."
+  def plan(scope, draft, expected \\ :latest) do
+    with :ok <- Style.ready(draft), do: generate(scope, draft, expected)
+  end
+
+  @doc "Evaluate candidate directions, including unconstrained catalogue comparisons."
   def generate(scope, draft, expected \\ :latest) do
     with {:ok, ctx} <- context(scope, draft) do
-      # Search directions sequentially. Each route uses the bounded CPU
-      # pool already shared by Discover and Improve.
-      Routing.exclusive(fn ->
-        inventory = Draft.preview_inventory(scope, draft)
-        version = Draft.version(draft, inventory)
-
-        if expected in [:latest, version] do
-          results = directions(with_inventory(ctx, inventory))
-
-          if Draft.version(draft, Draft.preview_inventory(scope, draft)) == version do
-            {:ok, results}
-          else
-            {:error, :stale}
-          end
-        else
-          {:error, :stale}
-        end
-      end)
+      Routing.exclusive(fn -> evaluate(scope, ctx, expected, 0, fn _, _ -> :ok end) end)
     end
   end
 
-  defp directions(ctx) do
-    results = for dir <- Directions.candidates(ctx), do: {dir, generate_direction(ctx, dir)}
-    choices = for {_, {:ok, choice}} <- results, do: choice
-    issues = for {dir, {:error, reason}} <- results, do: %{title: dir.title, reason: reason}
-    %{choices: choices, issues: issues, fallback: fallback(ctx, choices)}
+  @doc "Run a supervised search outside the foreground route lock."
+  def search(scope, draft, expected, rounds, publish) do
+    with :ok <- Style.ready(draft), {:ok, ctx} <- context(scope, draft) do
+      Yap.Gems.Scaling.with_cache(fn -> evaluate(scope, ctx, expected, rounds, publish) end)
+    end
+  end
+
+  defp evaluate(scope, %{draft: draft} = ctx, expected, rounds, publish) do
+    inventory = Draft.preview_inventory(scope, draft)
+    version = Draft.version(draft, inventory)
+
+    if expected in [:latest, version] do
+      ctx = with_inventory(ctx, inventory)
+
+      result =
+        Search.run(ctx, rounds, publish,
+          generate: &generate_direction(ctx, &1),
+          fallback: &fallback(ctx, &1),
+          refine: &refinement(ctx, &1)
+        )
+
+      if Collection.current?(scope, draft.gear_revision, version) do
+        {:ok, result}
+      else
+        {:error, :stale}
+      end
+    else
+      {:error, :stale}
+    end
+  end
+
+  defp refinement(ctx, choice) do
+    equipment = choice.equipment
+
+    with {:ok, setup} <- Directions.setup(ctx, choice.direction),
+         false <- empty_start?(setup.goal),
+         plan = Map.put(template(ctx, setup, equipment), "id", choice.plan["id"]),
+         ws = Loadout.workspace(ctx, plan, equipment),
+         {:ok, search} <- Routing.refinement(ws, ctx.tree, setup.goal, choice.plan["allocated"]) do
+      verify = fn route -> verify(ctx, setup, equipment, Routing.project(plan, route, :copy)) end
+      {:ok, search, verify}
+    else
+      _ -> :unavailable
+    end
   end
 
   # Changing a mechanic cannot remove a required item, pin or skill.
   # Offer a switch only when we have a savable alternative in hand.
-  defp fallback(%{draft: %{mechanic: key} = draft} = ctx, choices) when key in [:three, :all_hits] do
-    if Enum.all?(choices, & &1.optional) do
-      mechanic = if key == :three, do: :two, else: :stack
-      next = %{ctx | draft: %{draft | mechanic: mechanic}}
-      [dir] = Directions.candidates(next)
+  defp fallback(%{draft: draft} = ctx, mechanic) do
+    next = %{ctx | draft: %{draft | mechanic: mechanic}}
 
+    Enum.find_value(Directions.candidates(next), fn dir ->
       case generate_direction(next, dir) do
         {:ok, %{optional: false} = choice} -> choice
         _ -> nil
       end
-    end
+    end)
   end
-
-  defp fallback(_, _), do: nil
 
   defp context(scope, draft) do
     with {:ok, ctx} <- Draft.load(scope, draft),
@@ -147,7 +171,10 @@ defmodule Yap.Explore.CharacterPlan do
   end
 
   defp generate_direction(ctx, dir) do
-    first_working(Directions.variants(ctx, dir), &generate_variant(ctx, &1))
+    case Directions.variants(ctx, dir) do
+      [] -> {:error, :style_conflict}
+      variants -> first_working(variants, &generate_variant(ctx, &1))
+    end
   end
 
   defp generate_variant(ctx, dir) do
@@ -162,7 +189,7 @@ defmodule Yap.Explore.CharacterPlan do
           if empty_start?(setup.goal) do
             verify(ctx, setup, equipment, plan)
           else
-            with {:ok, results} <- Routing.search(ws, :current, setup.goal, :routes, "1", ctx.draft.scenario) do
+            with {:ok, results} <- Routing.search(ws, :current, setup.goal, :character, "1", ctx.draft.scenario) do
               first_working(results.routes, fn route ->
                 verify(ctx, setup, equipment, Routing.project(plan, route, :copy))
               end)
@@ -247,14 +274,17 @@ defmodule Yap.Explore.CharacterPlan do
          :ok <- Loadout.usable(ws, input, report),
          :ok <- Progression.check(setup.skills, ctx.gems, draft.level),
          :ok <- Granted.verify(setup, input, report),
+         :ok <- main_spell(input, report.totals, draft),
          cost = Links.cost(setup.skills, ctx.gems, input),
          {:ok, skill_warnings} <- Loadout.skill_constraints(ctx.gems, setup.skills, report, cost),
          {:ok, proof} <- prove(setup.direction.mechanic, tree, input, report),
          {:ok, additional} <- prove(setup.additional, tree, input, report),
          {:ok, sequence} <- Sequences.verify(ctx, setup, input, report, cost),
-         warnings = skill_warnings ++ restrictions(setup.skills, input, report.totals, additional),
-         plan = %{plan | "gear" => Loadout.adjust(plan["gear"], report, ctx.picker)},
+         {:ok, dependencies} <- Sequences.dependencies(ctx, setup.skills, input, report, cost, sequence),
+         warnings = dependencies ++ skill_warnings ++ restrictions(setup.skills, input, report.totals, additional),
+         plan = %{plan | "gear" => Loadout.adjust(plan["gear"], input, report, ctx.picker)},
          branches = Effects.allocated(tree, input, draft.scenario),
+         :ok <- Granted.check_focus(draft, branches),
          plan = Map.put(plan, "notes", notes(setup, proof, warnings, sequence, branches)),
          {:ok, _} <- Plan.validate(tree, plan) do
       {:ok,
@@ -280,6 +310,25 @@ defmodule Yap.Explore.CharacterPlan do
        }}
     end
   end
+
+  defp main_spell(%{skills: [first | _]} = input, totals, draft) do
+    automatic = draft.style != nil and is_nil(draft.synergy) and Path.basename(first.id) not in draft.skills
+
+    case SkillRole.blocked_spell(input, first, totals) do
+      :converted ->
+        {:error,
+         {:blocked,
+          "Blackflame Covenant converts #{first.name}’s fire damage to chaos. Avatar of Fire prevents that damage."}}
+
+      :elemental when automatic ->
+        {:error, {:blocked, "Your weapon prevents #{first.name}’s base elemental damage."}}
+
+      _ ->
+        :ok
+    end
+  end
+
+  defp main_spell(_, _, _), do: :ok
 
   defp restrictions(skills, input, totals, additional) do
     main = input.equipment.items["main1"]
@@ -311,7 +360,7 @@ defmodule Yap.Explore.CharacterPlan do
   defp elemental_warnings(input, %{no_elemental_damage: n} = totals) when n > 0 do
     notes =
       for skill <- input.skills,
-          source = Directions.elemental_spell(input.scaling, skill.id, totals) do
+          source = SkillRole.elemental_spell(input.scaling, skill.id, totals) do
         case source do
           :converted ->
             "Your weapon prevents elemental damage. Blackflame Covenant converts #{skill.name}’s fire damage to chaos."
@@ -324,6 +373,18 @@ defmodule Yap.Explore.CharacterPlan do
     case notes do
       [] -> ["Your weapon prevents elemental damage. Check any skills that convert damage to an element."]
       _ -> Enum.uniq(notes)
+    end
+  end
+
+  defp elemental_warnings(input, %{fire_spell_chaos: n} = totals) when n > 0 do
+    for skill <- input.skills,
+        SkillRole.elemental_spell(input.scaling, skill.id, totals) == :converted,
+        Path.basename(skill.id) != "SkillGemVolcano" do
+      if SkillRole.blocked_spell(input, skill, totals) == :converted do
+        "Avatar of Fire prevents #{skill.name}’s converted chaos damage."
+      else
+        "Blackflame Covenant converts #{skill.name}’s fire damage to chaos."
+      end
     end
   end
 

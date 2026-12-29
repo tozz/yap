@@ -165,6 +165,65 @@ defmodule Yap.Explore.Routing do
     end
   end
 
+  @doc """
+  Prepare another search around a complete, verified character. Keep the
+  original passive weights and equipped items fixed across all attempts.
+  """
+  def refinement(ws, tree, %{kind: :tree, primary: :weighted} = goal, allocated) do
+    with {:ok, request} <- Routes.prepare(tree, ws.plan["class"], Explore.snapshot(ws, :current), goal, :character),
+         request = Map.put(request, :target, nil),
+         {:ok, %{} = profile} <- profile(ws, :current, tree, request, :character, "1"),
+         {:ok, route} <- Routes.finish(tree, request, :complete, allocated),
+         {:ok, fitted} <- check(ws, :current, tree, route, request),
+         true <- fitted.tree["allocated"] == allocated do
+      baseline = Priorities.totals(profile, fitted)
+      {:ok, %{ws: ws, tree: tree, request: request, profile: profile, best: fitted, baseline: baseline}}
+    else
+      _ -> :unavailable
+    end
+  end
+
+  def refinement(_, _, _, _), do: :unavailable
+
+  def priority_changes(%{profile: profile, baseline: baseline}, route) do
+    totals = Priorities.totals(profile, route)
+
+    for key <- profile.keys,
+        delta = Map.get(totals, key, 0) - Map.get(baseline, key, 0),
+        delta != 0,
+        do: {key, delta}
+  end
+
+  @doc "Return only strict improvements. Callers must still prove the character's mechanics."
+  def challenge(%{ws: ws, tree: tree, request: request, profile: profile, best: best}, round) do
+    active = Priorities.for_routes(profile, [best])
+    {proposals, attempts, failures} = Completion.challenge(tree, request, active, best, round)
+
+    fitted =
+      fit_candidates(
+        tree,
+        request,
+        active,
+        proposals,
+        &recheck(ws, request, &1, &2),
+        &check(ws, :current, tree, &1, request)
+      )
+      |> Enum.uniq_by(& &1.tree)
+      |> Enum.reject(&(&1.tree == best.tree))
+
+    {score, _, _} = Priorities.rank(profile, best)
+    {blocked, uncertain} = issues(best)
+
+    improved =
+      for route <- fitted,
+          {b, u} = issues(route),
+          b <= blocked and u <= uncertain,
+          elem(Priorities.rank(profile, route), 0) < score,
+          do: route
+
+    %{routes: rank(improved, profile), attempts: attempts, checked: length(fitted), failures: failures}
+  end
+
   defp choose_branches(ws, at, tree, request, set, scenario) do
     with true <- Selection.supported?(request),
          {:ok, gear} <- Gear.fetch(ws.revision),
@@ -195,6 +254,8 @@ defmodule Yap.Explore.Routing do
   defp profile(ws, at, tree, request, purpose, set) do
     with {:ok, gear} <- Gear.fetch(ws.revision),
          {:ok, target} <- target(ws, at, tree, request) do
+      # Ordinary shared routes can use either set. A new character is a
+      # Set I build. An empty Set II cannot unblock its weapon's penalties.
       selected = if purpose != :routes or target != nil, do: set || "1"
       profile = Priorities.prepare(tree, gear, request, selected, target)
       {:ok, Branches.prepare(tree, request, profile)}

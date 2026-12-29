@@ -37,6 +37,7 @@ defmodule Yap.Calculations.Routes do
 
       request = %{
         class: class,
+        purpose: purpose,
         comparison: purpose in [:equipment, :fit],
         fit_only: purpose == :fit,
         state: state,
@@ -189,13 +190,16 @@ defmodule Yap.Calculations.Routes do
   end
 
   defp connect_route(tree, request, mode, regular_cost) do
-    %{required: required} = request
     held = if mode == :keep, do: request.retained, else: %{}
-    keys = Map.keys(required) -- Map.keys(held)
-    {asc, ordinary} = Enum.split_with(keys, &tree.nodes[&1]["ascendancyId"])
     roots = Graph.reachable(tree.links, request.roots, held)
 
-    with {:ok, special} <- connect_asc(tree, request, held, asc, mode),
+    # Detours and cluster reroutes add destinations after prepare/6.
+    # Expand their gates before pathfinding, just like the original pins.
+    with {:ok, required} <- unlock(tree, request.goal, request.state, request.required, Map.keys(request.required)),
+         request = %{request | required: required},
+         keys = Map.keys(required) -- Map.keys(held),
+         {asc, ordinary} = Enum.split_with(keys, &tree.nodes[&1]["ascendancyId"]),
+         {:ok, special} <- connect_asc(tree, request, held, asc, mode),
          known = purchases(tree, request, held, special),
          {:ok, path} <- connect(tree, request, regular_cost, roots, ordinary, known),
          shared = purchases(tree, request, known, path),

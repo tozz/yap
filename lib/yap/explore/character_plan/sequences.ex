@@ -5,7 +5,84 @@ defmodule Yap.Explore.CharacterPlan.Sequences do
   even if a different gem comes first in the player's required list.
   """
 
-  alias Yap.Calculations.Synergies.{Checks, Combinations, Evidence, Links, Recipes, Sequence}
+  alias Yap.Calculations.Chains.Orbit
+  alias Yap.Calculations.Interactions.Context
+  alias Yap.Calculations.Synergies.{Checks, Combinations, Evidence, Links, Recipes, Sequence, Triggers}
+  alias Yap.Explore.CharacterPlan.Style
+  alias Yap.Explore.SkillConditions
+
+  # A second skill can depend on a producer even when another skill
+  # leads the direction. Verify the added rows again on the final set.
+  def complete(%{draft: %{style: nil}}, skills), do: skills
+
+  def complete(ctx, skills) do
+    index = Style.index(ctx)
+    totem = Enum.any?(skills, &match?(%{style: "totems"}, index[&1]))
+    projectile = Enum.any?(skills, &match?(%{style: "ranged"}, index[&1]))
+
+    extras = [
+      if("SkillGemDarkEffigy" in skills, do: "SkillGemEssenceDrain"),
+      if(Orbit.consumer() in skills and not Enum.any?(skills, &Orbit.producer?/1), do: Orbit.producer()),
+      if(totem and is_map_key(ctx.draft.pins, "37523") and not projectile and ctx.draft.weapon == "crossbow",
+        do: "SkillGemPermafrostBolts"
+      )
+    ]
+
+    Enum.uniq(skills ++ Enum.reject(extras, &is_nil/1))
+  end
+
+  def dependencies(%{draft: %{style: nil}}, _, _, _, _, _), do: {:ok, []}
+
+  def dependencies(ctx, rows, input, report, cost, sequence) do
+    index = Style.index(ctx)
+    keys = Enum.map(rows, & &1["id"])
+    topic = sequence && sequence.topic
+
+    issues =
+      cond do
+        "SkillGemDarkEffigy" in keys and topic != :dark_effigy ->
+          recipe = Recipes.get(:dark_effigy, ctx.draft.scenario, :debuff)
+          {_, issues} = Checks.evaluate(recipe, ctx.draft.scenario, input, report, cost)
+          [{:note, "Use Essence Drain to give Dark Effigy a target."} | issues]
+
+        topic not in [:dark_effigy, :shockwave_totem] and Enum.any?(keys, &match?(%{style: "totems"}, index[&1])) ->
+          Triggers.check(:totem, %{input: input, report: report})
+
+        true ->
+          []
+      end
+
+    combat = Context.build(input, report, rows, ctx.gems, scenario: ctx.draft.scenario)
+
+    issues =
+      if Orbit.consumer() in keys and not (topic == :decay and sequence.id == Orbit.producer()) do
+        case Orbit.supply(combat) do
+          {:ok, source} -> [{:note, "Use #{source} to Impale the enemy before channelling Blade Vortex."} | issues]
+          {_, reason} -> [{:blocked, reason} | issues]
+        end
+      else
+        issues
+      end
+
+    # The reviewed Eclipse sequence already covers Glory generation.
+    rows = if topic == :blades, do: Enum.reject(rows, &(&1["id"] == "SkillGemEclipse")), else: rows
+    gates = SkillConditions.check(combat, rows)
+
+    case Keyword.get(issues, :blocked) || List.first(gates.blocks) do
+      nil ->
+        combo =
+          if gates.strike do
+            ["Build Combo with #{gates.strike} before using #{Enum.join(gates.combo, " or ")}."]
+          else
+            []
+          end
+
+        {:ok, Keyword.values(issues) ++ gates.instructions ++ combo ++ gates.warnings}
+
+      reason ->
+        {:error, {:blocked, reason}}
+    end
+  end
 
   def suggested(:twister, "Huntress"), do: "Huntress1"
   def suggested(:companions, "Huntress"), do: "Huntress2"
@@ -63,6 +140,7 @@ defmodule Yap.Explore.CharacterPlan.Sequences do
   end
 
   defp requested?(:companions, _, _), do: false
+  defp requested?(topic, _, _) when topic in [:dark_effigy, :cross_slash], do: true
 
   defp requested?(:blades, ids, skills) do
     if "SkillGemEclipse" in skills or "SkillGemGrimBargain" in skills do
@@ -328,6 +406,28 @@ defmodule Yap.Explore.CharacterPlan.Sequences do
     {"Stay in human form and focus on Volcano’s initial eruption.",
      "Increase cast speed to spend less time channelling.",
      %{fire_damage: 10, spell_damage: 8, area_of_effect: 7, cast_speed: 5, life_percent: 4}}
+  end
+
+  defp guidance(:volcano, id) when id in [:bear, :staff_slam] do
+    {"Slam your volcano to release another spray of projectiles.",
+     "Channel Volcano on its own until your slam can reach it.",
+     %{fire_damage: 10, area_of_effect: 7, skill_duration: 6, spell_damage: 5, life_percent: 5}}
+  end
+
+  defp guidance(:cross_slash, :predator) do
+    {"Use Pounce to mark an enemy for Cross Slash.", "Use Lunar Assault until both Werewolf attacks are available.",
+     %{attack_damage: 10, area_of_effect: 7, attack_speed: 6, life_percent: 5, evasion_percent: 4}}
+  end
+
+  defp guidance(:dark_effigy, :debuff) do
+    {"Apply a chaos debuff so Dark Effigy has a target.", "Use Essence Drain alone until you can place the totem.",
+     %{chaos_damage: 10, totem_damage: 8, skill_duration: 7, spell_damage: 6, shield_percent: 4}}
+  end
+
+  defp guidance(:flame_wall, _) do
+    {"Cast Flame Wall across the path of your projectiles.",
+     "Start with the weapon attack. Add Flame Wall when you can keep both skills on one set.",
+     %{projectile_damage: 10, attack_damage: 8, fire_damage: 7, attack_speed: 6, life_percent: 4}}
   end
 
   defp guidance(:falling_thunder, id) do

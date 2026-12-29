@@ -26,7 +26,10 @@ defmodule YapWeb.ProgressionLiveTest do
 
   test "one new build can include a renamed subset of stages with inspectable skills", %{scope: scope, conn: conn} do
     {:ok, view, _} = live(conn, ~p"/builds/plan")
-    view |> form("#character-settings", mechanic: "all_hits") |> render_submit()
+    view |> form("#character-settings", ascendancy: "Shadow1", style: "melee") |> render_change()
+    view |> form("#plan-search", kind: "focus", query: "Plaguefinger") |> render_change()
+    click(view, "#plan-matches [phx-value-key=all_hits]")
+    view |> form("#character-settings") |> render_submit()
     render_async(view, 8_000)
     click(view, "#preview-progression")
     render_async(view, 8_000)
@@ -126,7 +129,10 @@ defmodule YapWeb.ProgressionLiveTest do
 
   test "the same character direction keeps the build name, selected stages and titles across previews", %{conn: conn} do
     {:ok, view, _} = live(conn, ~p"/builds/plan")
-    view |> form("#character-settings", mechanic: "all_hits") |> render_submit()
+    view |> form("#character-settings", ascendancy: "Shadow1", style: "melee") |> render_change()
+    view |> form("#plan-search", kind: "focus", query: "Plaguefinger") |> render_change()
+    click(view, "#plan-matches [phx-value-key=all_hits]")
+    view |> form("#character-settings") |> render_submit()
     render_async(view, 8_000)
 
     token =
@@ -279,7 +285,10 @@ defmodule YapWeb.ProgressionLiveTest do
 
   test "each character direction keeps its own draft while comparing alternatives", %{conn: conn} do
     {:ok, view, _} = live(conn, ~p"/builds/plan?class=Huntress")
-    view |> form("#character-settings", mechanic: "skill:twister", scenario: "boss") |> render_submit()
+    view |> form("#character-settings", ascendancy: "Huntress1", style: "ranged", scenario: "boss") |> render_change()
+    view |> form("#plan-search", kind: "focus", query: "Twister") |> render_change()
+    click(view, "#plan-matches [phx-value-key='skill:twister']")
+    view |> form("#character-settings") |> render_submit()
     render_async(view, 12_000)
     click(view, "#preview-progression")
     render_async(view)
@@ -288,9 +297,9 @@ defmodule YapWeb.ProgressionLiveTest do
     |> form("#save-progression", %{"name" => "Act I Test", "include" => %{"1" => "false"}, "title" => %{"0" => "Act I"}})
     |> render_change()
 
-    click(view, "#direction-2")
+    click(view, ".directions > button:nth-child(3)")
     refute has_element?(view, "#character-name[value='Act I Test']")
-    click(view, "#direction-0")
+    click(view, ".directions > button:nth-child(1)")
     click(view, "#preview-progression")
     render_async(view)
     assert has_element?(view, "#progression-build[value='Act I Test']")
@@ -339,5 +348,26 @@ defmodule YapWeb.ProgressionLiveTest do
     view |> form("#transition-snapshots", %{"at" => "current", "to" => "0"}) |> render_change()
     render_async(view)
     assert has_element?(view, "#transition-gear", "Interim target removed")
+  end
+
+  test "progression reports a busy route search separately from the character queue and can retry", %{conn: conn} do
+    {:ok, view, _} = live(conn, ~p"/builds/plan")
+    view |> form("#character-settings", ascendancy: "Shadow1", style: "melee") |> render_submit()
+    render_async(view, 8_000)
+
+    lock = {Yap.Explore.Routing, self()}
+    assert :global.set_lock(lock, [node()], 0)
+
+    try do
+      click(view, "#preview-progression")
+      render_async(view)
+      assert has_element?(view, ".build-progression [role=alert]", "route search")
+    after
+      :global.del_lock(lock, [node()])
+    end
+
+    click(view, ".build-progression [phx-click=retry]")
+    render_async(view, 8_000)
+    assert has_element?(view, "#progression-stage")
   end
 end

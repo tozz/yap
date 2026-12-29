@@ -124,6 +124,8 @@ defmodule Yap.Calculations.Ascendancy.Notables do
        "Kills on cursed enemies can cause chaos explosions."}
     ],
     "Druid1" => [
+      {"37782", 35, ~w(fate_spell spirit)a, {:grant, "AlignFatePlayer"},
+       "After a visage casts a spell, cast the same spell before the next visage to empower it. Channelled spells and spells with cooldowns cannot start this."},
       {"34313", 27, ~w(active)a, {"damage_taken_from_hits_is_unlucky", 1},
        "Enemy critical hit chance against you and damage from hits are unlucky."},
       {"52374", 42, ~w(totem)a, {"number_of_additional_totems_allowed", 1},
@@ -132,6 +134,10 @@ defmodule Yap.Calculations.Ascendancy.Notables do
        "Use Moment of Vulnerability against enemies primed for immobilisation."}
     ],
     "Druid2" => [
+      {"58646", 28, ~w(active)a, {"ascendancy_shaman_reactive_growth_elemental_damage_taken_+%_final", -10},
+       "Take 10% less elemental damage. Further protection depends on matching Adaptations."},
+      {"28745", 32, ~w(apocalypse_hit elemental)a, {:grant, "ApocalypsePlayer"},
+       "Build 100 Glory by hitting with elemental damage. Activate Apocalypse to trigger elemental skills while the buff lasts."},
       {"62523", 34, ~w(hit elemental)a, {"non_skill_base_all_damage_%_to_gain_as_random_element", 10},
        "Gain extra damage of a random element and apply Exposure to nearby enemies."},
       {"16204", 22, ~w(persistent spirit)a, {"spirit_+_per_empty_charm_slot", 40},

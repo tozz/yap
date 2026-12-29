@@ -43,6 +43,21 @@ function renderer() {
   };
 }
 
+test("live improvements leave the camera alone until the player changes directions", () => {
+  const map = renderer();
+  map.update = (plan) => {
+    map.active = new Set(["start", ...Object.keys(plan.allocated)]);
+  };
+  const first = { ...projection(), direction: "wolf" };
+  preview(map, first, {});
+  const improved = { ...first, plan: { ...first.plan, allocated: { a: true, b: true } } };
+  preview(map, improved, {});
+  assert.equal(map.frames.length, 1);
+  assert.ok(map.active.has("b"));
+  preview(map, { ...improved, direction: "pounce" }, {});
+  assert.equal(map.frames.length, 2);
+});
+
 test("a server projection distinguishes the previous path from new allocations and leaves the plan untouched", () => {
   const data = projection();
   const marks = annotations(data);

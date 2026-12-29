@@ -15,6 +15,9 @@ defmodule Yap.Calculations.Synergies.Evidence do
     "SkillGemWhirlingBlades" =>
       {"WhirlingBladesPlayer", "When Ambushing",
        [{"num_additional_projectiles_per_darkness_consumed", 1}, {"inflict_impale_X_times_on_hit", 1}]},
+    "SkillGemEtherealKnives" =>
+      {"EtherealKnivesPlayer", "The spectral knives do not Hit targets or deal damage",
+       [{"base_is_projectile", 1}, {"EtherealKnivesStealthPlayer", "display_statset_no_hit_damage", 1}]},
     "SkillGemShroud" => {"ShroudPlayer", "enter Stealth", [{"shadow_smoke_bomb_travel_distance", 45}]},
     "SkillGemGrimBargain" =>
       {"GrimBargainPlayer", "when you Critically Hit",
@@ -75,6 +78,27 @@ defmodule Yap.Calculations.Synergies.Evidence do
     "SkillGemRollingMagma" =>
       {"RollingMagmaPlayer", "Volcanos will activate them as though they were Slammed",
        [{"display_projectiles_chain_when_impacting_ground", 1}]},
+    "SkillGemFuriousSlam" =>
+      {"FuriousSlamPlayer", "Shapeshift into a Bear and Slam the ground",
+       [{"FuriousSlamEnragedPlayer", "can_create_jagged_ground", 1}]},
+    "SkillGemWolfPounce" =>
+      {"WolfPouncePlayer", "Predator's Mark will be Triggered targeting the highest Rarity enemy Hit",
+       [
+         {:granted, "WolfPounceMarkPlayer", "WolfPounceMarkPlayer", "secondary_skill_triggered_by_primary_skill_of_gem",
+          1}
+       ]},
+    "SkillGemWolfCrossSlash" =>
+      {"WolfCrossSlashPlayer", "Hitting a Marked enemy with both gouges will Activate the Mark",
+       [{"WolfCrossSlashMarkConsumedPlayer", "wolf_pounce_mark_shockwave_delay_ms", 150}]},
+    "SkillGemDarkEffigy" =>
+      {"DarkEffigyPlayer", "afflicted by Chaos damage over time Debuffs",
+       [
+         {"base_skill_summons_spell_casting_totems", 1},
+         {:granted, "DarkEffigyProjectilePlayer", "DarkEffigyProjectilePlayer", "skill_used_by_totem", 1}
+       ]},
+    "SkillGemFlameWall" =>
+      {"FlameWallPlayer", "Projectiles fired through the wall by you and Allies deal added Fire damage",
+       [{"FlameWallProjectileBuffPlayer", "firewall_attached_projectile_effect_mtx", 1}]},
     "SkillGemTempestFlurry" =>
       {"TempestFlurryPlayer", "fourth use performs a Final Strike",
        [

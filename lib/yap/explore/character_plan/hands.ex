@@ -5,7 +5,7 @@ defmodule Yap.Explore.CharacterPlan.Hands do
   """
   alias Yap.Calculations.{Equipment, Requirements}
   alias Yap.Calculations.Synergies.{Evidence, Hit}
-  alias Yap.Explore.CharacterPlan.Draft
+  alias Yap.Explore.CharacterPlan.{Draft, Style}
   alias Yap.Explore.SkillConditions
   alias Yap.Gems.Scaling
 
@@ -17,9 +17,7 @@ defmodule Yap.Explore.CharacterPlan.Hands do
     # supplied by a support cannot establish compatibility for its host.
     skills =
       for id <- ids do
-        effects = scaling[id]["effects"] || []
-        effect = Enum.find(effects, &(&1["active_skill"]["is_manually_casted"] == true)) || List.first(effects)
-        effect["active_skill"]
+        Style.primary(scaling[id]["effects"] || [])
       end
 
     granted = for grant <- setup.grants, do: %{"weapon_restrictions" => grant.weapons, "types" => grant.types}
@@ -55,12 +53,14 @@ defmodule Yap.Explore.CharacterPlan.Hands do
       passives = Draft.pin_effects(ctx, setup.goal)
       sources = sources(setup.direction, setup.effects)
       ammo = Enum.any?(skills, &("CrossbowAmmoSkill" in (&1["types"] || [])))
-      main = bases(ctx, types, "main1", sources, ammo)
+      selected = Style.types(ctx.draft.weapon)
+      main = bases(ctx, if(selected == [], do: types, else: selected), "main1", sources, ammo)
       offhand = bases(ctx, Enum.uniq(off), "off1", [], false)
 
       {:ok,
        %{
          main: main,
+         selected: selected,
          offhand: offhand,
          skills: skills,
          sources: sources,
@@ -179,7 +179,8 @@ defmodule Yap.Explore.CharacterPlan.Hands do
         {slot, item}
       end
 
-    (not weapons.parry or Evidence.grants_parry?(hands["off1"])) and
+    (weapons.selected == [] or (match?(%{type: _}, hands["main1"]) and hands["main1"].type in weapons.selected)) and
+      (not weapons.parry or Evidence.grants_parry?(hands["off1"])) and
       is_nil(Requirements.hand_conflict(hands, "1", weapons.passives)) and
       Enum.all?(weapons.skills, fn skill ->
         {status, _} = Requirements.weapon(skill, hands, "1", weapons.passives)

@@ -426,4 +426,27 @@ defmodule Yap.Calculations.SynergyConditionsTest do
       assert %{str: 32, dex: 0, int: 32, level: 45} = gloves.requirements
     end
   end
+
+  test "new combos check the real producer and restrictions on the actual projectile" do
+    for v <- versions() do
+      refute blocked?(check(v, :dark_effigy, :debuff, []))
+
+      for key <- ["59451", "18684"] do
+        assert blocked?(check(v, :dark_effigy, :debuff, pins: [key]))
+      end
+
+      gear = %{"main1" => weapon(@bow, "physical")}
+      refute blocked?(check(v, :flame_wall, :arrows, gear: gear))
+
+      blocked =
+        check(v, :flame_wall, :arrows,
+          gear: gear,
+          links: [{"SkillGemLightningArrow", ["SupportGemBrutalityThree"]}]
+        )
+
+      assert blocked?(blocked)
+      assert says?(blocked, "Pure Brutality")
+      assert says?(check(v, :volcano, :staff_slam, gear: %{"main1" => item(@staff)}), "overlap")
+    end
+  end
 end

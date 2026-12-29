@@ -13,7 +13,10 @@ defmodule Yap.Calculations.Synergies.Combinations do
     {:shockwave_totem, "Shockwave Totem", "SkillGemShockwaveTotem", "Warrior", "Warrior2"},
     {:volcano, "Volcano", "SkillGemVolcano", "Druid", "Druid1"},
     {:falling_thunder, "Falling Thunder", "SkillGemFallingThunder", "Monk", "Monk1"},
-    {:charged_slash, "Charged Slash", "SkillGemChargedSlash", "Duelist", "Duelist2"}
+    {:charged_slash, "Charged Slash", "SkillGemChargedSlash", "Duelist", "Duelist2"},
+    {:cross_slash, "Cross Slash", "SkillGemWolfCrossSlash", "Druid", "Druid2"},
+    {:dark_effigy, "Dark Effigy", "SkillGemDarkEffigy", "Witch", "Witch3"},
+    {:flame_wall, "Flame Wall", "SkillGemFlameWall", "Sorceress", "Sorceress2"}
   ]
 
   def topics, do: for({key, label, gem, _, _} <- @groups, do: {key, label, gem})
@@ -269,8 +272,99 @@ defmodule Yap.Calculations.Synergies.Combinations do
         fallback: :channel,
         checks: [:volcanic, :impact]
       ),
-      build(:channel, "Channel the eruption", :volcano, [volcano], buttons: 1, checks: [:volcanic])
+      build(:channel, "Channel the eruption", :volcano, [volcano], buttons: 1, checks: [:volcanic]),
+      slam(
+        volcano,
+        :bear,
+        "Furious Slam",
+        "SkillGemFuriousSlam",
+        "Become a Bear with a talisman and slam the active volcano."
+      ),
+      slam(
+        volcano,
+        :staff_slam,
+        "Falling Thunder",
+        "SkillGemFallingThunder",
+        "Slam the active volcano with your quarterstaff. The melee slam works without a Power Charge."
+      )
     ]
+  end
+
+  def list(:cross_slash, _) do
+    [
+      build(
+        :predator,
+        "Activate Predator’s Mark",
+        :shockwave,
+        [
+          step(
+            "SkillGemWolfPounce",
+            :marked,
+            "Pounce on the target. With no other Mark socketed, the highest rarity enemy hit gets Predator’s Mark."
+          ),
+          step(
+            "SkillGemWolfCrossSlash",
+            :shockwave,
+            "Aim both gouges at that marked enemy to activate the Mark and create an extra shockwave.",
+            spends: [:marked],
+            suggestions: [{"SupportGemMagnifiedEffect", "35% increased area of effect for the two gouges."}]
+          )
+        ],
+        buttons: 2,
+        checks: [:weapon_hit, :marked]
+      )
+    ]
+  end
+
+  def list(:dark_effigy, _) do
+    [
+      build(
+        :debuff,
+        "Target Essence Drain",
+        :bombard,
+        [
+          step(
+            "SkillGemEssenceDrain",
+            :dot,
+            "Hit the target with Essence Drain to inflict a chaos damage over time debuff."
+          ),
+          step(
+            "SkillGemDarkEffigy",
+            :bombard,
+            "Place the totem in range. Refresh Essence Drain before the debuff expires.",
+            needs: [:dot],
+            suggestions: [{"SupportGemPersistence", "30% more duration keeps the totem active longer."}]
+          )
+        ],
+        buttons: 2,
+        checks: [:chaos_dot, :totem]
+      )
+    ]
+  end
+
+  def list(:flame_wall, _) do
+    for {id, label, gem, shot} <- [
+          {:knives, "Ethereal Knives", "SkillGemEtherealKnives",
+           "Throw knives through the wall from outside Stealth. Spectral knives cannot hit the target."},
+          {:arrows, "Lightning Arrow", "SkillGemLightningArrow",
+           "Fire an arrow through the wall. Keep the enemy on the far side."},
+          {:bolts, "Permafrost Bolts", "SkillGemPermafrostBolts",
+           "Load Permafrost Bolts, then fire through the wall. Allow time to reload."}
+        ] do
+      build(
+        id,
+        "Shoot through with #{label}",
+        :enhanced,
+        [
+          step("SkillGemFlameWall", :wall, "Place the wall between you and the enemy.",
+            suggestions: [{"SupportGemPersistence", "30% more duration gives you more time to shoot through the wall."}]
+          ),
+          step(gem, :enhanced, shot, needs: [:wall])
+        ],
+        buttons: 2,
+        checks: [:wall]
+      )
+    end
   end
 
   def list(:falling_thunder, _) do
@@ -371,4 +465,19 @@ defmodule Yap.Calculations.Synergies.Combinations do
   end
 
   def list(_, _), do: []
+
+  defp slam(volcano, id, label, gem, instruction) do
+    build(
+      id,
+      "Trigger with #{label}",
+      :spray,
+      [
+        volcano,
+        step(gem, :spray, instruction, needs: [:volcano])
+      ],
+      buttons: 2,
+      fallback: :channel,
+      checks: [:volcanic, :slam_overlap]
+    )
+  end
 end

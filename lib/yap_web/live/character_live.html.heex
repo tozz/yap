@@ -19,53 +19,65 @@
     <.form for={%{}} id="draft-recovery" phx-change="recover-draft" hidden autocomplete="off">
       <.input type="hidden" name="token" id="draft-token" value={@recovery} />
     </.form>
-    <%= if @selected do %>
-      <header class="heading" id="character-preview" tabindex="-1" phx-mounted={JS.focus()}>
-        <img src={~p"/images/yap/#{String.downcase(@draft.class) <> ".webp"}"} alt="" width="64" height="64" />
-        <div>
-          <h1>{@draft.class} directions</h1>
-          <p>
-            <span :if={@stash}>{@stash.name} · </span>Level {@draft.level} · Tree {@draft.version} · {if @draft.availability.mode ==
-                                                                                                           :ssf,
-                                                                                                         do:
-                                                                                                           "Solo self-found",
-                                                                                                         else: "Trade"}
-          </p>
+    <%= if @selected || @job do %>
+      <header id="character-preview">
+        <div class="heading" tabindex="-1" phx-mounted={JS.focus()}>
+          <img src={@portrait} alt="" width="64" height="64" />
+          <div>
+            <h1>{Options.branch(@branch_names, @draft.ascendancy)} {if @job, do: "search", else: "directions"}</h1>
+            <p id="chosen-style">{Style.summary(@draft)}</p>
+            <p>
+              <span :if={@stash}>{@stash.name} · </span>Level {@draft.level} · Tree {@draft.version} ·
+              <%= if @draft.availability.mode == :ssf do %>
+                Solo self-found
+              <% else %>
+                Trade
+              <% end %>
+            </p>
+          </div>
+          <button
+            :if={!@job}
+            id="preview-progression"
+            type="button"
+            class="btn"
+            phx-click="progression"
+            phx-value-ticket={@ticket}
+            aria-pressed={to_string(@progression)}
+          >
+            {if @progression, do: "Back to direction", else: "Plan progression"}
+          </button>
+          <button :if={!@job} id="edit-character" class="btn" type="button" phx-click="edit">
+            <span class="icon fa-light-sliders" aria-hidden="true" /> Change plan
+          </button>
         </div>
-        <button
-          id="preview-progression"
-          type="button"
-          class="btn"
-          phx-click="progression"
-          phx-value-ticket={@ticket}
-          aria-pressed={to_string(@progression)}
-        >
-          {if @progression, do: "Back to direction", else: "Plan progression"}
-        </button>
-        <button id="edit-character" class="btn" type="button" phx-click="edit">
-          <span class="icon fa-light-sliders" aria-hidden="true" /> Change plan
-        </button>
+        <p :if={!@job && @report} id="search-summary" class="footnote">{Options.search_summary(@report)}</p>
+        <div :if={@directions != []} class="directions" role="group" aria-label="Build directions">
+          <button
+            :for={dir <- @directions}
+            :key={dir.id}
+            id={"direction-#{dir.id}"}
+            type="button"
+            class="direction"
+            phx-click="choose"
+            phx-value-id={dir.id}
+            aria-pressed={to_string(@index == dir.index)}
+          >
+            <strong>{GameTips.inline(dir.title, dir.references)}</strong>
+            <span>
+              {Options.branch(@branch_names, dir.branch)} ·
+              <%= if dir.uniques == [] do %>
+                No unique needed
+              <% else %>
+                {Enum.join(dir.uniques, ", ")}
+              <% end %>
+            </span>
+            <span :if={dir.optional}>Preview only · Drop needed</span>
+          </button>
+        </div>
+        <div :if={!@job && @issues != []} id="omitted-directions" class="omitted">
+          <p :for={issue <- @issues}><strong>{issue.title}</strong> · {Options.message(issue.reason)}</p>
+        </div>
       </header>
-      <div class="directions" role="group" aria-label="Build directions">
-        <button
-          :for={dir <- @directions}
-          id={"direction-#{dir.index}"}
-          type="button"
-          class="direction"
-          phx-click="choose"
-          phx-value-index={dir.index}
-          aria-pressed={to_string(@index == dir.index)}
-        >
-          <strong>{GameTips.inline(dir.title, dir.references)}</strong>
-          <span>{Options.branch(@branch_names, dir.branch)} · {if dir.uniques == [],
-            do: "No unique needed",
-            else: Enum.join(dir.uniques, ", ")}</span>
-          <span :if={dir.optional}>Preview only · Drop needed</span>
-        </button>
-      </div>
-      <div :if={@issues != []} id="omitted-directions" class="omitted">
-        <p :for={issue <- @issues}><strong>{issue.title}</strong> · {Options.message(issue.reason)}</p>
-      </div>
       <.live_component
         :if={@progression}
         module={YapWeb.ExploreLive.Progression}
@@ -75,10 +87,12 @@
         at={:current}
         plan={@selected.plan}
         character={@selected}
-        edits={@stage_edits[@index]}
+        search_id={@search_id}
+        edits={@stage_edits[@selected.plan["id"]]}
       />
       <div :if={!@progression} class="route-finder" id="character-route">
-        <section class="atlas" aria-label="Character tree preview">
+        <img :if={!@selected} src={@portrait} class="waiting" alt="" />
+        <section :if={@selected} class="atlas" aria-label="Character tree preview">
           <RouteMap.canvas class={@draft.class} revision={@draft.revision} preview={@preview} />
           <div class="legend">
             <span class="retained">Allocated</span>
@@ -111,11 +125,24 @@
             <RouteMap.grant_details grants={@inspected.grants} />
           </section>
         </section>
-        <aside class="controls" id="route-controls" aria-labelledby="direction-title">
+        <.running
+          :if={@job}
+          report={@report}
+          choices={@choices}
+          selected={@selected}
+          references={@references}
+          allocated={@allocated}
+          search_id={@search_id}
+        />
+        <aside :if={!@job} class="controls" id="route-controls" aria-labelledby="direction-title">
           <h2 id="direction-title">{GameTips.inline(@selected.direction.title, @references)}</h2>
           <p id="character-budget" class="tally">
             {@selected.budget.passive} / {@selected.budget.limit} shared · {@selected.budget.ascendancy} / {@selected.budget.ascendancy_limit} Ascendancy
           </p>
+          <details :if={changes = Options.passive_changes(@report, @selected)} id="search-changes">
+            <summary>Passive bonuses vs. first tree</summary>
+            <p>{changes}</p>
+          </details>
           <p>{GameTips.inline(@selected.direction.play, @references)}</p>
           <p>{GameTips.inline(@selected.direction.switch, @references)}</p>
           <p :if={@selected.proof} class="evidence" id="character-source">
@@ -233,7 +260,7 @@
                 name={"name[#{@ticket}]"}
                 id="character-name"
                 label="Private build name"
-                value={@stage_edits[@index].name}
+                value={@stage_edits[@selected.plan["id"]].name}
                 required
                 maxlength="60"
               />
@@ -246,31 +273,7 @@
             <p class="hint">Only owned copies can be equipped. Other items stay in Gear as targets.</p>
           <% end %>
           <p :if={@error} role="alert" id="character-error" class="warning">{@error}</p>
-          <div class="purchases">
-            <button
-              type="button"
-              class="btn sm link"
-              id="show-allocated"
-              phx-click="allocated"
-              aria-expanded={to_string(@allocated != nil)}
-            >
-              Inspect allocated passives <span class="icon fa-light-chevron-down" aria-hidden="true" />
-            </button>
-            <div :if={@allocated} id="allocated-passives">
-              <button
-                :for={node <- @allocated}
-                type="button"
-                class="node"
-                phx-click="inspect"
-                phx-value-key={node.key}
-                data-game-tip={node.tip}
-                phx-value-focus="true"
-              >
-                <span>{node.name}<small>{node.choice || node.type} · #{node.key}</small></span>
-                <span class="icon fa-light-crosshairs" aria-hidden="true" />
-              </button>
-            </div>
-          </div>
+          <.purchases allocated={@allocated} />
           <div :if={@selected.squire} id="squire-target" class="notice">
             <strong data-game-tip={@references["Summon Squire"] || @branch_tips["52006"]}>Summon Squire · Level {@selected.squire.level}</strong>
             <p>{GameTips.inline(Squire.note(@selected.squire), @references)}</p>
@@ -337,7 +340,7 @@
         <section class="setup" aria-labelledby="plan-heading">
           <h1 id="plan-heading">Plan a character</h1>
           <p class="intro">
-            Choose a class to preview trees, skills and gear.
+            Choose your Ascendancy and how you want to fight.
             <span :if={@stash} id="character-stash">New builds use <strong>{@stash.name}</strong>.</span>
           </p>
           <.form
@@ -347,7 +350,7 @@
             phx-submit="generate"
             phx-auto-recover="ignore"
           >
-            <fieldset disabled={@job != nil}>
+            <fieldset>
               <div class="pair">
                 <.input
                   type="select"
@@ -362,15 +365,40 @@
                   id={"ascendancy" <> @identity_suffix}
                   label="Ascendancy"
                   options={@branches}
+                  required
                 />
               </div>
-              <p :if={@settings_error} role="alert" id="settings-error" class="warning">{@settings_error}</p>
+              <p :if={@settings_error} role="alert" id="settings-error" class="warning">
+                {@settings_error}
+              </p>
               <div class="pair">
                 <.input
                   type="select"
-                  field={@settings_form[:mechanic]}
-                  label="Build around"
-                  options={@mechanics}
+                  field={@settings_form[:style]}
+                  label="Play style"
+                  options={@styles}
+                  required
+                />
+                <.input
+                  type="select"
+                  field={@settings_form[:weapon]}
+                  label="Weapon"
+                  disabled={is_nil(@draft.style)}
+                  options={@weapons}
+                />
+                <.input
+                  :if={@forms != []}
+                  type="select"
+                  field={@settings_form[:form]}
+                  id="character-form"
+                  label="Shapeshift form"
+                  options={@forms}
+                />
+                <.input
+                  type="select"
+                  field={@settings_form[:damage]}
+                  label="Preferred damage"
+                  options={@damage_options}
                 />
                 <.input
                   type="select"
@@ -379,6 +407,9 @@
                   options={@encounters}
                 />
               </div>
+              <p :if={@draft.style == "hybrid"} class="hint" id="hybrid-help">
+                Combine different skill types or a skill with an Ascendancy effect. Require specific skills below.
+              </p>
               <.input
                 :if={
                   @draft.ascendancy == "Duelist2" and
@@ -432,7 +463,7 @@
               />
             </fieldset>
           </.form>
-          <div inert={@job != nil}>
+          <div>
             <.live_component
               module={ItemRules}
               id="item-rules"
@@ -449,6 +480,7 @@
               kind={@kind}
               query={@query}
               matches={@matches}
+              focus={@selected_focus}
               more={@more}
               page={@page}
               skills={@skills}
@@ -478,23 +510,38 @@
               {if @draft.mechanic == :three, do: "Try two types", else: "Try stacking poison"}
             </button>
           </div>
-          <p :if={@error} role="alert" id="character-error" class="warning" tabindex="-1" phx-mounted={JS.focus()}>
+          <p
+            :if={@error || @resume}
+            role="alert"
+            id="character-error"
+            class="warning"
+            tabindex="-1"
+            phx-mounted={JS.focus()}
+          >
             {@error}
+            <%= if @resume do %>
+              <span :if={is_nil(@error) and Job.running?(@resume)}>{Options.message(:running)}</span>
+              <.link href={~p"/builds/plan?#{[search: @resume.id]}"}>
+                <%= case @resume.status do %>
+                  <% :ready -> %>
+                    Review results
+                  <% state when state in [:stale, :failed] -> %>
+                    Resume draft
+                  <% _ -> %>
+                    Return to search
+                <% end %>
+              </.link>
+            <% end %>
           </p>
           <div class="form-actions">
-            <%= if @job do %>
-              <span role="status" id="character-pending">Finding paths and checking equipment…</span>
-              <button id="cancel-plan" type="button" class="btn" phx-click="cancel">Cancel</button>
-            <% else %>
-              <button type="submit" form="character-settings" class="btn primary lg" id="find-directions">
-                Find build directions <span class="icon fa-light-arrow-right" aria-hidden="true" />
-              </button>
-            <% end %>
+            <button type="submit" form="character-settings" class="btn primary lg" id="find-directions">
+              Find build directions <span class="icon fa-light-arrow-right" aria-hidden="true" />
+            </button>
           </div>
           <p class="footnote">Tree {@draft.version} · Weapon set I · Previewing won’t create a build.</p>
         </section>
         <div class="portrait" aria-hidden="true">
-          <img src={~p"/images/yap/#{String.downcase(@draft.class) <> ".webp"}"} alt="" fetchpriority="high" />
+          <img src={@portrait} alt="" fetchpriority="high" />
         </div>
       </div>
     <% end %>

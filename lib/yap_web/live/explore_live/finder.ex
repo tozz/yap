@@ -589,13 +589,6 @@ defmodule YapWeb.ExploreLive.Finder do
     |> Enum.sort_by(&{&1[:cost], -(&1[:gain] || 0), &1.name, &1.key})
   end
 
-  defp benefits(entries) do
-    Enum.map_join(entries, " · ", fn {key, value} ->
-      sign = if value > 0, do: "+", else: ""
-      "#{sign}#{value}% #{String.downcase(Objective.priority_label(key))}"
-    end)
-  end
-
   defp weights(goal) do
     labels =
       goal

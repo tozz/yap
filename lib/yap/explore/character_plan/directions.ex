@@ -7,7 +7,7 @@ defmodule Yap.Explore.CharacterPlan.Directions do
   alias Yap.Builds.Skills
   alias Yap.Calculations.{Equipment, Grants, Mechanics, Objective, Progression, SkillRole}
   alias Yap.Calculations.Synergies.{Combinations, Evidence, Recipes}
-  alias Yap.Explore.CharacterPlan.{Chains, Draft, Granted, Sequences}
+  alias Yap.Explore.CharacterPlan.{Chains, Draft, Granted, Sequences, Style}
   alias Yap.Gems.Scaling
 
   @companions ~w(SkillGemTameBeast SkillGemWolfPack SkillGemRhoaMount)
@@ -38,7 +38,121 @@ defmodule Yap.Explore.CharacterPlan.Directions do
     "Druid" => [{"LunarAssault", "Druid2"}, {"Volcano", "Druid1"}]
   }
 
-  def candidates(%{draft: %{synergy: topic} = d} = ctx) when not is_nil(topic) do
+  @dependent_grants Granted.dependent()
+
+  def automatic?(d), do: d.style != nil and (d.grant in @dependent_grants or Draft.target(d) == "")
+
+  def candidates(%{draft: %{style: nil}} = ctx), do: initial(ctx)
+
+  # These granted skills depend on another usable skill. Search real
+  # combinations and require the provider, then validate the dependency
+  # against each final set with its passives and supports applied.
+  def candidates(%{draft: %{grant: key} = draft} = ctx) when key in @dependent_grants do
+    requested = %{draft | pins: Map.put_new(draft.pins, key, true), grant: nil}
+    candidates(%{ctx | draft: requested})
+  end
+
+  def candidates(%{draft: d} = ctx) do
+    initial = initial(ctx)
+    fitted = for dir <- initial, [first | _] <- [variants(ctx, dir)], do: first
+
+    if d.mechanic || d.synergy || Granted.focus(ctx) do
+      # Explicit mechanics never silently fall back to another focus.
+      if fitted == [], do: Enum.take(initial, 1), else: fitted
+    else
+      extra = suggestions(ctx, fitted)
+
+      (fitted ++ extra)
+      |> Enum.uniq()
+      |> then(&prioritize(ctx, &1))
+      |> Enum.sort_by(&(not Style.prefers?(d, ctx.gems, &1)))
+    end
+  end
+
+  # These are starting attacks and spells, not skill packages. The pinned
+  # catalogue, role, level, weapon and full build validation still apply.
+  @starters %{
+    "area" => ~w(BladeConduit BladeVortex WyvernFlameBreath ToxicDomain),
+    "melee" => ~w(LunarAssault FuriousSlam WingBlast BearFuryOfTheMountain WolfCrossSlash
+      ChargedSlash BloodiedBlade Perforate RollingSlam PerfectStrike IceStrike TempestFlurry FallingThunder
+      WhirlingSlash FangsOfFrost Rake ViperStrike ShadowAssault),
+    "ranged" => ~w(LightningArrow IceShot PoisonBurstArrow PermafrostBolts ExplosiveGrenade
+      FragmentationRounds LightningSpear Twister ExplosiveSpear EtherealKnives WhirlingBlades
+      RollingMagma OilBarrage MoltenBlast),
+    "caster" => ~w(Spark Fireball IceNova Volcano Bonestorm EssenceDrain Entangle
+      Contagion Frostbolt Arc),
+    "summons" => ~w(SkeletalSniper WolfPack SkeletalReaver SkeletalFrostMage SkeletalArsonist
+      SkeletalStormMage Unearth),
+    "totems" => ~w(ShockwaveTotem ArtilleryBallista RipwireBallista DarkEffigy),
+    "traps" => ~w(FreezingTrap FireTrap ElectrocutionTrap PoisonTrap ClusterTrap)
+  }
+
+  defp suggestions(%{draft: d} = ctx, fitted) do
+    index = Style.index(ctx)
+    required = Enum.any?(d.skills, fn key -> index[key] && index[key].style end)
+
+    cond do
+      required and fitted != [] ->
+        []
+
+      d.style == "hybrid" ->
+        hybrids(ctx)
+
+      true ->
+        known = Enum.map(fitted, &List.first(&1.skills))
+
+        for suffix <- Map.get(@starters, d.style, []),
+            key = "SkillGem" <> suffix,
+            key not in known,
+            skill = index[key],
+            skill.style == d.style and skill.minimum <= d.level,
+            is_nil(Yap.Explore.SkillConditions.condition(ctx.gems[key])),
+            Style.fits_weapon?(skill, d),
+            is_nil(d.form) or d.form == skill.form or d.style == "caster",
+            dir = starter(ctx, suffix, key),
+            [first | _] <- [variants(ctx, dir)],
+            do: first
+    end
+  end
+
+  defp starter(%{draft: d} = ctx, suffix, key) do
+    topic = Enum.find_value(Recipes.topics(), fn {id, _, main} -> if main == key, do: id end)
+
+    if topic in [nil, :viper, :companions] do
+      direction(ctx, suffix, d.ascendancy)
+    else
+      Sequences.options(d, topic)
+      |> Enum.find_value(fn recipe ->
+        dir = direction(ctx, {:skill, topic, recipe.id}, d.ascendancy)
+        if Style.matches?(ctx, dir) and Style.possible?(ctx, dir) and usable_level?(ctx, recipe), do: dir
+      end)
+    end
+  end
+
+  defp usable_level?(ctx, recipe) do
+    Enum.all?(recipe.steps, &((Progression.required(ctx.gems[&1.skill]) || 1) <= ctx.draft.level))
+  end
+
+  defp hybrids(%{draft: d} = ctx) do
+    for topic <- [
+          :volcano,
+          :cross_slash,
+          :twister,
+          :shockwave_totem,
+          :charged_slash,
+          :flame_wall,
+          :dark_effigy,
+          :companions
+        ],
+        topic != :dark_effigy or d.weapon in [nil, "wand", "sceptre", "staff"],
+        recipe <- Sequences.options(d, topic),
+        usable_level?(ctx, recipe),
+        dir = direction(ctx, {:skill, topic, recipe.id}, d.ascendancy),
+        Style.matches?(ctx, dir) and Style.possible?(ctx, dir),
+        do: dir
+  end
+
+  defp initial(%{draft: %{synergy: topic} = d} = ctx) when not is_nil(topic) do
     asc = d.ascendancy || Sequences.suggested(topic, d.class)
 
     Sequences.options(d, topic)
@@ -46,11 +160,12 @@ defmodule Yap.Explore.CharacterPlan.Directions do
     |> then(&prioritize(ctx, &1))
   end
 
-  def candidates(ctx) do
+  defp initial(ctx) do
     grant = Granted.focus(ctx)
     chains = Chains.candidates(ctx, grant)
 
     cond do
+      grant && grant.key in ["34817", "5817"] && ctx.draft.style != nil -> chains
       grant && chains == [] -> [Granted.direction(ctx, grant)]
       grant != nil -> chains
       chains == [] -> ordinary(ctx)
@@ -95,18 +210,31 @@ defmodule Yap.Explore.CharacterPlan.Directions do
         primary = direction(ctx, request, d.ascendancy || Sequences.suggested(topic, d.class))
         # A reviewed sequence owns its producers, not an unrelated
         # second attack. Keep all required skills in both alternatives.
-        other = Enum.reject(SkillRole.outputs(ctx, d.skills), &(&1 in primary.skills))
+        owned = if Style.matches?(ctx, primary), do: primary.skills, else: []
+        other = Enum.reject(requested_outputs(ctx), &(&1 in owned))
         prioritize(ctx, [primary | alternatives(ctx, seeds, other)])
 
-      companions >= 2 ->
+      companions >= 2 and d.style in [nil, "summons", "hybrid"] ->
         Enum.map(seeds, &Sequences.enrich(d, &1))
 
       true ->
         goals = if companions == 1 and length(d.skills) > 1, do: [], else: seeds
 
-        prioritize(ctx, alternatives(ctx, goals, SkillRole.outputs(ctx, d.skills)))
+        prioritize(ctx, alternatives(ctx, goals, requested_outputs(ctx)))
     end
   end
+
+  # A separate player attack or spell need not be the main damage source.
+  defp requested_outputs(%{draft: %{style: style} = d} = ctx) when style in ["summons", "totems"] do
+    index = Style.index(ctx)
+
+    case Enum.filter(d.skills, &match?(%{style: ^style}, index[&1])) do
+      [] -> SkillRole.outputs(ctx, d.skills)
+      keys -> Enum.sort(keys)
+    end
+  end
+
+  defp requested_outputs(ctx), do: SkillRole.outputs(ctx, ctx.draft.skills)
 
   defp alternatives(%{draft: d} = ctx, seeds, outputs) do
     outputs
@@ -152,7 +280,7 @@ defmodule Yap.Explore.CharacterPlan.Directions do
   end
 
   defp possible_outputs([_, _ | _] = keys, ctx) do
-    if Draft.pin_effects(ctx, Draft.objective(ctx.draft))[:no_damage_over_time] == 1 do
+    if Map.get(Draft.pin_effects(ctx, Draft.objective(ctx.draft)), :no_damage_over_time, 0) > 0 do
       hits = Enum.filter(keys, fn key -> Enum.any?(ctx.gems[key]["parts"], &("Hit" in &1["types"])) end)
       if hits == [], do: keys, else: hits
     else
@@ -204,7 +332,7 @@ defmodule Yap.Explore.CharacterPlan.Directions do
 
       {:skill, :essence_drain, _} = requested ->
         flags = Draft.pin_effects(ctx, Draft.objective(d))
-        if flags[:no_damage_over_time] != 1, do: requested
+        if Map.get(flags, :no_damage_over_time, 0) <= 0 and Map.get(flags, :only_fire, 0) <= 0, do: requested
 
       other ->
         other
@@ -258,7 +386,7 @@ defmodule Yap.Explore.CharacterPlan.Directions do
 
       topic == :volcano and converted?(ctx, Recipes.main(topic), asc) ->
         weights = Map.put(dir.weights, :chaos_damage, 10)
-        weights = if id == :channel, do: Map.delete(weights, :fire_damage), else: weights
+        weights = if id == :magma, do: weights, else: Map.delete(weights, :fire_damage)
         %{dir | weights: weights}
 
       true ->
@@ -378,16 +506,22 @@ defmodule Yap.Explore.CharacterPlan.Directions do
 
   # A grant stays available if its optional attack or Banner does
   # not fit the player's weapon, level or Spirit budget.
-  def variants(%{draft: %{skills: []}}, %{grant: grant, skills: [_ | _]} = dir)
-      when grant.effect in ["SquireCompanionPlayer", "BloodstalkerPlayer", "IntoTheShadowsPlayer"] do
+  def variants(ctx, dir) do
+    ctx
+    |> alternatives(dir)
+    |> Enum.filter(&(Style.matches?(ctx, &1) and Style.possible?(ctx, &1)))
+  end
+
+  defp alternatives(%{draft: %{skills: []}}, %{grant: grant, skills: [_ | _]} = dir)
+       when grant.effect in ["SquireCompanionPlayer", "BloodstalkerPlayer", "IntoTheShadowsPlayer"] do
     fallback = %{dir | skills: [], switch: "Choose your own attack for the equipped weapon."}
     [dir, fallback]
   end
 
   # Lightning Spear is a suggestion. The requested weapon, utilities and
   # companion types must still be usable when the suggested attack cannot fit.
-  def variants(ctx, %{mechanic: key, skills: ["SkillGemLightningSpear" | companions]} = dir)
-      when key in [:two, :three] do
+  defp alternatives(ctx, %{mechanic: key, skills: ["SkillGemLightningSpear" | companions]} = dir)
+       when key in [:two, :three] do
     case {"SkillGemLightningSpear" in ctx.draft.skills, blocks?(ctx, [:no_elemental_damage, :no_projectile_attacks])} do
       {true, true} ->
         [%{dir | links: []}]
@@ -405,17 +539,17 @@ defmodule Yap.Explore.CharacterPlan.Directions do
 
   # Auto suggestions can step down to the reviewed single skill if
   # the selected equipment or a passive prevents the interaction.
-  def variants(
-        %{draft: %{synergy: nil, mechanic: nil, skills: []} = d} = ctx,
-        %{sequence: {topic, id}, mechanic: nil} = dir
-      ) do
+  defp alternatives(
+         %{draft: %{synergy: nil, mechanic: nil, skills: []} = d} = ctx,
+         %{sequence: {topic, id}, mechanic: nil} = dir
+       ) do
     case Recipes.get(topic, d.scenario, id).fallback do
       nil -> [dir]
       simpler -> [dir, direction(ctx, {:skill, topic, simpler}, dir.branch)]
     end
   end
 
-  def variants(_, dir), do: [dir]
+  defp alternatives(_, dir), do: [dir]
 
   defp blocks_elemental?(ctx), do: blocks?(ctx, [:no_elemental_damage])
 
@@ -475,39 +609,19 @@ defmodule Yap.Explore.CharacterPlan.Directions do
   end
 
   defp converted?(ctx, id, asc) do
-    with %{fire_spell_chaos: 1} = pins <- Draft.pin_effects(ctx, %{ascendancy: asc, pins: ctx.draft.pins}),
+    with %{fire_spell_chaos: n} = pins when n > 0 <- Draft.pin_effects(ctx, %{ascendancy: asc, pins: ctx.draft.pins}),
          %{"id" => key} <- ctx.gems[id] do
       scaling = Scaling.fetch(ctx.draft.gem_revision, [key])
-      elemental_spell(scaling, key, pins) == :converted
+      SkillRole.elemental_spell(scaling, key, pins) == :converted
     else
       _ -> false
     end
   end
 
-  # A curse can carry every elemental tag. Use the actual base ranges
-  # for both the suggested weight and the final reminder to the player.
-  @elemental_ranges ~w(spell_minimum_base_fire_damage spell_minimum_base_cold_damage spell_minimum_base_lightning_damage)
-
-  def elemental_spell(scaling, id, totals) do
-    ranges =
-      for effect <- scaling[id]["effects"] || [],
-          effect["active_skill"]["is_manually_casted"] == true,
-          types = effect["active_skill"]["types"] || [],
-          "Spell" in types and "Minion" not in types,
-          set <- effect["stat_sets"],
-          %{"id" => key} <- set["static"]["stats"] || [],
-          key in @elemental_ranges,
-          do: {key, "Fire" in types}
-
-    cond do
-      ranges == [] -> nil
-      totals[:fire_spell_chaos] == 1 and {"spell_minimum_base_fire_damage", true} in ranges -> :converted
-      true -> :elemental
-    end
-  end
-
-  defp skill_weights("SkillGemPoisonBurstArrow", _),
+  defp skill_weights(id, _) when id in ~w(SkillGemViperStrike SkillGemPoisonBurstArrow),
     do: %{poison: 10, physical_damage: 6, duration: 5, evasion_percent: 4}
+
+  defp skill_weights("SkillGemPoisonTrap", _), do: %{poison: 10, duration: 5, evasion_percent: 4}
 
   defp skill_weights(_, tags) do
     main =
@@ -540,11 +654,13 @@ defmodule Yap.Explore.CharacterPlan.Directions do
   def setup(ctx, direction) do
     %{draft: d, tree: tree, sources: sources, gems: gems} = ctx
     skills = Enum.uniq(direction.skills ++ Enum.sort(d.skills))
+    skills = Sequences.complete(ctx, skills)
     branch = direction.branch
     base = Draft.objective(d)
     travel = Objective.new(tree, d.class, %{}).travel
     effects = Draft.effects(ctx, %{base | ascendancy: branch})
-    weights = Sequences.priorities(direction, effects)
+    preferred = %{direction | weights: Style.weights(d, direction.weights, effects)}
+    weights = preferred |> Sequences.priorities(effects) |> converted_priorities(ctx, preferred, effects)
     goal = %{base | ascendancy: branch, weights: Map.merge(weights, d.weights), travel: travel}
 
     with {:ok, goal, grants, squire} <- Granted.setup(ctx, goal, direction),
@@ -572,6 +688,19 @@ defmodule Yap.Explore.CharacterPlan.Directions do
        }}
     end
   end
+
+  # Apply the inferred damage preference after conversion. Explicit
+  # weights are merged later and the magma sequence retains a fire attack.
+  defp converted_priorities(weights, ctx, %{skills: [key | _]} = dir, %{fire_spell_chaos: n}) when n > 0 do
+    if Map.has_key?(weights, :fire_damage) and converted?(ctx, key, dir.branch) do
+      weights = Map.update(weights, :chaos_damage, weights.fire_damage, &max(&1, weights.fire_damage))
+      if dir[:sequence] == {:volcano, :magma}, do: weights, else: Map.delete(weights, :fire_damage)
+    else
+      weights
+    end
+  end
+
+  defp converted_priorities(weights, _, _, _), do: weights
 
   defp additional_permission(main, skills, grants) do
     count = Enum.count(skills, &(&1 in @companions)) + Enum.count(grants, &Grants.companion?/1)
@@ -704,6 +833,7 @@ defmodule Yap.Explore.CharacterPlan.Directions do
               length(hd(current)["supports"]) == 2 -> {:halt, current}
               is_nil(gem) or gem["lineage"] or not is_nil(gem["spirit"]) -> {:cont, current}
               not minions and "Minion Pact" in gem["families"] -> {:cont, current}
+              incompatible_crit?(gem, ctx) -> {:cont, current}
               unsuitable?(gem, ctx.effects) -> {:cont, current}
               legal?(tree, gems, proposed) -> {:cont, proposed}
               true -> {:cont, current}
@@ -718,6 +848,11 @@ defmodule Yap.Explore.CharacterPlan.Directions do
     end
   end
 
+  defp incompatible_crit?(gem, %{draft: d}) do
+    (d.ascendancy == "Sorceress1" or Enum.any?([:critical_damage, :critical_unique], &(Map.get(d.weights, &1, 0) > 0))) and
+      "Controlled Destruction" in gem["families"]
+  end
+
   defp summons_minion?(gem) do
     Enum.any?(gem["parts"], fn %{"types" => types} ->
       "Companion" in types or ("CreatesMinion" in types and "Offering" not in types)
@@ -728,27 +863,29 @@ defmodule Yap.Explore.CharacterPlan.Directions do
   # Leave charge and Combo packages to sequences with an explicit producer.
   defp unsuitable?(gem, effects) do
     elemental =
-      effects[:no_elemental_damage] == 1 and Enum.any?(gem["tags"], &(&1 in ~w(Cold Fire Lightning Elemental)))
+      Map.get(effects, :no_elemental_damage, 0) > 0 and
+        Enum.any?(gem["tags"], &(&1 in ~w(Cold Fire Lightning Elemental)))
 
     elemental or
       Enum.any?(gem["families"], fn
         "Elemental Armament" ->
-          effects[:no_elemental_damage] == 1
+          Map.get(effects, :no_elemental_damage, 0) > 0
 
         "Arcane Surge" ->
-          effects[:no_mana] == 1
+          Map.get(effects, :no_mana, 0) > 0
 
         key when key in ["Brutality", "Lightning Attunement", "Cold Attunement"] ->
-          effects[:only_fire] == 1
+          Map.get(effects, :only_fire, 0) > 0
 
         key when key in ["Freeze", "Ice Bite", "Cold Exposure", "Electrocute"] ->
-          effects[:no_elemental_ailments] == 1 or effects[:no_immobilise] == 1 or effects[:only_fire] == 1
+          Map.get(effects, :no_elemental_ailments, 0) > 0 or Map.get(effects, :no_immobilise, 0) > 0 or
+            Map.get(effects, :only_fire, 0) > 0
 
         key when key in ["Shock", "Ignite", "Innervate", "Fire Exposure", "Lightning Exposure"] ->
-          effects[:no_elemental_ailments] == 1
+          Map.get(effects, :no_elemental_ailments, 0) > 0
 
         "Pin" ->
-          effects[:no_immobilise] == 1 or effects[:only_fire] == 1
+          Map.get(effects, :no_immobilise, 0) > 0 or Map.get(effects, :only_fire, 0) > 0
 
         key when key in ["Combo Finisher", "Perpetual Charge", "Verglas"] ->
           true

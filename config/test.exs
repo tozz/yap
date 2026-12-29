@@ -4,6 +4,9 @@ import Config
 config :bcrypt_elixir, :log_rounds, 1
 config :yap, :password_check_min_ms, 10
 
+# Exercise the same supervised solver with a short refinement pass in LiveView tests.
+config :yap, Yap.Explore.CharacterPlan.Searches, rounds: 1
+
 # Configure your database
 #
 # The MIX_TEST_PARTITION environment variable can be used

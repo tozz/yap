@@ -10,7 +10,7 @@ Pick a skill to improve and an encounter. YAP shows a short sequence, the suppor
 
 **Make the charge source explicit.** Combat Frenzy reserves 30 base Spirit in both bundled catalogues. Pin on Whirling Slash lets physical hits build Pin in place of Stun. Chainsting lets all hit damage from the spear build Pin, so the planner skips the extra support. A Pin can grant a charge when [Combat Frenzy](https://poe2db.tw/us/Combat_Frenzy) is ready. You still need enough damage to reach the enemy’s threshold. The interval varies with gem level. The Prisoner’s Manacles prevent Pin.
 
-Choose **Plan a character → Huntress** and set **Build around** to **Twister**. Pick an encounter and select **Find build directions → Ignited Ground**. Expand **How to play** for all four skills and the order to use them. Save a private build to keep the steps in Notes. You can also require the three active skills in any order. The planner supplies Combat Frenzy. Check your actual Spirit budget, timing, ground position and charge generation in game.
+Choose **Plan a character → Huntress → Amazon → Ranged attacks → Spear**. Open **Skills, mechanics, passives & priorities**. Search **Mechanic or combo** for **Twister**. Pick an encounter and select **Find build directions → Ignited Ground**. Expand **How to play** for all four skills and the order to use them. Save a private build to keep the steps in Notes. You can also require the three active skills in any order. The planner supplies Combat Frenzy. Check your actual Spirit budget, timing, ground position and charge generation in game.
 
 ### Why the names matter
 
@@ -58,7 +58,7 @@ The server [works backwards from each outcome](../lib/yap/calculations/synergies
 
 ## Reviewed starting points
 
-All ten starting classes have a suggested interaction. **Build around** offers 31 sequences in twelve skill groups. You can try any group on another compatible class. Generic suggestions outside these groups still rely on gem tags, valid links and catalogue recommendations.
+All ten starting classes have a suggested interaction. Search **Mechanic or combo** by skill, effect or unique. You can try any group on another compatible class. Generic suggestions outside these groups still rely on gem tags, valid links and catalogue recommendations.
 
 **Physical Assassin** can use Shroud before [Whirling Blades](https://poe2db.tw/us/Whirling_Blades) or build toward [Eclipse](https://poe2db.tw/us/Eclipse). The second sequence can use [Dark Fortune](https://poe2db.tw/us/Dark_Fortune) when the usual [Grim Bargain](https://poe2db.tw/us/Grim_Bargain) setup would lack Spirit or critical hits. Inspect the [combat check](explore-interactions.md) to see how quickly the chosen setup can start.
 
@@ -76,6 +76,10 @@ Alongside those two groups and Huntress with Twister, the following combinations
 | Sorceress | Cast [Ice Nova](https://poe2db.tw/us/Ice_Nova) near a travelling Frostbolt. | Check where the nova originates. A missed projectile changes the area it covers. |
 | Warrior | Place Jagged Ground with Earthquake and hit it with [Shockwave Totem](https://poe2db.tw/us/Shockwave_Totem). | The totem cannot create the ground it erupts. |
 | Druid | Hit an active Volcano with [Rolling Magma](https://poe2db.tw/us/Rolling_Magma). | This projectile triggers an eruption through an explicit exception. Check form and weapon access. |
+| Werewolf | Use Pounce to mark the target, then Cross Slash. | The target must still carry the Mark when both gouges hit. |
+| Bear or quarterstaff | Hit Volcano with Furious Slam or Falling Thunder. | The slam must overlap the active Volcano. |
+| Totems | Inflict the Essence Drain debuff, then use Dark Effigy. | The target needs an active chaos damage over time debuff. |
+| Projectile attacks | Send Ethereal Knives, Lightning Arrow or Permafrost Bolts through Flame Wall. | The projectile must cross the wall and be able to deal fire damage. |
 | Monk | Consume Shock with [Siphoning Strike](https://poe2db.tw/us/Siphoning_Strike), then spend the Power Charge on [Falling Thunder](https://poe2db.tw/us/Falling_Thunder). | The two skills alone leave the initial Shock unresolved. |
 | Duelist | Hold [Bloodied Blade](https://poe2db.tw/us/Bloodied_Blade) into Ready Stance and use [Charged Slash](https://poe2db.tw/us/Charged_Slash). | Attacking before the stance starts gives a frontal slash. Blood and Sand both count as Ready Stance. |
 

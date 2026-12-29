@@ -53,7 +53,7 @@
       }
       .intro {
         max-width: 47ch;
-        margin-block: 0.625rem 1.75rem;
+        margin-block: 0.5rem 1.25rem;
         font-size: 1.0625rem;
       }
       fieldset {
@@ -68,6 +68,12 @@
         display: grid;
         grid-template-columns: repeat(2, minmax(0, 1fr));
         gap: 1rem;
+      }
+      .pair .form-element {
+        min-width: 0;
+      }
+      .pair:has(#character-form) > :last-child {
+        grid-column: 1 / -1;
       }
       .allowance {
         grid-template-columns: repeat(3, minmax(0, 1fr));
@@ -123,6 +129,13 @@
       .omitted {
         margin-top: 0.75rem;
         font-size: 0.9375rem;
+      }
+      .waiting {
+        width: 100%;
+        height: clamp(26rem, 100dvh - 16rem, 64rem);
+        object-fit: cover;
+        object-position: 50% 25%;
+        mask-image: linear-gradient(0deg, var(--color-clear), var(--color-text) 36%);
       }
       .controls {
         h2 {
@@ -304,6 +317,90 @@
           flex-basis: 100%;
           padding: 0.5rem 0.75rem;
         }
+        .waiting {
+          height: clamp(16rem, 42dvh, 30rem);
+        }
+      }
+    }
+  }
+
+  @scope (.character-search) {
+    @layer defaults {
+      :scope {
+        min-width: 0;
+        padding-block: 0.875rem;
+        font-variant-numeric: tabular-nums;
+        border-top: 2px solid var(--color-primary-soft-border);
+      }
+    }
+
+    @layer elements {
+      .status,
+      dl > div {
+        display: flex;
+        gap: 0.75rem;
+        align-items: center;
+      }
+      h2 {
+        font-size: 1.5rem;
+        line-height: 1.25;
+      }
+      .elapsed,
+      dd {
+        margin-left: auto;
+        font-size: 1.125rem;
+        font-weight: 600;
+        color: var(--color-primary);
+      }
+      p {
+        margin-top: 0.75rem;
+        color: var(--color-text-muted);
+        text-wrap: pretty;
+      }
+      dl {
+        padding-block: 0.75rem;
+        margin-block: 1.25rem;
+        border-block: 1px solid var(--color-border);
+        > div {
+          padding-block: 0.25rem;
+        }
+      }
+      .changes strong {
+        display: block;
+        color: var(--color-text);
+      }
+      .candidate {
+        h3 {
+          margin: 0;
+          font-size: 1.5rem;
+          color: var(--color-text);
+        }
+        p:first-of-type {
+          margin-top: 0.25rem;
+          color: var(--color-primary);
+        }
+      }
+      .form-actions {
+        margin-top: 1.25rem;
+      }
+      .return {
+        margin-top: 1rem;
+        font-size: 0.9375rem;
+      }
+    }
+
+    @layer states {
+      @media (width < 56rem) {
+        :scope {
+          grid-row: 1;
+        }
+        dl {
+          display: flex;
+          gap: 1rem;
+          justify-content: space-between;
+          padding-block: 0.375rem;
+          margin-block: 0.875rem;
+        }
       }
     }
   }
@@ -338,7 +435,7 @@
       }
       #plan-search {
         display: grid;
-        grid-template-columns: minmax(7rem, 1fr) minmax(0, 2fr);
+        grid-template-columns: minmax(11.25rem, 2fr) minmax(0, 3fr);
         gap: 0.75rem;
         margin-block: 0.875rem;
       }

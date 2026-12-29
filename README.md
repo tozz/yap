@@ -235,15 +235,17 @@ To try the [Poison Assassin example](test/yap/explore/upgrades_test.exs), equip 
 
 ### Plan a character
 
-Sign in and choose **My builds → Plan a character**, or select a class and tree version in the class picker. Start from a class alone or set an Ascendancy, mechanic, required skills, passives and priorities. Compare set I trees, links and Gear targets. Save a direction as a new private build, with or without suggested milestones.
+Sign in and choose **My builds → Plan a character**, or select a class and tree version in the class picker. Choose an Ascendancy and play style. Pick a weapon and form or let YAP choose. Refine the search with a preferred damage type, encounter, required skills, passives or priorities. Compare set I trees, links and Gear targets. Save a direction as a new private build, with or without suggested milestones.
+
+**Find build directions** runs in the background. Inspect the first verified trees as the search compares other paths and clusters. **Use results so far** ends the search and opens the results for review. **Cancel search** returns to the draft. You can leave and return through **My builds**. The server keeps the latest unsaved search for up to 30 minutes after completion. Restarting the server clears it.
 
 Use **Item rules** in the [character planner](docs/explore-new-character.md) or an existing build’s Explore workspace to exclude unavailable items, require specific pieces and reuse private exclusion lists. **Solo self-found** keeps unowned uniques in optional previews. An exclusion applies even if the collection includes a copy.
 
-For a physical Assassin, try **Shadow → Whirling Blades**. For a companion-led Knight, choose **Duelist → Knight → Summon Squire**. The [character planner](docs/explore-new-character.md) separates player skills from companion targets and checks the level of each proposed gem.
+Try **Druid → Shaman → Melee → Talisman → Werewolf** with Cold, or **Druid → Oracle → Spellcasting → Talisman → Wyvern** with Fire. For a Poison Assassin choose **Shadow → Assassin → Melee → Dagger**, then search for Plaguefinger under **Mechanic or combo**. For a dagger Monk, try **Acolyte of Chayula → Hybrid → Dagger** against a boss. The [character planner](docs/explore-new-character.md) separates player skills from companion targets and checks the level of each proposed gem.
 
-For a complete example choose **Huntress → Build around → Twister**. Pick **Packs** or **Boss without adds**, find directions, then select **Ignited Ground**. Expand **How to play** to inspect the four skills, their links and the conditions for the first charge. The planner supplies these skills in addition to your required picks. The numbered instructions are saved to Notes.
+For a complete example choose **Huntress → Amazon → Ranged attacks → Spear**. Open **Skills, mechanics, passives & priorities** and choose **Mechanic or combo → Twister**. Pick **Packs** or **Boss without adds**, find directions, then select **Ignited Ground**. Expand **How to play** to inspect the four skills, their links and the conditions for the first charge. The planner supplies these skills in addition to your required picks. The numbered instructions are saved to Notes.
 
-The [skill guide](docs/explore-skill-synergies.md) covers twelve skill groups across the ten starting classes. You can try any group with a different class. The encounter affects reviewed sequences and support suggestions. Other directions still use gem tags and catalogue recommendations.
+The [skill guide](docs/explore-skill-synergies.md) covers reviewed interactions across all ten starting classes. You can try any group with a different class. The encounter affects reviewed sequences and support suggestions. Other directions still use gem tags and catalogue recommendations.
 
 ### Plan progression
 

@@ -1,10 +1,9 @@
 defmodule YapWeb.CharacterLive do
   use YapWeb, :live_view
 
-  alias Yap.Calculations.{Grants, Mechanics, Squire}
+  alias Yap.Calculations.{Grants, Squire}
   alias Yap.Calculations.Synergies.Recipes
-  alias Yap.Explore.CharacterPlan
-  alias Yap.Explore.CharacterPlan.Draft
+  alias Yap.Explore.CharacterPlan.{Draft, Job, Searches, Style}
   alias YapWeb.CharacterLive.Options
   alias YapWeb.ExploreLive.{Encounter, ItemRules, Passives, RouteMap}
 
@@ -15,70 +14,129 @@ defmodule YapWeb.CharacterLive do
   @impl true
   def mount(params, _, socket) do
     scope = socket.assigns.current_scope
-    if connected?(socket), do: Yap.Stash.Season.subscribe(scope)
-    class = Map.get(params, "class", "Shadow")
 
-    with {:ok, draft} <- Draft.open(scope, class, params["revision"]),
+    if connected?(socket) do
+      Yap.Stash.Season.subscribe(scope)
+      Searches.subscribe(scope)
+    end
+
+    with {:ok, draft} <- open(scope, params),
          {:ok, ctx} <- Draft.load(scope, draft) do
-      mechanics = for {key, label, _} <- Mechanics.outcomes(), do: {label, to_string(key)}
-
-      skills =
-        for {key, label, id} <- Recipes.topics() do
-          GameTips.option(label, "skill:#{key}", GameTips.gem(draft.gem_revision, id))
-        end
-
       {:ok,
        socket
        |> assign(
          page_title: "Plan a character",
-         classes: Enum.sort(Map.keys(ctx.tree.classes)),
-         limits: ctx.tree.limits,
-         directions_menu: [{"Suggest a direction", ""}, {"Skill sequences", skills}, {"Mechanics", mechanics}],
+         styles: [{"Choose a play style", ""} | Style.styles()],
+         damage_options: [{"No preference", ""} | Style.damage()],
          encounters: for({key, label} <- Recipes.scenarios(), do: {label, to_string(key)}),
          job: nil,
+         search_id: nil,
+         requested_revision: params["revision"],
          kind: "skill",
          query: "",
          page: 0,
          identity_suffix: ""
        )
-       |> configure(ctx)
-       |> reset_results()}
+       |> reset_results()
+       |> configure(ctx)}
     else
       _ ->
         {:ok, socket |> put_flash(:error, Options.message(:catalogue)) |> redirect(to: ~p"/builds")}
     end
   end
 
+  defp open(scope, params) do
+    case Searches.get(scope, params["search"]) do
+      {:ok, job} -> {:ok, job.draft}
+      _ -> Draft.open(scope, Map.get(params, "class", "Shadow"), params["revision"])
+    end
+  end
+
   @impl true
+  def handle_params(%{"search" => id}, _, %{assigns: %{search_id: id}} = socket) when is_binary(id) do
+    {:noreply, socket}
+  end
+
+  def handle_params(%{"search" => id}, _, socket) do
+    scope = socket.assigns.current_scope
+    socket = socket |> detach() |> reset_results()
+
+    with {:ok, job} <- Searches.get(scope, id),
+         {:ok, ctx} <- Draft.load(scope, job.draft) do
+      socket = if socket.assigns.draft == job.draft, do: socket, else: configure(socket, ctx)
+      socket = assign(socket, search_id: id)
+
+      cond do
+        socket.assigns.inventory_version == :unavailable -> {:noreply, retry(socket, :inventory)}
+        job.version != socket.assigns.inventory_version -> {:noreply, retire_preview(socket, :stale)}
+        Job.running?(job) -> {:noreply, follow(socket, job)}
+        true -> {:noreply, completed(socket, job)}
+      end
+    else
+      _ -> {:noreply, assign(socket, error: Options.message(:expired))}
+    end
+  end
+
+  def handle_params(params, _, socket), do: {:noreply, assign(socket, requested_revision: params["revision"])}
+
+  @impl true
+  def handle_info({:search_progress, id, job}, %{assigns: %{job: {:directions, id}}} = socket) do
+    {:noreply, update_search(socket, job)}
+  end
+
+  def handle_info({:search_progress, _, _}, socket), do: {:noreply, socket}
+
+  def handle_info(:character_search_changed, %{assigns: s} = socket) do
+    # The progress listener ends when results are ready. Keep watching for
+    # expiry or another tab saving, discarding or replacing the preview.
+    case s.search_id do
+      nil ->
+        {:noreply, refresh_resume(socket)}
+
+      id ->
+        case Searches.latest(s.current_scope) do
+          %{id: ^id} -> {:noreply, socket}
+          _ -> {:noreply, retire_preview(socket, :discarded)}
+        end
+    end
+  end
+
   def handle_info(:stash_changed, socket) do
     s = socket.assigns
-    {version, levels, stash} = collection(s.current_scope, s.draft)
-
-    socket =
-      cond do
-        version == s.inventory_version -> socket
-        version == :unavailable -> retire_preview(socket, :inventory)
-        s.inventory_version == :unavailable -> assign(socket, error: nil)
-        s.job || s.selected || s.fallback || s.issues != [] -> retire_preview(socket, :stale)
-        true -> socket
-      end
+    socket = socket |> refresh_collection() |> refresh_resume()
+    version = socket.assigns.inventory_version
 
     {:noreply,
-     assign(socket, inventory_version: version, stash: stash, levels: levels, owned: MapSet.new(Map.keys(levels)))}
+     cond do
+       version == s.inventory_version -> socket
+       version == :unavailable -> retry(socket, :inventory)
+       s.inventory_version == :unavailable -> assign(socket, error: nil, settings_error: nil)
+       s.job || s.selected || s.fallback || s.issues != [] -> retire_preview(socket, :stale)
+       true -> socket
+     end}
   end
 
   def handle_info({:stage_edits, id, fields}, %{assigns: s} = socket) do
     if s.ticket && id == "character-progression-#{s.ticket}" do
-      {:noreply, update(socket, :stage_edits, &Map.put(&1, s.index, fields))}
+      {:noreply, update(socket, :stage_edits, &Map.put(&1, s.selected.plan["id"], fields))}
     else
       {:noreply, socket}
     end
   end
 
+  defp refresh_resume(%{assigns: %{resume: nil}} = socket), do: socket
+
+  defp refresh_resume(%{assigns: s} = socket) do
+    case Searches.latest(s.current_scope) do
+      %{id: id} = latest when id == s.resume.id -> assign(socket, resume: latest)
+      _ -> assign(socket, resume: nil, error: s.error || Options.message(:discarded))
+    end
+  end
+
   defp retire_preview(socket, reason) do
     s = socket.assigns
-    socket = if s.job, do: cancel_async(socket, s.job), else: socket
-    retired = socket |> reset_results() |> assign(job: nil, error: Options.message(reason))
+    socket = if reason == :discarded, do: leave(socket), else: discard(socket)
+    retired = socket |> reset_results() |> assign(error: Options.message(reason))
 
     # Keep the alternative goal available after retiring a drop-only preview.
     # The fallback handler will rerun its search with the current inventory.
@@ -90,24 +148,36 @@ defmodule YapWeb.CharacterLive do
   end
 
   @impl true
-  def handle_event("cancel", _, %{assigns: %{job: job}} = socket) when not is_nil(job) do
-    {:noreply, socket |> cancel_async(job) |> assign(job: nil)}
+  def handle_event("cancel", %{"search" => id}, %{assigns: %{search_id: id}} = socket) when is_binary(id) do
+    {:noreply, socket |> discard() |> reset_results()}
   end
 
-  def handle_event(_, _, %{assigns: %{job: job}} = socket) when not is_nil(job), do: {:noreply, socket}
+  def handle_event("finish", %{"search" => id}, %{assigns: %{job: {:directions, id}}} = socket) do
+    Searches.finish(socket.assigns.current_scope, id)
+    {:noreply, socket}
+  end
+
+  def handle_event(event, _, %{assigns: %{job: job}} = socket)
+      when not is_nil(job) and event not in ~w(choose inspect uninspect allocated), do: {:noreply, socket}
+
+  def handle_event("recover-draft", _, %{assigns: %{search_id: id}} = socket) when is_binary(id), do: {:noreply, socket}
 
   # LiveView replays forms independently on reconnect. Recover one
   # account-bound draft, never a partial form, result or inventory.
   def handle_event("recover-draft", %{"token" => token}, socket) when is_binary(token) do
     scope = socket.assigns.current_scope
-    revision = socket.assigns.draft.revision
+    requested = socket.assigns.requested_revision
 
-    with {:ok, %Draft{revision: ^revision} = saved} <-
+    with {:ok, %Draft{} = saved} <-
            Phoenix.Token.decrypt(socket, @recovery_salt, token, max_age: 86_400),
+         true <- is_nil(requested) or requested == saved.revision,
          draft = struct(Draft, Map.from_struct(saved)),
          {:ok, ctx} <- Draft.load(scope, draft),
          :ok <- Draft.validate(ctx) do
-      {:noreply, socket |> reset_results() |> configure(ctx)}
+      recovered = socket |> reset_results() |> configure(ctx)
+
+      {:noreply,
+       assign(recovered, error: recovered.assigns.error || socket.assigns.error, resume: socket.assigns.resume)}
     else
       _ -> {:noreply, assign(socket, error: "Couldn’t restore your draft. Check your selections before planning.")}
     end
@@ -116,21 +186,18 @@ defmodule YapWeb.CharacterLive do
       {:noreply, assign(socket, error: Options.message(:database))}
   end
 
-  def handle_event("edit", _, socket), do: {:noreply, socket |> reset_results() |> configure(context(socket))}
+  def handle_event("edit", _, socket),
+    do: {:noreply, socket |> discard() |> reset_results() |> configure(context(socket))}
 
-  def handle_event("settings", fields, socket), do: edit(socket, {:settings, fields})
+  def handle_event("settings", fields, socket), do: edit(socket, {:settings, Map.delete(fields, "mechanic")})
 
-  def handle_event("generate", fields, socket), do: edit(socket, {:settings, fields}, :run)
+  def handle_event("generate", fields, socket), do: edit(socket, {:settings, Map.delete(fields, "mechanic")}, :run)
 
   def handle_event("fallback", %{"token" => token}, %{assigns: %{ticket: token, fallback: %{} = choice}} = socket)
       when is_binary(token) do
-    {:ok, ctx} = Draft.load(socket.assigns.current_scope, choice.draft)
-    socket = socket |> reset_results() |> configure(ctx)
-
-    if socket.assigns.inventory_version == choice.inventory_version do
-      {:noreply, socket |> assign(choices: [choice], directions: Options.directions(ctx, [choice])) |> select(0)}
-    else
-      {:noreply, generate(socket)}
+    case Draft.load(socket.assigns.current_scope, choice.draft) do
+      {:ok, ctx} -> {:noreply, socket |> reset_results() |> configure(ctx) |> generate()}
+      _ -> {:noreply, assign(socket, error: Options.message(:catalogue))}
     end
   end
 
@@ -145,7 +212,7 @@ defmodule YapWeb.CharacterLive do
   end
 
   def handle_event("search", %{"kind" => kind, "query" => query}, socket)
-      when kind in ["skill", "passive", "goal"] and is_binary(query) and byte_size(query) <= 320 do
+      when kind in ["skill", "focus", "passive", "goal"] and is_binary(query) and byte_size(query) <= 320 do
     {:noreply, socket |> assign(kind: kind, query: query, page: 0, preference_error: nil) |> search(context(socket))}
   end
 
@@ -162,8 +229,16 @@ defmodule YapWeb.CharacterLive do
     {:noreply, socket |> assign(page: page) |> search(context(socket))}
   end
 
-  def handle_event("add", %{"kind" => kind, "key" => key} = params, socket) do
+  def handle_event("add", %{"key" => "grant:" <> _}, %{assigns: %{draft: %{ascendancy: nil}}} = socket) do
+    {:noreply, assign(socket, preference_error: Options.message(:ascendancy))}
+  end
+
+  def handle_event("add", %{"kind" => kind, "key" => key} = params, socket)
+      when is_binary(key) and byte_size(key) <= 160 do
     case kind do
+      "focus" ->
+        edit(socket, {:focus, key})
+
       "skill" ->
         case key do
           "grant:" <> _ -> edit(socket, {:grant, key, Map.get(params, "option", true)})
@@ -187,10 +262,24 @@ defmodule YapWeb.CharacterLive do
 
   def handle_event("remove", %{"kind" => kind, "key" => key}, socket) do
     case kind do
-      "skill" -> edit(socket, {:remove_skill, key})
-      "passive" -> edit(socket, {:unpin, key})
-      "goal" -> edit(socket, {:weight, key, 0})
-      _ -> {:noreply, socket}
+      "focus" ->
+        if added?(kind, key, socket.assigns.draft) do
+          edit(socket, {:focus, ""})
+        else
+          {:noreply, socket}
+        end
+
+      "skill" ->
+        edit(socket, {:remove_skill, key})
+
+      "passive" ->
+        edit(socket, {:unpin, key})
+
+      "goal" ->
+        edit(socket, {:weight, key, 0})
+
+      _ ->
+        {:noreply, socket}
     end
   end
 
@@ -205,11 +294,11 @@ defmodule YapWeb.CharacterLive do
     end
   end
 
-  def handle_event("choose", %{"index" => text}, socket) do
-    case Enum.find(socket.assigns.directions, &(to_string(&1.index) == text)) do
+  def handle_event("choose", %{"id" => id}, socket) do
+    case Enum.find(socket.assigns.directions, &(&1.id == id)) do
       nil -> {:noreply, socket}
-      %{index: index} when index == socket.assigns.index -> {:noreply, socket}
-      option -> {:noreply, select(socket, option.index)}
+      %{index: index} when index == socket.assigns.index -> {:noreply, assign(socket, picked: true)}
+      option -> {:noreply, socket |> assign(picked: true) |> select(option.index)}
     end
   end
 
@@ -217,7 +306,7 @@ defmodule YapWeb.CharacterLive do
       when is_map(names) do
     case names[ticket] do
       name when is_binary(name) and byte_size(name) <= 256 ->
-        {:noreply, update(socket, :stage_edits, &put_in(&1, [s.index, :name], name))}
+        {:noreply, update(socket, :stage_edits, &put_in(&1, [s.selected.plan["id"], :name], name))}
 
       _ ->
         {:noreply, socket}
@@ -246,7 +335,7 @@ defmodule YapWeb.CharacterLive do
 
   def handle_event("save", %{"name" => names}, %{assigns: %{selected: %{} = choice} = s} = socket)
       when is_map(names) do
-    case CharacterPlan.save(s.current_scope, s.draft, choice, names[s.ticket]) do
+    case Searches.save(s.current_scope, s.search_id, choice, names[s.ticket]) do
       {:ok, id} -> {:noreply, redirect(socket, to: ~p"/builds/#{id}")}
       {:error, reason} -> {:noreply, assign(socket, error: Options.message(reason))}
     end
@@ -263,13 +352,18 @@ defmodule YapWeb.CharacterLive do
     case Draft.change(s.current_scope, s.draft, action) do
       {:ok, draft} ->
         {:ok, ctx} = Draft.load(s.current_scope, draft)
-        socket = socket |> reset_results() |> configure(ctx)
-        {:noreply, if(next == :run, do: generate(socket), else: socket)}
+
+        case next do
+          :edit -> {:noreply, socket |> discard() |> reset_results() |> configure(ctx)}
+          :run -> {:noreply, socket |> reset_results() |> configure(ctx) |> generate()}
+        end
 
       {:error, reason} when elem(action, 0) == :rule ->
         {:noreply, assign(socket, rules_error: reason)}
 
-      {:error, reason} when elem(action, 0) == :settings and reason in [:socket, :priority, :ascendancy, :choice] ->
+      {:error, reason}
+      when elem(action, 0) == :settings and
+             reason in [:socket, :priority, :ascendancy, :choice, :style, :weapon_choice, :form_choice] ->
         # A focused select keeps its client value through a normal patch.
         # Rebuild both linked controls when a pinned choice rejects the edit.
         {:noreply,
@@ -289,6 +383,11 @@ defmodule YapWeb.CharacterLive do
   defp context(socket) do
     {:ok, ctx} = Draft.load(socket.assigns.current_scope, socket.assigns.draft)
     ctx
+  end
+
+  defp refresh_collection(%{assigns: s} = socket) do
+    {version, levels, stash} = collection(s.current_scope, s.draft)
+    assign(socket, inventory_version: version, stash: stash, levels: levels, owned: MapSet.new(Map.keys(levels)))
   end
 
   defp collection(scope, draft) do
@@ -312,7 +411,10 @@ defmodule YapWeb.CharacterLive do
       %{
         "class" => draft.class,
         "ascendancy" => draft.ascendancy || "",
-        "mechanic" => Draft.target(draft),
+        "style" => draft.style || "",
+        "weapon" => draft.weapon || "",
+        "form" => draft.form || "",
+        "damage" => draft.damage || "",
         "scenario" => to_string(draft.scenario),
         "squire_skill" => draft.squire_skill || "",
         "ritual_unlocked" => draft.ritual_unlocked,
@@ -331,35 +433,45 @@ defmodule YapWeb.CharacterLive do
     {version, levels, stash} = collection(socket.assigns.current_scope, d)
 
     previous = socket.assigns[:draft]
-    changed = previous && (previous.class != d.class or previous.ascendancy != d.ascendancy)
+
+    changed =
+      previous && (previous.class != d.class or previous.ascendancy != d.ascendancy or previous.revision != d.revision)
 
     grants =
-      if is_nil(previous) or changed or previous.gem_revision != d.gem_revision or
-           previous.gear_revision != d.gear_revision do
-        Grants.options(ctx)
-      else
-        socket.assigns.grants
+      cond do
+        is_nil(d.ascendancy) ->
+          []
+
+        is_nil(previous) or changed or previous.gem_revision != d.gem_revision or
+            previous.gear_revision != d.gear_revision ->
+          Grants.options(ctx)
+
+        true ->
+          socket.assigns.grants
       end
 
-    menu =
-      grants
-      |> Enum.reject(&(is_map_key(ctx.tree.choices["options"], &1.key) and not is_map_key(d.pins, &1.key)))
-      |> Enum.chunk_by(& &1.branch)
-      |> Enum.map(fn [first | _] = group ->
-        {"#{first.ascendancy} skills", Enum.map(group, &Options.grant_option(ctx, &1))}
-      end)
+    names = Map.new(branches, &{&1["id"], &1["name"]})
+    forms = Style.forms(d.weapon, d.style)
+
+    reset_page =
+      changed || (previous && Map.take(previous, [:style, :weapon, :form]) != Map.take(d, [:style, :weapon, :form]))
 
     socket
     |> assign(
       draft: d,
+      classes: Enum.sort(Map.keys(ctx.tree.classes)),
+      limits: ctx.tree.limits,
       settings_form: settings_form(d),
       grants: grants,
-      mechanics: socket.assigns.directions_menu ++ menu,
+      selected_focus: Options.focus(Map.put(ctx, :grants, grants)),
+      weapons: [{"Any compatible weapon", ""} | Style.weapons(d.style)],
+      forms: if(forms == [], do: [], else: [{"Any compatible form", ""} | forms]),
+      portrait: Options.portrait(d.class, names[d.ascendancy]),
       squire_skills: [{"Suggest by level", ""} | GameTips.gem_options(d.gem_revision, Squire.options(ctx.gems))],
       recovery: Phoenix.Token.encrypt(socket, @recovery_salt, d),
-      page: if(changed, do: 0, else: socket.assigns.page),
-      branches: [{"Suggest one", ""} | Enum.map(branches, &{&1["name"], &1["id"]})],
-      branch_names: Map.new(branches, &{&1["id"], &1["name"]}),
+      page: if(reset_page, do: 0, else: socket.assigns.page),
+      branches: [{"Choose an Ascendancy", ""} | Enum.map(branches, &{&1["name"], &1["id"]})],
+      branch_names: names,
       skills: skills,
       pins: pins,
       inventory_version: version,
@@ -384,6 +496,10 @@ defmodule YapWeb.CharacterLive do
   defp reset_results(socket) do
     assign(socket,
       selected: nil,
+      picked: false,
+      report: nil,
+      resume: nil,
+      references: %{},
       progression: false,
       stage_edits: %{},
       fallback: nil,
@@ -402,42 +518,159 @@ defmodule YapWeb.CharacterLive do
     )
   end
 
-  defp generate(%{assigns: %{inventory_version: :unavailable}} = socket), do: socket
+  defp generate(%{assigns: %{inventory_version: :unavailable}} = socket), do: retry(socket, :inventory)
 
-  defp generate(socket) do
-    job = {:directions, make_ref()}
-    %{draft: draft, current_scope: scope, inventory_version: version} = socket.assigns
-    socket |> assign(job: job) |> start_async(job, fn -> CharacterPlan.generate(scope, draft, version) end)
+  defp generate(%{assigns: s} = socket) do
+    case Searches.start(s.current_scope, s.draft, s.inventory_version) do
+      {:ok, job} ->
+        socket
+        |> assign(search_id: job.id)
+        |> follow(job)
+        |> push_patch(to: ~p"/builds/plan?#{[search: job.id]}", replace: true)
+
+      {:error, reason} ->
+        retry(socket, reason)
+    end
+  end
+
+  # Only the listener belongs to this LiveView. The server owns the
+  # calculation even when every tab disconnects.
+  defp follow(socket, job) do
+    scope = socket.assigns.current_scope
+    id = job.id
+    listener = self()
+    key = {:directions, id}
+
+    socket
+    |> assign(job: key)
+    |> update_search(job)
+    |> start_async(key, fn -> Searches.follow(scope, id, listener) end)
+  end
+
+  defp detach(socket) do
+    job = socket.assigns.job
+    socket = if job, do: cancel_async(socket, job), else: socket
+    assign(socket, job: nil, search_id: nil)
+  end
+
+  defp discard(%{assigns: %{search_id: nil}} = socket), do: socket
+
+  defp discard(%{assigns: s} = socket) do
+    if connected?(socket), do: Searches.discard(s.current_scope, s.search_id)
+    leave(socket)
+  end
+
+  # A failed subscription or collection read in one tab is not a request
+  # to cancel work, and a rejected replacement leaves the old job intact.
+  defp retry(socket, reason) when reason in [:style, :ascendancy, :weapon_choice, :form_choice, :priority] do
+    assign(socket, settings_error: Options.message(reason))
+  end
+
+  defp retry(%{assigns: s} = socket, reason) do
+    latest = Searches.latest(s.current_scope)
+
+    error =
+      case reason do
+        :running when is_nil(latest) -> Options.message(:discarded)
+        :running -> nil
+        _ -> Options.message(reason)
+      end
+
+    socket
+    |> leave()
+    |> reset_results()
+    |> assign(error: error, resume: latest)
+  end
+
+  defp leave(%{assigns: s} = socket) do
+    socket = detach(socket)
+
+    if s.search_id && connected?(socket) do
+      push_patch(socket, to: ~p"/builds/plan?#{[class: s.draft.class, revision: s.draft.revision]}", replace: true)
+    else
+      socket
+    end
   end
 
   @impl true
-  def handle_async(job, result, %{assigns: %{job: job}} = socket) do
+  def handle_async(job, response, %{assigns: %{job: job}} = socket) do
     socket = assign(socket, job: nil)
 
-    case result do
+    case response do
       {:ok, {:ok, result}} ->
-        ctx = context(socket)
-        choices = Enum.sort_by(result.choices, & &1.optional)
-        directions = Options.directions(ctx, choices)
+        socket = refresh_collection(socket)
 
-        socket =
-          assign(socket, choices: choices, directions: directions, issues: result.issues, fallback: result.fallback)
-
-        if choices == [] do
-          {:noreply, assign(socket, ticket: Ecto.UUID.generate())}
-        else
-          {:noreply, select(socket, 0)}
+        case socket.assigns.inventory_version do
+          :unavailable -> {:noreply, retry(socket, :inventory)}
+          version when version == result.version -> {:noreply, completed(socket, result)}
+          _ -> {:noreply, retire_preview(socket, :stale)}
         end
 
-      {:ok, {:error, reason}} ->
-        {:noreply, assign(socket, error: Options.message(reason))}
+      {:ok, {:error, :unavailable}} ->
+        {:noreply, retire_preview(socket, :discarded)}
 
-      {:exit, _} ->
-        {:noreply, assign(socket, error: Options.message(:interrupted))}
+      _ ->
+        {:noreply, retry(socket, :interrupted)}
     end
   end
 
   def handle_async(_, _, socket), do: {:noreply, socket}
+
+  defp completed(socket, %Job{status: :failed, reason: reason}), do: retire_preview(socket, reason)
+
+  defp completed(socket, job) do
+    socket = update_search(socket, job)
+
+    if socket.assigns.selected do
+      socket
+    else
+      assign(socket, ticket: Ecto.UUID.generate())
+    end
+  end
+
+  defp update_search(socket, job) do
+    report = job |> Map.take([:status, :elapsed, :progress, :reason]) |> Map.put(:finishable, Job.finishable?(job))
+    socket = assign(socket, report: report)
+
+    case job.result do
+      nil -> socket
+      result -> show_choices(socket, result)
+    end
+  end
+
+  defp show_choices(%{assigns: s} = socket, result) do
+    choices = Enum.sort_by(result.choices, & &1.optional)
+    socket = assign(socket, issues: result.issues, fallback: result.fallback)
+
+    if choices == s.choices do
+      socket
+    else
+      directions = Options.directions(context(socket), choices)
+      socket = assign(socket, choices: choices, directions: directions)
+
+      index =
+        if s.selected && (s.picked || s.inspected || s.allocated) do
+          Enum.find_index(choices, &(&1.plan["id"] == s.selected.plan["id"]))
+        end
+
+      index = index || 0
+
+      if index == s.index && Enum.at(choices, index) == s.selected do
+        socket
+      else
+        selected = select(socket, index)
+
+        if s.inspected do
+          choice = selected.assigns.selected
+          ctx = context(selected)
+          passives = Passives.context(ctx.tree, ctx.draft.class, choice.plan, choice.goal)
+          project(selected, Passives.inspect_node(passives, s.inspected.socket, choice.plan, "1"))
+        else
+          selected
+        end
+      end
+    end
+  end
 
   defp select(socket, index) do
     choice = Enum.fetch!(socket.assigns.choices, index)
@@ -449,10 +682,10 @@ defmodule YapWeb.CharacterLive do
       index: index,
       selected: choice,
       progression: false,
-      stage_edits: Map.put_new(socket.assigns.stage_edits, index, %{name: choice.plan["name"]}),
+      stage_edits: Map.put_new(socket.assigns.stage_edits, choice.plan["id"], %{name: choice.plan["name"]}),
       branch_tips: direction.branch_tips,
       references: direction.references,
-      allocated: nil,
+      allocated: if(socket.assigns.allocated, do: Options.allocated(ctx, choice)),
       ticket: Ecto.UUID.generate(),
       targets: Options.targets(ctx, choice),
       links: Options.skills(ctx, choice),
@@ -466,6 +699,8 @@ defmodule YapWeb.CharacterLive do
     s = socket.assigns
     assign(socket, inspected: inspected, preview: Options.preview(s.selected, inspected, s.index, focus))
   end
+
+  defp added?("focus", key, d), do: key == Draft.target(d)
 
   defp added?("skill", "grant:" <> _ = target, d) do
     key = List.last(String.split(target, ":"))

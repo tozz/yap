@@ -2,6 +2,7 @@ defmodule YapWeb.ExploreLive.Progression do
   use YapWeb, :live_component
   alias Yap.Explore
   alias Yap.Explore.CharacterPlan
+  alias Yap.Explore.CharacterPlan.Searches
   alias YapWeb.ExploreLive.{Results, RouteMap}
   alias YapWeb.ExploreLive.Progression.View
   alias YapWeb.CharacterLive.Options
@@ -141,7 +142,7 @@ defmodule YapWeb.ExploreLive.Progression do
   end
 
   defp save(%{assigns: %{character: %{} = character} = s} = socket) do
-    case CharacterPlan.save(s.current_scope, character.draft, character, s.name, {s.guide, s.choice}) do
+    case Searches.save(s.current_scope, s.search_id, character, s.name, {s.guide, s.choice}) do
       {:ok, id} -> {:noreply, redirect(socket, to: ~p"/builds/#{id}")}
       {:error, reason} -> failure(socket, reason)
     end
@@ -186,6 +187,7 @@ defmodule YapWeb.ExploreLive.Progression do
     assign(socket, inspected: node, preview: View.preview(s.plan, s.view, s.set, node, s.index))
   end
 
+  defp message(:busy), do: "Another route search is running. Try again when it finishes."
   defp message(:no_stages), do: "Choose a more developed tree or add a skill before planning earlier milestones."
   defp message(:selection), do: "Choose at least one milestone to save."
   defp message(:position), do: "Choose where the milestones should go."

@@ -1,0 +1,27 @@
+<div class="purchases">
+  <button
+    type="button"
+    class="btn sm link"
+    id="show-allocated"
+    phx-click="allocated"
+    aria-expanded={to_string(@allocated != nil)}
+  >
+    Inspect allocated passives <span class="icon fa-light-chevron-down" aria-hidden="true" />
+  </button>
+  <div :if={@allocated} id="allocated-passives">
+    <button
+      :for={node <- @allocated}
+      :key={node.key}
+      id={"allocated-passive-#{node.key}"}
+      type="button"
+      class="node"
+      phx-click="inspect"
+      phx-value-key={node.key}
+      data-game-tip={node.tip}
+      phx-value-focus="true"
+    >
+      <span>{node.name}<small>{node.choice || node.type} · #{node.key}</small></span>
+      <span class="icon fa-light-crosshairs" aria-hidden="true" />
+    </button>
+  </div>
+</div>

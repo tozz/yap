@@ -242,5 +242,12 @@ defmodule YapWeb.ExploreLive.Results do
   defp roll(key, amount) when key in ~w(str dex int), do: "#{amount} #{String.upcase(key)}"
   defp roll(key, amount), do: "#{amount} #{key}"
 
+  def benefits(entries) do
+    Enum.map_join(entries, " · ", fn {key, value} ->
+      sign = if value > 0, do: "+", else: ""
+      "#{sign}#{value}% #{String.downcase(Objective.priority_label(key))}"
+    end)
+  end
+
   def numeral(set), do: %{"1" => "I", "2" => "II", "3" => "III"}[set]
 end

@@ -85,6 +85,29 @@ defmodule Yap.Calculations.SkillRole do
     end)
   end
 
+  def first_use(id, types) do
+    # A corpse can be optional for other skills such as Unearth.
+    # Snap shares Sundering's ailment tags but also accepts a Frostbolt.
+    case Path.basename(id) do
+      "SkillGemColdSnap" -> :snap
+      "SkillGemIncinerate" -> :fuel
+      "SkillGemWyvernDevour" -> :devour
+      key when key in ~w(SkillGemDetonateDead SkillGemProfaneRitual) -> :corpse
+      _ -> condition_from_types(types)
+    end
+  end
+
+  defp condition_from_types(types) do
+    cond do
+      "ComboStacking" in types and "HasUsageCondition" in types -> :combo
+      "CanGainGlory" in types and "HasUsageCondition" in types -> :glory
+      "ConsumesCharges" in types and "HasUsageCondition" in types -> :charges
+      "HasUsageCondition" in types -> :other
+      Enum.all?(~w(SkillConsumesFreeze SkillConsumesIgnite SkillConsumesShock), &(&1 in types)) -> :ailment
+      true -> nil
+    end
+  end
+
   # A support can gate the use of a skill while the player still
   # reserves Spirit for it. Keep those two decisions separate.
   def planned(input, totals, open_hands) do
@@ -122,10 +145,161 @@ defmodule Yap.Calculations.SkillRole do
     for skill <- input.skills,
         [primary | _] = effects <- [input.scaling[skill.id]["effects"]],
         types = primary["active_skill"]["types"] || [],
+        is_nil(first_use(skill.id, types)),
+        direct?(Checks.linked_skill(input, skill).stats),
+        is_nil(blocked_spell(input, skill, totals)),
         independent_attack?(effects, main, totals) or
           ("Spell" in types and "Hit" in types and primary["active_skill"]["is_manually_casted"] == true and
              not setup?(effects) and damaging?(primary)),
         do: types
+  end
+
+  # A curse can carry every elemental tag. Use the actual base ranges
+  # for both the suggested weight and the final reminder to the player.
+  @elemental_ranges ~w(spell_minimum_base_fire_damage spell_minimum_base_cold_damage spell_minimum_base_lightning_damage)
+
+  def elemental_spell(scaling, id, totals) do
+    ranges =
+      for effect <- scaling[id]["effects"] || [],
+          effect["active_skill"]["is_manually_casted"] == true,
+          types = effect["active_skill"]["types"] || [],
+          "Spell" in types and "Minion" not in types,
+          set <- effect["stat_sets"],
+          %{"id" => key} <- set["static"]["stats"] || [],
+          key in @elemental_ranges,
+          do: {key, "Fire" in types}
+
+    cond do
+      ranges == [] -> nil
+      Map.get(totals, :fire_spell_chaos, 0) > 0 and {"spell_minimum_base_fire_damage", true} in ranges -> :converted
+      true -> :elemental
+    end
+  end
+
+  # A spell can have several base ranges. Converting its fire portion
+  # doesn't rule out an independent physical or cold hit.
+  def blocked_spell(input, row, totals) do
+    with true <-
+           Map.get(totals, :no_elemental_damage, 0) > 0 or
+             (Map.get(totals, :fire_spell_chaos, 0) > 0 and Map.get(totals, :only_fire, 0) > 0),
+         source when not is_nil(source) <- elemental_spell(input.scaling, row.id, totals),
+         [primary | _] <- input.scaling[row.id]["effects"],
+         false <-
+           allows_damage?(primary, primary["active_skill"]["types"], Checks.linked_skill(input, row).stats, totals) do
+      source
+    else
+      _ -> nil
+    end
+  end
+
+  # Align Fate needs a damaging spell. Damage over time qualifies even
+  # when the spell never hits. A linked trigger cannot cast it for you.
+  def damaging_spell?(input, row, linked, totals) do
+    with [primary | _] = effects <- input.scaling[row.id]["effects"],
+         %{"is_manually_casted" => true, "types" => types} <- primary["active_skill"],
+         true <- "Spell" in types and damaging?(primary) and not setup?(effects),
+         nil <- first_use(row.id, types),
+         false <- Enum.any?(~w(Channel Buff Cooldown Triggered), &(&1 in types)),
+         true <- is_nil(linked.timer) and (primary["static"]["cooldown"] || 0) <= 0,
+         true <- direct?(linked.stats) do
+      allows_damage?(primary, types, linked.stats, totals)
+    else
+      _ -> false
+    end
+  end
+
+  # A spell needs a real base range on the same part that can crit.
+  # A physical crit cannot trigger a storm on behalf of a second,
+  # elemental spell linked to Controlled Destruction.
+  def critical_spell?(input, totals, damage) do
+    Map.get(totals, :no_critical_hits, 0) <= 0 and
+      Enum.any?(input.skills, &critical_spell?(input, &1, totals, damage))
+  end
+
+  defp critical_spell?(input, row, totals, damage) do
+    with [primary | _] = effects <- input.scaling[row.id]["effects"],
+         %{"is_manually_casted" => true, "types" => types} <- primary["active_skill"],
+         true <- "Spell" in types and "Hit" in types and damaging?(primary) and not setup?(effects),
+         nil <- first_use(row.id, types),
+         stats = Checks.linked_skill(input, row).stats,
+         nil <- prerequisite(stats),
+         true <- Map.get(stats, "global_cannot_crit", 0) <= 0 and direct?(stats) do
+      Enum.any?(primary["stat_sets"], fn set ->
+        (set["static"]["crit_chance"] || 0) > 0 and
+          Enum.any?(set["static"]["stats"] || [], fn field ->
+            case spell_range(field["id"], types, stats, totals) do
+              nil -> false
+              type -> damage == :any or type == damage
+            end
+          end)
+      end)
+    else
+      _ -> false
+    end
+  end
+
+  defp direct?(stats) do
+    Map.get(stats, "supported_skill_is_triggered", 0) <= 0 and Map.get(stats, "base_deal_no_damage", 0) <= 0
+  end
+
+  defp allows_damage?(primary, types, stats, totals) do
+    Enum.any?(primary["stat_sets"], fn set ->
+      Enum.any?(set["static"]["stats"] || [], fn field ->
+        case field["id"] do
+          "base_" <> data -> Map.get(totals, :no_damage_over_time, 0) <= 0 and dot_source?(data, stats, totals)
+          key -> not is_nil(spell_range(key, types, stats, totals))
+        end
+      end)
+    end)
+  end
+
+  defp spell_range("spell_minimum_base_" <> field, types, stats, totals) do
+    fire_only = Map.get(totals, :only_fire, 0) > 0
+    converted = field == "fire_damage" and "Fire" in types and Map.get(totals, :fire_spell_chaos, 0) > 0
+
+    cond do
+      field not in ~w(physical_damage chaos_damage fire_damage cold_damage lightning_damage) -> nil
+      converted -> if chaos?(stats, totals), do: :chaos
+      fire_only -> if elemental?(stats, totals), do: :elemental
+      field == "physical_damage" -> :physical
+      field == "chaos_damage" -> if chaos?(stats, totals), do: :chaos
+      Map.get(totals, :elemental_to_chaos, 0) > 0 -> if chaos?(stats, totals), do: :chaos
+      field == "lightning_damage" and Map.get(totals, :voltaxic, 0) > 0 -> if chaos?(stats, totals), do: :chaos
+      elemental?(stats, totals) -> :elemental
+      true -> nil
+    end
+  end
+
+  defp spell_range(_, _, _, _), do: nil
+
+  defp elemental?(stats, totals) do
+    Map.get(totals, :no_elemental_damage, 0) <= 0 and Map.get(stats, "deal_no_elemental_damage", 0) <= 0
+  end
+
+  defp chaos?(stats, totals) do
+    Map.get(totals, :only_fire, 0) <= 0 and Map.get(stats, "base_deal_no_chaos_damage", 0) <= 0
+  end
+
+  defp dot_source?("chaos_damage_to_deal_per_minute", stats, totals), do: chaos?(stats, totals)
+  defp dot_source?("physical_damage_to_deal_per_minute", _, totals), do: Map.get(totals, :only_fire, 0) <= 0
+  defp dot_source?("fire_damage_to_deal_per_minute", stats, totals), do: elemental?(stats, totals)
+  defp dot_source?(_, _, _), do: false
+
+  def ambush_attack?(input, totals) do
+    main = input.equipment.items["main" <> input.weapon_set]
+
+    Enum.any?(input.skills, fn row ->
+      [primary | _] = effects = input.scaling[row.id]["effects"]
+
+      independent_attack?(effects, main, totals) and
+        Enum.any?(primary["stat_sets"], fn set ->
+          set["id"] == "BladeOfNightStealthPlayer" or
+            Enum.any?(
+              set["static"]["stats"] || [],
+              &match?(%{"id" => "active_skill_skips_to_final_strike_when_ambushing", "value" => 1}, &1)
+            )
+        end)
+    end)
   end
 
   def manual_strike?(input, totals) do

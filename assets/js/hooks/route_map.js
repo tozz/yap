@@ -59,11 +59,13 @@ export function preview(map, data, ascendancyButton) {
     map.goTo(data.focus);
   } else if (
     !prior ||
-    prior.route !== data.route ||
+    prior.direction !== data.direction ||
     prior.set !== data.set ||
     prior.plan.ascendancy !== data.plan.ascendancy ||
-    active.size !== map.active.size ||
-    [...active].some((key) => !map.active.has(key)) ||
+    // A character search can improve the selected tree while a player
+    // inspects it. Only a different direction should reset their camera.
+    (!data.direction &&
+      (prior.route !== data.route || active.size !== map.active.size || [...active].some((key) => !map.active.has(key)))) ||
     ["required", "excluded", "added", "removed"].some((key) => data[key].join() !== prior[key].join())
   ) {
     fit(map);
@@ -196,8 +198,9 @@ export const RouteMap = {
     }
     // On a stacked layout a result or inspected passive can otherwise
     // open above the player's viewport, leaving the button looking inert.
-    if ((data.selected && data.selected !== prior?.selected) || (data.route && data.route !== prior?.route)) {
-      reveal(this.map, this.el, Boolean(data.route && !prior?.route && !data.selected));
+    const switched = data.direction ? prior && data.direction !== prior.direction : data.route && data.route !== prior?.route;
+    if ((data.selected && data.selected !== prior?.selected) || switched) {
+      reveal(this.map, this.el, Boolean(!data.direction && data.route && !prior?.route && !data.selected));
     }
   },
 };
