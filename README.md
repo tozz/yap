@@ -235,7 +235,7 @@ To try the [Poison Assassin example](test/yap/explore/upgrades_test.exs), equip 
 
 ### Plan a character
 
-Sign in and choose **My builds → Plan a character**, or select a class and tree version in the class picker. Start from a class alone or set an Ascendancy, mechanic, required skills, passives and priorities. Compare set I trees, links and Gear targets. Save a direction as a new private build. Automatic milestone generation is future work.
+Sign in and choose **My builds → Plan a character**, or select a class and tree version in the class picker. Start from a class alone or set an Ascendancy, mechanic, required skills, passives and priorities. Compare set I trees, links and Gear targets. Save a direction as a new private build, with or without suggested milestones.
 
 Use **Item rules** in the [character planner](docs/explore-new-character.md) or an existing build’s Explore workspace to exclude unavailable items, require specific pieces and reuse private exclusion lists. **Solo self-found** keeps unowned uniques in optional previews. An exclusion applies even if the collection includes a copy.
 
@@ -244,6 +244,12 @@ For a physical Assassin, try **Shadow → Whirling Blades**. For a companion-led
 For a complete example choose **Huntress → Build around → Twister**. Pick **Packs** or **Boss without adds**, find directions, then select **Ignited Ground**. Expand **How to play** to inspect the four skills, their links and the conditions for the first charge. The planner supplies these skills in addition to your required picks. The numbered instructions are saved to Notes.
 
 The [skill guide](docs/explore-skill-synergies.md) covers twelve skill groups across the ten starting classes. You can try any group with a different class. The encounter affects reviewed sequences and support suggestions. Other directions still use gem tags and catalogue recommendations.
+
+### Plan progression
+
+Choose **Plan progression** on a character direction or open **Explore → Progression** on a saved build. Preview earlier trees, skills, supports, gear priorities and play instructions. Skip a stage to see the revised changes and refunds. Choose titles and where to insert the milestones. The [progression guide](docs/explore-progression.md) explains the planning assumptions and how to keep a build playable while waiting for a unique.
+
+Open **Explore → Progression → Check transition** to compare any two milestones, or keep the same tree to test a change of equipment. See how each item works alone and together, the refunds involved and what happens on other weapon sets. [Check readiness](docs/explore-progression.md#check-a-transition) before switching. Saving an item in **My stash** refreshes an open comparison. The preview leaves your equipment and plan unchanged.
 
 ### Discover mechanics
 

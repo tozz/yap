@@ -64,6 +64,6 @@ The preview uses proposed gear and any matching owned copies you included. Savin
 - The target uses weapon set I. The server checks supported hand rules, attributes and level requirements. Some Ascendancy points can remain available when no reviewed bonuses justify spending them. Generic slot priorities are guidance and provide no assumed numerical bonuses.
 - Saving rechecks the proposal against its pinned data and any selected private inventory. The private equipment loadout, goals and rules are written in the same transaction. Source builds and real equipment records are unchanged.
 
-## Later progression work
+## Plan progression
 
-Today the saved build contains one editable target. Automatic milestone generation is deferred. A future guide should offer a start without a required unique, an explicit switch condition and a target setup. Each transition should show the cost, skill and item changes, and a fallback if a key item never drops. Check [weapon and skill dependencies](explore-weapon-sets.md) on every set before presenting a working rotation.
+Choose **Plan progression** on a direction to preview early skills, interim gear and passive purchases before saving. Keep any combination of the suggested stages as [editable milestones](explore-progression.md). You can also add them later in Explore. The direction remains your build’s editable destination.

@@ -4,8 +4,9 @@ defmodule Yap.Explore.CharacterPlan.Loadout do
   targets stay separate. Generic stat priorities are guide instructions,
   never numerical bonuses used to solve requirements.
   """
-  alias Yap.Calculations.{Equipment, Requirements}
-  alias Yap.Calculations.Synergies.Hit
+  alias Yap.Calculations.{Equipment, Mechanics, Requirements}
+  alias Yap.Explore.Availability
+  alias Yap.Calculations.Synergies.{Checks, Hit}
   alias Yap.Explore.CharacterPlan.Hands
 
   @limit 8
@@ -151,6 +152,99 @@ defmodule Yap.Explore.CharacterPlan.Loadout do
     }
   end
 
+  # A legal link or a weighted bonus alone cannot prove that the primary
+  # skill still works. Reject only contradictions the report can verify.
+  def skill_constraints(catalogue, skills, report, cost) do
+    ids = Enum.flat_map(skills, &[&1["id"] | &1["supports"]])
+    gems = Enum.map(ids, &catalogue[&1])
+    uses_spirit = cost.base > 0 or cost.unknown != []
+
+    personal =
+      Enum.any?(
+        gems,
+        &(&1["kind"] == "skill" and "Minion" not in &1["tags"] and
+            ("Attack" in &1["tags"] or "Spell" in &1["tags"]))
+      )
+
+    poison =
+      Enum.any?(ids, &(&1 in ~w(SkillGemViperStrike SkillGemPoisonBurstArrow SkillGemVipersBite SkillGemPlagueBearer)))
+
+    cond do
+      not Mechanics.companions_allowed?(report, cost.companions) ->
+        {:error,
+         {:blocked, "This tree needs permission to use #{length(cost.companions)} different companions together."}}
+
+      uses_spirit and Map.get(report.totals, :no_spirit, 0) > 0 ->
+        {:error, :no_spirit}
+
+      personal && report.blockers[:generic_damage] ->
+        {:error, {:blocked, hd(report.blockers.generic_damage)}}
+
+      poison && report.blockers[:poison] ->
+        {:error, {:blocked, hd(report.blockers.poison)}}
+
+      Map.get(report.totals, :no_damage_over_time, 0) > 0 ->
+        check_damage_over_time(Enum.map(skills, &catalogue[&1["id"]]))
+
+      true ->
+        {:ok, []}
+    end
+  end
+
+  # A mixed spell can still hit, and a secondary skill can supply
+  # utility. Only reject a dedicated damage-over-time spell on its own.
+  defp check_damage_over_time(skills) do
+    names =
+      for skill <- skills,
+          "Minion" not in skill["tags"],
+          Enum.any?(skill["parts"], &("DamageOverTime" in &1["types"])),
+          do: skill["name"]
+
+    message = "Withering Disintegration prevents damage over time from #{Enum.join(names, ", ")}."
+
+    case {skills, names} do
+      {_, []} ->
+        {:ok, []}
+
+      {[%{"parts" => parts}], _} ->
+        if Enum.all?(parts, &("DegenOnlySpellDamage" in &1["types"] and "GeneratesCharges" not in &1["types"])) do
+          {:error, {:blocked, message}}
+        else
+          {:ok, [message]}
+        end
+
+      _ ->
+        {:ok, [message]}
+    end
+  end
+
+  def usable(ws, input, report) do
+    cond do
+      report.hand_conflict != nil ->
+        {:error, :hands}
+
+      report.blocked != %{} ->
+        {:error, :equipment}
+
+      Enum.any?(report.coverage.items, fn {_, item} -> item.transformed or item.unknown_requirements end) ->
+        {:error, :equipment}
+
+      Enum.any?(report.skills, &(&1.weapon not in [:matched, :unrestricted])) ->
+        {:error, :weapon}
+
+      report.coverage.missing != [] ->
+        {:error, :skill_data}
+
+      true ->
+        restrictions = Checks.weapon_restrictions(input, report, report.skills)
+
+        case List.keyfind(restrictions, :blocked, 0) do
+          {:blocked, reason} -> {:error, {:blocked, reason}}
+          nil -> Availability.check(ws, ws.slots, input.weapon_set, report)
+        end
+    end
+  end
+
   @priority_effects %{
     "IncreasedLife" => :life,
     "FireResistance" => :fire,
@@ -181,7 +275,8 @@ defmodule Yap.Explore.CharacterPlan.Loadout do
         stats
         |> Enum.flat_map(&priorities(&1, report))
         |> Enum.filter(&Map.has_key?(allowed, &1))
-        |> Enum.take(4)
+        |> Enum.uniq()
+        |> Enum.take(max(4, length(stats)))
       end
 
     %{target | "stats" => stats}

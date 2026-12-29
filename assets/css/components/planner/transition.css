@@ -1,0 +1,174 @@
+@layer components {
+  @scope (.transition-check) {
+    @layer defaults {
+      :scope {
+        margin-top: 1.5rem;
+        font-variant-numeric: tabular-nums;
+        line-height: 1.42;
+        overflow-wrap: anywhere;
+      }
+    }
+
+    @layer elements {
+      .comparison {
+        display: grid;
+        grid-template-columns: minmax(0, 1fr) minmax(0, 0.88fr);
+        gap: 1.75rem clamp(2rem, 5vw, 5rem);
+        @media (width < 60rem) {
+          grid-template-columns: minmax(0, 1fr);
+        }
+      }
+      .context {
+        margin-bottom: 0.75rem;
+        color: var(--color-text-muted);
+      }
+      h2 {
+        margin-block: 0 0.25rem;
+        font-size: clamp(1.75rem, 2.45vw, 2.25rem);
+        line-height: 1.16;
+      }
+      h3 {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 0.5rem;
+        justify-content: space-between;
+        font-size: 1.375rem;
+        color: var(--color-text);
+      }
+      .change {
+        font-family: var(--font-sans);
+        font-weight: 600;
+        color: var(--color-stat-value);
+      }
+      .change[data-direction="loss"],
+      .shortfall {
+        font-weight: 600;
+        color: var(--color-danger-text);
+      }
+      #later-transition {
+        margin-top: 0.75rem;
+        color: var(--color-primary);
+      }
+      p {
+        text-wrap: pretty;
+      }
+      ul {
+        padding-left: 1.125rem;
+        margin-block: 0.875rem;
+        list-style: disc;
+        li {
+          margin-top: 0.25rem;
+        }
+        li::marker {
+          color: var(--color-primary);
+        }
+      }
+      .hint,
+      small {
+        color: var(--color-text-muted);
+      }
+      .hint {
+        margin-top: 0.625rem;
+      }
+      .piece {
+        display: grid;
+        grid-template-columns: 3.75rem 1fr;
+        gap: 1rem;
+        align-items: center;
+        padding-top: 1rem;
+        margin-top: 1rem;
+        border-top: 1px solid var(--color-border);
+        .gear-art {
+          display: grid;
+          place-items: center;
+          img {
+            max-width: 100%;
+            max-height: 4.875rem;
+            object-fit: contain;
+          }
+        }
+        strong {
+          font-size: 1.125rem;
+          color: var(--color-primary);
+        }
+      }
+      small {
+        display: block;
+        font-size: 0.9375rem;
+      }
+      dl > div {
+        display: grid;
+        grid-template-columns: minmax(0, 1fr) auto;
+        gap: 0.25rem 1rem;
+        padding-block: 0.625rem;
+        border-bottom: 1px solid var(--color-border);
+        &:last-child:not(:only-child) {
+          font-weight: 600;
+          color: var(--color-stat-value);
+        }
+        small {
+          grid-column: 1 / -1;
+        }
+        dd {
+          max-width: 13rem;
+          margin: 0;
+          text-align: end;
+        }
+      }
+      details,
+      .outcome section {
+        margin-top: 1.25rem;
+        p,
+        > div {
+          margin-top: 0.5rem;
+        }
+      }
+      summary {
+        font-weight: 600;
+        color: var(--color-primary);
+        cursor: pointer;
+      }
+      .sets {
+        padding-top: 1.25rem;
+        margin-top: 1.75rem;
+        border-top: 1px solid var(--color-border);
+      }
+      .branches {
+        display: grid;
+        grid-template-columns: repeat(auto-fit, minmax(min(100%, 20rem), 1fr));
+        gap: 1rem 2rem;
+        margin-top: 0.875rem;
+        h4 {
+          font-size: 1.125rem;
+          color: var(--color-primary);
+        }
+        p {
+          margin-top: 0.25rem;
+        }
+      }
+      .readings {
+        display: grid;
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+        gap: 0.875rem;
+        margin-top: 0.75rem;
+      }
+      .actions {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 0.75rem;
+      }
+      footer {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 0.75rem;
+        align-items: center;
+        padding-top: 1rem;
+        margin-top: 1.5rem;
+        border-top: 1px solid var(--color-border);
+        > p {
+          margin: 0 auto 0 0;
+        }
+      }
+    }
+  }
+}

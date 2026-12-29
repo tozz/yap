@@ -6,6 +6,7 @@ defmodule Yap.Explore.CharacterPlan.Hands do
   alias Yap.Calculations.{Equipment, Requirements}
   alias Yap.Calculations.Synergies.{Evidence, Hit}
   alias Yap.Explore.CharacterPlan.Draft
+  alias Yap.Explore.SkillConditions
   alias Yap.Gems.Scaling
 
   def prepare(ctx, setup) do
@@ -42,7 +43,7 @@ defmodule Yap.Explore.CharacterPlan.Hands do
           true -> ["One Hand Mace"]
         end
 
-      parry = setup.direction[:sequence] == {:twister, :riposte}
+      parry = setup.direction[:sequence] == {:twister, :riposte} or SkillConditions.parry?(setup.skills)
 
       off =
         cond do

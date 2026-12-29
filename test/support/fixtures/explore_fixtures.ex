@@ -10,6 +10,26 @@ defmodule Yap.ExploreFixtures do
 
   def dagger, do: @dagger
 
+  def another_catalogue(ws, offset) do
+    alias Yap.{Gear, Repo}
+    original = Repo.get!(Gear.Snapshot, ws.revision)
+    {:ok, data} = Gear.fetch(ws.revision)
+    revision = Base.encode16(:crypto.strong_rand_bytes(32), case: :lower)
+    blob = Map.put(data, "revision", revision) |> JSON.encode!() |> :zlib.gzip()
+
+    Repo.insert!(
+      %{original | revision: revision, catalogue: blob, published_at: DateTime.add(original.published_at, offset)},
+      log: false
+    )
+
+    ExUnit.Callbacks.on_exit(fn ->
+      :persistent_term.erase({Gear, revision})
+      :persistent_term.erase({Gear.Picker, revision})
+    end)
+
+    revision
+  end
+
   # Simulate the window between a committed profile change and delivery of
   # the PubSub message. The pending browser action must still revalidate.
   def change_level_without_notification(scope, ws, level) do

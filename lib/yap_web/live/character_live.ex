@@ -67,6 +67,14 @@ defmodule YapWeb.CharacterLive do
      assign(socket, inventory_version: version, stash: stash, levels: levels, owned: MapSet.new(Map.keys(levels)))}
   end
 
+  def handle_info({:stage_edits, id, fields}, %{assigns: s} = socket) do
+    if s.ticket && id == "character-progression-#{s.ticket}" do
+      {:noreply, update(socket, :stage_edits, &Map.put(&1, s.index, fields))}
+    else
+      {:noreply, socket}
+    end
+  end
+
   defp retire_preview(socket, reason) do
     s = socket.assigns
     socket = if s.job, do: cancel_async(socket, s.job), else: socket
@@ -200,8 +208,24 @@ defmodule YapWeb.CharacterLive do
   def handle_event("choose", %{"index" => text}, socket) do
     case Enum.find(socket.assigns.directions, &(to_string(&1.index) == text)) do
       nil -> {:noreply, socket}
+      %{index: index} when index == socket.assigns.index -> {:noreply, socket}
       option -> {:noreply, select(socket, option.index)}
     end
+  end
+
+  def handle_event("rename", %{"name" => names}, %{assigns: %{selected: %{}, ticket: ticket} = s} = socket)
+      when is_map(names) do
+    case names[ticket] do
+      name when is_binary(name) and byte_size(name) <= 256 ->
+        {:noreply, update(socket, :stage_edits, &put_in(&1, [s.index, :name], name))}
+
+      _ ->
+        {:noreply, socket}
+    end
+  end
+
+  def handle_event("progression", %{"ticket" => ticket}, %{assigns: %{ticket: ticket, selected: %{}}} = socket) do
+    {:noreply, assign(socket, progression: not socket.assigns.progression)}
   end
 
   def handle_event("allocated", _, %{assigns: %{selected: %{} = choice, allocated: entries}} = socket) do
@@ -360,6 +384,8 @@ defmodule YapWeb.CharacterLive do
   defp reset_results(socket) do
     assign(socket,
       selected: nil,
+      progression: false,
+      stage_edits: %{},
       fallback: nil,
       choices: [],
       directions: [],
@@ -422,6 +448,8 @@ defmodule YapWeb.CharacterLive do
     |> assign(
       index: index,
       selected: choice,
+      progression: false,
+      stage_edits: Map.put_new(socket.assigns.stage_edits, index, %{name: choice.plan["name"]}),
       branch_tips: direction.branch_tips,
       references: direction.references,
       allocated: nil,

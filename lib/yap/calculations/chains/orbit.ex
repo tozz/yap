@@ -15,6 +15,32 @@ defmodule Yap.Calculations.Chains.Orbit do
   def producer, do: @whirl
   def consumer, do: @blade
 
+  def producer?(key), do: key in [@whirl, "SkillGemEtherealKnives"]
+
+  # Planning only needs to establish that one hit can supply an Impale.
+  # Combat's Whirling Blades timing model below remains specific to that skill.
+  def supply(ctx) do
+    with %{key: @blade} = blade <- ctx.skills["BladeVortexPlayer"],
+         :ok <- extraction(ctx, blade),
+         :ok <- Validation.skill(ctx, blade),
+         true <- usable?(blade),
+         1 <- Context.value(blade.main, "blade_vortex_number_of_extractions_per_use_time") do
+      case Enum.find(Context.ordered_skills(ctx), &supplies?(ctx, &1)) do
+        nil -> {:review, "Check which attack supplies Impales for Blade Vortex on this set."}
+        source -> {:ok, source.name}
+      end
+    else
+      {status, _} = result when status in [:error, :review] -> result
+      _ -> {:review, "Check the Blade Vortex effect on this export."}
+    end
+  end
+
+  defp supplies?(ctx, skill) do
+    producer?(skill.key) and Validation.skill(ctx, skill) == :ok and is_nil(Validation.hit_blocker(ctx, skill)) and
+      usable?(skill) and skill.checked.stats["cannot_impale"] != 1 and
+      Context.value(skill.main, "inflict_impale_X_times_on_hit") == 1
+  end
+
   def check(ctx) do
     with %{} = whirl <- ctx.skills["WhirlingBladesPlayer"],
          %{} = blade <- ctx.skills["BladeVortexPlayer"],
@@ -22,7 +48,7 @@ defmodule Yap.Calculations.Chains.Orbit do
          :ok <- Validation.skill(ctx, blade),
          :ok <- extraction(ctx, blade),
          true <- usable?(whirl) and usable?(blade),
-         true <- whirl.checked.stats["cannot_impale"] != 1 and blade.checked.stats["cannot_extract_impale"] != 1,
+         true <- whirl.checked.stats["cannot_impale"] != 1,
          1 <- Context.value(whirl.main, "inflict_impale_X_times_on_hit"),
          true <- "Channel" in blade.main["active_skill"]["types"],
          true <- "Dagger" in blade.main["active_skill"]["weapon_restrictions"],
@@ -40,6 +66,7 @@ defmodule Yap.Calculations.Chains.Orbit do
        %{max_hits: durability, max_blades: 50, degrees: 540, rank: blade.rank, cooldown: Timing.recharge(ctx, blade)}}
     else
       {:error, _} = error -> error
+      {:review, reason} -> {:error, reason}
       _ -> {:error, "Check that Whirling Blades can Impale and Blade Vortex can extract it on this set."}
     end
   end
@@ -54,8 +81,11 @@ defmodule Yap.Calculations.Chains.Orbit do
       Map.get(stats, "inflict_impale_X_times_on_hit", 0) > 0 ->
         {:error, "Blade Vortex cannot extract Impales with Impale support."}
 
+      stats["cannot_extract_impale"] == 1 or Context.constant?(blade.main, "cannot_extract_impale", 1) ->
+        {:error, "This link prevents Blade Vortex from extracting Impales."}
+
       Map.get(stats, extra, 0) > 0 or Context.stat(ctx, extra) > 0 or Context.stat(ctx, chance) > 0 or implicit ->
-        {:error,
+        {:review,
          "Extra Impale extraction changes how many hits Blade Vortex can supply. Check the linked skill, dagger and passives."}
 
       true ->

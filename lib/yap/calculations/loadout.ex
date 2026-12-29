@@ -186,12 +186,20 @@ defmodule Yap.Calculations.Loadout do
 
   defp grant_name(name, _, provider), do: Grants.display_name(name, provider)
 
+  @doc "Confirmed equipment failures, including hand conflicts, without provisional requirements."
+  def equipment_blockers(ctx) do
+    for {slot, reasons} <- Enum.sort(ctx.report.blocked),
+        reason <- reasons,
+        do: "#{ctx.input.equipment.items[slot].name} · #{reason}"
+  end
+
   defp issues(ctx, skills) do
-    equipment =
+    # A provisional item stays out of verified calculations. A transition
+    # can ask for confirmation without claiming its requirements failed.
+    provisional =
       for {slot, item} <- Enum.sort(ctx.input.equipment.items),
-          not is_map_key(ctx.items, slot),
-          reason <- ctx.report.blocked[slot] || ["Equipment requirements are unverified."],
-          do: "#{item.name} · #{reason}"
+          not is_map_key(ctx.items, slot) and not is_map_key(ctx.report.blocked, slot),
+          do: "#{item.name} · Equipment requirements are unverified."
 
     socket = for %{name: name, reason: reason} <- skills, reason, do: "#{name} · #{reason}"
 
@@ -204,7 +212,7 @@ defmodule Yap.Calculations.Loadout do
           ],
           do: text
 
-    Enum.uniq(List.wrap(ctx.report.hand_conflict) ++ equipment ++ socket ++ conditions)
+    Enum.uniq(List.wrap(ctx.report.hand_conflict) ++ equipment_blockers(ctx) ++ provisional ++ socket ++ conditions)
   end
 
   defp conditions(ctx, job, active, blocked_dodge) do

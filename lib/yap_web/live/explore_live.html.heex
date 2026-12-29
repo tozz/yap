@@ -26,6 +26,7 @@
             {view, label} <- [
               equipment: "Equipment",
               routes: "Routes",
+              progression: "Progression",
               discover: "Discover",
               sets: "Weapon sets",
               combat: "Combat",
@@ -36,11 +37,16 @@
           class="btn"
           id={"show-#{view}"}
           phx-click={to_string(view)}
-          aria-pressed={to_string(@view == view)}
+          aria-pressed={to_string(@view == view or (view == :progression and @view == :transitions))}
           disabled={@stale}
         >{label}</button>
       </div>
-      <.form :if={@plan["milestones"] != nil} for={%{}} id="explore-snapshot" phx-change="snapshot">
+      <.form
+        :if={@plan["milestones"] != nil and @view != :transitions}
+        for={%{}}
+        id="explore-snapshot"
+        phx-change="snapshot"
+      >
         <.input
           name="at"
           id="active-snapshot"
@@ -51,7 +57,7 @@
           options={snapshot_options(@plan)}
         />
       </.form>
-      <div class="choices">
+      <div :if={@view not in [:progression, :transitions]} class="choices">
         <span>{if @view == :routes, do: "Source weapon set", else: "Weapon set"}</span>
         <div class="btn-group" role="group" aria-label="Weapon set">
           <button
@@ -85,16 +91,97 @@
     />
     <div :if={@undo && !@stale} id="route-saved" role="status" class="saved">
       <p id={"route-change-#{@plan["sequence"]}"} tabindex="-1" phx-mounted={JS.focus()}>
-        <%= if Map.has_key?(@undo, :inserted) do %>
-          Saved milestone {@undo.inserted + 1} · {Enum.at(@plan["milestones"], @undo.inserted)["title"]}. Your current tree is unchanged.
-        <% else %>
-          Current tree replaced. Your milestones are unchanged.
+        <%= case @undo do %>
+          <% %{count: count} when count > 1 -> %>
+            Saved {count} milestones starting at position {@undo.inserted + 1}. Your current tree is unchanged.
+          <% %{inserted: position} -> %>
+            Saved milestone {position + 1} · {Enum.at(@plan["milestones"], position)["title"]}. Your current tree is unchanged.
+          <% _ -> %>
+            Current tree replaced. Your milestones are unchanged.
         <% end %>
       </p>
       <button type="button" id="undo-route" class="btn soft" phx-click="undo-route">
         <span class="icon fa-light-rotate-left" aria-hidden="true" /> Undo
       </button>
     </div>
+    <div :if={@view in [:progression, :transitions] and not @stale} class="progression-tools">
+      <div class="btn-group" role="group" aria-label="Progression">
+        <button
+          class="btn"
+          type="button"
+          phx-click="progression"
+          id="plan-milestones"
+          aria-pressed={to_string(@view == :progression)}
+        >
+          Plan milestones
+        </button>
+        <button
+          class="btn"
+          type="button"
+          phx-click="transitions"
+          id="show-transitions"
+          aria-pressed={to_string(@view == :transitions)}
+        >
+          Check transition
+        </button>
+      </div>
+      <%= if @view == :transitions do %>
+        <.form :if={@plan["milestones"]} for={%{}} id="transition-snapshots" phx-change="transition-snapshots">
+          <.input
+            name="at"
+            id="transition-from"
+            label="From"
+            type="select"
+            options={snapshot_options(@plan)}
+            value={@at}
+          />
+          <.input
+            name="to"
+            id="transition-to"
+            label="To"
+            type="select"
+            options={snapshot_options(@plan)}
+            value={@destination}
+          />
+        </.form>
+        <div class="choices">
+          <span>Weapon set</span>
+          <div class="btn-group" role="group" aria-label="Weapon set">
+            <button
+              :for={set <- @sets}
+              class="btn"
+              type="button"
+              id={"explore-set-#{set}"}
+              phx-click="set"
+              phx-value-set={set}
+              aria-pressed={to_string(@set == set)}
+            >{numeral(set)}</button>
+          </div>
+        </div>
+      <% end %>
+    </div>
+    <.live_component
+      :if={@view == :transitions and not @stale}
+      module={YapWeb.ExploreLive.Transition}
+      id={"transition-#{@at}-#{@destination}-#{@set}-#{@plan["sequence"]}-#{@workspace.revision}-#{@transition_version}-#{@workspace.goals.version}"}
+      workspace={@workspace}
+      current_scope={@current_scope}
+      at={@at}
+      to={@destination}
+      set={@set}
+      references={@references}
+    />
+    <.live_component
+      :if={@view == :progression and not @stale}
+      module={Progression}
+      edits={@stage_edits[Progression.draft_key(@workspace, @at)]}
+      id={"progression-#{@at}-#{@plan["sequence"]}-#{@workspace.version}-#{@workspace.goals.version}"}
+      workspace={@workspace}
+      current_scope={@current_scope}
+      at={@at}
+      plan={@plan}
+      character={nil}
+    />
     <.live_component
       :if={@view == :routes and not @stale}
       module={Finder}

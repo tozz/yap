@@ -33,6 +33,11 @@
       }
       .heading > .btn-group {
         max-width: 100%;
+        @media (width < 56rem) {
+          > .btn {
+            padding-inline: 0.6875rem;
+          }
+        }
       }
       h1 {
         font-size: 2rem;
@@ -45,6 +50,21 @@
       .version,
       .info small {
         color: var(--color-text-muted);
+      }
+      .progression-tools {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 1rem 1.5rem;
+        align-items: end;
+        margin-top: 1.25rem;
+        form {
+          display: grid;
+          flex: 1 1 23rem;
+          grid-template-columns: repeat(2, minmax(0, 1fr));
+          gap: 1rem;
+          min-width: 0;
+          max-width: 37rem;
+        }
       }
       .choices {
         display: grid;

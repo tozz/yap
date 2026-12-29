@@ -40,6 +40,8 @@
 @import "components/planner/weapon-sets.css";
 @import "components/planner/combat.css";
 @import "components/planner/route-finder.css";
+@import "components/planner/progression.css";
+@import "components/planner/transition.css";
 @import "components/planner/character.css";
 @import "components/planner/notes.css";
 @import "components/planner/gem-picker.css";

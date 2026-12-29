@@ -10,8 +10,8 @@ defmodule Yap.Explore.CharacterPlan do
   alias Yap.Calculations.{Grants, Interactions, Mechanics, Objective, Progression, Routes, Squire}
   alias Yap.Calculations.Ascendancy.Effects
   alias Yap.Calculations.Mechanics.Sources
-  alias Yap.Calculations.Synergies.{Checks, Links}
-  alias Yap.Explore.{Availability, Collection, Goals, Routing}
+  alias Yap.Calculations.Synergies.Links
+  alias Yap.Explore.{Availability, Collection, Goals, Leveling, Routing}
   alias Yap.Explore.CharacterPlan.{Directions, Draft, Granted, Loadout, Sequences}
 
   @derive {Inspect, only: [:budget]}
@@ -40,6 +40,12 @@ defmodule Yap.Explore.CharacterPlan do
   def combat(scope, preview, params) do
     with_preview(scope, preview, fn ws ->
       Yap.Gems.Scaling.with_cache(fn -> Explore.Combat.run(ws, :current, "1", preview, params) end)
+    end)
+  end
+
+  def progression(scope, %__MODULE__{} = preview) do
+    with_preview(scope, preview, fn ws ->
+      Routing.exclusive(fn -> Leveling.generate(ws, :current, preview.goal) end)
     end)
   end
 
@@ -238,11 +244,11 @@ defmodule Yap.Explore.CharacterPlan do
          :ok <- valid_targets(draft, plan),
          {:ok, input} <- Calculations.prepare_saved(ws, :current, "1"),
          report = Calculations.evaluate(input),
-         :ok <- usable(ws, input, report),
+         :ok <- Loadout.usable(ws, input, report),
          :ok <- Progression.check(setup.skills, ctx.gems, draft.level),
          :ok <- Granted.verify(setup, input, report),
          cost = Links.cost(setup.skills, ctx.gems, input),
-         {:ok, skill_warnings} <- skill_constraints(ctx, setup, report, cost),
+         {:ok, skill_warnings} <- Loadout.skill_constraints(ctx.gems, setup.skills, report, cost),
          {:ok, proof} <- prove(setup.direction.mechanic, tree, input, report),
          {:ok, additional} <- prove(setup.additional, tree, input, report),
          {:ok, sequence} <- Sequences.verify(ctx, setup, input, report, cost),
@@ -272,72 +278,6 @@ defmodule Yap.Explore.CharacterPlan do
          squire: setup.squire,
          optional: draft.availability.mode == :ssf and equipment.drops != []
        }}
-    end
-  end
-
-  # A legal link or a weighted bonus alone cannot prove that the primary
-  # skill still works. Reject only contradictions the report can verify.
-  defp skill_constraints(ctx, setup, report, cost) do
-    ids = Enum.flat_map(setup.skills, &[&1["id"] | &1["supports"]])
-    gems = Enum.map(ids, &ctx.gems[&1])
-    uses_spirit = cost.base > 0 or cost.unknown != []
-
-    personal =
-      Enum.any?(
-        gems,
-        &(&1["kind"] == "skill" and "Minion" not in &1["tags"] and
-            ("Attack" in &1["tags"] or "Spell" in &1["tags"]))
-      )
-
-    poison =
-      Enum.any?(ids, &(&1 in ~w(SkillGemViperStrike SkillGemPoisonBurstArrow SkillGemVipersBite SkillGemPlagueBearer)))
-
-    cond do
-      not Mechanics.companions_allowed?(report, cost.companions) ->
-        {:error,
-         {:blocked, "This tree needs permission to use #{length(cost.companions)} different companions together."}}
-
-      uses_spirit and Map.get(report.totals, :no_spirit, 0) > 0 ->
-        {:error, :no_spirit}
-
-      personal && report.blockers[:generic_damage] ->
-        {:error, {:blocked, hd(report.blockers.generic_damage)}}
-
-      poison && report.blockers[:poison] ->
-        {:error, {:blocked, hd(report.blockers.poison)}}
-
-      Map.get(report.totals, :no_damage_over_time, 0) > 0 ->
-        check_damage_over_time(Enum.map(setup.skills, &ctx.gems[&1["id"]]))
-
-      true ->
-        {:ok, []}
-    end
-  end
-
-  # A mixed spell can still hit, and a secondary skill can supply
-  # utility. Only reject a dedicated damage-over-time spell on its own.
-  defp check_damage_over_time(skills) do
-    names =
-      for skill <- skills,
-          "Minion" not in skill["tags"],
-          Enum.any?(skill["parts"], &("DamageOverTime" in &1["types"])),
-          do: skill["name"]
-
-    message = "Withering Disintegration prevents damage over time from #{Enum.join(names, ", ")}."
-
-    case {skills, names} do
-      {_, []} ->
-        {:ok, []}
-
-      {[%{"parts" => parts}], _} ->
-        if Enum.all?(parts, &("DegenOnlySpellDamage" in &1["types"] and "GeneratesCharges" not in &1["types"])) do
-          {:error, {:blocked, message}}
-        else
-          {:ok, [message]}
-        end
-
-      _ ->
-        {:ok, [message]}
     end
   end
 
@@ -417,33 +357,6 @@ defmodule Yap.Explore.CharacterPlan do
     if forbidden, do: {:error, :excluded_item}, else: :ok
   end
 
-  defp usable(ws, input, report) do
-    cond do
-      report.hand_conflict != nil ->
-        {:error, :hands}
-
-      report.blocked != %{} ->
-        {:error, :equipment}
-
-      Enum.any?(report.coverage.items, fn {_, item} -> item.transformed or item.unknown_requirements end) ->
-        {:error, :equipment}
-
-      Enum.any?(report.skills, &(&1.weapon not in [:matched, :unrestricted])) ->
-        {:error, :weapon}
-
-      report.coverage.missing != [] ->
-        {:error, :skill_data}
-
-      true ->
-        restrictions = Checks.weapon_restrictions(input, report, report.skills)
-
-        case List.keyfind(restrictions, :blocked, 0) do
-          {:blocked, reason} -> {:error, {:blocked, reason}}
-          nil -> Availability.check(ws, ws.slots, "1", report)
-        end
-    end
-  end
-
   defp prove(nil, _, _, _), do: {:ok, nil}
 
   defp prove(key, tree, input, report) do
@@ -484,7 +397,10 @@ defmodule Yap.Explore.CharacterPlan do
     |> Enum.join("\n\n")
   end
 
-  def save(scope, draft, %__MODULE__{draft: draft, optional: false} = preview, name) when is_binary(name) do
+  def save(scope, draft, preview, name, progression \\ nil)
+
+  def save(scope, draft, %__MODULE__{draft: draft, optional: false} = preview, name, progression)
+      when is_binary(name) do
     with true <- Plan.valid_name?(name) or {:error, :name},
          {:ok, ctx} <- context(scope, draft) do
       Season.transact(scope, fn ->
@@ -493,6 +409,7 @@ defmodule Yap.Explore.CharacterPlan do
 
         with true <- preview.inventory_version == Draft.version(draft, inventory) or {:error, :stale},
              {:ok, checked} <- recheck(ctx, preview),
+             {:ok, checked} <- add_progression(ctx, checked, progression),
              {:ok, id} <- persist(scope, ctx, checked, String.trim(name)) do
           {:ok, id}
         end
@@ -501,8 +418,22 @@ defmodule Yap.Explore.CharacterPlan do
     end
   end
 
-  def save(_, _, %__MODULE__{optional: true}, _), do: {:error, :drop_only}
-  def save(_, _, _, _), do: {:error, :stale}
+  def save(_, _, %__MODULE__{optional: true}, _, _), do: {:error, :drop_only}
+  def save(_, _, _, _, _), do: {:error, :stale}
+
+  defp add_progression(_, preview, nil), do: {:ok, preview}
+
+  defp add_progression(ctx, preview, {%Leveling{at: :current} = proposal, choices}) do
+    ws = Loadout.workspace(ctx, preview.plan, preview.equipment)
+    ws = %{ws | version: elem(preview.inventory_version, 1)}
+
+    with :ok <- Leveling.confirm(ws, proposal, preview.goal),
+         {:ok, plan, _} <- Leveling.insert(preview.plan, proposal, choices, 0) do
+      {:ok, %{preview | plan: plan}}
+    end
+  end
+
+  defp add_progression(_, _, _), do: {:error, :invalid}
 
   defp recheck(ctx, preview) do
     dir = preview.direction

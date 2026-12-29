@@ -15,6 +15,7 @@ defmodule YapWeb.ExploreLive do
     Inventory,
     ItemRules,
     Passives,
+    Progression,
     Results,
     SetPlanner
   }
@@ -30,12 +31,16 @@ defmodule YapWeb.ExploreLive do
 
     case Explore.open(socket.assigns.current_scope, id) do
       {:ok, workspace} ->
+        if connected?(socket), do: Explore.subscribe_planning(socket.assigns.current_scope, workspace)
+
         {:ok,
          assign(socket,
            workspace: workspace,
            stash_name: workspace.stash.name,
            page_title: "Explore · " <> workspace.plan["name"],
            at: :current,
+           stage_edits: %{},
+           last_transition: nil,
            rules_error: nil,
            improve_settings: %{},
            synergy_settings: %{},
@@ -65,6 +70,8 @@ defmodule YapWeb.ExploreLive do
       view =
         case params["view"] do
           "routes" -> :routes
+          "progression" -> :progression
+          "transitions" -> :transitions
           "discover" -> :discover
           "improve" -> :improve
           "sets" -> :sets
@@ -73,6 +80,14 @@ defmodule YapWeb.ExploreLive do
         end
 
       outcome = parse_outcome(params["outcome"])
+
+      destination =
+        cond do
+          view != :transitions -> nil
+          Map.has_key?(params, "to") -> snapshot_index(workspace, params["to"])
+          is_integer(at) and not is_nil(Explore.snapshot(workspace, at + 1)) -> at + 1
+          true -> :current
+        end
 
       settings =
         if view in [:equipment, :improve, :combat] or (view == :discover and outcome == :skills) do
@@ -83,7 +98,7 @@ defmodule YapWeb.ExploreLive do
 
       {:noreply,
        socket
-       |> assign(stale: stale, view: view, outcome: outcome, improve_settings: settings)
+       |> assign(stale: stale, view: view, destination: destination, outcome: outcome, improve_settings: settings)
        |> refresh(at, params["set"])}
     else
       {:noreply, redirect(socket, to: ~p"/builds/#{id}/explore")}
@@ -107,19 +122,37 @@ defmodule YapWeb.ExploreLive do
     {:noreply, select(socket, "sets", socket.assigns.at, set)}
   end
 
-  def handle_event(view, _, socket) when view in ~w(equipment routes discover improve sets combat) do
+  def handle_event("transitions", _, %{assigns: %{last_transition: {at, to, set}}} = socket) do
+    {:noreply, select(socket, :transitions, at, set, to)}
+  end
+
+  def handle_event("transition-review", %{"view" => view}, %{assigns: %{view: :transitions} = s} = socket)
+      when view in ["sets", "equipment"] do
+    {:noreply, select(socket, view, s.destination, s.set)}
+  end
+
+  def handle_event(view, _, socket)
+      when view in ~w(equipment routes progression transitions discover improve sets combat) do
     {:noreply, select(socket, view, socket.assigns.at, socket.assigns.set)}
   end
 
   def handle_event("undo-route", _, %{assigns: %{undo: %{} = undo}} = socket) do
     case Explore.undo_route(socket.assigns.current_scope, socket.assigns.workspace, undo) do
       {:ok, ws} ->
-        message = if Map.has_key?(undo, :inserted), do: "Milestone removed.", else: "Previous tree restored."
+        message =
+          case undo do
+            %{count: count} when count > 1 -> "#{count} milestones removed."
+            %{inserted: _} -> "Milestone removed."
+            _ -> "Previous tree restored."
+          end
 
         {:noreply,
          socket
          |> revised(ws, nil)
          |> put_flash(:info, message)}
+
+      {:error, :stale} when is_map_key(undo, :count) ->
+        refresh_milestones(socket, "The milestones are still saved. Try Undo again.")
 
       {:error, :stale} ->
         {:noreply, assign(socket, stale: true)}
@@ -134,11 +167,21 @@ defmodule YapWeb.ExploreLive do
 
   def handle_event("snapshot", %{"at" => value}, socket) do
     at = snapshot_index(socket.assigns.workspace, value)
-    {:noreply, select(socket, socket.assigns.view, at, socket.assigns.set)}
+    {:noreply, select(assign(socket, last_transition: nil), socket.assigns.view, at, socket.assigns.set)}
+  end
+
+  def handle_event(
+        "transition-snapshots",
+        %{"at" => start, "to" => finish},
+        %{assigns: %{view: :transitions} = s} = socket
+      ) do
+    at = snapshot_index(s.workspace, start)
+    to = snapshot_index(s.workspace, finish)
+    {:noreply, select(socket, :transitions, at, s.set, to)}
   end
 
   def handle_event("set", %{"set" => set}, socket) do
-    {:noreply, select(socket, socket.assigns.view, socket.assigns.at, set)}
+    {:noreply, select(socket, socket.assigns.view, socket.assigns.at, set, socket.assigns.destination)}
   end
 
   def handle_event("improve-skills", _, %{assigns: %{view: :improve, skill_option: %{} = option}} = socket) do
@@ -189,7 +232,17 @@ defmodule YapWeb.ExploreLive do
   def handle_info({:equipped, ws}, socket), do: {:noreply, updated(socket, ws)}
   def handle_info(:stale_equipment, socket), do: {:noreply, assign(socket, slot: nil, stale: true)}
 
+  def handle_info(:milestones_stale, socket),
+    do: refresh_milestones(socket, "The milestones weren’t saved. Check the refreshed preview and try again.")
+
   def handle_info({kind, _}, socket) when kind in [:gear_icons, :gem_icons], do: {:noreply, socket}
+
+  # A build's item rules and allowances can invalidate an open guide
+  # without changing the stash or interrupting an unrelated editor.
+  def handle_info(:planning_changed, %{assigns: %{view: view}} = socket) when view in [:progression, :transitions],
+    do: handle_info(:stash_changed, socket)
+
+  def handle_info(:planning_changed, socket), do: {:noreply, socket}
 
   def handle_info(event, socket) when event in [:stash_changed, :trees_changed] do
     s = socket.assigns
@@ -204,10 +257,17 @@ defmodule YapWeb.ExploreLive do
             {:noreply, assign(socket, stash_name: ws.stash.name)}
 
           # A different build's level can advance the shared version while
-          # every input to this item's preview stays identical.
-          not is_nil(s.slot) and ws.stash.id == previous.stash.id and
+          # every input to this preview stays identical. Keep the transition
+          # component mounted while updating its workspace for the next check.
+          (not is_nil(s.slot) or s.view in [:progression, :transitions]) and ws.stash.id == previous.stash.id and
               ws == %{previous | version: ws.version, stash: ws.stash} ->
-            {:noreply, assign(socket, workspace: ws, stash_name: ws.stash.name, undo: nil)}
+            {:noreply, socket |> retain_undo(ws) |> assign(stash_name: ws.stash.name)}
+
+          # A transition is a read-only comparison. Rebuild it on the new
+          # inventory revision and discard any old reservation readings.
+          s.view == :transitions and not s.stale and ws.stash.id == previous.stash.id and
+            ws.plan == previous.plan and ws.goals == previous.goals ->
+            {:noreply, socket |> assign(workspace: ws, stash_name: ws.stash.name, undo: nil) |> refresh(s.at, s.set)}
 
           s.view == :equipment and is_nil(s.slot) and not s.stale and
             ws.plan == previous.plan and ws.goals == previous.goals ->
@@ -266,29 +326,54 @@ defmodule YapWeb.ExploreLive do
     end
   end
 
+  def handle_info({:stage_edits, key, fields}, socket) do
+    {:noreply, update(socket, :stage_edits, &Map.put(&1, key, fields))}
+  end
+
   def handle_info({:route_saved, ws, undo}, socket) do
     {:noreply, revised(socket, ws, undo)}
   end
 
   # A reconnect must open the revision we just acknowledged. A milestone
   # index from the originating editor no longer describes the current tree.
+  # A version bump may have reached the database just before Save or
+  # Undo. Reuse the notification checks before discarding an open draft.
+  defp refresh_milestones(socket, message) do
+    {:noreply, refreshed} = handle_info(:stash_changed, socket)
+
+    if refreshed.assigns.stale do
+      {:noreply, refreshed}
+    else
+      {:noreply, put_flash(refreshed, :error, message)}
+    end
+  end
+
   defp revised(socket, ws, undo) do
+    batch = match?(%{count: _}, undo || socket.assigns.undo)
+    socket = reindex_settings(socket, undo)
+    s = socket.assigns
+    at = if batch, do: s.at, else: :current
+    destination = if batch, do: s.destination
+
     socket
-    |> reindex_settings(undo)
-    |> assign(workspace: ws, undo: undo)
-    |> select(socket.assigns.view, :current, socket.assigns.set)
+    |> assign(workspace: ws, undo: undo, last_transition: nil, stage_edits: %{})
+    |> select(s.view, at, s.set, destination)
   end
 
   # LiveView keeps weapon jobs while the planner moves between tabs. The
   # same milestone can have a different index after saving an earlier tree.
-  defp reindex_settings(socket, %{inserted: index}), do: shift_settings(socket, index, 1)
-  defp reindex_settings(%{assigns: %{undo: %{inserted: index}}} = socket, nil), do: shift_settings(socket, index, -1)
+  defp reindex_settings(socket, %{inserted: index} = undo), do: shift_settings(socket, index, Map.get(undo, :count, 1))
+
+  defp reindex_settings(%{assigns: %{undo: %{inserted: index} = undo}} = socket, nil),
+    do: shift_settings(socket, index, -Map.get(undo, :count, 1))
+
   defp reindex_settings(socket, _), do: socket
 
   defp shift_settings(socket, index, offset) do
     shift = fn
+      nil -> nil
       :current -> :current
-      ^index when offset == -1 -> nil
+      at when offset < 0 and at >= index and at < index - offset -> nil
       at when at >= index -> at + offset
       at -> at
     end
@@ -298,18 +383,24 @@ defmodule YapWeb.ExploreLive do
     improve =
       for {{at, set}, fields} <- socket.assigns.improve_settings, to = shift.(at), into: %{}, do: {{to, set}, fields}
 
-    assign(socket, set_settings: sets, improve_settings: improve)
+    assign(socket,
+      set_settings: sets,
+      improve_settings: improve,
+      at: shift.(socket.assigns.at) || :current,
+      destination: shift.(socket.assigns.destination)
+    )
   end
 
   defp parse_outcome("skills"), do: :skills
   defp parse_outcome(value), do: Mechanics.parse(value)
 
-  defp select(socket, view, at, requested) do
+  defp select(socket, view, at, requested, destination \\ nil) do
     ws = socket.assigns.workspace
-    set = if requested in Explore.sets(ws, at), do: requested, else: "1"
+    set = if requested in Explore.sets(ws, destination || at), do: requested, else: "1"
     params = [sequence: ws.plan["sequence"], set: set, view: view]
     params = if socket.assigns.outcome, do: Keyword.put(params, :outcome, socket.assigns.outcome), else: params
     params = if at == :current, do: params, else: Keyword.put(params, :milestone, at)
+    params = if destination, do: Keyword.put(params, :to, destination), else: params
     push_patch(socket, to: ~p"/builds/#{ws.plan["id"]}/explore?#{params}", replace: true)
   end
 
@@ -342,19 +433,28 @@ defmodule YapWeb.ExploreLive do
       {:noreply, put_flash(socket, :error, "Could not save your level. Please try again.")}
   end
 
-  defp updated(socket, ws) do
+  defp retain_undo(socket, ws) do
     undo = socket.assigns.undo
     undo = if undo, do: %{undo | source: Explore.Routing.source(ws)}
-    socket |> assign(workspace: ws, slot: nil, undo: undo) |> refresh(socket.assigns.at, socket.assigns.set)
+    assign(socket, workspace: ws, undo: undo)
+  end
+
+  defp updated(socket, ws) do
+    socket |> retain_undo(ws) |> assign(slot: nil) |> refresh(socket.assigns.at, socket.assigns.set)
   end
 
   defp refresh(socket, at, requested) do
     workspace = socket.assigns.workspace
     plan = workspace.plan
-    sets = Explore.sets(workspace, at)
+
+    # A new set can be opened by the destination's Ascendancy. All
+    # destination controls must resolve against that snapshot.
+    subject = socket.assigns.destination || at
+    sets = Explore.sets(workspace, subject)
+
     set = if requested in sets, do: requested, else: "1"
 
-    with {:ok, report, encounter} <- Explore.character(socket.assigns.current_scope, workspace, at, set),
+    with {:ok, report, encounter} <- Explore.character(socket.assigns.current_scope, workspace, subject, set),
          {:ok, tree} <- Trees.fetch(plan["revision"]),
          {:ok, picker} <- Picker.inventory(plan["version"], workspace.revision, plan["gem_revision"]) do
       slots = Equipment.slots(set)
@@ -368,7 +468,7 @@ defmodule YapWeb.ExploreLive do
         end
 
       character = tree.classes[plan["class"]]
-      state = Explore.snapshot(workspace, at)
+      state = Explore.snapshot(workspace, subject)
       branch = Enum.find(character["ascendancies"], &(&1["id"] == state["ascendancy"]))
       context = Passives.context(tree, plan["class"], state, %{ascendancy: state["ascendancy"]})
 
@@ -406,6 +506,8 @@ defmodule YapWeb.ExploreLive do
             do: %{slot: slot, name: picker.items[workspace.items[workspace.slots[slot]]["item"]].summary.name}
           ),
         at: at,
+        transition_version: workspace.version,
+        last_transition: if(socket.assigns.destination, do: {at, subject, set}, else: socket.assigns.last_transition),
         sets: sets,
         set: set,
         equipped: equipped,

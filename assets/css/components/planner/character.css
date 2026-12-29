@@ -1,5 +1,5 @@
 @layer components {
-  @scope (.character-planner) to (.item-rules, .character-preferences, .combat-check, .combat-panel) {
+  @scope (.character-planner) to (.item-rules, .character-preferences, .combat-check, .combat-panel, .build-progression) {
     @layer defaults {
       :scope {
         width: min(100%, 83rem);

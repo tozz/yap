@@ -335,14 +335,22 @@ defmodule YapWeb.StashLive do
     pin = Enum.find(socket.assigns.catalogues, &(&1.revision == revision))
 
     if pin && pin.stash_id == s.stash.id do
-      offset = if pin.revision == s.pin.revision, do: s.start, else: 0
-      socket |> assign(modal: :find, entry: nil) |> search(pin, params["query"], params["slot"], offset)
+      # An inventory refresh is not a new search. Keep feedback for the
+      # last paste while the catalogue used to interpret it is unchanged.
+      {offset, error} =
+        if pin.revision == s.pin.revision do
+          {s.start, s.error}
+        else
+          {0, nil}
+        end
+
+      socket |> assign(modal: :find, entry: nil) |> search(pin, params["query"], params["slot"], offset, error)
     else
       close(socket)
     end
   end
 
-  defp search(socket, pin, query, slot, offset) do
+  defp search(socket, pin, query, slot, offset, error \\ nil) do
     s = socket.assigns
 
     pin =
@@ -354,7 +362,7 @@ defmodule YapWeb.StashLive do
 
     result = Stash.search(pin, query, slot, offset)
     form = to_form(%{"query" => query, "slot" => slot, "gear" => pin.revision}, as: :catalogue)
-    assign(socket, pin: pin, catalogue_form: form, start: offset, page: result, error: nil, variants: nil)
+    assign(socket, pin: pin, catalogue_form: form, start: offset, page: result, error: error, variants: nil)
   end
 
   defp refresh(socket, id \\ nil) do

@@ -795,7 +795,8 @@ defmodule Yap.Explore.Routing do
     end
   end
 
-  defp delta(tree, previous, next) do
+  @doc false
+  def delta(tree, previous, next) do
     character = tree.classes[next["class"]]
     replaced = Passives.changed_overrides(tree, character, previous["ascendancy"], next["ascendancy"])
     shared = changes(previous["allocated"], next["allocated"], replaced)
@@ -856,18 +857,27 @@ defmodule Yap.Explore.Routing do
           |> Trial.remove_excluded(excluded)
           |> Map.merge(current_tree(proposal.tree))
 
-        entries = List.insert_at(entries, index, Map.put(entry, "title", title))
-        {:ok, plan |> Map.put("milestones", entries) |> shift_baseline(index, 1)}
+        {:ok, insert_entries(plan, [Map.put(entry, "title", title)], index)}
     end
+  end
+
+  @doc false
+  def insert_entries(plan, added, index) do
+    {left, right} = Enum.split(plan["milestones"] || [], index)
+    plan |> Map.put("milestones", left ++ added ++ right) |> shift_baseline(index, length(added))
   end
 
   def restore(plan, %{tree: tree}), do: project(plan, %{tree: tree}, :replace)
 
-  def restore(plan, %{inserted: index, empty: empty}) do
+  def restore(plan, %{inserted: index, empty: empty} = undo) do
+    count = Map.get(undo, :count, 1)
+    plan = Map.drop(plan, Map.get(undo, :added_pins, []))
+
     if empty do
       Map.delete(plan, "milestones")
     else
-      plan |> Map.update!("milestones", &List.delete_at(&1, index)) |> shift_baseline(index, -1)
+      {left, right} = Enum.split(plan["milestones"], index)
+      plan |> Map.put("milestones", left ++ Enum.drop(right, count)) |> shift_baseline(index, -count)
     end
   end
 

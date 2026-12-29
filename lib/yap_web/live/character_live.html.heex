@@ -32,6 +32,16 @@
                                                                                                          else: "Trade"}
           </p>
         </div>
+        <button
+          id="preview-progression"
+          type="button"
+          class="btn"
+          phx-click="progression"
+          phx-value-ticket={@ticket}
+          aria-pressed={to_string(@progression)}
+        >
+          {if @progression, do: "Back to direction", else: "Plan progression"}
+        </button>
         <button id="edit-character" class="btn" type="button" phx-click="edit">
           <span class="icon fa-light-sliders" aria-hidden="true" /> Change plan
         </button>
@@ -56,7 +66,18 @@
       <div :if={@issues != []} id="omitted-directions" class="omitted">
         <p :for={issue <- @issues}><strong>{issue.title}</strong> · {Options.message(issue.reason)}</p>
       </div>
-      <div class="route-finder" id="character-route">
+      <.live_component
+        :if={@progression}
+        module={YapWeb.ExploreLive.Progression}
+        id={"character-progression-#{@ticket}"}
+        workspace={nil}
+        current_scope={@current_scope}
+        at={:current}
+        plan={@selected.plan}
+        character={@selected}
+        edits={@stage_edits[@index]}
+      />
+      <div :if={!@progression} class="route-finder" id="character-route">
         <section class="atlas" aria-label="Character tree preview">
           <RouteMap.canvas class={@draft.class} revision={@draft.revision} preview={@preview} />
           <div class="legend">
@@ -199,13 +220,20 @@
               </button>
             </div>
           <% else %>
-            <.form for={%{}} id="save-character" phx-submit="save" autocomplete="off">
+            <.form
+              for={%{}}
+              id="save-character"
+              phx-submit="save"
+              phx-change="rename"
+              phx-auto-recover="ignore"
+              autocomplete="off"
+            >
               <.input
                 type="text"
                 name={"name[#{@ticket}]"}
                 id="character-name"
                 label="Private build name"
-                value={@selected.plan["name"]}
+                value={@stage_edits[@index].name}
                 required
                 maxlength="60"
               />

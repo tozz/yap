@@ -1,0 +1,263 @@
+<section id={@id} class="build-progression" data-explore-view aria-labelledby="progression-title">
+  <div class="intro">
+    <h2 id="progression-title">Plan progression</h2>
+    <p>
+      Preview the path to {if @at == :current, do: @plan["name"], else: Enum.at(@plan["milestones"], @at)["title"]}. Save the stages you want as editable milestones.
+    </p>
+  </div>
+  <%= if @guide do %>
+    <p :for={warning <- @guide.warnings} class="notice">{warning}</p>
+    <div class="timeline" role="group" aria-label="Preview milestone" id="progression-timeline">
+      <button
+        :for={{stage, i} <- Enum.with_index(@guide.stages)}
+        type="button"
+        phx-click="stage"
+        phx-target={@myself}
+        id={"preview-stage-#{i}"}
+        phx-value-index={i}
+        aria-pressed={to_string(@index == i)}
+      >
+        <span>Level {stage.level}<span :if={!Map.has_key?(@choice, i)}> · Skipped</span></span>
+        <strong>{if @titles[i] == "", do: stage.title, else: @titles[i]}</strong>
+      </button>
+      <button
+        :if={@view.successor}
+        type="button"
+        phx-click="stage"
+        phx-target={@myself}
+        id="preview-successor"
+        phx-value-index="next"
+        aria-pressed={to_string(@index == :next)}
+      >
+        <span>Next in order</span>
+        <strong>{@view.successor}</strong>
+      </button>
+      <button
+        type="button"
+        phx-click="stage"
+        phx-target={@myself}
+        id="preview-destination"
+        phx-value-index={length(@guide.stages)}
+        aria-pressed={to_string(@index == length(@guide.stages))}
+      >
+        <span>Destination</span>
+        <strong>{if @at == :current, do: "Finished build", else: Enum.at(@plan["milestones"], @at)["title"]}</strong>
+      </button>
+    </div>
+    <div class="route-finder">
+      <section class="atlas" aria-label="Milestone tree preview">
+        <RouteMap.canvas class={@plan["class"]} revision={@plan["revision"]} preview={@preview} />
+        <div class="legend">
+          <span class="retained">Kept</span><span class="added">Added or changed</span>
+          <span class="refunded">Refunded</span>
+          <div
+            :if={@view.snapshot["sets"] || @view.previous["sets"]}
+            class="btn-group"
+            role="group"
+            aria-label="Preview weapon set"
+          >
+            <button
+              :for={set <- @view.sets}
+              type="button"
+              class="btn sm"
+              aria-pressed={to_string(@set == set)}
+              phx-click="map-set"
+              phx-value-set={set}
+              phx-target={@myself}
+            >Set {Results.numeral(set)}</button>
+          </div>
+        </div>
+        <section
+          :if={@inspected}
+          class="inspect"
+          id="progression-inspect"
+          aria-label="Passive details"
+          phx-window-keydown="uninspect"
+          phx-key="Escape"
+          phx-target={@myself}
+        >
+          <div class="line">
+            <h3 data-game-tip={@inspected.tip}>{@inspected.name}</h3>
+            <button
+              type="button"
+              class="btn sm"
+              aria-label="Close passive details"
+              phx-click="uninspect"
+              phx-target={@myself}
+            >
+              <span class="icon fa-light-xmark" aria-hidden="true" />
+            </button>
+          </div>
+          <small>{@inspected.status} · {@inspected.type}</small>
+          <p :for={text <- @inspected.stats} data-game-tip={RouteMap.grant_tip(@inspected.grants, text)}>{text}</p>
+          <p :if={@inspected.options != [] && @inspected.choice} data-game-tip={@inspected.tip}>{@inspected.choice}</p>
+          <RouteMap.grant_details grants={@inspected.grants} />
+        </section>
+      </section>
+      <div class="reading" id="progression-stage">
+        <% totals = @view.delta.totals %>
+        <div class="summary">
+          <h3>
+            <%= cond do %>
+              <% @view.point -> %>
+                Level {@view.point.level}
+              <% @index == :next -> %>
+                {@view.successor}
+              <% true -> %>
+                Destination
+            <% end %>
+            <span :if={@view.branch}> · {@view.branch}</span>
+          </h3>
+          <p class="points">{@view.budget.passive} shared · {@view.budget.ascendancy} Ascendancy</p>
+        </div>
+        <p :if={@view.point && !Map.has_key?(@choice, @index)} class="notice">This stage will be skipped.</p>
+        <%= if @view.point do %>
+          <p :for={line <- Enum.drop(String.split(@view.snapshot["notes"], "\n\n"), 1)}>
+            {GameTips.inline(line, @view.references)}
+          </p>
+          <details>
+            <summary>Planning assumptions</summary>
+            <p>
+              {@view.point.campaign} campaign points · {@view.point.asc} Ascendancy points · Up to {count(
+                @view.point.links,
+                "support",
+                "supports"
+              )} per skill through tier {@view.point.tier}.
+            </p>
+            <p>
+              Levels are estimates. Check trials, sockets, gem attributes, Spirit and drops in game. Gear priorities add no stats here.
+            </p>
+          </details>
+        <% else %>
+          <p :if={@index == :next}>This is the next snapshot after the selected stages.</p>
+          <p :if={@index != :next}>The destination stays as it is. Only the selected stages will be added.</p>
+        <% end %>
+        <details id="stage-changes">
+          <summary>
+            From {@view.label} · {totals.added} added · {count(@view.refunds, "refund", "refunds")}<span :if={
+              totals.changed > 0
+            }> · {totals.changed} changed</span>
+          </summary>
+          <p :if={@view.delta.ascendancy}>Ascendancy changes to {@view.branch || "none"}.</p>
+          <p :for={{label, entries} <- @view.passives}><strong>{label}</strong> · {GameTips.labels(entries)}</p>
+          <p :if={@view.passives == []}>No passive changes.</p>
+        </details>
+        <div :if={@view.skills != [] || @view.retired != []} class="sockets">
+          <h3>Skills &amp; supports</h3>
+          <div :for={row <- @view.skills}>
+            <small>{row.set}<span :if={row.from}> · Moved from {row.from}</span><span :if={row.changed}> · New or changed</span></small>
+            <div class="links">
+              <span :for={gem <- row.gems} data-game-tip={gem.tip}>
+                <img src={~p"/gems/#{@guide.gem_revision}/icons/#{gem.key <> ".webp"}"} alt="" width="28" height="28" />
+                {gem.name}
+              </span>
+            </div>
+            <small :for={gem <- row.removed}>Unlink <span data-game-tip={gem.tip}>{gem.name}</span></small>
+          </div>
+          <p :for={gem <- @view.retired}>Unsocket <span data-game-tip={gem.tip}>{gem.name}</span></p>
+        </div>
+        <details :if={@view.gear != [] || @view.removed != []} id="stage-gear">
+          <summary>Gear priorities · {Enum.count(@view.gear, & &1.changed) + length(@view.removed)} changed</summary>
+          <div :for={target <- @view.gear} class="target">
+            <span class="gear-art"><img :if={target.item.icon} src={target.item.icon} alt="" /></span>
+            <div>
+              <small>{target.label}<span :if={target.changed}> · New or changed</span></small>
+              <strong>{target.item.name}</strong>
+              <small :if={target.previous}>Replaces {target.previous}</small>
+              <small :for={line <- target.details}>{line}</small>
+            </div>
+          </div>
+          <p :for={{slot, name} <- @view.removed}>{slot} · No longer targeting {name}</p>
+        </details>
+        <%= if @character && @character.optional do %>
+          <p class="notice">Preview only. This direction needs a drop before you can save it in Solo self-found.</p>
+        <% else %>
+          <.form
+            for={%{}}
+            id="save-progression"
+            phx-change="edit"
+            phx-submit="save"
+            phx-target={@myself}
+            phx-auto-recover="ignore"
+            autocomplete="off"
+          >
+            <h3>Save as milestones</h3>
+            <.input type="hidden" name="ticket" value={@ticket} />
+            <.input
+              :if={@character}
+              name="name"
+              id="progression-build"
+              type="text"
+              label="Private build name"
+              maxlength="60"
+              required
+              value={@name}
+            />
+            <div :for={{point, i} <- Enum.with_index(@guide.stages)} class="entry">
+              <.input
+                id={"include-stage-#{i}"}
+                type="checkbox"
+                name={"include[#{i}]"}
+                checked={Map.has_key?(@choice, i)}
+                label={"Level #{point.level}"}
+              />
+              <.input
+                id={"stage-title-#{i}"}
+                type="text"
+                name={"title[#{i}]"}
+                aria-label={"Level #{point.level} title"}
+                maxlength="60"
+                required={Map.has_key?(@choice, i)}
+                value={@titles[i]}
+              />
+            </div>
+            <%= if length(@positions) > 1 do %>
+              <.input
+                id="stage-position"
+                name="position"
+                type="select"
+                label="Insert selected stages"
+                options={@positions}
+                value={@position}
+              />
+            <% else %>
+              <.input type="hidden" name="position" value="0" />
+            <% end %>
+            <p :if={@view.after_target} class="notice">
+              This position puts your stages after the selected destination.
+            </p>
+            <p :if={!@character} class="hint">Your current tree, equipped items and existing milestones stay intact.</p>
+            <p :if={@error} role="alert" class="notice">{message(@error)}</p>
+            <div class="form-actions">
+              <button
+                id="insert-progression"
+                type="submit"
+                class="btn primary"
+                phx-disable-with="Saving…"
+                disabled={map_size(@choice) == 0}
+              >
+                {if @character, do: "Save build with", else: "Insert"} {count(
+                  map_size(@choice),
+                  "milestone",
+                  "milestones"
+                )}
+              </button>
+            </div>
+          </.form>
+        <% end %>
+      </div>
+    </div>
+  <% else %>
+    <div :if={@error} role="alert" class="notice">
+      {message(@error)}
+      <button
+        :if={@error not in [:no_stages, :stale]}
+        class="btn sm"
+        type="button"
+        phx-click="retry"
+        phx-target={@myself}
+      >Try again</button>
+    </div>
+    <p :if={!@error} role="status">Checking stages, skills and gear…</p>
+  <% end %>
+</section>

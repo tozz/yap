@@ -1,0 +1,186 @@
+<section class="transition-check" id={@id} data-explore-view aria-label="Transition check">
+  <%= cond do %>
+    <% @error -> %>
+      <p role="alert">
+        {@error}
+        <button type="button" class="btn sm" phx-click="retry" phx-target={@myself}>Try again</button>
+      </p>
+    <% !@check -> %>
+      <p role="status">Checking your stash, passives and weapon sets…</p>
+    <% true -> %>
+      <% changes = @check.change.passives %>
+      <% totals = changes.totals %>
+      <% next = @check.after %>
+      <div class="comparison" id="transition-result">
+        <div class="decision">
+          <h2 id="transition-advice" role="status">{View.title(@check)}</h2>
+          <div class="context">
+            Level {@workspace.level} · Set {Results.numeral(@set)}<span :if={@check.focus == :viper}> · {GameTips.inline(
+              "Viper Strike",
+              @view.tips
+            )}</span>
+          </div>
+          <p>{GameTips.inline(View.advice(@check), @view.tips)}</p>
+          <ul :if={next.blockers ++ @check.shortfalls ++ @check.reviews != []} id="transition-checks">
+            <li :for={text <- next.blockers ++ @check.shortfalls ++ @check.reviews}>
+              {GameTips.inline(text, @view.tips)}
+            </li>
+          </ul>
+          <div :for={item <- next.swaps} class="piece" id={"swap-#{item.slot}"}>
+            <span class="gear-art"><img :if={item.icon} src={item.icon} alt="" /></span>
+            <div>
+              <small>{Results.full_slot_name(item.slot)} · {if item.owned,
+                do: "In your stash",
+                else: "Missing · preview only"}</small>
+              <strong>{View.label(item)}</strong>
+              <small :if={item.from}>Move from {Results.full_slot_name(item.from)}</small>
+              <small :if={item.owned}>{View.item_details(item)}</small>
+              <small :if={item.previous}>Replaces {item.previous}<span :if={item.previous_label}> · {item.previous_label}</span></small>
+            </div>
+          </div>
+          <p :if={@check.missing != []} class="hint">
+            <span :if={@workspace.availability.mode == :ssf}>Solo self-found · Wait for the drop. </span>
+            Missing items use fixed effects only. Paste your copy into My stash to recheck.
+          </p>
+        </div>
+        <div class="outcome">
+          <h3>
+            {GameTips.inline(@view.heading, @view.tips)}
+            <span
+              :if={@check.percent && @check.percent != 0}
+              class="change"
+              data-direction={if @check.percent < 0, do: "loss", else: "gain"}
+            >
+              {View.signed(@check.percent)}
+            </span>
+          </h3>
+          <dl id="transition-options">
+            <div :for={{label, row} <- @view.entries}>
+              <dt>{label}</dt>
+              <dd>{View.reading(@check, row)}</dd>
+              <small :if={row in @check.singles and row.blockers != []}>{GameTips.inline(hd(row.blockers), @view.tips)}</small>
+            </div>
+          </dl>
+          <p :if={@check.later} id="later-transition">
+            Later with {Enum.map_join(@check.later.swaps, " + ", &View.label/1)} · {View.reading(@check, @check.later)} (preview only)
+          </p>
+          <p :if={@check.focus == :viper and not is_nil(@check.percent)} class="hint">
+            Per second on the first poison. Actual damage over a fight depends on timing and stacks.
+          </p>
+          <p :if={@check.sampled} class="hint">
+            Compared a shortlist of {@check.checked} changes from your stash and planned gear.
+          </p>
+          <details id="transition-tree" open={@check.from != @check.to}>
+            <summary>
+              {totals.added} added · {Experiment.refunds(@check.change.refunds)}<span :if={totals.changed > 0}> · {totals.changed} changed</span>
+            </summary>
+            <p :if={changes.ascendancy}>Ascendancy · {@view.before} to {@view.after}</p>
+            <p>
+              {next.budget.passive} shared · {next.budget.largest} largest set · {next.budget.ascendancy} Ascendancy
+            </p>
+            <p :for={{label, entries} <- @view.groups}><strong>{label}</strong> · {GameTips.labels(entries)}</p>
+          </details>
+          <section :if={@check.change.skills != []} id="transition-skills">
+            <h3>Skill changes</h3>
+            <div :for={row <- @view.skills}>
+              <small>{row.set}<span :if={row.from}> · Moved from {row.from}</span></small>
+              <p>{GameTips.labels(Enum.map(row.gems, &{&1.name, &1.tip}), " · ")}</p>
+              <small :for={gem <- row.removed}>Unlink <span data-game-tip={gem.tip}>{gem.name}</span></small>
+            </div>
+            <p :for={gem <- @view.removed}>Unsocket <span data-game-tip={gem.tip}>{gem.name}</span></p>
+          </section>
+          <details :if={@view.gear != []} id="transition-gear">
+            <summary>Gear targets · {length(@view.gear)} changed</summary>
+            <p :for={{slot, target} <- @view.gear}><strong>{slot}</strong> · {target}</p>
+          </details>
+        </div>
+      </div>
+      <div class="sets" id="transition-sets">
+        <h3>Weapon sets</h3>
+        <.form
+          for={%{}}
+          id="transition-spirit"
+          phx-target={@myself}
+          phx-change="spirit"
+          phx-submit="spirit"
+          autocomplete="off"
+          phx-auto-recover="ignore"
+        >
+          <p :if={@check.checks != []} class="hint">
+            Check Spirit with the proposed gear equipped. Enter your totals after modifiers for each set. These values stay in this preview.
+          </p>
+          <div class="branches">
+            <section :for={{id, delta} <- Enum.sort(@check.sets)} id={"transition-set-#{id}"}>
+              <h4>Set {Results.numeral(id)}</h4>
+              <p :if={delta == :closed}>No longer available.</p>
+              <p :if={delta == :new}>New weapon set.</p>
+              <%= if row = next.sets[id] do %>
+                <p :if={is_map(delta) and delta.gained != []}>
+                  <strong>Gains</strong> · {GameTips.inline(Enum.join(delta.gained, ", "), @view.tips)}
+                </p>
+                <p :if={is_map(delta) and delta.lost != []}>
+                  <strong>Loses</strong> · {GameTips.inline(Enum.join(delta.lost, ", "), @view.tips)}
+                </p>
+                <p :if={is_map(delta) and delta.gained == [] and delta.lost == []}>
+                  No change to available skills or mechanics.
+                </p>
+                <p :for={text <- row.issues ++ row.notes}>{GameTips.inline(text, @view.tips)}</p>
+                <%= if id in @check.checks do %>
+                  <p>
+                    {row.cost.base} base Spirit<span :if={row.cost.unknown != []}> plus variable costs</span>
+                    · {if row.spirit, do: "#{row.spirit} known bonus", else: "Bonus unknown"}
+                  </p>
+                  <div class="readings">
+                    <.input
+                      type="number"
+                      id={"spirit-total-#{id}"}
+                      label="Total Spirit"
+                      name={"spirit[#{id}][total]"}
+                      min="0"
+                      max="99999"
+                      value={@readings[id][:total]}
+                    />
+                    <.input
+                      type="number"
+                      id={"spirit-cost-#{id}"}
+                      label="Total reserved"
+                      name={"spirit[#{id}][cost]"}
+                      min="1"
+                      max="99999"
+                      value={@readings[id][:cost]}
+                    />
+                  </div>
+                  <%= case @check.balances[id] do %>
+                    <% nil -> %>
+                    <% amount when amount < 0 -> %>
+                      <p role="status" class="shortfall">{-amount} more Spirit needed</p>
+                    <% amount -> %>
+                      <p role="status" class="gain">{amount} Spirit left</p>
+                  <% end %>
+                <% end %>
+              <% end %>
+            </section>
+          </div>
+        </.form>
+      </div>
+      <footer>
+        <p class="hint">Preview only. Your build and equipped items stay unchanged.</p>
+        <div class="actions">
+          <button
+            type="button"
+            id="transition-equipment"
+            class="btn soft"
+            phx-click="transition-review"
+            phx-value-view="equipment"
+          >Review equipment</button>
+          <button
+            type="button"
+            id="transition-sets-review"
+            class="btn soft"
+            phx-click="transition-review"
+            phx-value-view="sets"
+          >Review weapon sets</button>
+        </div>
+      </footer>
+  <% end %>
+</section>

@@ -16,8 +16,10 @@ defmodule Yap.Explore do
     Discovery,
     Goals,
     Improvement,
+    Leveling,
     Routing,
     Synergies,
+    Transitions,
     Trial,
     WeaponSets
   }
@@ -209,6 +211,23 @@ defmodule Yap.Explore do
   def save_goal(scope, workspace, at, goal, edit \\ :targets),
     do: change_goals(scope, workspace, at, {:edit, goal, edit})
 
+  @doc "Open progression previews depend on this build's goals, allowances and item rules."
+  def subscribe_planning(%Scope{user: %{id: owner}}, %__MODULE__{owner: owner} = ws) when is_binary(owner) do
+    Phoenix.PubSub.subscribe(Yap.PubSub, planning_topic(ws))
+  end
+
+  defp planning_topic(ws), do: "explore:#{ws.owner}:#{ws.plan["id"]}"
+
+  defp notify_planning({:ok, ws} = result, expected) do
+    if ws.goals != expected.goals do
+      Phoenix.PubSub.broadcast_from(Yap.PubSub, self(), planning_topic(ws), :planning_changed)
+    end
+
+    result
+  end
+
+  defp notify_planning(error, _), do: error
+
   def change_goals(scope, expected, at, action) do
     transact(scope, expected, fn plan, _, ws ->
       with %{} = state <- snapshot(ws, at),
@@ -221,6 +240,7 @@ defmodule Yap.Explore do
         error -> error
       end
     end)
+    |> notify_planning(expected)
   end
 
   def availability(scope, expected, action) do
@@ -232,11 +252,40 @@ defmodule Yap.Explore do
         {:ok, %{ws | goals: goals, availability: rules}}
       end
     end)
+    |> notify_planning(expected)
   end
 
   @doc "Check the owner and all revisions around the search, without holding database locks during it."
   def routes(scope, expected, at, goal, set \\ "1") do
     checked_search(scope, expected, &Routing.run(&1, at, goal, set))
+  end
+
+  def progression(scope, expected, at) do
+    checked_search(scope, expected, fn ws -> Routing.exclusive(fn -> Leveling.generate(ws, at) end) end)
+  end
+
+  def transition(scope, expected, from, to, set) do
+    checked_search(scope, expected, fn ws ->
+      Routing.exclusive(fn -> Transitions.run(ws, from, to, set) end)
+    end)
+  end
+
+  def check_spirit(scope, expected, result, readings) do
+    transact(scope, expected, fn _, _, _ -> {:ok, Transitions.verify(result, readings)} end)
+  end
+
+  def insert_progression(scope, expected, %Leveling{} = proposal, choices, index) do
+    transact(scope, expected, fn plan, collection, ws ->
+      with :ok <- Availability.ready(ws.availability),
+           :ok <- Leveling.confirm(ws, proposal),
+           {:ok, next, undo} <- Leveling.insert(plan, proposal, choices, index),
+           {:ok, updated} <- save_plan(scope, next, collection, ws.goals) do
+        # Progression does not replace a Routes goal. Deferring a branch here
+        # would also hide targets on an existing milestone with the same tree.
+        applied(updated, ws.goals, undo)
+      end
+    end)
+    |> Season.notify(scope)
   end
 
   @doc "Find measured improvements on the selected snapshot without changing the saved build."
@@ -445,8 +494,12 @@ defmodule Yap.Explore do
         previous = Routing.restore(plan, undo)
         data = Goals.undo_tree(ws.goals, undo)
 
-        with {:ok, goals} <- store_goals(scope, plan, ws.goals, data) do
-          save_plan(scope, previous, collection, goals)
+        with %Collection{} = restored <- restored_collection(scope, plan, previous, collection),
+             {:ok, goals} <- store_goals(scope, plan, ws.goals, data) do
+          save_plan(scope, previous, restored, goals)
+        else
+          nil -> {:error, :unavailable}
+          error -> error
         end
       else
         {:error, :stale}
@@ -510,6 +563,16 @@ defmodule Yap.Explore do
   end
 
   defp transact(_, _, _), do: {:error, :unavailable}
+
+  # Undo can unpin the first gear targets. Resolve the saved loadout or
+  # the latest catalogue just as a fresh open would, under the same lock.
+  defp restored_collection(scope, plan, previous, collection) do
+    if plan["gear_revision"] == previous["gear_revision"] do
+      collection
+    else
+      Collection.load(scope, previous, lock: true)
+    end
+  end
 
   defp check_change(collection, {:delete, id}), do: Collection.removable(collection, id)
 

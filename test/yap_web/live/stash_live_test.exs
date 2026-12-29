@@ -180,6 +180,12 @@ defmodule YapWeb.StashLiveTest do
     view |> element("#add-item") |> render_click()
     view |> form("#read-item", equipment: %{text: "Not an item"}) |> render_submit()
     assert has_element?(view, "#paste-item + #paste-error[role=alert]")
+
+    for event <- [:stash_changed, :trees_changed] do
+      send(view.pid, event)
+      assert has_element?(view, "#paste-item + #paste-error[role=alert]")
+    end
+
     text = "Rarity: Rare\nKnife Edge\nGlass Shank\n--------\nPhysical Damage: 3-17\n+5 to Dexterity"
     view |> form("#read-item", equipment: %{text: text}) |> render_submit()
     assert has_element?(view, "#damage-physical-min[value='3']")
@@ -194,26 +200,6 @@ defmodule YapWeb.StashLiveTest do
     view |> form("#owned-item", equipment: %{label: "Outdated"}) |> render_submit()
     assert has_element?(view, "#stash-details", "Latest")
     assert has_element?(view, "#flash-group", "changed elsewhere")
-  end
-
-  defp another_catalogue(ws, offset) do
-    alias Yap.{Gear, Repo}
-    original = Repo.get!(Gear.Snapshot, ws.revision)
-    {:ok, data} = Gear.fetch(ws.revision)
-    revision = Base.encode16(:crypto.strong_rand_bytes(32), case: :lower)
-    blob = Map.put(data, "revision", revision) |> JSON.encode!() |> :zlib.gzip()
-
-    Repo.insert!(
-      %{original | revision: revision, catalogue: blob, published_at: DateTime.add(original.published_at, offset)},
-      log: false
-    )
-
-    on_exit(fn ->
-      :persistent_term.erase({Gear, revision})
-      :persistent_term.erase({Gear.Picker, revision})
-    end)
-
-    revision
   end
 
   test "a pasted unique explains its granted skill during review and after saving", ctx do
