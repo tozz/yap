@@ -10,16 +10,31 @@ defmodule Yap.Explore.CharacterPlan do
   alias Yap.Calculations.{Grants, Interactions, Mechanics, Objective, Progression, Routes, SkillRole, Squire}
   alias Yap.Calculations.Ascendancy.Effects
   alias Yap.Calculations.Interactions.Resources
-  alias Yap.Calculations.Mechanics.Sources
+  alias Yap.Calculations.Mechanics.{Index, Sources}
   alias Yap.Calculations.Synergies.Links
   alias Yap.Explore.{Availability, Collection, Goals, Leveling, Routing}
-  alias Yap.Explore.CharacterPlan.{Directions, Discovery, Draft, Granted, Loadout, Search, Sequences, Style}
+
+  alias Yap.Explore.CharacterPlan.{
+    Directions,
+    Discovery,
+    Draft,
+    Enablers,
+    EquipmentPlans,
+    Granted,
+    Loadout,
+    Partnerships,
+    Search,
+    Sequences,
+    Style,
+    Swaps
+  }
 
   @derive {Inspect, only: [:budget]}
   defstruct [
     :draft,
     :inventory_version,
     :direction,
+    :instructions,
     :goal,
     :plan,
     :equipment,
@@ -28,21 +43,31 @@ defmodule Yap.Explore.CharacterPlan do
     :sequence,
     :branches,
     :encounter,
+    :swap,
     :squire,
     :optional,
+    :payments,
     :warnings
   ]
 
   @doc "Re-evaluate a generated preview without applying it or saving encounter settings."
-  def encounter(scope, preview, params) do
-    with_preview(scope, preview, &Explore.encounter(scope, &1, :current, "1", params))
+  def encounter(scope, preview, params, set \\ "1") do
+    with :ok <- active_set(preview, set) do
+      with_preview(scope, preview, &Explore.encounter(scope, &1, :current, set, params))
+    end
   end
 
-  def combat(scope, preview, params) do
-    with_preview(scope, preview, fn ws ->
-      Yap.Gems.Scaling.with_cache(fn -> Explore.Combat.run(ws, :current, "1", preview, params) end)
-    end)
+  def combat(scope, preview, params, set \\ "1") do
+    with :ok <- active_set(preview, set) do
+      with_preview(scope, preview, fn ws ->
+        Yap.Gems.Scaling.with_cache(fn -> Explore.Combat.run(ws, :current, set, preview, params) end)
+      end)
+    end
   end
+
+  defp active_set(_, "1"), do: :ok
+  defp active_set(%__MODULE__{swap: %{}}, "2"), do: :ok
+  defp active_set(_, _), do: {:error, :unavailable}
 
   def progression(scope, %__MODULE__{} = preview) do
     with_preview(scope, preview, fn ws ->
@@ -102,11 +127,19 @@ defmodule Yap.Explore.CharacterPlan do
       ctx = with_inventory(ctx, inventory)
 
       result =
-        Search.run(ctx, rounds, publish,
-          generate: &generate_direction(ctx, &1),
-          fallback: &fallback(ctx, &1),
-          refine: &refinement(ctx, &1)
-        )
+        case missing_choice(ctx) do
+          nil ->
+            Search.run(ctx, rounds, publish,
+              generate: &generate_direction(ctx, &1),
+              fallback: &fallback(ctx, &1),
+              refine: &refinement(ctx, &1)
+            )
+
+          {:choice_before, _, target} = reason ->
+            result = %{choices: [], issues: [%{title: target, reason: reason}], fallback: nil}
+            publish.(%Search{stage: :comparing}, result)
+            result
+        end
 
       if Collection.current?(scope, draft.gear_revision, version) do
         {:ok, result}
@@ -124,9 +157,16 @@ defmodule Yap.Explore.CharacterPlan do
     with {:ok, setup} <- Directions.setup(ctx, choice.direction),
          false <- empty_start?(setup.goal),
          plan = Map.put(template(ctx, setup, equipment), "id", choice.plan["id"]),
-         ws = Loadout.workspace(ctx, plan, equipment),
-         {:ok, search} <- Routing.refinement(ws, ctx.tree, setup.goal, choice.plan["allocated"]) do
-      verify = fn route -> verify(ctx, setup, equipment, Routing.project(plan, route, :copy)) end
+         # Keep the fixed branches in the routing request. Routes excludes
+         # their nodes and reserves the larger set's cost exactly once.
+         source = if(choice.swap, do: choice.plan, else: plan),
+         ws = Loadout.workspace(ctx, source, equipment),
+         {:ok, search} <- Routing.refinement(ws, ctx.tree, choice.goal, choice.plan["allocated"]) do
+      verify = fn route ->
+        candidate = Routing.project(plan, route, :copy)
+        verify(ctx, setup, equipment, candidate)
+      end
+
       {:ok, search, verify}
     else
       _ -> :unavailable
@@ -153,7 +193,8 @@ defmodule Yap.Explore.CharacterPlan do
          base = Plan.new(ctx.tree, draft.class, false),
          {:ok, input} <- Calculations.prepare(base, draft.gear_revision) do
       sources = Sources.load(ctx.tree, %{input | scaling_revision: draft.gem_revision, ascendancy: draft.ascendancy})
-      {:ok, Map.merge(ctx, %{sources: sources, grants: Grants.options(ctx)})}
+      ctx = Map.merge(ctx, %{sources: sources, grants: Grants.options(ctx), index: Index.load(ctx)})
+      {:ok, Map.put(ctx, :equipment_plans, EquipmentPlans.catalogue(ctx))}
     end
   end
 
@@ -192,7 +233,11 @@ defmodule Yap.Explore.CharacterPlan do
           else
             with {:ok, results} <- Routing.search(ws, :current, setup.goal, :character, "1", ctx.draft.scenario) do
               first_working(results.routes, fn route ->
-                verify(ctx, setup, equipment, Routing.project(plan, route, :copy))
+                shared = Routing.project(plan, route, :copy)
+
+                with {:ok, projected} <- Swaps.extend(ctx, setup, equipment, shared) do
+                  verify(ctx, setup, equipment, projected)
+                end
               end)
             else
               {:error, {:unreachable, key}} -> prerequisite(ctx.tree, plan, setup.goal, key)
@@ -204,9 +249,33 @@ defmodule Yap.Explore.CharacterPlan do
     end
   end
 
+  # A mandatory Ascendancy path through an unselected effect cannot
+  # be opened by changing skills or equipment. Check it once before
+  # expanding the catalogue, allowing any alternative path first.
+  defp missing_choice(%{tree: tree, draft: draft}) do
+    pins = Map.filter(Draft.objective(draft).pins, fn {key, _} -> not is_nil(tree.nodes[key]["ascendancyId"]) end)
+
+    with true <- map_size(pins) > 0,
+         goal = %Objective{ascendancy: draft.ascendancy, pins: pins},
+         plan = Plan.new(tree, draft.class, false),
+         {:ok, %{asc_choices: [_ | _]} = request} <- Routes.prepare(tree, draft.class, plan, goal, :character),
+         {:error, {:unreachable, key}} <- Routes.generate(tree, request, :fresh),
+         {:error, {:choice_before, _, _} = reason} <- prerequisite(tree, request, key) do
+      reason
+    else
+      _ -> nil
+    end
+  end
+
   defp prerequisite(tree, plan, goal, key) do
-    with {:ok, request} <- Routes.prepare(tree, plan["class"], plan, goal),
-         true <- key in request.asc,
+    case Routes.prepare(tree, plan["class"], plan, goal, :character) do
+      {:ok, request} -> prerequisite(tree, request, key)
+      _ -> {:error, {:unreachable, key}}
+    end
+  end
+
+  defp prerequisite(tree, request, key) do
+    with true <- key in request.asc,
          {:ok, path} <- Routes.review_path(tree, request, %{}, key),
          needed when is_binary(needed) <- Enum.find(request.asc_choices, &(&1 in path)) do
       {:error, {:choice_before, tree.nodes[needed]["name"], tree.nodes[key]["name"]}}
@@ -225,6 +294,9 @@ defmodule Yap.Explore.CharacterPlan do
       case check.(item) do
         {:ok, _} = success ->
           {:halt, success}
+
+        {:error, _} = error when is_map_key(item, :enabler) ->
+          {:cont, error}
 
         {:error, _} = error
         when is_map_key(item, :discovery) and (is_map_key(item, :fallback) or item.transfers != []) ->
@@ -251,16 +323,68 @@ defmodule Yap.Explore.CharacterPlan do
   defp template(ctx, setup, equipment) do
     d = ctx.draft
     dir = setup.direction
-    name = "#{d.class} · #{dir.title}"
 
     Plan.new(ctx.tree, d.class, false)
     |> Map.merge(%{
-      "name" => if(Plan.valid_name?(name), do: name, else: d.class <> " build"),
+      "name" => build_name(ctx, dir),
       "ascendancy" => dir.branch,
       "gear" => equipment.targets,
       "gear_revision" => d.gear_revision
     })
     |> player_skills(setup.skills, d.gem_revision)
+  end
+
+  # Keep the action and variant in the default name, even if the full
+  # description is too long for the library.
+  defp build_name(ctx, %{title: title} = dir) do
+    class = ctx.draft.class
+    suffix = if String.contains?(title, " · Weapon swap"), do: " · Swap", else: ""
+
+    compact =
+      title
+      |> String.replace(" · Weapon swap", "")
+      |> String.replace(~r/ \(Set II?\)/u, "")
+      |> String.replace(" · Detonate a ", " · ")
+
+    [main | parts] = String.split(compact, " · ")
+
+    # An Ascendancy can follow the item in the title. Keeping only the
+    # last part would give every unique on that branch the same name.
+    items = Enum.uniq(Discovery.items(dir) ++ EquipmentPlans.ids(dir))
+    names = Enum.map(items, &ctx.picker.items[&1].summary.name)
+    variant = if names == [], do: Enum.take(parts, 1), else: [Enum.join(names, " + ")]
+    details = Enum.uniq(variant ++ (Enum.take(parts, -1) -- names))
+    name = fn action, keep -> Enum.join([action | keep], " · ") <> suffix end
+
+    payoff =
+      case String.split(main, " → ") do
+        [_, last] -> last
+        [start, _ | _] = chain -> start <> " … " <> List.last(chain)
+        [_] -> main
+      end
+
+    # Avoid cutting off the final item when three uniques contribute.
+    # If even the short list is too long, retain both ends of the title.
+    list = if names != [], do: Enum.join([payoff | names], ", ") <> suffix
+    points = String.codepoints(compact)
+    start = points |> Enum.take(29) |> Enum.join() |> String.trim_trailing()
+    ending = points |> Enum.take(String.length(suffix) - 30) |> Enum.join() |> String.trim_leading()
+
+    Enum.find(
+      [
+        class <> " · " <> title,
+        title,
+        compact <> suffix,
+        name.(main, details),
+        name.(main, variant),
+        name.(payoff, details),
+        name.(payoff, variant),
+        list,
+        start <> "…" <> ending <> suffix
+      ],
+      class <> " build",
+      &Plan.valid_name?/1
+    )
   end
 
   defp player_skills(plan, [], _), do: plan
@@ -274,38 +398,28 @@ defmodule Yap.Explore.CharacterPlan do
     with {:ok, _} <- Plan.validate(tree, plan),
          {:ok, budget} <- allocation(tree, goal, plan),
          :ok <- valid_targets(draft, plan),
-         {:ok, input} <- Calculations.prepare_saved(ws, :current, "1"),
-         report = Calculations.evaluate(input),
-         :ok <- Loadout.usable(ws, input, report),
          :ok <- Progression.check(setup.skills, ctx.gems, draft.level),
-         :ok <- Granted.verify(setup, input, report),
-         :ok <- main_spell(input, report.totals, draft),
-         cost = Links.cost(setup.skills, ctx.gems, input),
-         {:ok, skill_warnings} <- Loadout.skill_constraints(ctx.gems, setup.skills, report, cost),
-         :ok <- Resources.check_skills(input, report, setup.skills, ctx.gems),
-         {:ok, proof} <- prove(setup.direction.mechanic, tree, input, report),
-         {:ok, additional} <- prove(setup.additional, tree, input, report),
-         {:ok, sequence} <- Sequences.verify(ctx, setup, input, report, cost),
-         {:ok, dependencies} <- Sequences.dependencies(ctx, setup, input, report, cost, sequence),
-         warnings = dependencies ++ skill_warnings ++ restrictions(setup.skills, input, report.totals, additional),
-         plan = %{plan | "gear" => Loadout.adjust(plan["gear"], input, report, ctx.picker)},
-         branches = Effects.allocated(tree, input, draft.scenario),
+         {:ok, first} <- measure(ctx, setup, ws, "1"),
+         {:ok, proof} <- prove(setup.direction.mechanic, tree, first.input, first.report),
+         {:ok, encounter} <- forecast(ctx, setup, first),
+         {:ok, instructions, gear, swap} <- finish(ctx, setup, first, ws, encounter),
+         branches = Swaps.branches(first.branches, swap, ctx),
+         {:ok, benefits} <- Enablers.verify(Map.put(setup, :budget, budget), first.input, branches, first.report),
          :ok <- Granted.check_focus(draft, branches),
-         encounter =
-           Interactions.project(input, report, setup.skills, ctx.gems,
-             scenario: draft.scenario,
-             squire: setup.squire && setup.squire.attack
-           ),
-         :ok <- Discovery.verify(setup, report, encounter, input),
-         plan = Map.put(plan, "notes", notes(setup, proof, warnings, sequence, branches)),
+         warnings = Enum.uniq(first.warnings ++ ((swap && swap.warnings) || [])),
+         sequence = first.sequence,
+         plan = %{plan | "gear" => gear},
+         plan = Map.put(plan, "notes", notes(setup, proof, benefits ++ warnings, sequence, branches, instructions)),
          {:ok, _} <- Plan.validate(tree, plan) do
       {:ok,
        %__MODULE__{
          draft: draft,
          inventory_version: Draft.version(draft, ctx.inventory),
          direction: setup.direction,
+         instructions: instructions,
          goal: goal,
          plan: plan,
+         payments: first.payments ++ ((swap && swap.payments) || []),
          warnings: warnings,
          equipment: equipment,
          budget: budget,
@@ -313,20 +427,77 @@ defmodule Yap.Explore.CharacterPlan do
          sequence: sequence,
          branches: branches,
          encounter: encounter,
+         swap: swap,
          squire: setup.squire,
          optional: draft.availability.mode == :ssf and equipment.drops != []
        }}
     end
   end
 
+  defp forecast(ctx, setup, first) do
+    encounter =
+      Interactions.project(first.input, first.report, setup.skills, ctx.gems,
+        scenario: ctx.draft.scenario,
+        squire: setup.squire && setup.squire.attack
+      )
+
+    with :ok <- Discovery.verify(setup, first.report, encounter, first.input) do
+      {:ok, encounter}
+    end
+  end
+
+  defp finish(ctx, %{direction: %{swap: _}} = setup, first, ws, _) do
+    Swaps.verify(ctx, setup, first, ws, fn -> measure(ctx, setup, ws, "2") end)
+  end
+
+  defp finish(_, _, _, %{plan: %{"sets" => _}}, _), do: {:error, :specialization}
+
+  defp finish(ctx, setup, first, ws, encounter) do
+    with {:ok, instructions} <- Partnerships.verify(setup.direction, encounter) do
+      gear = Loadout.adjust(ws.plan["gear"], first.input, first.report, ctx.picker)
+      {:ok, instructions, gear, nil}
+    end
+  end
+
+  defp measure(ctx, setup, ws, set) do
+    rows = Links.active(setup.skills, set)
+    active = %{setup | skills: rows}
+
+    with {:ok, input} <- Calculations.prepare_saved(ws, :current, set),
+         report = Calculations.evaluate(input),
+         :ok <- Loadout.usable(ws, input, report),
+         :ok <- Granted.verify(active, input, report),
+         :ok <- main_spell(input, report.totals, ctx.draft),
+         cost = Links.cost(rows, ctx.gems, input),
+         {:ok, skill_warnings} <- Loadout.skill_constraints(ctx.gems, rows, report, cost),
+         :ok <- Resources.check_skills(input, report, rows, ctx.gems, active.grants),
+         :ok <- EquipmentPlans.verify(active, input, report, ctx.gems, ctx.draft.scenario),
+         {:ok, additional} <- prove(active.additional, ctx.tree, input, report),
+         {:ok, sequence} <- Sequences.verify(ctx, active, input, report, cost),
+         {:ok, dependencies} <- Sequences.dependencies(ctx, active, input, report, cost, sequence),
+         {:ok, payments} <- Resources.life_payments(input, report, rows, ctx.gems, active.grants) do
+      warnings =
+        payments ++ dependencies ++ skill_warnings ++ restrictions(rows, input, report.totals, additional, sequence)
+
+      {:ok,
+       %{
+         rows: rows,
+         input: input,
+         report: report,
+         payments: payments,
+         warnings: warnings,
+         sequence: sequence,
+         branches: Effects.allocated(ctx.tree, input, ctx.draft.scenario)
+       }}
+    end
+  end
+
   defp main_spell(%{skills: [first | _]} = input, totals, draft) do
-    automatic = draft.style != nil and is_nil(draft.synergy) and Path.basename(first.id) not in draft.skills
+    automatic = Directions.automatic?(draft) and Path.basename(first.id) not in draft.skills
 
     case SkillRole.blocked_spell(input, first, totals) do
       :converted ->
-        {:error,
-         {:blocked,
-          "Blackflame Covenant converts #{first.name}’s fire damage to chaos. Avatar of Fire prevents that damage."}}
+        Directions.conversion_conflict(first.name)
 
       :elemental when automatic ->
         {:error, {:blocked, "Your weapon prevents #{first.name}’s base elemental damage."}}
@@ -338,8 +509,8 @@ defmodule Yap.Explore.CharacterPlan do
 
   defp main_spell(_, _, _), do: :ok
 
-  defp restrictions(skills, input, totals, additional) do
-    main = input.equipment.items["main1"]
+  defp restrictions(skills, input, totals, additional, sequence) do
+    main = input.equipment.items["main" <> input.weapon_set]
 
     flags =
       for {flag, note} <- [
@@ -356,16 +527,30 @@ defmodule Yap.Explore.CharacterPlan do
         "Companions enabled by #{Enum.join(additional.names, ", ")}. Check the Spirit needed for each type."
       end
 
-    mount =
-      if Enum.any?(skills, &(&1["id"] == "SkillGemRhoaMount")) and
-           not match?(%{type: type} when type in ~w(Spear Bow), main) do
-        "Your Rhoa fights unmounted. Riding requires a bow or spear."
-      end
+    mount = if Enum.any?(skills, &(&1["id"] == "SkillGemRhoaMount")), do: riding(main, input)
 
-    Enum.reject([companions, mount | flags], &is_nil/1) ++ elemental_warnings(input, totals)
+    Enum.reject([companions, mount | flags], &is_nil/1) ++ elemental_warnings(input, totals, sequence)
   end
 
-  defp elemental_warnings(input, %{no_elemental_damage: n} = totals) when n > 0 do
+  # Wielding a spear lets you mount, but a melee strike still needs you
+  # to dismount. Check the player's action, never the Squire's weapon.
+  defp riding(%{type: type}, input) when type in ~w(Spear Bow) do
+    on_foot =
+      for row <- input.skills,
+          active = Style.primary(input.scaling[row.id]["effects"]),
+          active["is_manually_casted"] == true,
+          types = active["types"],
+          "Attack" in types and not Style.mounted?(types),
+          do: row.name
+
+    if on_foot != [] do
+      "Dismount before using #{Enum.join(on_foot, " or ")}. Your Rhoa can fight alongside you on foot."
+    end
+  end
+
+  defp riding(_, _), do: "Your Rhoa fights unmounted. Riding requires a bow or spear."
+
+  defp elemental_warnings(input, %{no_elemental_damage: n} = totals, _) when n > 0 do
     notes =
       for skill <- input.skills,
           source = SkillRole.elemental_spell(input.scaling, skill.id, totals) do
@@ -384,10 +569,10 @@ defmodule Yap.Explore.CharacterPlan do
     end
   end
 
-  defp elemental_warnings(input, %{fire_spell_chaos: n} = totals) when n > 0 do
+  defp elemental_warnings(input, %{fire_spell_chaos: n} = totals, sequence) when n > 0 do
     for skill <- input.skills,
         SkillRole.elemental_spell(input.scaling, skill.id, totals) == :converted,
-        Path.basename(skill.id) != "SkillGemVolcano" do
+        not (match?(%{topic: :volcano}, sequence) and Path.basename(skill.id) == "SkillGemVolcano") do
       if SkillRole.blocked_spell(input, skill, totals) == :converted do
         "Avatar of Fire prevents #{skill.name}’s converted chaos damage."
       else
@@ -396,11 +581,12 @@ defmodule Yap.Explore.CharacterPlan do
     end
   end
 
-  defp elemental_warnings(_, _), do: []
+  defp elemental_warnings(_, _, _), do: []
 
   defp allocation(tree, goal, plan) do
     nodes = plan["allocated"]
-    budget = Allocation.budget(%{tree | limits: Objective.allowance(tree, goal)}, nodes)
+    limited = %{tree | limits: Objective.allowance(tree, goal)}
+    budget = Allocation.budget(limited, nodes)
 
     missing =
       Enum.any?(goal.pins, fn {key, choice} ->
@@ -408,10 +594,23 @@ defmodule Yap.Explore.CharacterPlan do
       end)
 
     cond do
-      goal.ascendancy != plan["ascendancy"] or missing -> {:error, :conflict}
-      Enum.any?(goal.excluded, &is_map_key(nodes, &1)) -> {:error, :conflict}
-      budget.passive > budget.limit or budget.ascendancy > budget.ascendancy_limit -> {:error, :allowance}
-      true -> {:ok, budget}
+      goal.ascendancy != plan["ascendancy"] or missing ->
+        {:error, :conflict}
+
+      Enum.any?(goal.excluded, &is_map_key(nodes, &1)) ->
+        {:error, :conflict}
+
+      budget.passive > budget.limit or budget.ascendancy > budget.ascendancy_limit ->
+        {:error, :allowance}
+
+      is_map(plan["sets"]) and not Allocation.valid?(limited, tree.classes[plan["class"]], plan) ->
+        {:error, :allowance}
+
+      Enum.any?(Map.values(plan["sets"] || %{}), fn branch -> Enum.any?(goal.excluded, &is_map_key(branch, &1)) end) ->
+        {:error, :conflict}
+
+      true ->
+        {:ok, budget}
     end
   end
 
@@ -438,10 +637,15 @@ defmodule Yap.Explore.CharacterPlan do
     end
   end
 
-  defp notes(setup, proof, warnings, sequence, branches) do
+  defp notes(setup, proof, warnings, sequence, branches, instructions) do
     direction = setup.direction
     ally = if setup.squire, do: Squire.note(setup.squire)
-    reasons = for branch <- branches, branch.reason, do: "#{branch.name} · #{branch.reason}"
+
+    reasons =
+      for branch <- branches, branch.reason do
+        status = if branch.verified, do: "", else: "Conditional · "
+        "#{branch.name} · #{status}#{branch.reason}"
+      end
 
     caution =
       case direction.mechanic do
@@ -456,9 +660,10 @@ defmodule Yap.Explore.CharacterPlan do
           nil
       end
 
-    limits = "Set I target. Check gem tiers, sockets, reservation and actual item rolls before switching."
+    label = if direction[:swap], do: "Targets for Sets I and II.", else: "Set I target."
+    limits = label <> " Check gem tiers, sockets, reservation and actual item rolls before switching."
 
-    ([direction.play, direction.switch, ally] ++
+    ([direction.play, instructions, ally] ++
        reasons ++
        Sequences.notes(sequence) ++ [caution, limits | warnings ++ ((proof && proof.notes) || [])])
     |> Enum.reject(&is_nil/1)
@@ -511,8 +716,8 @@ defmodule Yap.Explore.CharacterPlan do
          {:ok, setup} <- Directions.setup(ctx, dir),
          {:ok, options} <- Loadout.options(ctx, setup),
          true <- preview.equipment in options,
-         %{"id" => id, "allocated" => nodes} <- preview.plan,
-         plan = Map.merge(template(ctx, setup, preview.equipment), %{"id" => id, "allocated" => nodes}),
+         snapshot = Map.take(preview.plan, ~w(id allocated sets)),
+         plan = Map.merge(template(ctx, setup, preview.equipment), snapshot),
          {:ok, ^preview} <- verify(ctx, setup, preview.equipment, plan) do
       {:ok, preview}
     else
@@ -529,12 +734,23 @@ defmodule Yap.Explore.CharacterPlan do
     loadouts = Map.put(inventory.loadouts, id, actual)
     ws = %Explore{plan: plan, level: ctx.draft.level}
 
-    with {:ok, data} <- Goals.change(ws, ctx.tree, plan, {:edit, checked.goal, :targets}),
+    goal = editable_goal(ctx.draft, checked.goal)
+
+    with {:ok, data} <- Goals.change(ws, ctx.tree, plan, {:edit, goal, :targets}),
          data = Availability.store(data, ctx.draft.gear_revision, ctx.draft.availability),
          {:ok, 1} <- Builds.save(scope, plan),
          {:ok, _} <- Goals.store(scope, %{plan | "sequence" => 1}, %Goals{}, data),
          {:ok, _} <- Collection.store(scope, %{inventory | loadouts: loadouts}) do
       {:ok, id}
     end
+  end
+
+  # Keep a complete set of targets. If the generated prerequisites
+  # would overflow the editor, they stay allocated in the saved build.
+  # A player's explicit choices always take precedence.
+  defp editable_goal(draft, goal) do
+    limit = Objective.limits().pins
+    pins = Enum.find([goal.pins, Draft.objective(draft).pins, draft.pins], &(map_size(&1) <= limit))
+    %{goal | pins: pins}
   end
 end

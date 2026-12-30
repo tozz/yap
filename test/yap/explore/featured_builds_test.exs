@@ -11,7 +11,7 @@ defmodule Yap.Explore.FeaturedBuildsTest do
   alias Yap.Calculations.Mechanics.{Index, Knowledge}
   alias Yap.Calculations.Progression
   alias Yap.Explore.CharacterPlan
-  alias Yap.Explore.CharacterPlan.Draft
+  alias Yap.Explore.CharacterPlan.{Candidates, Draft}
   import Yap.UsersFixtures
 
   setup do
@@ -29,7 +29,33 @@ defmodule Yap.Explore.FeaturedBuildsTest do
     {:ok, base} = Draft.open(scope, class, tree.revision)
     draft = Map.merge(%{base | ascendancy: asc, scenario: scenario}, extra)
     assert {:ok, result} = CharacterPlan.generate(scope, draft)
+    if asc != "Huntress3" or draft.ritual_unlocked, do: shortlist(scope, draft, result.choices)
     result
+  end
+
+  # One good direction can mask three near duplicates or trees that only
+  # take minor stats. Check every lead for verified interactions and
+  # every retained alternative for its separate Ascendancy budget.
+  defp shortlist(scope, draft, choices) do
+    leaders = Enum.uniq_by(choices, &Candidates.family(&1.direction))
+    assert length(leaders) == 4, inspect(Enum.map(leaders, & &1.direction.title))
+    assert length(Enum.uniq_by(leaders, & &1.plan["skills"])) == 4
+    assert Enum.any?(leaders, &(length(&1.plan["skills"] || []) >= 2))
+    assert Enum.any?(leaders, &(&1.equipment.drops == []))
+
+    for c <- leaders do
+      assert Enum.count(c.branches, & &1.verified) >= 2, c.direction.title
+    end
+
+    for c <- choices do
+      assert c.budget.ascendancy == draft.ascendancy_points, c.direction.title
+      assert c.plan["ascendancy"] == draft.ascendancy
+      assert c.draft.skills == [] and c.draft.pins == %{}
+      assert {:ok, id} = CharacterPlan.save(scope, draft, c, "Blind shortlist")
+      assert id == c.plan["id"]
+      assert {:ok, ws} = Explore.open(scope, id)
+      for key <- ~w(allocated sets skills gear ascendancy), do: assert(ws.plan[key] == c.plan[key])
+    end
   end
 
   defp row(choice, key), do: Enum.find(choice.plan["skills"] || [], &(&1["id"] == key))
@@ -59,8 +85,8 @@ defmodule Yap.Explore.FeaturedBuildsTest do
     assert c.budget.ascendancy == c.draft.ascendancy_points
     assert c.branches != []
     assert Enum.all?(c.branches, & &1.verified)
-    assert {:ok, id} = CharacterPlan.save(scope, c.draft, c, "Mechanics check")
-    build = Builds.load(scope, id)
+    id = c.plan["id"]
+    assert build = Builds.load(scope, id)
     assert {:ok, ws} = Explore.open(scope, id)
     assert ws.squire_skill == (c.squire && c.squire.attack)
     assert ws.level == c.draft.level

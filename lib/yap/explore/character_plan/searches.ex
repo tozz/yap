@@ -96,6 +96,7 @@ defmodule Yap.Explore.CharacterPlan.Searches do
   end
 
   def get(scope, id, server \\ __MODULE__), do: request(scope, id, server, :get)
+  def keep(scope, id, choice, server \\ __MODULE__), do: request(scope, id, server, {:keep, choice})
   def finish(scope, id, server \\ __MODULE__), do: request(scope, id, server, :finish)
   def discard(scope, id, server \\ __MODULE__), do: request(scope, id, server, :discard)
 
@@ -191,7 +192,7 @@ defmodule Yap.Explore.CharacterPlan.Searches do
     cond do
       previous && previous.id != stale_id && Job.running?(previous) ->
         if previous.draft == draft and previous.version == version do
-          {:reply, {:ok, previous}, state}
+          apply_action(:get, previous, state)
         else
           {:reply, {:error, :running}, state}
         end
@@ -247,7 +248,18 @@ defmodule Yap.Explore.CharacterPlan.Searches do
     end
   end
 
-  defp apply_action(:get, job, state), do: {:reply, {:ok, job}, state}
+  defp apply_action(:get, job, state) do
+    view = Job.view(job)
+    {:reply, {:ok, view}, put_in(state.jobs[job.draft.owner], Job.remember(job, view))}
+  end
+
+  defp apply_action({:keep, choice}, job, state) do
+    case Job.keep(job, choice) do
+      {:ok, kept} -> {:reply, :ok, put_in(state.jobs[job.draft.owner], kept)}
+      :error -> {:reply, {:error, :stale}, state}
+    end
+  end
+
   defp apply_action(:discard, job, state), do: {:reply, :ok, remove(state, job)}
 
   defp apply_action(:finish, job, state) do

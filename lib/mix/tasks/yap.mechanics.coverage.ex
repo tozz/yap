@@ -11,6 +11,8 @@ defmodule Mix.Tasks.Yap.Mechanics.Coverage do
   unrecognized stat IDs on unmapped passives and primary supports.
   Add --queue to include unattributed inputs even on partially checked
   sources and group repeated untraced stat IDs across those sources.
+  Add --recommendations to show planning roles or the first blocking
+  reason for every installed active skill, support and unique item.
   Use --json --queue for the complete review list. The
   report never includes raw scaling, account data or builds.
   """
@@ -20,7 +22,14 @@ defmodule Mix.Tasks.Yap.Mechanics.Coverage do
   def run(args) do
     {opts, []} =
       OptionParser.parse!(args,
-        strict: [version: :string, json: :boolean, details: :boolean, gaps: :boolean, queue: :boolean]
+        strict: [
+          version: :string,
+          json: :boolean,
+          details: :boolean,
+          gaps: :boolean,
+          queue: :boolean,
+          recommendations: :boolean
+        ]
       )
 
     if opts[:json] do
@@ -72,6 +81,11 @@ defmodule Mix.Tasks.Yap.Mechanics.Coverage do
     end
 
     if report.pending == [] do
+      for row <- Map.get(report, :recommendations, []) do
+        decision = row.reason || Enum.join(row.roles, ", ")
+        Mix.shell().info("  #{row.kind} · #{row.name} (#{row.key}) · #{decision}")
+      end
+
       for held <- Enum.take(Map.get(report.validation, :held, []), 12) do
         Mix.shell().info("  Held · #{held.kind} · #{held.name} (#{held.key}) · #{held.validation}")
       end

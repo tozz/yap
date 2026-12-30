@@ -5,66 +5,14 @@ defmodule Yap.Calculations.Mechanics.Starters do
   how to evaluate its damage or what to equip alongside it.
   """
   alias Yap.Builds.Skills
-  alias Yap.Calculations.Mechanics.{Checks, Release, SupportStats}
-  alias Yap.Calculations.SkillRole
+  alias Yap.Calculations.Mechanics.{Release, SkillPool, SupportStats}
 
-  # Use stable gem and Ascendancy identities. Availability and compatibility
-  # are checked in the selected export before anything can become a guide.
-  @starts %{
-    "Shadow" => [
-      {:stack, "Shadow1"},
-      {:all_hits, "Shadow1"},
-      {{:skill, :blades, :ambush}, "Shadow1"},
-      {"EtherealKnives", "Shadow2"}
-    ],
-    "Huntress" => [{{:skill, :twister, :close}, "Huntress1"}, {:two, "Huntress2"}, {:three, "Huntress2"}],
-    "Ranger" => [{"LightningArrow", "Ranger1"}, {"PoisonBurstArrow", "Ranger3"}],
-    "Duelist" => [{"BloodiedBlade", "Duelist1"}, {"ChargedSlash", "Duelist2"}],
-    "Mercenary" => [{"ExplosiveGrenade", "Mercenary2"}, {"PermafrostBolts", "Mercenary1"}],
-    "Sorceress" => [{"Spark", "Sorceress1"}, {"Fireball", "Sorceress2"}],
-    "Witch" => [{"EssenceDrain", "Witch3"}, {"SkeletalSniper", "Witch1"}],
-    "Warrior" => [{"RollingSlam", "Warrior1"}, {"Earthquake", "Warrior2"}],
-    "Monk" => [{"IceStrike", "Monk2"}, {"FallingThunder", "Monk1"}],
-    "Druid" => [{"LunarAssault", "Druid2"}, {"Volcano", "Druid1"}]
-  }
-
-  # These are starting attacks and spells, not skill packages. The pinned
-  # catalogue, role, level, weapon and full build validation still apply.
-  @starters %{
-    "area" => ~w(BladeConduit BladeVortex WyvernFlameBreath),
-    "melee" => ~w(LunarAssault FuriousSlam WingBlast BearFuryOfTheMountain WolfCrossSlash
-      ChargedSlash BloodiedBlade Perforate RollingSlam PerfectStrike IceStrike TempestFlurry FallingThunder
-      WhirlingSlash FangsOfFrost Rake ViperStrike ShadowAssault),
-    "ranged" => ~w(LightningArrow IceShot PoisonBurstArrow PermafrostBolts ExplosiveGrenade
-      FragmentationRounds LightningSpear Twister ExplosiveSpear EtherealKnives WhirlingBlades
-      RollingMagma OilBarrage MoltenBlast),
-    "caster" => ~w(Spark Fireball IceNova Volcano Bonestorm EssenceDrain Entangle
-      Contagion Frostbolt Arc),
-    "summons" => ~w(SkeletalSniper WolfPack SkeletalReaver SkeletalFrostMage SkeletalArsonist
-      SkeletalStormMage Unearth),
-    "totems" => ~w(ShockwaveTotem ArtilleryBallista RipwireBallista DarkEffigy),
-    "traps" => ~w(FreezingTrap FireTrap ElectrocutionTrap PoisonTrap ClusterTrap)
-  }
-
-  # Only change the reviewed starting suggestions. A requested spell can
-  # still provide utility or use added damage from another source.
-  @physical_alternatives %{
-    "SkillGemSpark" => "SkillGemBonestorm",
-    "SkillGemFireball" => "SkillGemBoneCage",
-    "SkillGemVolcano" => "SkillGemBonestorm"
-  }
-
-  def starts(class), do: Map.get(@starts, class, [])
-  # Area overlaps both delivery methods. The live part and weapon
-  # checks decide which of these attacks actually have an area.
-  def starters("area"), do: @starters["area"] ++ @starters["melee"] ++ @starters["ranged"]
-  def starters(style), do: Map.get(@starters, style, [])
-  def alternative(id), do: Map.get(@physical_alternatives, id, id)
-
-  def keys do
-    starts = for {_class, seeds} <- @starts, {skill, _} <- seeds, is_binary(skill), do: skill
-    skills = List.flatten(Map.values(@starters)) ++ starts
-    MapSet.new(Enum.map(skills, &("SkillGem" <> &1)) ++ Map.values(@physical_alternatives))
+  def skills(gems, scaling) do
+    for {key, gem} <- gems,
+        gem["kind"] in ["skill", "spirit"],
+        row = SkillPool.read(key, gem, scaling[gem["id"]]),
+        into: %{},
+        do: {key, row}
   end
 
   @freeze [
@@ -117,16 +65,8 @@ defmodule Yap.Calculations.Mechanics.Starters do
   # support appearing in a long list of suggestions is insufficient.
   # Include critical priorities and an available summon as separate cases.
   def options(tree, gems, scaling, changed) do
-    skills =
-      for key <- keys(),
-          {:skill, key} not in changed,
-          %{"id" => id, "parts" => [%{"types" => types} | _]} = gem <- [gems[key]],
-          is_list(types) and id in ["Metadata/Items/Gems/" <> key, "Metadata/Items/Gem/" <> key],
-          Checks.socket?(gem, scaling[id]["effects"]),
-          is_nil(SkillRole.first_use(id, types)),
-          into: MapSet.new(),
-          do: key
-
+    pool = skills(gems, scaling)
+    skills = for {key, %{reason: :lead}} <- pool, {:skill, key} not in changed, into: MapSet.new(), do: key
     summon = skills |> Enum.filter(&summons_minion?(gems[&1])) |> Enum.min(fn -> nil end)
 
     supports =
@@ -143,24 +83,42 @@ defmodule Yap.Calculations.Mechanics.Starters do
           into: MapSet.new(),
           do: support
 
-    {skills, supports}
+    {skills, supports, pool}
   end
 
   defp groups(key, summon) when summon in [nil, key], do: [[key]]
   defp groups(key, summon), do: [[key], [key, summon]]
 
-  def link(tree, gems, [%{"id" => first} | _] = rows, effects, critical, revision \\ nil) do
+  def link(tree, gems, rows, effects, critical, revision \\ nil, opts \\ []) do
+    preferred = opts[:prefer] || []
+    host = Enum.find_index(rows, &(&1["id"] == opts[:host])) || 0
+    hosts = if opts[:secondary], do: [0, 1], else: [0]
+    additional = opts[:additional] || %{}
+
+    hosts =
+      Enum.uniq([host | hosts] ++ for({row, i} <- Enum.with_index(rows), is_map_key(additional, row["id"]), do: i))
+
+    Enum.reduce(hosts, rows, fn at, current ->
+      prefer = if at == host, do: preferred, else: Map.get(additional, Enum.at(current, at)["id"], [])
+      pick(tree, gems, current, effects, critical, revision, at, prefer, opts[:exclude] || [])
+    end)
+  end
+
+  defp pick(tree, gems, rows, effects, critical, revision, at, prefer, exclude) do
     # The catalogue's order is a recommendation, not a damage ranking.
     # Validate the resulting combination, including family exclusions.
     minions = Enum.any?(rows, &summons_minion?(gems[&1["id"]]))
+    host = Enum.at(rows, at)["id"]
+    links = Enum.uniq(prefer ++ (gems[host]["recommended"] || []))
 
-    Enum.reduce_while(gems[first]["recommended"] || [], rows, fn id, current ->
+    Enum.reduce_while(links, rows, fn id, current ->
       gem = gems[id]
-      proposed = update_in(current, [Access.at(0), "supports"], &(&1 ++ [id]))
+      proposed = update_in(current, [Access.at(at), "supports"], &(&1 ++ [id]))
 
       cond do
-        length(hd(current)["supports"]) == 2 -> {:halt, current}
+        length(Enum.at(current, at)["supports"]) >= 2 -> {:halt, current}
         is_nil(gem) or gem["lineage"] or not is_nil(gem["spirit"]) -> {:cont, current}
+        Enum.any?(gem["families"], &(&1 in exclude)) -> {:cont, current}
         not is_nil(revision) and not Release.socket?(revision, gem) -> {:cont, current}
         not minions and "Minion Pact" in gem["families"] -> {:cont, current}
         critical and "Controlled Destruction" in gem["families"] -> {:cont, current}

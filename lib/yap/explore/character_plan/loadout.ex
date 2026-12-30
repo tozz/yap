@@ -1,17 +1,58 @@
 defmodule Yap.Explore.CharacterPlan.Loadout do
   @moduledoc """
-  Fit required items and a weapon for set I. Real copies and catalogue
+  Fit required items and the weapons for each action. Real copies and catalogue
   targets stay separate. Generic stat priorities are guide instructions,
   never numerical bonuses used to solve requirements.
   """
   alias Yap.Calculations.{Equipment, Mechanics, Requirements, SkillRole}
   alias Yap.Explore.Availability
-  alias Yap.Calculations.Synergies.{Checks, Hit}
-  alias Yap.Explore.CharacterPlan.Hands
+  alias Yap.Calculations.Synergies.{Checks, Hit, Links}
+  alias Yap.Explore.CharacterPlan.{EquipmentPlans, Hands}
 
-  @limit 8
+  @copy_limit 8
 
-  def options(ctx, setup) do
+  @hands ~w(main1 off1)
+
+  def options(ctx, %{direction: %{swap: _}} = setup) do
+    with {:ok, first} <- layouts(ctx, active(setup, "1")),
+         {:ok, second} <- layouts(ctx, active(setup, "2")) do
+      # Both sets must satisfy explicit requirements. A weapon can stay
+      # equipped across sets, but cannot occupy two slots in one set.
+      pairs =
+        for left <- first,
+            right <- second,
+            Map.drop(left.ids, @hands) == Map.drop(right.ids, @hands),
+            Map.drop(left.copies, @hands) == Map.drop(right.copies, @hands),
+            copies = combine(left.copies, right.copies),
+            Equipment.distinct?(copies) do
+          ids = combine(left.ids, right.ids)
+          targets = combine(left.targets, right.targets)
+          drops = for {slot, "unique:" <> _ = id} <- ids, not is_map_key(copies, slot), do: id
+          %{ids: ids, targets: targets, copies: copies, drops: Enum.sort(drops)}
+        end
+
+      # Each set has already limited retries. Both copies in a pair may
+      # need a particular damage roll. Try the stash before a purchase,
+      # preserving the hand preferences within each group.
+      options = pairs |> Enum.uniq() |> Enum.sort_by(&map_size(&1.copies), :desc)
+
+      if options == [], do: {:error, :hands}, else: {:ok, options}
+    end
+  end
+
+  def options(ctx, setup), do: layouts(ctx, setup)
+
+  defp active(setup, set) do
+    %{setup | skills: Links.active(setup.skills, set), key_items: EquipmentPlans.items_for(setup, set)}
+  end
+
+  defp combine(left, right) do
+    for {slot, value} <- Map.take(right, @hands), into: left do
+      {String.replace_suffix(slot, "1", "2"), value}
+    end
+  end
+
+  defp layouts(ctx, setup) do
     rules = ctx.draft.availability
     required = Enum.sort(MapSet.union(rules.required, setup.key_items))
 
@@ -26,15 +67,19 @@ defmodule Yap.Explore.CharacterPlan.Loadout do
           {id, Enum.filter(slots, &(&1 in entry.slots and &1 in ctx.picker.items[id].slots))}
         end
 
-      layouts =
+      bases =
         placements
         |> place(%{})
         |> Enum.flat_map(&Hands.complete(&1, ctx, weapons))
         |> Enum.uniq()
-        |> Enum.take(@limit)
-        |> alternatives(fn slots ->
-          for copies <- copies(ctx, slots, weapons), do: equipment(ctx, slots, copies, setup)
-        end)
+
+      expand = fn slots ->
+        for copies <- copies(ctx, slots, weapons), do: equipment(ctx, slots, copies, setup)
+      end
+
+      # One attempt per base plus a separate allowance for other rolls.
+      layouts = alternatives(bases, expand, length(bases) + @copy_limit - 1)
+      layouts = Enum.sort_by(layouts, &map_size(&1.copies), :desc)
 
       if layouts == [], do: {:error, :hands}, else: {:ok, layouts}
     end
@@ -59,13 +104,14 @@ defmodule Yap.Explore.CharacterPlan.Loadout do
     for slot <- options, not is_map_key(slots, slot), layout <- place(rest, Map.put(slots, slot, id)), do: layout
   end
 
-  # Consider a first choice per layout before retrying different copies.
-  # Keep the same bound at every slot, even in a large collection.
-  defp alternatives(options, expand) do
+  # Consider each compatible hand layout before retrying other copies.
+  # The limit bounds the stash combinations at every slot, not the
+  # number of different weapons a skill can use.
+  defp alternatives(options, expand, limit \\ @copy_limit) do
     options
     |> Enum.flat_map(fn option -> Enum.with_index(expand.(option)) end)
     |> Enum.sort_by(&elem(&1, 1))
-    |> Enum.take(@limit)
+    |> Enum.take(limit)
     |> Enum.map(&elem(&1, 0))
   end
 
@@ -92,7 +138,7 @@ defmodule Yap.Explore.CharacterPlan.Loadout do
             _ ->
               needs = shortfalls(ctx, slots, copies, slot, weapons.passives)
               ranked = Enum.sort_by(available, &{source_rank.(&1), rank(&1, needs)}, :desc)
-              for {instance, _} <- Enum.take(ranked, @limit), do: Map.put(copies, slot, instance)
+              for {instance, _} <- Enum.take(ranked, @copy_limit), do: Map.put(copies, slot, instance)
           end
         end)
     end
@@ -331,6 +377,15 @@ defmodule Yap.Explore.CharacterPlan.Loadout do
   defp guide(ctx, slots, setup) do
     generic = Map.new(@core, fn {slot, type} -> {slot, "type:" <> type} end)
 
+    attacks =
+      for row <- setup.skills,
+          [part | _] <- [ctx.gems[row["id"]]["parts"]],
+          "Attack" in part["types"],
+          do: part["types"]
+
+    shield = match?([_ | _], attacks) and Enum.all?(attacks, &("ShieldSkill" in &1 and "NonWeaponAttack" in &1))
+    setup = Map.put(setup, :shield_attack, shield)
+
     for {slot, id} <- Map.merge(generic, slots), entry = ctx.picker.items[id], into: %{} do
       target =
         if String.starts_with?(id, "unique:") do
@@ -363,6 +418,18 @@ defmodule Yap.Explore.CharacterPlan.Loadout do
     preferences = Enum.uniq(source_stats(slot, setup.sources) ++ preferred_stats(ctx, setup, slot, entry.class, key))
     stats = preferences |> Enum.filter(&Map.has_key?(entry.stats, &1)) |> Enum.take(4)
     %{"item" => id, "stats" => stats}
+  end
+
+  # Shield Wave and its trigger scale with the shield's Armour.
+  # Local weapon damage does not contribute to these attacks.
+  defp preferred_stats(_, %{shield_attack: true}, "main1", _, _) do
+    ~w(GlobalIncreaseMeleeSkillGemLevel WarcriesExertAnAdditionalAttack Strength LocalAttributeRequirements)
+  end
+
+  defp preferred_stats(_, %{shield_attack: true}, "off1", _, _) do
+    ~w(LocalPhysicalDamageReductionRating LocalPhysicalDamageReductionRatingPercent
+       LocalBaseArmourAndEvasionRating LocalArmourAndEvasion LocalBaseArmourAndEnergyShield
+       LocalArmourAndEnergyShield IncreasedLife ColdResistance FireResistance LightningResistance)
   end
 
   defp preferred_stats(ctx, setup, "main1", type, key) do

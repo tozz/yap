@@ -5,7 +5,7 @@ defmodule Yap.Calculations.Interactions.Curses do
   alias Yap.Calculations.Interactions.Resources
   alias Yap.Gems.Scaling
   alias Yap.Trees
-  alias Yap.Calculations.Mechanics.{Checks, Parameters}
+  alias Yap.Calculations.Mechanics.{Checks, Facts, Parameters}
   import Yap.Calculations.Interactions.Context
 
   @death "ViciousHexSupportPlayer"
@@ -21,7 +21,8 @@ defmodule Yap.Calculations.Interactions.Curses do
   def fields(ctx) do
     removals =
       if ctx.scenario != :opening and Enum.any?(curses(ctx), &linked(&1, @removal)) do
-        [field(:removals, "Confirmed curse removals from the burst", 1, 0..300)]
+        default = if permanent?(ctx), do: 0, else: 1
+        [field(:removals, "Confirmed curse removals from the burst", default, 0..300)]
       else
         []
       end
@@ -42,9 +43,15 @@ defmodule Yap.Calculations.Interactions.Curses do
       instant = unique?(ctx, "Windscream")
       delay = delay(ctx, instant, row)
 
+      permanent = permanent?(ctx)
+
       duration =
-        time / 1000 * duration(ctx, row, :curse_duration) *
-          multiplier(row, "support_impending_doom_curse_duration_+%_final")
+        if permanent and not zone?(row) do
+          :infinite
+        else
+          time / 1000 * duration(ctx, row, :curse_duration) *
+            multiplier(row, "support_impending_doom_curse_duration_+%_final")
+        end
 
       zones =
         if zone?(row),
@@ -58,8 +65,8 @@ defmodule Yap.Calculations.Interactions.Curses do
       summary =
         cond do
           burst.paid == 0 -> "Cannot pay for the first cast"
-          delay == 0 -> "Instant activation · #{number(duration)} s duration"
-          true -> "#{seconds(delay)} s activation · #{number(duration)} s duration"
+          delay == 0 -> "Instant activation · #{duration_label(duration, zone?(row))}"
+          true -> "#{seconds(delay)} s activation · #{duration_label(duration, zone?(row))}"
         end
 
       lines =
@@ -68,6 +75,13 @@ defmodule Yap.Calculations.Interactions.Curses do
           if(not instant and stat(ctx, :hex_master) == 1, do: "Whispers of Doom doubles the delay."),
           if(not instant and focused, do: "Focused Curse halves the delay after passive modifiers."),
           alternative(ctx, row, delay, focused),
+          if(permanent and not zone?(row),
+            do:
+              "Incessant Cacophony lets you apply an extra curse. Your curses do not expire on their own. Count only confirmed removals."
+          ),
+          if(permanent and zone?(row),
+            do: "Incessant Cacophony applies to curses. The area still has its own duration."
+          ),
           reason,
           if(zones > 0,
             do: "This burst can create #{zones} curse areas. Leaving and re-entering an area can reapply the curse."
@@ -95,6 +109,14 @@ defmodule Yap.Calculations.Interactions.Curses do
       _ -> unavailable(row.key, row.name, row.reason || "Check curse timing and support effects on this export.")
     end
   end
+
+  defp permanent?(%{input: input}) do
+    not is_nil(Facts.passive("59", input.passives["59"], :ascendancy, input.scaling, input.gear))
+  end
+
+  defp duration_label(:infinite, _), do: "Until removed"
+  defp duration_label(duration, true), do: "#{number(duration)} s area duration"
+  defp duration_label(duration, false), do: "#{number(duration)} s duration"
 
   defp zone?(row) do
     support(row, "curse_apply_as_curse_zone") == 1 and support(row, "maximum_curse_zones_allowed") == 2
@@ -156,7 +178,8 @@ defmodule Yap.Calculations.Interactions.Curses do
       linked(row, @death) ->
         # A burst is paid together. Recasting an ordinary curse immediately
         # on the same pack does not create sequential duration windows.
-        covered = min(duration, max(0, 30 - delay / 1000))
+        window = max(0, 30 - delay / 1000)
+        covered = if duration == :infinite, do: window, else: min(duration, window)
         n = if burst.paid == 0, do: 0, else: floor(Map.get(values, :kills, 0) * covered)
 
         {:death, n,

@@ -4,7 +4,7 @@ defmodule Yap.Explore.CharacterPlan.Style do
   actual skill part and main hand. Extra setup skills can have a different
   role. Damage is a preference, subject to explicit weights and restrictions.
   """
-  alias Yap.Calculations.{Progression, SkillRole}
+  alias Yap.Calculations.Mechanics.SkillPool
   alias Yap.Gems.Scaling
 
   @styles [
@@ -138,19 +138,7 @@ defmodule Yap.Explore.CharacterPlan.Style do
         rows = Scaling.reviewed(d.gem_revision, Enum.map(active, fn {_, g} -> g["id"] end))
 
         index =
-          for {id, g} <- active, effects = rows[g["id"]]["effects"], into: %{} do
-            skill = primary(effects)
-            style = role(g, effects)
-
-            {id,
-             %{
-               style: style,
-               area: area_attack?(style, skill, effects),
-               types: skill["weapon_restrictions"] || [],
-               form: shape(g),
-               minimum: Progression.required(g)
-             }}
-          end
+          for {id, g} <- active, descriptor = SkillPool.read(id, g, rows[g["id"]]), into: %{}, do: {id, descriptor}
 
         if active != [] and map_size(index) == length(active), do: :persistent_term.put(key, index)
         index
@@ -160,68 +148,8 @@ defmodule Yap.Explore.CharacterPlan.Style do
     end
   end
 
-  def primary(effects) do
-    effect = Enum.find(effects, &(&1["active_skill"]["is_manually_casted"] == true)) || List.first(effects)
-    effect["active_skill"]
-  end
-
-  defp shape(g) do
-    tags = g["tags"]
-
-    cond do
-      "Werewolf" in tags -> "wolf"
-      "Bear" in tags -> "bear"
-      "Wyvern" in tags -> "wyvern"
-      true -> nil
-    end
-  end
-
-  defp role(gem, effects) do
-    case SkillRole.role(gem, effects) do
-      :totem ->
-        "totems"
-
-      :minion ->
-        if "Travel" in (primary(effects)["types"] || []), do: nil, else: "summons"
-
-      :companion ->
-        "summons"
-
-      :damage ->
-        delivery(gem["tags"] ++ (primary(effects)["types"] || []))
-
-      _ ->
-        nil
-    end
-  end
-
-  defp delivery(tags) do
-    cond do
-      "Trap" in tags -> "traps"
-      "Minion" in tags or "Companion" in tags -> "summons"
-      "Spell" in tags -> "caster"
-      "Melee" in tags -> "melee"
-      Enum.any?(~w(Projectile CrossbowAmmoSkill RangedAttack Ammunition Grenade), &(&1 in tags)) -> "ranged"
-      "Attack" in tags and "Area" in tags -> "area"
-      true -> nil
-    end
-  end
-
-  # Keep the original delivery method for hybrid and ranged searches.
-  # Ammunition exposes the area on its payload, not the loading action.
-  defp area_attack?(style, %{"is_manually_casted" => true, "types" => types}, effects)
-       when style in ~w(melee ranged area) do
-    "Attack" in types and
-      ("Area" in types or
-         ("CrossbowAmmoSkill" in types and
-            Enum.any?(effects, fn part ->
-              payload = part["active_skill"]["types"] || []
-              Enum.all?(~w(CrossbowSkill Attack Area), &(&1 in payload))
-            end)))
-  end
-
-  defp area_attack?(_, _, _), do: false
-
+  defdelegate primary(effects), to: SkillPool
+  def mounted?(types), do: "Bow" in types or "UsableWhileMounted" in types
   def accepts?("area", %{area: area}), do: area
   def accepts?(style, %{style: style}), do: true
   def accepts?(_, _), do: false
@@ -256,10 +184,11 @@ defmodule Yap.Explore.CharacterPlan.Style do
   end
 
   defp lead(%{discovery: %{effect: :self_cast_curse}}, _), do: "caster"
+  defp lead(%{pair: %{event: :shield_wave}}, _), do: "melee"
   defp lead(%{mechanic: key}, _) when key in [:two, :three], do: "summons"
   defp lead(%{sequence: {:flame_wall, _}}, _), do: "ranged"
   defp lead(%{grant: %{effect: "SquireCompanionPlayer"}}, _), do: "summons"
-  defp lead(%{grant: grant}, []), do: delivery(grant.types)
+  defp lead(%{grant: grant}, []), do: SkillPool.delivery(grant.types)
   defp lead(_, roles), do: List.first(roles)
 
   # A sequence can ask for a shield or a second weapon. Pre-filter only

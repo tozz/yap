@@ -194,6 +194,7 @@ defmodule Yap.Calculations.Mechanics.Modifiers do
   }
 
   def item_flag(:ghostwrithe), do: {:life_to_shield, 35}
+  def item_flag(:slam_chance), do: {:slam_chance, 10}
   def item_flag(flag), do: {flag, 1}
 
   def prevents(:no_projectile_attacks), do: [:projectile_attacks]
@@ -317,6 +318,10 @@ defmodule Yap.Calculations.Mechanics.Modifiers do
   def scope(:lethal), do: {:ordinary_poison, :prevent, :ordinary_poison_present}
   def scope(:extra_poison), do: {:poison_limit, :add, :always}
   def scope(:additional_slam_aftershock), do: {:aftershock, :add, :self_slam}
+  def scope(:slam_chance), do: {:aftershock, :surpassing_chance, :self_slam}
+  def scope(:ground_chance), do: {:jagged_ground, :chance, :slam_aftershock}
+  def scope(:melee_ranks), do: {:gem_level, :add, :melee}
+  def scope(:anchor_on_stun), do: {:anchor_drop, :trigger, :heavy_stun_rare_unique}
   def scope(:double_poison), do: {:poison_limit, :double, :always}
   def scope(:final_poison_duration), do: {:poison_duration, :multiply, :always}
   def scope(:unique_beast), do: {:unique_beast, :permission, :tame_beast}

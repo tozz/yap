@@ -22,8 +22,12 @@ defmodule Yap.Calculations.Priorities do
   def prepare(tree, gear, request, weapon_set \\ nil, target \\ nil) do
     %{class: class, goal: goal} = request
     candidate = Routes.purchases(tree, request, %{}, request.ordinary ++ request.asc)
+    candidate = Ascendancy.Selection.variants(request, candidate)
     {entries, _} = Passives.resolve(tree, gear, tree.classes[class], goal.ascendancy, candidate)
-    input = %{gear: gear, class: class}
+    # Ascendancies retained from a previous tree are already required.
+    # An amplifier in the wider candidate pool must not affect prices.
+    fixed = Map.take(entries, Map.keys(request.required))
+    input = %{gear: gear, class: class, passives: fixed, ascendancy: goal.ascendancy}
     keys = List.delete(Objective.priorities(goal), :refunds)
 
     {all, restrictions, attributes, modifiers} =

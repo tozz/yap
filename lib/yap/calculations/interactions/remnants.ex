@@ -40,8 +40,39 @@ defmodule Yap.Calculations.Interactions.Remnants do
   end
 
   def evaluate(ctx, values) do
-    [life(ctx, values), mana_remnants(ctx, values), ctx.darkness_pickups, hypothetical(ctx, values)]
+    [life(ctx, values), reservoir(ctx), mana_remnants(ctx, values), ctx.darkness_pickups, hypothetical(ctx, values)]
     |> Enum.reject(&is_nil/1)
+  end
+
+  defp reservoir(ctx) do
+    parts = ctx.providers["LeechBearerPlayer"]
+
+    if source(ctx, @life) && Checks.reservoir?(parts) do
+      title = "Blood Reservoir"
+
+      cond do
+        has?(ctx, :no_damage_over_time) or has?(ctx, :only_fire) ->
+          unavailable(:blood_reservoir, title, "Physical damage over time is blocked.")
+
+        true ->
+          cap = value(hd(parts), "leech_bearer_maximum_stored_physical_damage", ctx.rank)
+
+          result(
+            :blood_reservoir,
+            title,
+            "Up to #{cap} blood stored at rank #{ctx.rank}",
+            [
+              if has?(ctx, :leech_only) do
+                "Vaal Pact allows recovery from leech alone. Life Remnants cannot supply recovery for storage."
+              else
+                "Store recovery from leech and Life Remnants while active. Actual storage depends on recovery."
+              end,
+              "Release near enemies for unscalable physical damage over time. Base duration is four seconds. No recovery or release frequency is assumed."
+            ],
+            %{capacity: cap, base_duration_ms: 4000, status: :conditional}
+          )
+      end
+    end
   end
 
   defp life(ctx, values) do
@@ -114,6 +145,8 @@ defmodule Yap.Calculations.Interactions.Remnants do
   defp report(ctx, values, key, label, base, trials, condition) do
     row = if key == :mana_remnants, do: ctx.skills[@mana]
     p = pickup(ctx, values, trials, row, base, 8)
+    blocked = key == :life_remnants and has?(ctx, :leech_only)
+    p = if blocked, do: %{p | gain: 0, total: 0}, else: p
     recipient = if p.allies, do: " to nearby allies", else: ""
 
     result(
@@ -122,7 +155,11 @@ defmodule Yap.Calculations.Interactions.Remnants do
       "#{number(p.collected)} expected pickups · #{number(p.gain)} #{label}#{recipient}",
       [
         condition,
-        "#{number(p.spawned)} expected before collection. Collect within 8 s for #{p.amount} #{label} each.",
+        if blocked do
+          "Vaal Pact prevents Life recovery from Remnants. Pickups can still occur."
+        else
+          "#{number(p.spawned)} expected before collection. Collect within 8 s for #{p.amount} #{label} each."
+        end,
         if(p.allies,
           do: "Selfless Remnants redirects the entire gain to allies in Presence. The player receives none."
         ),

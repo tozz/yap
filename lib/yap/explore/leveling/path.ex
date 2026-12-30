@@ -49,8 +49,10 @@ defmodule Yap.Explore.Leveling.Path do
     weights =
       for {stat, _, scale} <- Objective.priorities(), weight = ctx.goal.weights[stat], do: {stat, weight / scale}
 
+    input = %{gear: ctx.gear, class: ctx.class, ascendancy: target["ascendancy"], passives: entries}
+
     for {id, entry} <- entries, into: %{} do
-      values = Rules.contributions(entry, %{gear: ctx.gear, class: ctx.class})
+      values = Rules.contributions(entry, input)
       bonus = Enum.sum_by(weights, fn {stat, weight} -> weight * Map.get(values, stat, 0) end)
       node = ctx.tree.nodes[id]
 

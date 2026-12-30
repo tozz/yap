@@ -1,0 +1,421 @@
+defmodule Yap.Explore.CharacterPlan.Candidates do
+  @moduledoc """
+  Order hypotheses by the player's constraints and the interaction they
+  would enable. Compare different attacks before filling in variations of
+  one of them. A fit still has to prove every condition on the actual tree.
+
+  The shortlist compares evidence and trade-offs, never different skills'
+  route scores. Only the same loadout and priorities can share a score.
+  """
+  alias Yap.Calculations.Ascendancy.Notables
+  alias Yap.Calculations.SkillRole
+  alias Yap.Explore.Availability
+  alias Yap.Explore.CharacterPlan.{Discovery, Draft, EquipmentPlans, Partnerships, Style}
+
+  @families 4
+  @versions 4
+
+  # Only a tie-breaker. A class can use any compatible group, including
+  # ones introduced in a new patch.
+  @affinities %{
+    "Warrior" => "Mace",
+    "Witch" => "Occult",
+    "Shadow" => "Dagger & Trap",
+    "Huntress" => "Spear",
+    "Duelist" => "Sword",
+    "Monk" => "Quarterstaff",
+    "Mercenary" => "Crossbow",
+    "Ranger" => "Bow",
+    "Druid" => "Primal",
+    "Sorceress" => "Elemental"
+  }
+
+  def family(%{grant: %{key: key}}), do: {:grant, key}
+  def family(%{mechanic: key}) when key in [:two, :three], do: :companions
+  # Changing the host of the same single-socket interaction (for
+  # example, casting a different curse) is a version, not a new build.
+  def family(%{discovery: %{effect: effect}, skills: [_]}), do: {:interaction, effect}
+  def family(%{skills: [lead | _]}), do: lead
+  def family(dir), do: dir.title
+
+  # Keep each requested sequence. Different partners for another
+  # required action are versions of that same sequence.
+  def focused_family(dir) do
+    {dir[:sequence], dir.mechanic, dir[:grant], dir[:chain], Partnerships.core_skills(dir), dir.item}
+  end
+
+  defp interaction(%{discovery: discovery}), do: discovery.effect
+  defp interaction(%{pair: pair}), do: pair.event
+  defp interaction(%{sequence: {topic, _}}), do: topic
+  defp interaction(%{chain: chain}), do: chain
+  defp interaction(%{grant: grant}), do: grant.key
+  defp interaction(%{equipment_plan: %{targets: [target | _]}}), do: target.role
+  defp interaction(dir), do: dir.mechanic
+
+  defp evidence(dir) do
+    cond do
+      dir[:discovery] || dir[:chain] -> 4
+      dir.mechanic || dir[:pair] || (dir[:sequence] && length(dir.skills) > 1) -> 3
+      dir[:grant] || dir[:sequence] -> 2
+      dir[:equipment_plan] || dir[:enabler] -> 1
+      true -> 0
+    end
+  end
+
+  defp items(ctx, dir) do
+    item = ctx.sources.items[dir.item]
+    Enum.uniq(Discovery.items(dir) ++ EquipmentPlans.ids(dir) ++ if(item, do: [item.key], else: []))
+  end
+
+  # Rank a skill's potential to enable a branch. Tags only schedule a
+  # trial. Effects.allocated checks the actual hit, links, restrictions
+  # and full prerequisites before the result receives any credit.
+  @triggers %{
+    "Slam" => :slam,
+    "Strike" => :strike,
+    "Attack" => :attack,
+    "Spell" => :spell,
+    "Companion" => :companion,
+    "SummonsTotem" => :totem,
+    "AppliesCurse" => :curse,
+    "CanGainGlory" => :glory,
+    "Melee" => :melee,
+    "Projectile" => :projectile,
+    "Persistent" => :persistent,
+    "Cooldown" => :cooldown
+  }
+
+  defp affinity(dir, sockets, rules) do
+    uses = Enum.reduce(dir.skills, MapSet.new(), &MapSet.union(&2, Map.get(sockets, &1, MapSet.new())))
+    uses = if dir.weights[:poison], do: MapSet.put(uses, :poison), else: uses
+    coverage(uses, rules)
+  end
+
+  defp coverage(uses, rules) do
+    Enum.count(rules, fn needs -> Enum.any?(needs, &(&1 in uses)) end)
+  end
+
+  defp triggers(ctx) do
+    for {key, skill} <- Style.index(ctx), into: %{} do
+      uses = for tag <- skill.tags, event = @triggers[tag], into: MapSet.new(), do: event
+      {key, uses}
+    end
+  end
+
+  defp criteria(draft) do
+    for {asc, _, needs, _} <- Notables.criteria(), asc == draft.ascendancy and draft.ascendancy_points > 0 do
+      Enum.flat_map(needs, fn
+        {:either, a, b} -> [a, b]
+        need -> [need]
+      end)
+    end
+  end
+
+  # A companion does not have to dictate the player's attack. Look for
+  # independent actions which open more of the selected Ascendancy. This
+  # only schedules a trial, just like the other tag-based hints above.
+  def companion_attacks(%{draft: d} = ctx, current) do
+    rules = criteria(d)
+    sockets = triggers(ctx)
+    pool = Style.index(ctx)
+
+    weapons =
+      case Availability.required_weapons(d.availability, ctx.picker) do
+        [] -> for {_, id} <- Style.weapons(d.style || "summons"), type <- Style.types(id), do: type
+        fixed -> fixed
+      end
+
+    fits = fn skill -> Enum.any?(skill.types, &(&1 in weapons)) and Style.fits_weapon?(skill, d) end
+
+    # A bow attack need not beat a spear attack the player cannot use.
+    baseline =
+      if pool[current] && fits.(pool[current]) && pool[current].minimum <= d.level do
+        coverage(sockets[current], rules)
+      else
+        0
+      end
+
+    for {key, %{reason: :lead, role: :damage} = skill} <- Enum.sort(pool),
+        skill.minimum <= d.level and "Attack" in skill.tags and "Hit" in skill.tags,
+        fits.(skill) and coverage(sockets[key], rules) > baseline,
+        do: key
+  end
+
+  defp spell_preferences(ctx) do
+    effects = Draft.effects(ctx, Draft.objective(ctx.draft))
+
+    physical =
+      Enum.any?(ctx.draft.availability.required, fn
+        "unique:" <> key ->
+          Enum.any?(
+            ctx.gear["uniques"][key]["effects"] || [],
+            &Regex.match?(~r/^\+[1-9]\d* to Level of all Physical Spell Skills$/, &1)
+          )
+
+        _ ->
+          false
+      end)
+
+    for {key, %{spell: {types, fields} = spell}} <- Style.index(ctx), into: %{} do
+      priority =
+        cond do
+          effects[:fire_spell_chaos] == 1 and "Fire" in types and "spell_minimum_base_fire_damage" in fields and
+              SkillRole.spell_damage?(spell, %{}, effects, :chaos) ->
+            2
+
+          physical and "Physical" in types and "Minion" not in types and
+              SkillRole.spell_damage?(spell, %{}, effects, :physical) ->
+            1
+
+          true ->
+            0
+        end
+
+      {key, priority}
+    end
+  end
+
+  defp entry(ctx, dir, order, hints) do
+    d = ctx.draft
+    ids = items(ctx, dir)
+    owned = Enum.count(ids, &is_map_key(ctx.owned, &1))
+    required = Enum.count(ids, &(&1 in d.availability.required))
+    matches = Enum.count(dir.skills, &(&1 in d.skills))
+    # A default defensive weight is not a property of a skill. Every
+    # direction will receive the player's exact weights when routed.
+    target =
+      Enum.sum_by(d.weights, fn {stat, n} ->
+        if stat in [:life_percent, :shield_percent, :armour_percent, :evasion_percent, :refunds] do
+          0
+        else
+          n * Map.get(dir.weights, stat, 0)
+        end
+      end)
+
+    natural = Enum.any?(dir.skills, &(@affinities[d.class] in (ctx.gems[&1]["groups"] || [])))
+    blocked = Enum.any?(ids, &(&1 in d.availability.excluded))
+    drop = d.availability.mode == :ssf and (hints.missing_required or owned < length(ids))
+
+    # A single requested skill is a starting point for a build. A
+    # specified combination is stronger evidence of the intended play.
+    # An optional player attack gives requested companions a way to use
+    # the Ascendancy. A bare pair should not win solely for omitting it.
+    expanded =
+      length(d.skills) > 1 and dir.skills -- d.skills != [] and dir.mechanic not in [:two, :three] and
+        is_nil(dir[:companion_attack])
+
+    spell = Map.get(hints.spells, List.first(dir.skills), 0)
+    uses_weapon = Enum.any?(dir.skills, &MapSet.member?(hints.weapon_skills, &1))
+
+    interest =
+      {blocked, -matches, -required, expanded, not Style.prefers?(d, ctx.gems, dir), -target, drop, -owned, -spell,
+       not uses_weapon}
+
+    potential = affinity(dir, hints.sockets, hints.rules)
+    mount = if "SkillGemRhoaMount" in dir.skills, do: hints.mount[List.first(dir.skills)]
+
+    rank =
+      {interest, evidence(dir) < 4, -(evidence(dir) + min(4, potential)), mount == :unavailable, not natural,
+       -evidence(dir), is_map_key(dir, :swap), length(ids), order}
+
+    %{
+      direction: dir,
+      riding: mount == :mounted,
+      rank: rank,
+      drop: drop,
+      interest: interest,
+      family: hints.family.(dir),
+      potential: potential >= 2 or evidence(dir) == 4,
+      interaction: interaction(dir),
+      items: ids
+    }
+  end
+
+  def pool(ctx, directions, family) do
+    sockets = triggers(ctx)
+    rules = criteria(ctx.draft)
+
+    # For a hybrid with a specified weapon, prefer an interaction
+    # actually using it over two unrestricted spells that can hold it.
+    types = Style.types(ctx.draft.weapon)
+
+    weapon_skills =
+      for {id, skill} <- Style.index(ctx),
+          ctx.draft.style == "hybrid" and Enum.any?(skill.types, &(&1 in types)),
+          into: MapSet.new(),
+          do: id
+
+    mount =
+      for {id, skill} <- Style.index(ctx), "Attack" in skill.tags, into: %{} do
+        use =
+          cond do
+            Style.mounted?(skill.tags) -> :mounted
+            Enum.any?(skill.types, &(&1 in ~w(Spear Bow))) -> :dismount
+            true -> :unavailable
+          end
+
+        {id, use}
+      end
+
+    # A required unique is fitted to every direction. If it is missing,
+    # even a skill that does not use its effect still depends on the drop.
+    missing_required =
+      Enum.any?(ctx.draft.availability.required, fn
+        "unique:" <> _ = key -> not is_map_key(ctx.owned, key)
+        _ -> false
+      end)
+
+    hints = %{
+      family: family,
+      missing_required: missing_required,
+      sockets: sockets,
+      rules: rules,
+      spells: spell_preferences(ctx),
+      weapon_skills: weapon_skills,
+      mount: mount
+    }
+
+    entries = Enum.with_index(directions, &entry(ctx, &1, &2, hints))
+
+    groups =
+      entries
+      |> Enum.sort_by(& &1.rank)
+      |> Enum.group_by(& &1.family)
+      |> Enum.map(fn {_, options} -> spread(options, &version/1) end)
+      |> Enum.sort_by(&hd(&1).rank)
+      |> spread(&hd(&1).interaction)
+      |> diversify()
+
+    # A fallback can change the skills, goals and required items. Price
+    # the actual direction even when it wasn't a separate proposal.
+    by_direction = Map.new(entries, &{&1.direction, &1})
+    lookup = fn dir -> Map.get_lazy(by_direction, dir, fn -> entry(ctx, dir, map_size(by_direction), hints) end) end
+    {groups, lookup}
+  end
+
+  # When two comparable directions use the same event, change the
+  # partner or item if possible. Keep every other option for later.
+  defp diversify(groups) do
+    {groups, _} =
+      Enum.map_reduce(groups, MapSet.new(), fn [first | _] = group, used ->
+        candidate =
+          Enum.find(group, first, fn entry ->
+            entry.interest == first.interest and entry.potential == first.potential and
+              evidence(entry.direction) >= evidence(first.direction) and partner(entry) not in used
+          end)
+
+        {[candidate | List.delete(group, candidate)], MapSet.put(used, partner(candidate))}
+      end)
+
+    groups
+  end
+
+  defp partner(%{direction: %{pair: pair}, family: family}) do
+    if pair.source == family, do: pair.payoff, else: pair.source
+  end
+
+  defp partner(%{items: [_ | _] = ids}), do: ids
+  defp partner(entry), do: entry.family
+
+  # Prefer a new interaction to another recipient of the same event.
+  # Within a family, compare different enabling items before minor
+  # adjustments to links or the tree.
+  defp spread(entries, identity) do
+    entries
+    |> Enum.group_by(identity)
+    |> Enum.flat_map(fn {key, members} ->
+      Enum.with_index(members, fn member, i ->
+        entry = if is_list(member), do: hd(member), else: member
+        {{entry.interest, not entry.potential, min(i, 1), entry.rank, i, key}, member}
+      end)
+    end)
+    |> Enum.sort_by(&elem(&1, 0))
+    |> Enum.map(&elem(&1, 1))
+  end
+
+  def families, do: @families
+
+  defp version(entry), do: {entry.items, approach(entry)}
+
+  defp approach(%{direction: dir} = entry) do
+    # A sequence can supply a mechanic in more than one way. Keep a
+    # different payoff (or a change of equipment in version/1) ahead
+    # of a second delivery method for the same effect.
+    interaction =
+      case dir do
+        %{pair: pair} -> pair.event
+        %{discovery: discovery} -> discovery.effect
+        _ -> dir.mechanic || dir[:sequence]
+      end
+
+    {is_map_key(dir, :swap), interaction, entry.riding}
+  end
+
+  def assess(entry, choice) do
+    reasons = Enum.count(choice.branches, & &1.verified)
+    full = choice.draft.ascendancy_points == choice.budget.ascendancy
+    unsupported = length(choice.branches) - reasons
+    coverage = {unsupported, reasons == 0, not full, -reasons}
+    # A reliable setup without a compulsory drop is a useful baseline.
+    material = reasons > unsupported and choice.budget.ascendancy * 2 >= choice.draft.ascendancy_points
+    interest = {entry.interest, not material}
+    rank = {choice.optional, interest, -evidence(choice.direction), coverage, not is_nil(choice.swap), entry.rank}
+
+    %{
+      entry
+      | direction: choice.direction,
+        rank: rank,
+        interest: interest,
+        potential: material,
+        interaction: interaction(choice.direction)
+    }
+    |> Map.put(:choice, choice)
+  end
+
+  # With comparable player priorities, show different ways to use the
+  # same skill before another item or passive variant. A live grenade
+  # and an already formed cloud are different even with the same sockets.
+  def retain(options) do
+    options
+    |> Enum.uniq_by(& &1.direction)
+    |> Enum.sort_by(& &1.rank)
+    |> spread(&version/1)
+    |> Enum.group_by(&approach/1)
+    |> Enum.flat_map(fn {_single, entries} ->
+      Enum.with_index(entries, fn entry, i ->
+        {{entry.choice.optional, entry.interest, min(i, 1), i, entry.rank}, entry}
+      end)
+    end)
+    |> Enum.sort_by(&elem(&1, 0))
+    |> Enum.map(&elem(&1, 1))
+    |> comparisons()
+  end
+
+  # In SSF one useful drop can still change a playable build. Keep its
+  # best alternative beside the available choices without displacing the
+  # non-drop baseline or a matching weapon split.
+  defp comparisons([%{choice: %{optional: false}} | _] = entries) do
+    {leading, rest} = Enum.split(entries, @versions)
+    drop = Enum.find(rest, & &1.choice.optional)
+
+    if drop && drop.interest < hd(leading).interest && not Enum.any?(leading, & &1.choice.optional) do
+      List.replace_at(leading, -1, drop)
+    else
+      leading
+    end
+  end
+
+  defp comparisons(entries), do: Enum.take(entries, @versions)
+
+  def best(fits, limit) do
+    groups =
+      fits
+      |> Map.values()
+      |> Enum.sort_by(&hd(&1).rank)
+      |> spread(&hd(&1).interaction)
+      |> Enum.sort_by(&hd(&1).choice.optional)
+      |> Enum.take(limit)
+
+    Enum.map(groups, &hd(&1).choice) ++ Enum.flat_map(groups, &Enum.map(tl(&1), fn member -> member.choice end))
+  end
+end

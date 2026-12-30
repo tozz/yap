@@ -5,6 +5,44 @@ defmodule Yap.Calculations.MechanicsCoverageTest do
 
   defp pin(version \\ "1.0.1"), do: Enum.find(Catalogue.pins(), &(&1.version == version))
 
+  test "every installed gem and unique has a planning role or a reason, including held sources" do
+    current = Catalogue.load(pin())
+    report = Coverage.compare(current, nil, recommendations: true)
+    assert Enum.frequencies_by(report.recommendations, & &1.kind) == %{skill: 291, support: 578, unique: 518}
+
+    keys = for row <- report.recommendations, do: {row.kind, row.key}
+    assert length(Enum.uniq(keys)) == length(keys)
+
+    for row <- report.recommendations do
+      source = current.records[{row.kind, row.key}]
+      assert row.roles != [] == :recommend in source.capabilities
+      assert is_nil(row.reason) == (row.roles != [])
+    end
+
+    find = fn key -> Enum.find(report.recommendations, &(&1.key == key)) end
+    assert :starter in find.("SkillGemEscapeShot").roles
+    assert find.("SkillGemSpellTotem").reason == :payload_required
+    assert find.("SkillGemDuplicity").reason == :incoming_hit
+    assert :lightning_infusion in find.("SkillGemFireball").roles
+    refute :lightning_infusion in find.("SkillGemBallLightning").roles
+    assert :fire_infusion in find.("SkillGemBallLightning").roles
+    assert :lingering_arrow in find.("SkillGemMagneticSalvo").roles
+    assert :sacrificed_skeleton in find.("SkillGemSacrifice").roles
+    assert :shield_wave in find.("SkillGemFortifyingCry").roles
+    assert :shield_wave in find.("SkillGemShieldCharge").roles
+    refute :starter in find.("SkillGemShieldCharge").roles
+    refute :shield_wave in find.("SkillGemResonatingShield").roles
+    assert :frostbolt_blast in find.("SkillGemColdSnap").roles
+    assert :sacrificed_skeleton in find.("SkillGemDetonateDead").roles
+    assert :reviving_skeleton in find.("SkillGemSkeletalCleric").roles
+    refute :starter in find.("SkillGemRagingSpirits").roles
+    assert Enum.count(report.recommendations, &(&1.reason == :ambiguous_base)) == 39
+    refute JSON.encode!(report.recommendations) =~ "Metadata/"
+    suspended = Yap.Calculations.Mechanics.Validation.unverified(current)
+    held = Coverage.compare(suspended, nil, recommendations: true)
+    assert Enum.all?(held.recommendations, &(&1.reason == :unverified and &1.roles == []))
+  end
+
   test "installed exports expose coverage without exporting the calculation inputs" do
     current = Catalogue.load(pin())
     previous = Catalogue.load(pin("1.0.0c"))
@@ -167,6 +205,59 @@ defmodule Yap.Calculations.MechanicsCoverageTest do
     {:ok, gear} = Gear.fetch(current.gear)
     {:ok, %{"gems" => gems}} = Gems.fetch(current.gems)
     {current, tree, gems, gear, Gems.Scaling.snapshot(current.gems)}
+  end
+
+  test "item eligibility is tied to the complete modifiers, requirements, base and patch approval" do
+    alias Yap.Calculations.Mechanics.EquipmentRoles
+    {_, _, _, gear, _} = sample()
+    bow = gear["uniques"]["344"]
+    assert %{role: :extra_elements} = EquipmentRoles.read(bow, gear)
+    renamed = %{bow | "name" => "Reprinted bow", "game_id" => "New bow", "effects" => Enum.reverse(bow["effects"])}
+    assert %{role: :extra_elements} = EquipmentRoles.read(renamed, gear)
+
+    for line <- [
+          "Cannot deal Elemental Damage",
+          "-20% to Cold Resistance",
+          "+(20-5) to Dexterity",
+          "+@ to Dexterity",
+          "0% increased Attack Speed",
+          "Adds 4 to 7 Physical Damage while Bleeding"
+        ] do
+      refute EquipmentRoles.read(%{bow | "effects" => [line | bow["effects"]]}, gear)
+    end
+
+    refute EquipmentRoles.read(%{bow | "status" => "ambiguous"}, gear)
+    refute EquipmentRoles.read(%{bow | "base" => gear["uniques"]["1"]["base"]}, gear)
+    refute EquipmentRoles.read(bow, put_in(gear, ["bases", bow["base"], "requirements"], nil))
+    refute EquipmentRoles.read(bow, Map.put(gear, "revision", "unknown"))
+
+    review = %{
+      patch: gear["patch"],
+      gear: gear["revision"],
+      approved: true,
+      items: MapSet.new([{bow["game_id"], bow["visual_id"]}])
+    }
+
+    refute EquipmentRoles.read(bow, Map.put(gear, :review, review))
+  end
+
+  test "changing an infusion stat removes the interaction without losing ordinary spell classification" do
+    {pin, tree, gems, gear, scaling} = sample()
+    id = gems["SkillGemArc"]["id"]
+    path = [id, "effects", Access.at(0), "stat_sets", Access.at(0), "static", "stats"]
+
+    altered =
+      update_in(
+        scaling,
+        path,
+        &Enum.reject(&1, fn stat -> stat["id"] == "active_skill_consumes_a_lightning_infusion" end)
+      )
+
+    result = Catalogue.scan(pin, tree, gems, gear, altered)
+    key = {:skill, "SkillGemArc"}
+    assert :starter in result.records[key].selection.roles
+    refute :lightning_infusion in result.records[key].selection.roles
+    assert :lightning_infusion in result.records[{:skill, "SkillGemFirestorm"}].selection.roles
   end
 
   test "an inventory number can move between releases, even when reused for another unique" do
@@ -649,7 +740,15 @@ defmodule Yap.Calculations.MechanicsCoverageTest do
     row = Enum.find(report.records, &(&1.key == "SkillGemEscapeShot"))
     assert [%{conversion: conversion}] = Enum.filter(row.effects, &Map.has_key?(&1, :conversion))
 
-    for other <- row.effects, not Map.has_key?(other, :conversion) do
+    assert [%{subject: :starter, capabilities: [:recognize, :recommend]}] =
+             Enum.filter(row.effects, &(&1.category == :socket))
+
+    # Escape Shot can earn Glory from attacks. ProjectileSpeed and
+    # ProjectileNumber do not let it trigger Toxic Pustule.
+    assert [%{subject: :war_banner, operation: :supply}] =
+             Enum.filter(row.effects, &(&1.category == :partnership))
+
+    for other <- row.effects, other.category not in [:socket, :partnership], not Map.has_key?(other, :conversion) do
       assert other.category == :observation
       assert other.capabilities == [:recognize]
     end

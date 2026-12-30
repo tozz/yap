@@ -83,6 +83,14 @@ defmodule YapWeb.CharacterLiveTest do
 
   defp preview(view), do: attribute(view, "#route-map", "data-preview") |> JSON.decode!()
 
+  test "a full Ascendancy budget can still have unconfirmed notable effects", %{conn: conn} do
+    {:ok, view, _} = live(conn, ~p"/builds/plan")
+    run(view, ascendancy: "Shadow1", style: "traps", scenario: "boss")
+    assert has_element?(view, "#character-budget", "8 / 8 Ascendancy")
+    assert has_element?(view, "#character-ascendancy summary", "Unconfirmed effects")
+    assert has_element?(view, "#character-ascendancy .hint", "Conditional")
+  end
+
   test "a second tab changing the collection refreshes the SSF fallback before saving", ctx do
     ws = workspace(ctx.scope)
     {:ok, view, _} = live(ctx.conn, ~p"/builds/plan")
@@ -310,7 +318,7 @@ defmodule YapWeb.CharacterLiveTest do
     run(view, style: "summons", ascendancy: "Huntress2")
     original = view |> element("#exclude-off1") |> render() |> LazyHTML.from_fragment() |> LazyHTML.query("button")
     token = original |> LazyHTML.attribute("phx-value-token") |> List.first()
-    click(view, ".directions > button:nth-child(2)")
+    view |> element("#compare-versions button", "Three companions") |> render_click()
     assert has_element?(view, "#direction-title", "Three companions")
     render_click(view, "exclude", %{"slot" => "off1", "token" => token})
     render_async(view, 8_000)
@@ -341,29 +349,39 @@ defmodule YapWeb.CharacterLiveTest do
     {:ok, view, _} = live(ctx.conn, ~p"/builds/plan")
     choose(view, ascendancy: "Shadow1", style: "melee")
     run(view, weapon: "dagger")
-    assert has_element?(view, ".directions > button:nth-child(1)[aria-pressed=true]", "Stacking poison")
-    assert has_element?(view, ".directions > button:nth-child(3)", "Necrotic poison")
+    assert has_element?(view, ".directions > button:nth-child(4)")
+    refute has_element?(view, ".directions > button:nth-child(5)")
+    assert has_element?(view, "#compare-versions button", "Necrotic poison")
+    view |> element("#compare-versions button", "Stacking poison") |> render_click()
+    assert has_element?(view, ".directions > button[aria-pressed=true]", "Stacking poison")
 
     assert has_element?(
              view,
-             ".directions > button:nth-child(4) strong [data-game-tip^='Shadow Assault']",
-             "Shadow Assault"
+             ".directions > button strong [data-game-tip^='Blade of Night']",
+             "Blade of Night"
            )
 
     refute has_element?(view, ".directions", "Whirling Blades")
     assert has_element?(view, "#character-ascendancy", "Dark Fortune")
+    assert has_element?(view, "#character-ascendancy summary", "Why these passives?")
     assert has_element?(view, "#character-budget", "8 / 8 Ascendancy")
     refute has_element?(view, "#open-ascendancy")
     physical = preview(view)
     assert Enum.sort(Map.keys(physical["plan"])) -- ~w(allocated ascendancy sets) == []
     old_name = attribute(view, "#character-name", "name")
-    click(view, ".directions > button:nth-child(2)")
+    view |> element("#compare-versions button", "Elemental poison") |> render_click()
+    assert has_element?(view, "#version-changes", "Adds Plaguefinger")
     assert has_element?(view, "#suggested-skills", "Deadly Poison")
     assert has_element?(view, "#suggested-gear", "Plaguefinger")
     assert has_element?(view, "#suggested-gear", "Gauze Wraps · Level 4")
     assert has_element?(view, "#character-source", "Plaguefinger")
     assert preview(view)["plan"]["allocated"] != physical["plan"]["allocated"]
-    render_click(view, "inspect", %{"key" => "10364"})
+    id = preview(view)["direction"]
+    render_click(view, "inspect", %{"key" => "10364", "id" => physical["direction"], "set" => "1"})
+    render_click(view, "allocated", %{"id" => physical["direction"], "set" => "1"})
+    refute has_element?(view, "#route-socket")
+    refute has_element?(view, "#allocated-passives")
+    render_click(view, "inspect", %{"key" => "10364", "id" => id, "set" => "1"})
     assert has_element?(view, "#route-socket", "Attack Damage")
     assert preview(view)["selected"] == "10364"
     click(view, "#route-socket button")
@@ -545,7 +563,7 @@ defmodule YapWeb.CharacterLiveTest do
     run(view, focus: "grant:Monk3:34817")
     assert preview(view)["plan"]["allocated"]["34817"]
     refute has_element?(view, "#suggested-skills", "Dreamer's Wrath")
-    render_click(view, "inspect", %{"key" => "34817"})
+    render_click(view, "inspect", %{"key" => "34817", "id" => preview(view)["direction"], "set" => "1"})
     assert has_element?(view, "#route-socket .grant", "inflict Decay")
     assert has_element?(view, "#route-socket .related strong", "Dreamer's Wrath")
     assert has_element?(view, "#route-socket .related p", "on a living target")
@@ -614,6 +632,129 @@ defmodule YapWeb.CharacterLiveTest do
     assert has_element?(view, "#character-sequence", "Combat Frenzy")
     assert has_element?(view, "#suggested-skills li > div:first-child", "Explosive Spear · Required")
     refute has_element?(view, "#suggested-skills li > div:first-child", "Combat Frenzy · Required")
+  end
+
+  test "a weapon swap previews each allocation and saves the selected two-set version", ctx do
+    {:ok, view, _} = live(ctx.conn, ~p"/builds/plan?class=Mercenary")
+    choose(view, ascendancy: "Mercenary1", style: "ranged")
+
+    for {id, term} <- [
+          {"SkillGemGasArrow", "gas arrow"},
+          {"SkillGemExplosiveShot", "explosive shot"},
+          {"SkillGemBlink", "blink"}
+        ] do
+      view |> form("#plan-search", kind: "skill", query: term) |> render_change()
+      click(view, "#plan-matches [phx-value-key='#{id}']")
+    end
+
+    run(view, [])
+    assert has_element?(view, "#search-summary", "combinations checked")
+    assert has_element?(view, "#swap-conditions", "Conditional weapon swap")
+    assert has_element?(view, "#suggested-skills [data-game-tip]", "Gas Arrow · Set I")
+    assert has_element?(view, "#suggested-skills [data-game-tip]", "Explosive Shot · Set II")
+    assert has_element?(view, "#suggested-skills [data-game-tip]", "Blink · Both sets")
+    assert has_element?(view, "#suggested-gear", "Main hand · Set II")
+    assert has_element?(view, "#preview-set-1[aria-pressed=true]")
+
+    assert %{"plan" => %{"sets" => %{"1" => left, "2" => right}} = tree, "set" => "1", "direction" => id} =
+             preview(view)
+
+    click(view, "#show-allocated")
+    first = hd(Map.keys(left) -- Map.keys(right))
+    second = hd(Map.keys(right) -- Map.keys(left))
+    assert has_element?(view, "#allocated-passive-#{first}")
+    refute has_element?(view, "#allocated-passive-#{second}")
+    click(view, "#preview-set-2")
+    assert %{"plan" => ^tree, "set" => "2"} = preview(view)
+    assert has_element?(view, "#preview-set-2[aria-pressed=true]")
+    assert has_element?(view, "#allocated-passive-#{second}")
+    refute has_element?(view, "#allocated-passive-#{first}")
+    assert has_element?(view, "#show-allocated[phx-value-id='#{id}'][phx-value-set='2']")
+    render_click(view, "inspect", %{"key" => first, "id" => id, "set" => "1"})
+    refute has_element?(view, "#route-socket")
+    click(view, "#allocated-passive-#{second}")
+    render_click(view, "uninspect", %{"id" => id, "set" => "1"})
+    assert has_element?(view, "#route-socket", "Allocated")
+    click(view, "#compare-versions button:nth-of-type(2)")
+    render_click(view, "show-set", %{"id" => id, "set" => "2"})
+    assert %{"set" => "1", "direction" => other} = preview(view)
+    refute id == other
+    refute has_element?(view, "#route-socket")
+    click(view, "#preview-set-2")
+    chosen = preview(view)["plan"]
+    view |> form("#save-character") |> render_submit()
+    {"/builds/" <> build, _} = assert_redirect(view)
+    assert {:ok, ws} = Explore.open(ctx.scope, build)
+    for field <- ~w(allocated sets ascendancy), do: assert(ws.plan[field] == chosen[field])
+    assert Enum.map(ws.plan["skills"], & &1["set"]) == ~w(1 2 all)
+    assert ws.plan["gear"]["main2"]["item"] =~ "/Crossbows/"
+    assert ws.items == %{}
+  end
+
+  test "a required unique can change tree priorities without making the two versions indistinguishable", %{scope: scope} do
+    alias Yap.Explore.CharacterPlan
+    alias Yap.Explore.CharacterPlan.Draft
+    alias YapWeb.CharacterLive.Options
+
+    {:ok, draft} = Draft.open(scope, "Warrior")
+
+    draft = %{
+      draft
+      | ascendancy: "Warrior1",
+        style: "melee",
+        weapon: "mace",
+        skills: ["SkillGemRollingSlam"],
+        ascendancy_points: 2
+    }
+
+    {:ok, draft} = Draft.change(scope, draft, {:rule, {:require, "unique:1"}})
+    draft = put_in(draft.availability.excluded, MapSet.new(~w(unique:107 unique:193 unique:199 unique:42 unique:43)))
+    assert {:ok, ctx} = Draft.load(scope, draft)
+    assert {:ok, %{choices: choices}} = CharacterPlan.plan(scope, draft)
+    directions = Options.directions(ctx, choices)
+    {_, versions, changes} = Options.groups(directions, 1)
+    assert Enum.map(versions, & &1.label) == ["Blackbraid", "Standard"]
+    assert Enum.all?(versions, &(&1.uniques == ["Blackbraid"]))
+    assert {"Tree priorities", [], ["Armour 8/10"]} in changes.lines
+    assert changes.added > 0 and changes.removed > 0
+  end
+
+  test "comparing two choices on the same Ascendancy socket keeps both descriptions and tooltips", %{scope: scope} do
+    alias Yap.Explore.CharacterPlan
+    alias Yap.Explore.CharacterPlan.Draft
+    alias YapWeb.CharacterLive.Options
+
+    {:ok, draft} = Draft.open(scope, "Duelist")
+    draft = %{draft | ascendancy: "Duelist2", skills: ["SkillGemHeraldOfThunder"]}
+    {:ok, ctx} = Draft.load(scope, draft)
+    {:ok, %{choices: [first | _]}} = CharacterPlan.generate(scope, draft)
+    assert first.plan["allocated"]["52121"] == "996"
+
+    second =
+      first
+      |> put_in([Access.key(:plan), "allocated", "52121"], "48839")
+      |> put_in([Access.key(:plan), "id"], Ecto.UUID.generate())
+
+    directions = Options.directions(ctx, [first, second])
+    {_, _, comparison} = Options.groups(directions, 1)
+    assert [{"Ascendancy", [added], [removed]}] = comparison.lines
+    assert added =~ "more Damage while a single Rare"
+    assert removed =~ "more Damage while Surrounded"
+    assert comparison.references[added] =~ "more Damage while a single Rare"
+    assert comparison.references[removed] =~ "more Damage while Surrounded"
+  end
+
+  test "the same focused sequence with different Ascendancy branches shares a version picker", ctx do
+    {:ok, view, _} = live(ctx.conn, ~p"/builds/plan?class=Warrior")
+    choose(view, ascendancy: "Warrior1", style: "ranged")
+    run(view, weapon: "spear", focus: "skill:twister")
+    assert has_element?(view, "#compare-versions button", "Hulking Form")
+    assert has_element?(view, "#compare-versions button", "Without Hulking Form")
+    refute has_element?(view, ".directions button:nth-of-type(5)")
+    assert preview(view)["plan"]["allocated"]["30115"]
+    view |> element("#compare-versions button", "Without Hulking Form") |> render_click()
+    refute preview(view)["plan"]["allocated"]["30115"]
+    assert has_element?(view, "#version-changes", "Hulking Form")
   end
 
   test "a generated draft can change encounter without changing or saving the proposed tree", ctx do
@@ -710,7 +851,8 @@ defmodule YapWeb.CharacterLiveTest do
     assert has_element?(view, "#chosen-style", "Melee · Talisman · Werewolf · Cold")
     assert has_element?(view, "#direction-title", "Lunar Assault")
     assert has_element?(view, "#character-ascendancy", "Bringer of the Apocalypse")
-    assert has_element?(view, "#open-ascendancy", "Sacred Flow")
+    assert has_element?(view, "#character-budget", "8 / 8 Ascendancy")
+    refute has_element?(view, "#open-ascendancy")
     click(view, "#edit-character")
     assert has_element?(view, "#character-form option[value=wolf][selected]")
     choose(view, ascendancy: "Druid1", style: "caster")
@@ -730,7 +872,8 @@ defmodule YapWeb.CharacterLiveTest do
     assert has_element?(view, "#direction-title", "Channel the eruption")
     refute has_element?(view, "#suggested-skills", "Rolling Magma")
     refute has_element?(view, "#character-ascendancy", "Fateful Vision")
-    assert has_element?(view, "#open-ascendancy", "channelled spell")
+    assert has_element?(view, "#character-budget", "8 / 8 Ascendancy")
+    refute has_element?(view, "#open-ascendancy")
     click(view, "#edit-character")
     click(view, "#plan-requirements [phx-value-kind=focus]")
     refute has_element?(view, "#focus-label")
@@ -831,6 +974,64 @@ defmodule YapWeb.CharacterLiveTest do
     for ref <- workers, do: assert_receive({:DOWN, ^ref, :process, _, _}, 2_000)
   end
 
+  test "a preview click in flight retains the displayed result if a different leader arrives first", ctx do
+    alias Yap.Explore.CharacterPlan.{Draft, Searches}
+    alias YapWeb.CharacterLive
+
+    {:ok, draft} = Draft.open(ctx.scope, "Mercenary")
+    draft = %{draft | ascendancy: "Mercenary1", style: "ranged", skills: ~w(SkillGemGasArrow SkillGemExplosiveShot)}
+    version = Draft.version(draft, Draft.preview_inventory(ctx.scope, draft))
+    {:ok, search} = Searches.start(ctx.scope, draft, version)
+
+    assert {:ok, %{status: :ready, result: %{choices: [first, second | _]}} = job} =
+             Searches.follow(ctx.scope, search.id, self())
+
+    # Replay the last two reports before the completion message.
+    initial = %Phoenix.LiveView.Socket{
+      assigns: %{
+        __changed__: %{},
+        current_scope: ctx.scope,
+        draft: draft,
+        search_id: job.id,
+        job: {:directions, job.id},
+        selected: nil,
+        choices: [],
+        index: nil,
+        picked: false,
+        inspected: nil,
+        allocated: nil,
+        stage_edits: %{}
+      }
+    }
+
+    report = fn socket, leader ->
+      progress = %{job | status: :running, result: %{job.result | choices: [leader]}}
+      {:noreply, updated} = CharacterLive.handle_info({:search_progress, job.id, progress}, socket)
+      updated
+    end
+
+    original = report.(initial, first)
+    assert first.swap
+    promoted = report.(original, second)
+    assert promoted.assigns.selected.plan["id"] == second.plan["id"]
+
+    key = first.plan["sets"]["1"] |> Map.keys() |> hd()
+
+    for event <- ~w(allocated inspect show-set) do
+      set = if event == "show-set", do: "2", else: "1"
+      params = %{"id" => first.plan["id"], "set" => set, "key" => key}
+      {:noreply, viewed} = CharacterLive.handle_event(event, params, promoted)
+      assert viewed.assigns.selected.plan["id"] == first.plan["id"]
+      assert viewed.assigns.picked
+
+      case event do
+        "allocated" -> assert [%{} | _] = viewed.assigns.allocated
+        "inspect" -> assert viewed.assigns.inspected.socket == key
+        "show-set" -> assert viewed.assigns.weapon_set == "2"
+      end
+    end
+  end
+
   test "a ready result cannot follow an account to a different season", ctx do
     alias Yap.Explore.CharacterPlan.Searches
     alias Yap.Stash.{Rollover, Season}
@@ -862,9 +1063,11 @@ defmodule YapWeb.CharacterLiveTest do
     render_click(view, "add", %{"kind" => "goal", "key" => "elemental_attack"})
     view |> form("#weight-elemental_attack", weight: %{elemental_attack: "10"}) |> render_change()
     run(view, [])
-    assert has_element?(view, ".directions > button:nth-child(1)", "Stacking poison")
-    assert has_element?(view, "#direction-title", "Stacking poison")
-    click(view, ".directions > button:nth-child(1)")
+    assert has_element?(view, "#save-character")
+    view |> element("#compare-versions button", "Elemental poison") |> render_click()
+    assert has_element?(view, "#drop-preview", "Plaguefinger")
+    refute has_element?(view, "#save-character")
+    view |> element("#compare-versions button", "Stacking poison") |> render_click()
     assert has_element?(view, "#direction-title", "Stacking poison")
     assert attribute(view, "#character-name", "value") == "Shadow · Stacking poison"
   end

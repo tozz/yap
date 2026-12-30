@@ -51,6 +51,29 @@
       .omitted {
         color: var(--color-text-muted);
       }
+      .versions,
+      .swap {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 0.375rem 0.75rem;
+        align-items: center;
+        padding-block: 0.75rem;
+        font-size: 0.9375rem;
+        border-bottom: 1px solid var(--color-border);
+      }
+      .versions {
+        > strong {
+          color: var(--color-text-muted);
+        }
+        > button {
+          max-width: 100%;
+          padding: 0.375rem 0.625rem;
+          text-align: left;
+          border: 1px solid var(--color-clear);
+          border-radius: var(--control-radius);
+          corner-shape: var(--control-corner-shape);
+        }
+      }
       .intro {
         max-width: 47ch;
         margin-block: 0.5rem 1.25rem;
@@ -112,7 +135,10 @@
         border-block: 1px solid var(--color-border);
       }
       .direction {
+        display: flex;
         flex: 1 1 16rem;
+        flex-direction: column;
+        align-items: flex-start;
         padding: 0.875rem 1rem;
         text-align: left;
         border-bottom: 2px solid var(--color-clear);
@@ -206,6 +232,9 @@
           margin-bottom: 0.375rem;
           color: var(--color-primary);
         }
+        > p > b {
+          color: var(--color-primary);
+        }
         :is(.btn, small) {
           margin-top: 0.75rem;
         }
@@ -277,8 +306,14 @@
     }
 
     @layer states {
+      .versions > button:is(:hover, :focus-visible),
       .direction:is(:hover, :focus-visible) {
         background: var(--color-control-hover);
+      }
+      .versions > button[aria-pressed="true"] {
+        color: var(--color-primary);
+        background: var(--color-primary-soft);
+        border-color: var(--color-primary-soft-border);
       }
       .direction[aria-pressed="true"] {
         color: var(--color-primary);

@@ -4,7 +4,7 @@ defmodule Yap.Calculations.Mechanics.Validation do
   with a reviewed release. Always anchor trust to the shipped data. Comparing
   two consecutive unreviewed releases cannot promote a changed mechanic.
   """
-  alias Yap.Calculations.Ascendancy.Effects
+  alias Yap.Calculations.Ascendancy.{Effects, Variants}
   alias Yap.Calculations.Mechanics.{Catalogue, Fingerprint, Inventory, Release}
   alias Yap.Calculations.{Profiles, Rules}
   alias Yap.{GameData, Trees}
@@ -79,7 +79,7 @@ defmodule Yap.Calculations.Mechanics.Validation do
 
       held =
         for {{:ascendancy, key} = id, _} <- records,
-            required <- Effects.prerequisites(key),
+            required <- Effects.prerequisites(key) ++ Variants.children(key),
             {:ascendancy, required} in held or not is_map_key(records, {:ascendancy, required}),
             into: held,
             do: id

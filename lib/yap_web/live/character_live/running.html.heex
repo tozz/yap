@@ -5,12 +5,13 @@
     <span :if={@report.status == :running} class="elapsed">{Options.duration(@report.elapsed)}</span>
   </div>
   <p>{Options.activity(@report)}</p>
+  <p :if={@report.progress.candidates > 1}>{Options.comparisons(@report.progress)}</p>
   <dl :if={@report.status == :running}>
     <div>
-      <dt>Directions found</dt><dd>{length(@choices)}</dd>
+      <dt>Directions found</dt><dd>{length(@groups)}</dd>
     </div>
     <div>
-      <dt>Tree checks</dt><dd>{@report.progress.checked + length(@choices)}</dd>
+      <dt>Tree checks</dt><dd>{@report.progress.checked + @report.progress.fitted}</dd>
     </div>
     <div>
       <dt>Improvements</dt><dd>{@report.progress.improved}</dd>
@@ -19,7 +20,7 @@
   <div :if={@selected} class="candidate">
     <h3>{GameTips.inline(@selected.direction.title, @references)}</h3>
     <p>
-      {@selected.budget.passive} / {@selected.budget.limit} shared · {@selected.budget.ascendancy} / {@selected.budget.ascendancy_limit} Ascendancy
+      {Options.budget(@selected)}
     </p>
     <%= if changes = Options.passive_changes(@report, @selected) do %>
       <p class="changes" id="search-changes"><strong>Passive bonuses vs. first tree</strong>{changes}</p>
@@ -41,7 +42,7 @@
     </button>
     <button type="button" class="btn" id="cancel-plan" phx-click="cancel" phx-value-search={@search_id}>Cancel search</button>
   </div>
-  <.purchases :if={@selected} allocated={@allocated} />
+  <.purchases :if={@selected} allocated={@allocated} direction={@selected.plan["id"]} weapon_set={@weapon_set} />
   <p class="return">
     You can leave this page and return from <.link href={~p"/builds"}>My builds</.link>.
     Results are kept for 30 minutes after the search ends.

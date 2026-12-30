@@ -10,6 +10,28 @@ defmodule Yap.Calculations.Profiles do
   import Yap.Calculations.Mechanics.Release, only: [checked: 1]
 
   @profiles %{
+    "Caged Mammoth" =>
+      {"FourGlovesStr7", "Armours/Gloves/FourGlovesStr7",
+       [
+         {"(80-110)% increased Armour", :outside},
+         {"Adds 10 to 15 Physical Damage to Attacks", :outside},
+         {"Aftershocks of Slam skills have (10-20)% chance to create Jagged Ground",
+          {:ground_chance, "Jagged Ground chance (%)", 10..20}},
+         {"(20-30)% increased Glory generation", :outside},
+         {"Melee Skills have (25-75)% reduced Detonation Time", :outside},
+         {"10% Surpassing chance for Slam Skills you use yourself to cause an Aftershock", :slam_chance}
+       ]},
+    "Tidebreaker" =>
+      {"FourUniqueTwoHandMace9", "Weapons/TwoHandWeapons/TwoHandMaces/FourTwoHandMace9",
+       [
+         {"Grants Skill: Level (1-20) Anchor Drop", :outside},
+         {"(140-180)% increased Physical Damage", :outside},
+         {"+(2-3) to Level of all Melee Skills", {:melee_ranks, "Levels to melee skills", 2..3}},
+         {"+(20-30) to Intelligence", {:int, "Intelligence", 20..30}},
+         {"Causes (150-200)% increased Stun Buildup", :outside},
+         {"All Damage from Hits with this Weapon Contributes to Chill Magnitude", :outside},
+         {"Trigger Anchor Drop Skill when you Heavy Stun Rare and Unique Enemies", :anchor_on_stun}
+       ]},
     "Hrimnor's Hymn" =>
       {"FourUniqueTwoHandMace2", "Weapons/TwoHandWeapons/TwoHandMaces/FourTwoHandMace2",
        [
@@ -128,6 +150,8 @@ defmodule Yap.Calculations.Profiles do
   }
 
   @requirements %{
+    "Caged Mammoth" => {nil, 54, 67, 0, 0},
+    "Tidebreaker" => {nil, 45, 80, 0, 0},
     "Hrimnor's Hymn" => {nil, 4, 11, 0, 0},
     "The Flame of Hope" => {nil, 50, 0, 89, 0},
     "Gloomform" => {nil, 11, 0, 13, 13},
@@ -181,6 +205,7 @@ defmodule Yap.Calculations.Profiles do
   # Only called for exact profile matches. Use the same pinned identifiers
   # as base weapons and passive grants so changing the provider is allowed.
   def grants(%{"game_id" => "The Flame of Hope"}), do: ["Metadata/Items/Gem/SkillGemBlazingVortex"]
+  def grants(%{"game_id" => "Tidebreaker"}), do: ["Metadata/Items/Gem/SkillGemAnchorDrop"]
 
   def grants(%{"game_id" => "Sylvan's Effigy"}),
     do: ~w(Metadata/Items/Gems/SkillGemDiscipline Metadata/Items/Gems/SkillGemAzmerianWolf)
@@ -333,6 +358,7 @@ defmodule Yap.Calculations.Profiles do
             (not is_map_key(@profiles, item["game_id"]) and not is_nil(restriction(item, gear))),
           do: item["game_id"]
 
-    Enum.sort([@cold_dagger | Map.keys(Map.merge(@profiles, @restrictions))] -- reviewed)
+    later = if gear["patch"] == "1.0.0", do: ["Caged Mammoth"], else: []
+    Enum.sort([@cold_dagger | Map.keys(Map.merge(@profiles, @restrictions))] -- (reviewed ++ later))
   end
 end

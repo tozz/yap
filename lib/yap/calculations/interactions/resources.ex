@@ -7,7 +7,9 @@ defmodule Yap.Calculations.Interactions.Resources do
 
   import Yap.Calculations.Interactions.Context
   alias Yap.Calculations.Interactions.Timing
-  alias Yap.Calculations.Mechanics.{Support, Uses, Values}
+  alias Yap.Calculations.Mechanics.{Support, SupportStats, Uses, Values}
+  alias Yap.Calculations.Progression
+  alias Yap.Gems.Scaling
 
   @archmage "ArchmagePlayer"
   @spells Uses.burst_spells()
@@ -55,19 +57,242 @@ defmodule Yap.Calculations.Interactions.Resources do
   end
 
   # A fallback can require a skill without a dedicated encounter projection.
-  # Check the player's manual sockets at their actual ranks. Leave unknown
-  # costs, triggered effects and the Squire's own attacks out of this check.
-  def check_skills(input, %{totals: %{fixed_life: n}} = report, rows, gems) when n > 0 do
-    ctx = build(input, report, rows, gems, [])
+  # Include explicitly required grants at their effective rank. Incidental
+  # grants and the Squire's attacks are not actions the player needs to pay.
+  def check_skills(input, report, rows, gems, grants \\ [])
 
-    Enum.find_value(ordered_skills(ctx), :ok, &payment_problem(ctx, &1))
+  def check_skills(input, report, rows, gems, grants) do
+    if Map.get(report.totals, :fixed_life, 0) > 0 or Map.get(report.totals, :no_mana, 0) > 0 do
+      ctx = build(input, report, rows, gems, [])
+      Enum.find_value(actions(ctx, grants), :ok, &payment_problem(ctx, &1))
+    else
+      :ok
+    end
   end
 
-  def check_skills(_, _, _, _), do: :ok
+  # With both keystones required there is no payable Mana or Life pool.
+  # Reject a paid action before routing hundreds of equipment and skill
+  # variants. Leave free skills and reservations for the normal checks.
+  def pinned_costs(%{fixed_life: life, no_mana: mana} = effects, rows, %{gems: gems, draft: d})
+      when life > 0 and mana > 0 do
+    ids = for row <- rows, key <- [row["id"] | row["supports"]], do: gems[key]["id"]
+    scaling = Scaling.reviewed(d.gem_revision, Enum.uniq(ids))
+    pools = %{totals: effects, stats: %{}}
 
-  defp payment_problem(ctx, %{reason: nil, main: %{"active_skill" => %{"is_manually_casted" => true}}} = row) do
+    Enum.find_value(rows, :ok, fn row ->
+      gem = gems[row["id"]]
+      links = for key <- row["supports"], [link | _] <- [scaling[gems[key]["id"]]["effects"]], do: link
+
+      with [main | _] = parts <- scaling[gem["id"]]["effects"],
+           true <- length(links) == length(row["supports"]),
+           false <- Enum.any?(links, &Values.constant?(&1, "supported_skill_is_triggered", 1)) do
+        action = %{
+          name: gem["name"],
+          main: main,
+          effects: parts,
+          links: links,
+          rank: Progression.rank(d.level) + SupportStats.levels(links),
+          checked: %{stats: %{}},
+          reason: nil
+        }
+
+        Enum.find_value(activations(action), &payment_problem(pools, &1))
+      else
+        _ -> nil
+      end
+    end)
+  end
+
+  def pinned_costs(_, _, _), do: :ok
+
+  defp actions(ctx, grants) do
+    granted =
+      for grant <- grants,
+          [main | _] = effects <- [ctx.providers[grant.effect]] do
+        %{
+          main: main,
+          effects: effects,
+          name: grant.name,
+          links: [],
+          rank: ctx.rank,
+          reason: nil,
+          checked: %{stats: %{}}
+        }
+      end
+
+    Enum.flat_map(ordered_skills(ctx) ++ granted, &activations/1)
+  end
+
+  # Never charge for turning on a persistent reservation. Its manual
+  # activation can have a separate ranked cost. A command is optional
+  # because the summoned minion can still act without it.
+  defp activations(%{main: %{"active_skill" => %{"is_manually_casted" => true}}} = row), do: [row]
+
+  defp activations(%{effects: [_ | rest]} = row) do
+    for %{"active_skill" => %{"is_manually_casted" => true, "types" => types}} = part <- rest do
+      if "CommandsMinions" in types do
+        Map.merge(row, %{main: part, name: "Optional #{row.name} command", command: true})
+      else
+        %{row | main: part}
+      end
+    end
+  end
+
+  # A verified grant can make an otherwise legal skill unaffordable.
+  # Test one action at full Life. Remnants and leech are conditional on
+  # events *after* that first payment, so cannot finance it.
+  def life_payments(input, report, rows, gems, grants \\ [])
+
+  def life_payments(%{ascendancy: "Witch2", passives: %{"8415" => _}} = input, report, rows, gems, grants) do
+    ctx = build(input, report, rows, gems, [])
+
+    if stat(ctx, :base_life_per_mana) == 1 and source(ctx, "LifeRemnantsPlayer") != nil do
+      payments =
+        for row <- actions(ctx, grants),
+            result = manual_payment(ctx, row),
+            do: {row, result}
+
+      check_life(payments, life(ctx, %{}))
+    else
+      {:error, :source}
+    end
+  end
+
+  def life_payments(_, _, _, _, _), do: {:ok, []}
+
+  defp check_life(payments, maximum) do
+    result =
+      Enum.reduce_while(payments, [], fn
+        {%{name: name}, {:conditional, reason}}, notes ->
+          {:cont, notes ++ ["#{name} · #{reason}"]}
+
+        {%{name: name, command: true}, {:error, _}}, notes ->
+          {:cont, notes ++ ["#{name} · Check the cost before commanding this minion."]}
+
+        {%{name: name}, {:error, reason}}, _ ->
+          {:halt, {:error, {:blocked, "#{name} · #{reason}"}}}
+
+        {%{name: name} = row, {upfront, ongoing}}, notes ->
+          minimum = minimum_cost(row, upfront, ongoing).life
+
+          cond do
+            minimum >= maximum and row[:command] ->
+              {:cont, notes ++ ["#{name} · The command costs more Life than you can spend."]}
+
+            minimum >= maximum ->
+              {:halt, {:error, {:blocked, "#{name} costs #{number(minimum)} Life. You need more than that to use it."}}}
+
+            true ->
+              prices =
+                [
+                  if(upfront.life > 0, do: "#{upfront.life} Life per use"),
+                  if(ongoing.life > 0, do: "#{number(ongoing.life / 60)} Life per second")
+                ]
+                |> Enum.reject(&is_nil/1)
+
+              note = if prices != [], do: ["#{name} · " <> Enum.join(prices, " and ")], else: []
+              {:cont, notes ++ note}
+          end
+      end)
+
+    case result do
+      {:error, _} = error ->
+        error
+
+      [] ->
+        {:ok, []}
+
+      notes ->
+        {:ok,
+         [
+           "Sanguimancy at full Life (#{maximum}) · " <>
+             Enum.join(notes, " · ") <>
+             ". Check recovery between uses. No leech or Remnant pickups are assumed."
+         ]}
+    end
+  end
+
+  defp payment_problem(_, %{command: true}), do: nil
+
+  defp payment_problem(ctx, row) do
+    cond do
+      has?(ctx, :no_mana) and row.main["id"] == "ManaTempestPlayer" ->
+        {:error, {:blocked, "Mana Tempest ends when you run out of Mana. This build has no Mana."}}
+
+      has?(ctx, :no_mana) and (value(row.main, "incinerate_minimum_fuel_to_use", row.rank) || 0) > 0 ->
+        {:error, {:blocked, "#{row.name} needs fuel from spending Mana. This build has no Mana."}}
+
+      has?(ctx, :fixed_life) ->
+        one_life_problem(ctx, row)
+
+      true ->
+        nil
+    end
+  end
+
+  defp one_life_problem(ctx, row) do
+    case manual_payment(ctx, row) do
+      {upfront, ongoing} when is_map(upfront) ->
+        if upfront.life > 0 or ongoing.life > 0 do
+          {:error, {:blocked, "#{row.name} costs Life. You cannot pay that cost with one maximum Life."}}
+        end
+
+      {:error, reason} ->
+        {:error, {:blocked, "#{row.name} · #{reason}"}}
+
+      _ ->
+        nil
+    end
+  end
+
+  # A sequence can allow recovery between two actions, but neither
+  # action can spend more than its entire pool in one payment.
+  def affordable(ctx, row, values, mana_modifier \\ 0) do
+    available = if has?(ctx, :no_mana), do: 0, else: Map.get(values, :mana, 1000)
+    maximum = life(ctx, values)
+    types = row.main["active_skill"]["types"]
+    spell = "Spell" in types and "Channel" not in types
+    extra = if spell, do: archmage(ctx, Map.put(values, :mana, available)), else: {:ok, 0}
+
+    with {:ok, added} <- extra,
+         {upfront, ongoing} when is_map(upfront) <- manual_payment(ctx, row, added, mana_modifier, maximum) do
+      minimum = minimum_cost(row, upfront, ongoing)
+
+      cond do
+        minimum.life >= maximum or (ongoing.life > 0 and maximum <= 1) ->
+          {:error, "#{row.name} needs more Life than you can spend."}
+
+        minimum.mana > available or (ongoing.mana > 0 and available <= 0) ->
+          {:error, "#{row.name} needs more Mana than you have."}
+
+        true ->
+          :ok
+      end
+    else
+      nil -> :ok
+      {:error, reason} -> {:error, "#{row.name} · #{reason}"}
+      {:conditional, reason} -> {:error, "#{row.name} · #{reason}"}
+      :error -> {:error, "Check the Mana cost of #{row.name}."}
+    end
+  end
+
+  # Count only the mandatory channel before the first release. The
+  # observed channel in a totem sequence is priced separately.
+  defp minimum_cost(row, upfront, ongoing) do
+    ms = value(row.main, "base_minimum_channel_time_ms", row.rank) || 0
+    Map.merge(upfront, ongoing, fn _, amount, rate -> amount + rate * ms / 60_000 end)
+  end
+
+  defp manual_payment(ctx, row), do: manual_payment(ctx, row, 0, 0, life(ctx, %{}))
+
+  defp manual_payment(
+         ctx,
+         %{reason: nil, main: %{"active_skill" => %{"is_manually_casted" => true}}} = row,
+         extra,
+         mana_modifier,
+         maximum
+       ) do
     types = row.main["active_skill"]["types"] || []
-    costs = Values.costs(row.main, row.rank)
 
     kind =
       cond do
@@ -77,31 +302,95 @@ defmodule Yap.Calculations.Interactions.Resources do
       end
 
     with true <- Map.get(row.checked.stats, "supported_skill_is_triggered", 0) <= 0,
-         %{} = upfront <- split(ctx, row, costs["Mana"] || 0, 0, kind, costs["Life"] || 0),
-         %{} = ongoing <- split(ctx, row, costs["ManaPerMinute"] || 0, 0, kind, costs["LifePerMinute"] || 0) do
-      if floor(upfront.life + 1.0e-8) > 0 or ongoing.life > 0 do
-        {:error, {:blocked, "#{row.name} costs Life. You cannot pay that cost with one maximum Life."}}
+         {:ok, costs} <- action_costs(row, types),
+         :ok <- percentage_cost(ctx, costs),
+         cost = life_cost(costs, maximum, ""),
+         rate = life_cost(costs, maximum, "PerMinute"),
+         %{} = upfront <- split(ctx, row, costs["Mana"] || 0, extra, kind, cost, mana_modifier),
+         %{} = ongoing <- split(ctx, row, costs["ManaPerMinute"] || 0, 0, kind, rate, mana_modifier) do
+      # A positive percentage Life cost cannot be waived at one Life.
+      if maximum == 1 and (cost > 0 or rate > 0) do
+        {:error, "A Life cost cannot be paid with one maximum Life."}
+      else
+        {rounded(upfront), ongoing}
       end
     else
-      {:error, reason} -> {:error, {:blocked, "#{row.name} · #{reason}"}}
+      {:error, _} = error -> error
+      {:conditional, _} = unknown -> unknown
       _ -> nil
     end
   end
 
-  defp payment_problem(_, _), do: nil
+  defp manual_payment(_, _, _, _, _), do: nil
 
-  def fields(ctx) do
+  # The character summary has no measured maximum Mana. Do not turn
+  # a percentage into a zero payment or assume a fixed Mana pool.
+  defp percentage_cost(ctx, costs) do
+    cond do
+      Map.get(costs, "ManaPercentPerMinute", 0) <= 0 and Map.get(costs, "ManaPercent", 0) <= 0 ->
+        :ok
+
+      has?(ctx, :no_mana) ->
+        {:error, "This skill requires Mana."}
+
+      has?(ctx, :fixed_life) and stat(ctx, :base_life_per_mana) > 0 ->
+        {:error, "Check the Life cost at one maximum Life."}
+
+      true ->
+        {:conditional, "The cost depends on maximum Mana. Check the drain and any additional Life cost."}
+    end
+  end
+
+  defp life_cost(costs, maximum, suffix) do
+    Map.get(costs, "Life" <> suffix, 0) + Map.get(costs, "LifePercent" <> suffix, 0) * maximum / 100
+  end
+
+  defp action_costs(row, types) do
+    if "CrossbowAmmoSkill" in types do
+      # The manual part loads the ammunition. The separately ranked
+      # weapon attack on the same socket pays for firing a round.
+      shots = Enum.filter(row.effects, &("CrossbowSkill" in (&1["active_skill"]["types"] || [])))
+
+      with true <- Values.free_at_rank?(row.main, row.rank),
+           [shot] <- shots do
+        ranked_costs(shot, row.rank)
+      else
+        _ -> {:error, "Check the ammunition and firing costs."}
+      end
+    else
+      ranked_costs(row.main, row.rank)
+    end
+  end
+
+  defp ranked_costs(effect, rank) do
+    costs = Values.costs(effect, rank)
+
+    if costs != %{} or Values.free_at_rank?(effect, rank) do
+      {:ok, costs}
+    else
+      {:error, "The cost at this rank needs review."}
+    end
+  end
+
+  def pools(ctx) do
     [
       life_field(ctx),
-      if(not has?(ctx, :no_mana), do: field(:mana, "Player maximum Mana", 1000, 1..999_999)),
-      if(ctx.scenario != :opening, do: field(:casts, "Casts in one burst", 3, 1..30)),
-      if(ctx.scenario != :opening,
-        do: field(:damage, "Incoming hit after mitigation and Energy Shield", 500, 0..999_999)
-      ),
-      if(ctx.scenario != :opening and not has?(ctx, :no_mana),
-        do: field(:recovery, "Mana recovered per second before Mind Over Matter", 0, 0..99999)
-      )
+      if(not has?(ctx, :no_mana), do: field(:mana, "Player maximum Mana", 1000, 1..999_999))
     ]
+    |> Enum.reject(&is_nil/1)
+  end
+
+  def fields(ctx) do
+    (pools(ctx) ++
+       [
+         if(ctx.scenario != :opening, do: field(:casts, "Casts in one burst", 3, 1..30)),
+         if(ctx.scenario != :opening,
+           do: field(:damage, "Incoming hit after mitigation and Energy Shield", 500, 0..999_999)
+         ),
+         if(ctx.scenario != :opening and not has?(ctx, :no_mana),
+           do: field(:recovery, "Mana recovered per second before Mind Over Matter", 0, 0..99999)
+         )
+       ])
     |> Enum.reject(&is_nil/1)
   end
 
@@ -164,7 +453,7 @@ defmodule Yap.Calculations.Interactions.Resources do
 
   # Split the base cost before applying
   # resource-specific modifiers. A continuous Link pays per minute.
-  defp split(ctx, row, base, extra, kind \\ :spell, life_cost \\ 0) do
+  defp split(ctx, row, base, extra, kind \\ :spell, life_cost \\ 0, mana_modifier \\ 0) do
     case Support.payment(row.links) do
       {:error, _} = error ->
         error
@@ -173,11 +462,11 @@ defmodule Yap.Calculations.Interactions.Resources do
         types = row[:main]["active_skill"]["types"] || []
         channel = if "Channel" in types, do: stat(ctx, :channel_mana_efficiency), else: 0
         payment = %{payment | mana_efficiency: payment.mana_efficiency + channel}
-        amounts(ctx, payment, base, extra, kind, life_cost)
+        amounts(ctx, payment, base, extra, kind, life_cost, mana_modifier)
     end
   end
 
-  defp amounts(ctx, payment, base, extra, kind, life_cost) do
+  defp amounts(ctx, payment, base, extra, kind, life_cost, mana_modifier) do
     transfer =
       if has?(ctx, :no_mana) do
         100
@@ -203,7 +492,7 @@ defmodule Yap.Calculations.Interactions.Resources do
     life_eff = max(1, 100 + general)
 
     %{
-      mana: mana * payment.factor * max(0, 100 - stat(ctx, :mana_cost_reduction)) / mana_eff,
+      mana: mana * payment.factor * max(0, 100 + mana_modifier - stat(ctx, :mana_cost_reduction)) / mana_eff,
       life: life * payment.factor * max(0, 100 + stat(ctx, :life_cost)) / life_eff
     }
   end

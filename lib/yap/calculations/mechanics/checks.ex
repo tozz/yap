@@ -67,6 +67,7 @@ defmodule Yap.Calculations.Mechanics.Checks do
   # Resolve a provider before indexing any of its triggers. Flattening
   # different grants can turn a secondary effect into a false primary.
   @item_primaries %{
+    "Metadata/Items/Gem/SkillGemAnchorDrop" => "AnchorDropPlayer",
     "Metadata/Items/Gem/SkillGemShadowIllusion" => "ShadowIllusionPlayer",
     "Metadata/Items/Gem/SkillGemHolyflameLink" => "HolyflameLinkPlayer",
     "Metadata/Items/Gems/SkillGemSirensScales" => "SirensScalesPlayer",
@@ -77,6 +78,7 @@ defmodule Yap.Calculations.Mechanics.Checks do
   }
 
   @passive_grants %{
+    "52703" => {"AscendancyWitch2Notable1", "Metadata/Items/Gems/SkillGemLeechBearer", "LeechBearerPlayer"},
     "20159" => {"AscendancyShadow1Notable4", "Metadata/Items/Gems/SkillGemAssassinsMark", "AssassinsMarkPlayer"},
     "30233" =>
       {"AscendancyHuntress3Notable7", "Metadata/Items/Gem/SkillGemAscendancyRitualSacrifice", "RitualSacrificePlayer"},
@@ -120,6 +122,23 @@ defmodule Yap.Calculations.Mechanics.Checks do
   end
 
   def provider?(_, _), do: false
+
+  def anchor?(
+        %{
+          "id" => "AnchorDropPlayer",
+          "active_skill" => %{"types" => types, "is_manually_casted" => false, "weapon_restrictions" => weapons}
+        } = part
+      )
+      when is_list(types) and is_list(weapons) do
+    ~w(Attack Melee Hit Slam Triggered InbuiltTrigger Cooldown) -- types == [] and
+      "Two Hand Mace" in weapons and
+      constant?(part, "trigger_anchor_drop_%", 100) and
+      constant?(part, "skill_unscalable_fall_time_ms", 1500) and
+      constant?(part, "chance_to_crush_on_hit_%", 100) and
+      Enum.all?(1..20, &(Values.single_charge?(part, &1, 2000) and Values.single_cost(part, &1) == 0))
+  end
+
+  def anchor?(_), do: false
 
   defdelegate distinct?(effects), to: Values
 
@@ -320,6 +339,27 @@ defmodule Yap.Calculations.Mechanics.Checks do
       constant?(effect, "life_remnants_spawn_remnant_on_hit_vs_enemy_every_X_ms", 3000) and
       constant?(effect, "life_remnants_chance_to_spawn_orb_on_killing_enemy_%", 25)
   end
+
+  def reservoir?([%{"id" => "LeechBearerPlayer"} = main, %{"id" => "LeechBearerActivePlayer"} = burst]) do
+    "Persistent" in (main["active_skill"]["types"] || []) and
+      Enum.all?(~w(Physical DamageOverTime Duration), &(&1 in (burst["active_skill"]["types"] || []))) and
+      constant?(
+        main,
+        "leech_bearer_gains_%_of_base_physical_damage_to_deal_per_second_from_total_life_recovery_per_minute_from_leech",
+        100
+      ) and
+      constant?(
+        main,
+        "leech_bearer_gains_%_of_base_physical_damage_to_deal_per_second_from_life_remnants_life_restored",
+        200
+      ) and
+      constant?(burst, "base_skill_effect_duration", 4000) and
+      Enum.all?(1..20, fn rank ->
+        match?(n when is_integer(n) and n > 0, value(main, "leech_bearer_maximum_stored_physical_damage", rank))
+      end)
+  end
+
+  def reservoir?(_), do: false
 
   def mana_remnants?(effect) do
     effect["static"]["reservations"]["spirit"] == 30 and

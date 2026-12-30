@@ -4,8 +4,8 @@ defmodule Yap.Calculations.Ascendancy.Effects do
   preference numbers order choices within one Ascendancy. They never
   enter damage, equipment checks or the player's passive weights.
   """
-  alias Yap.Calculations.{Grants, Passives, Report, Requirements, Rules, SkillRole}
-  alias Yap.Calculations.Ascendancy.Notables
+  alias Yap.Calculations.{Grants, Passives, Requirements, Rules, SkillRole}
+  alias Yap.Calculations.Ascendancy.{Notables, Variants}
   alias Yap.Calculations.Interactions.Context
   alias Yap.Calculations.Mechanics.{Facts, Knowledge}
   alias Yap.Gear.Equipment
@@ -24,22 +24,49 @@ defmodule Yap.Calculations.Ascendancy.Effects do
     # fails level or hand constraints must not create that exception.
     open_hands = not Enum.any?(["main", "off"], &Map.has_key?(input.equipment.items, &1 <> input.weapon_set))
     input = put_in(input.equipment.items, Requirements.potential(input, totals))
+    totals = with_items(input, totals)
     use = uses(input, scenario, totals, fixed, open_hands, grants)
+    variants = Variants.propose(tree, request, input.gear, use, entries)
+    {use, variants} = gateway(request, use, entries, grants, input.gear, variants)
 
-    for {key, rank, stat, reason} <- Notables.reasons(asc, use),
-        is_integer(rank) and rank > 0,
-        source = entries[key] && entries[key].source,
-        evidenced?(key, entries[key], stat, entries, grants, input.gear),
-        usable?(source, grants, input, totals),
-        into: %{} do
-      {key, %{key: key, rank: rank, name: entries[key].name, reason: reason}}
+    reserves = Notables.reserves(asc, use)
+
+    choices =
+      for {key, rank, stat, reason} <- reserves ++ Notables.reasons(asc, use),
+          is_integer(rank),
+          not is_map_key(variants, key),
+          entries[key] && entries[key].source,
+          evidenced?(key, entries[key], stat, entries, grants, input.gear),
+          usable_path?(key, entries, grants, input, totals),
+          into: variants do
+        {key, %{key: key, rank: rank, name: entries[key].name, reason: adjust_recovery(reason, key, use)}}
+      end
+
+    {choices, Rules.blockers(totals)}
+  end
+
+  # Character searches explicitly try the Life cost and recheck every
+  # payment. Both Routes and the equipment replans use the free entrance.
+  # Keep the ordinary path available when a one-Life keystone blocks it.
+  defp gateway(%{purpose: purpose, goal: %{ascendancy: "Witch2"}}, %{life: true} = use, entries, grants, gear, choices)
+       when purpose in [:routes, :equipment] do
+    if mechanic?("8415", entries["8415"], grants, gear) do
+      entry = entries["8415"]
+      reason = adjust_recovery(detail("8415", [], entry, grants, gear), "8415", use)
+      choice = %{key: "8415", rank: 0, name: entry.name, reason: reason}
+      {%{use | sanguimancy: true}, Map.put(choices, "8415", choice)}
+    else
+      {use, choices}
     end
   end
+
+  defp gateway(_, use, _, _, _, choices), do: {use, choices}
 
   def allocated(tree, input, scenario) do
     {totals, _, _} = Rules.passives(input)
     %{active: items, provisional: uncertain} = Requirements.assess(input, totals)
     input = put_in(input.equipment.items, Map.drop(items, uncertain))
+    totals = with_items(input, totals)
     use = uses(input, scenario, totals, input.passives, false, input.scaling)
     reasons = Notables.reasons(input.ascendancy, use)
 
@@ -54,27 +81,75 @@ defmodule Yap.Calculations.Ascendancy.Effects do
         |> get_in([grant, "effects", Access.at(0), "active_skill", "display_name"])
         |> Grants.display_name(entry.name)
 
+      supported =
+        Yap.Calculations.Character.supported?(input) and
+          prerequisites?(key, input.passives, input.scaling, input.gear) and
+          usable_path?(key, input.passives, input.scaling, input, totals)
+
+      variant = if supported, do: Variants.guidance(key, entry, use)
+
       reason =
-        if Yap.Calculations.Character.supported?(input) and prerequisites?(key, input.passives) do
-          detail(key, reasons, entry, input.scaling, input.gear)
+        if supported and (is_nil(variant) or Variants.active?(key, entry, use)) do
+          reason = variant || detail(key, reasons, entry, input.scaling, input.gear)
+          adjust_recovery(reason, key, use)
         end
 
-      guidance = reason || if(grant && name, do: "Grants #{name}. Check its conditions before use.")
+      guidance =
+        reason || variant || (supported && conditional(key, entry, input, use)) ||
+          if(grant && name, do: "Grants #{name}. Check its conditions before use.")
+
       %{key: key, name: entry.name, grant: name, reason: guidance, verified: is_binary(reason)}
     end
   end
 
+  defp conditional(key, entry, input, use) do
+    if Yap.Calculations.Character.supported?(input) do
+      case List.keyfind(Notables.reserves(input.ascendancy, use), key, 0) do
+        {_, _, stat, reason} ->
+          if verified?(entry, stat, input.scaling, input.gear), do: reason
+
+        nil ->
+          nil
+      end
+    end
+  end
+
+  defp adjust_recovery(nil, _, _), do: nil
+
+  defp adjust_recovery(_, "8415", %{leech_only: true}),
+    do: "Sanguimancy adds a Life cost based on base Mana cost. Vaal Pact prevents Life recovery from Remnants."
+
+  defp adjust_recovery(_, "52703", %{leech_only: true}),
+    do:
+      "Store leech recovery in Blood Reservoir, then expel it near enemies. Vaal Pact blocks Life recovery from Remnants."
+
+  defp adjust_recovery(reason, _, _), do: reason
+
   @doc "Check the data behind a recommendation without assuming a play style."
   def evidenced?(key, entry, proof, entries, scaling, gear) do
-    prerequisites?(key, entries) and verified?(entry, proof, scaling, gear)
+    prerequisites?(key, entries, scaling, gear) and verified?(entry, proof, scaling, gear)
   end
 
   # Both the planner and release validation must check the same providers.
+  def prerequisites("10694"), do: ["17754"]
+  def prerequisites("52395"), do: ["50098"]
   def prerequisites("28745"), do: ["62523"]
+  def prerequisites("30115"), do: ["60634"]
+  def prerequisites("52703"), do: ["23416"]
   def prerequisites(_), do: []
 
-  defp prerequisites?(key, entries) do
-    Enum.all?(prerequisites(key), &mechanic?(&1, entries[&1], %{}, nil))
+  @providers for {_, id, {:grant, _} = proof} <- Notables.evidence(), into: %{}, do: {id, proof}
+
+  defp prerequisites?(key, entries, scaling, gear) do
+    Enum.all?(prerequisites(key), fn required ->
+      proof = Map.get(@providers, required, {:mechanic, required})
+      entry = entries[required]
+      entry && entry.source && verified?(entry, proof, scaling, gear)
+    end)
+  end
+
+  defp usable_path?(key, entries, grants, input, totals) do
+    Enum.all?([key | prerequisites(key)], &usable?(entries[&1].source, grants, input, totals))
   end
 
   defp detail(key, _, entry, scaling, gear) when key in ["22050", "8415", "52006", "30233", "38813"] do
@@ -138,17 +213,18 @@ defmodule Yap.Calculations.Ascendancy.Effects do
     {status, _} = Requirements.weapon(effect["active_skill"], input.equipment.items, input.weapon_set, totals)
 
     status in [:matched, :unrestricted] and
-      (Grants.spirit(effect) == 0 or Map.get(totals, :no_spirit, 0) <= 0)
+      (Map.get(totals, :no_spirit, 0) <= 0 or not Grants.reserves_spirit?(effect))
   end
 
   defp usable?(_, _, _, _), do: true
 
-  defp uses(input, scenario, totals, fixed, open_hands, grants) do
-    totals =
-      Enum.reduce(input.equipment.items, totals, fn {_, item}, acc ->
-        Rules.add(acc, Rules.item(item, totals))
-      end)
+  defp with_items(input, totals) do
+    Enum.reduce(input.equipment.items, totals, fn {_, item}, acc ->
+      Rules.add(acc, Rules.item(item, totals))
+    end)
+  end
 
+  defp uses(input, scenario, totals, fixed, open_hands, grants) do
     # Keep requirements on the same skill part. A projectile spell plus
     # a melee attack must never be treated as a projectile attack.
     %{skills: skills, parts: parts, persistent: persistent} = SkillRole.planned(input, totals, open_hands)
@@ -156,7 +232,7 @@ defmodule Yap.Calculations.Ascendancy.Effects do
 
     player = Enum.reject(parts, &("Minion" in &1 or "SummonsTotem" in &1))
     hits = SkillRole.player_hits(input, totals)
-    attacks = Enum.filter(hits, &("Attack" in &1 or "CrossbowAmmoSkill" in &1))
+    attacks = Enum.filter(hits, &("Attack" in &1))
     ids = Enum.map(input.skills, &Path.basename(&1.id))
     main = input.equipment.items["main" <> input.weapon_set]
     off = input.equipment.items["off" <> input.weapon_set]
@@ -165,20 +241,45 @@ defmodule Yap.Calculations.Ascendancy.Effects do
     blades = "SkillGemWhirlingBlades" in ids
     stealth = has?(player, "GrantsStealth") or "SkillGemEclipse" in ids
 
+    ambush_poison =
+      Enum.any?(input.equipment.items, fn {_, item} -> item[:planning][:role] == :ambush_poison end) and
+        (stealth or
+           Enum.any?([{"19530", "BloodstalkerPlayer"}, {"11312", "IntoTheShadowsPlayer"}], fn {key, effect} ->
+             entry = fixed[key]
+
+             entry != nil and verified?(entry, {:grant, effect}, grants, input.gear) and
+               usable?(entry.source, grants, input, totals)
+           end))
+
     poison =
       Enum.any?(input.skills, fn row ->
-        Path.basename(row.id) in ~w(SkillGemViperStrike SkillGemPoisonBurstArrow) and
-          not Report.prevents_chaos?(Enum.flat_map(row.supports, &(input.scaling[&1]["effects"] || [])))
+        stats = Checks.linked_skill(input, row).stats
+        hits = SkillRole.player_hits(%{input | skills: [row]}, totals)
+
+        # A reviewed positive chance on Plaguefinger can make any of
+        # these direct hits eligible. Do not rely on a damage type tag.
+        eligible =
+          Path.basename(row.id) in ~w(SkillGemViperStrike SkillGemPoisonBurstArrow) or
+            (totals[:all_hit_damage] == 1 and hits != []) or
+            (ambush_poison and Enum.any?(hits, &("Attack" in &1 and "DoesNotBreakStealth" not in &1)) and
+               Hit.physical_attack?(input, row, stats, totals))
+
+        eligible and SkillRole.permits_poison?(hd(input.scaling[row.id]["effects"]), stats, totals)
       end)
 
     %{
-      active: parts != [] or persistent != [],
+      active: parts != [] or persistent != [] or active_grant?(fixed, grants, input, totals),
+      leech_only: Map.get(totals, :leech_only, 0) > 0,
       fate_spell: input.ascendancy == "Druid1" and fate_spell?(input, totals),
       apocalypse_hit: input.ascendancy == "Druid2" and apocalypse_hit?(input, totals),
+      manual_use: input.ascendancy == "Ranger1" and SkillRole.manual_use?(input),
       hit: hits != [],
       attack: attack,
       strike: has?(attacks, "Strike"),
-      projectile: has?(attacks, "Projectile") or has?(attacks, "CrossbowAmmoSkill"),
+      projectile_hit: has?(hits, "Projectile"),
+      additional_projectile:
+        input.ascendancy == "Ranger1" and SkillRole.player_hits(input, totals, :additional_projectile) != [],
+      close_projectile: Enum.any?(attacks, &("Melee" in &1 and "Projectile" in &1)),
       melee: has?(attacks, "Melee"),
       slam: has?(attacks, "Slam"),
       non_fissure_slam: Enum.any?(attacks, &("Slam" in &1 and "CreatesFissure" not in &1)),
@@ -190,11 +291,17 @@ defmodule Yap.Calculations.Ascendancy.Effects do
           (SkillRole.critical_spell?(input, totals, :any) or SkillRole.curse_hit?(input, totals, scenario, :critical)),
       pin: input.ascendancy == "Shadow1" and SkillRole.pin?(input, totals),
       elemental_spell_hit: input.ascendancy == "Sorceress1" and SkillRole.critical_spell?(input, totals, :elemental),
+      elemental_critical_hit:
+        input.ascendancy == "Monk2" and
+          (SkillRole.critical_spell?(input, totals, :elemental) or
+             (attack and SkillRole.player_hits(input, totals, :elemental_critical_attack) != [])),
       curse: has?(player, "AppliesCurse"),
+      direct_curse: input.ascendancy in ["Witch3", "Witch3b"] and SkillRole.direct_curse?(input),
       persistent: persistent != [],
       persistent_buff: has?(persistent, "Buff"),
       totem: has?(parts, "SummonsTotem"),
       cooldown: has?(player, "Cooldown"),
+      warcry: has?(player, "Warcry"),
       shroud: "SkillGemShroud" in ids,
       repeatable: has?(player, "Multicastable") or has?(player, "Cascadable"),
       supports: Enum.any?(input.skills, &(&1.supports != [])),
@@ -202,21 +309,28 @@ defmodule Yap.Calculations.Ascendancy.Effects do
       shield: off != nil and Equipment.family(off.type) == "Shield" and Map.get(totals, :no_block, 0) <= 0,
       critical: Map.get(totals, :no_critical_hits, 0) <= 0,
       elemental: Map.get(totals, :no_elemental_damage, 0) <= 0,
-      physical: Map.get(totals, :only_fire, 0) <= 0,
+      non_fire: Map.get(totals, :only_fire, 0) <= 0,
       spirit: Map.get(totals, :no_spirit, 0) <= 0,
+      mana: Map.get(totals, :no_mana, 0) <= 0,
       life: Map.get(totals, :fixed_life, 0) <= 0,
+      damage_over_time: Map.get(totals, :no_damage_over_time, 0) <= 0,
+      body_es: (get_in(input.equipment.items, ["body", :values, :shield]) || 0) > 0,
       evasion: Map.get(totals, :evasion_to_armour, 0) <= 0,
       es: Map.get(totals, :no_shield, 0) <= 0 and Map.get(totals, :shield_to_mana, 0) <= 0,
       resistances: Map.get(totals, :no_elemental_resistances, 0) <= 0,
       immobilise: Map.get(totals, :no_immobilise, 0) <= 0,
-      heavy_stun: input.ascendancy == "Warrior1" and SkillRole.player_hits(input, totals, :heavy_stun) != [],
+      hulking: input.ascendancy == "Warrior1" and mechanic?("30115", fixed["30115"], grants, input.gear),
+      physical_hit: input.ascendancy == "Duelist1" and SkillRole.physical_hit?(input, totals),
+      heavy_stun:
+        input.ascendancy in ["Warrior1", "Duelist1"] and SkillRole.player_hits(input, totals, :heavy_stun) != [],
       kills: scenario == :packs,
       boss: scenario == :boss,
       ambush:
         viper or blades or (stealth and attack) or
+          (input.ascendancy == "Shadow1" and Enum.any?(attacks, &("DoesNotBreakStealth" not in &1))) or
           (input.ascendancy == "Shadow1" and SkillRole.ambush_attack?(input, totals)),
       darkness: viper or blades or "SkillGemEclipse" in ids,
-      poison: poison and Map.get(totals, :no_damage_over_time, 0) <= 0 and Map.get(totals, :only_fire, 0) <= 0,
+      poison: poison,
       companion: Enum.any?(ids, &(&1 in ~w(SkillGemTameBeast SkillGemWolfPack SkillGemRhoaMount))),
       tame: "SkillGemTameBeast" in ids,
       procession: mechanic?("38813", fixed["38813"], grants, input.gear),
@@ -225,6 +339,20 @@ defmodule Yap.Calculations.Ascendancy.Effects do
       sanguimancy: mechanic?("8415", fixed["8415"], grants, input.gear),
       glory: has?(player, "CanGainGlory") or Map.has_key?(fixed, "7040")
     }
+  end
+
+  # A player can start with a granted action alone. Its provider has
+  # to be allocated, usable and present on this release. It establishes
+  # activity only, never an inferred hit or critical strike.
+  defp active_grant?(fixed, grants, input, totals) do
+    Enum.any?(fixed, fn
+      {_, %{source: %{"granted_skill" => id} = source}} when is_binary(id) ->
+        match?(%{main: %{"active_skill" => %{"is_manually_casted" => true}}}, Knowledge.grant(id, grants[id])) and
+          usable?(source, grants, input, totals)
+
+      _ ->
+        false
+    end)
   end
 
   # Consider one independently usable skill at a time. A second spell

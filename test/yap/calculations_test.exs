@@ -139,6 +139,45 @@ defmodule Yap.CalculationsTest do
     assert {:error, :invalid} = Calculations.prepare(%{plan | "revision" => nil}, gear)
   end
 
+  test "a failed background fit preserves the other results and their order" do
+    outcomes =
+      Calculations.survey([1, 2, 3], fn
+        2 -> raise "invalid setup"
+        n -> Calculations.compare([n, n + 1], &(&1 * 2))
+      end)
+
+    assert Enum.to_list(outcomes) == [
+             {:ok, [ok: 2, ok: 4]},
+             {:error, :calculation_failed},
+             {:ok, [ok: 6, ok: 8]}
+           ]
+  end
+
+  test "stopping a search also stops its background fits" do
+    caller = self()
+
+    {search, monitor} =
+      spawn_monitor(fn ->
+        [1]
+        |> Calculations.survey(fn _ ->
+          send(caller, {:started, self()})
+
+          receive do
+            :release -> :ok
+          after
+            10_000 -> :expired
+          end
+        end)
+        |> Stream.run()
+      end)
+
+    assert_receive {:started, worker}, 2_000
+    task = Process.monitor(worker)
+    Process.exit(search, :kill)
+    assert_receive {:DOWN, ^monitor, :process, ^search, :killed}, 2_000
+    assert_receive {:DOWN, ^task, :process, ^worker, _}, 2_000
+  end
+
   @tag capture_log: true
   test "parallel candidates share the pin, preserve order and isolate failures", %{tree: tree, gear: gear} do
     assert {:ok, input} = Calculations.prepare(ranger(tree), gear)

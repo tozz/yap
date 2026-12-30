@@ -481,6 +481,12 @@ defmodule Yap.Calculations.MechanicsKnowledgeTest do
       for {key, stat} <- [
             {"SecondWind", :double_uses},
             {"PersistenceTwo", :longer},
+            {"IntenseAgony", :agony_duration},
+            {"BrutusBrain", :minion_immunity},
+            {"BrutusBrain", :harmless_minions},
+            {"PlannedFuse", :detonator_only},
+            {"CombatReload", :manual_reload},
+            {"CombatReload", :dodge_reload},
             {"RitualisticCurse", :ritual_delay},
             {"AdditionalRemnantTwo", :extra_remnant},
             {"Interlude", :remnant_effect},
@@ -491,6 +497,7 @@ defmodule Yap.Calculations.MechanicsKnowledgeTest do
         assert f = Enum.find(list, &(&1.category == :support_stat and &1.subject == stat))
         assert :linked_skill in f.conditions
         assert f.capabilities == [:recognize, :calculate, :combat]
+        if key == "BrutusBrain", do: assert(f.owner == :minion)
 
         if stat == :cooldown do
           assert f.timing == %{cooldown_ms: 10_000, stored_uses: 1}
@@ -530,9 +537,13 @@ defmodule Yap.Calculations.MechanicsKnowledgeTest do
     alias Yap.Calculations.Mechanics.Starters
 
     for version <- ~w(1.0.0c 1.0.1) do
-      knowledge = Catalogue.load(pin(version)).knowledge
+      release = pin(version)
+      knowledge = Catalogue.load(release).knowledge
+      {:ok, %{"gems" => gems}} = Yap.Gems.snapshot(release.gems)
+      leads = Starters.skills(gems, Yap.Gems.Scaling.snapshot(release.gems))
+      assert map_size(leads) == Enum.count(gems, fn {_, gem} -> gem["kind"] != "support" end)
 
-      for key <- Starters.keys() do
+      for {key, %{reason: :lead}} <- leads do
         assert Enum.any?(
                  Knowledge.effects(knowledge, {:skill, key}),
                  &(&1.category == :socket and &1.subject == :starter and &1.capabilities == [:recognize, :recommend])

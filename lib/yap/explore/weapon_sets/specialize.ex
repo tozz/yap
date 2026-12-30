@@ -79,6 +79,86 @@ defmodule Yap.Explore.WeaponSets.Specialize do
     end
   end
 
+  @doc """
+  Complete a freshly routed shared core using separate priorities for
+  setup and payoff. Rejoin purchases reachable on both trees. Keep a
+  split only when both branches beat the other's picks for their own job.
+  """
+  def pair(ws, tree, gear, goal, jobs) do
+    limited = %{tree | limits: Objective.allowance(tree, goal)}
+    ctx = %{ws: ws, ids: ~w(1 2), tree: tree, limited: limited}
+    budget = Allocation.budget(limited, ws.plan["allocated"])
+    state = Map.take(ws.plan, ["allocated", "ascendancy"])
+    retained = %{goal | origin: :current}
+
+    with true <- budget.set_limit > 0,
+         {:ok, req} <- Routes.prepare(tree, ws.plan["class"], state, retained, :character),
+         true <- req.retained == state["allocated"],
+         {:ok, profiles} <- paired_profiles(ws, tree, gear, req, jobs) do
+      plans =
+        for candidate <- alternatives(ctx, req, state, profiles, budget.set_limit),
+            valid?(ctx, candidate),
+            specialized?(profiles, candidate["sets"]),
+            do: {Enum.sum(gains(ctx, profiles, state, candidate)), candidate}
+
+      case Enum.max_by(plans, &elem(&1, 0), fn -> nil end) do
+        nil -> {:error, :specialization}
+        {_, best} -> {:ok, Map.merge(ws.plan, best)}
+      end
+    else
+      _ -> {:error, :specialization}
+    end
+  end
+
+  # Verify the split on the final two trees, including their active
+  # restrictions. Recheck this after each change to the shared core.
+  def assess_pair(ws, tree, gear, goal, jobs) do
+    plan = ws.plan
+    state = Map.take(plan, ~w(allocated ascendancy))
+    retained = %{goal | origin: :current}
+
+    with {:ok, req} <- Routes.prepare(tree, plan["class"], state, retained, :character),
+         {:ok, profiles} <- paired_profiles(ws, tree, gear, req, jobs),
+         true <- specialized?(profiles, plan["sets"]) do
+      measures =
+        for {id, profile} <- profiles, into: %{} do
+          branch = plan["sets"][id]
+          totals = Priorities.totals(profile, branch) |> Map.take(profile.keys)
+          {id, %{score: value(profile, Map.merge(state["allocated"], branch)), benefits: totals}}
+        end
+
+      {:ok, measures}
+    else
+      _ -> {:error, :specialization}
+    end
+  end
+
+  defp specialized?(profiles, %{"1" => first, "2" => second} = sets)
+       when map_size(sets) == 2 and map_size(first) > 0 and map_size(second) > 0 do
+    value(profiles["1"], first) > value(profiles["1"], second) and
+      value(profiles["2"], second) > value(profiles["2"], first)
+  end
+
+  defp specialized?(_, _), do: false
+
+  defp paired_profiles(ws, tree, gear, req, jobs) do
+    profiles =
+      for id <- ~w(1 2),
+          {:ok, input} <- [Calculations.prepare_saved(ws, :current, id)],
+          into: %{} do
+        report = Calculations.evaluate(input)
+        weighted = %{req | goal: %{req.goal | weights: Map.fetch!(jobs, id)}}
+        profile = Priorities.prepare(tree, gear, weighted, id) |> Priorities.for_set(report.blockers)
+        profile = Branches.prepare(tree, weighted, profile)
+        available = MapSet.filter(profile.available, &Allocation.eligible?(tree, &1, nil, :set))
+        {id, %{profile | available: available}}
+      end
+
+    if map_size(profiles) == 2, do: {:ok, profiles}, else: {:error, :incompatible}
+  end
+
+  defp value(profile, branch), do: Priorities.benefit(profile, Map.keys(branch))
+
   def plan(ctx) do
     with {:ok, req, route} <- start(ctx, ctx.goal.pins, true) do
       amount = String.to_integer(ctx.settings["points"])

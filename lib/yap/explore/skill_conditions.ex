@@ -5,7 +5,7 @@ defmodule Yap.Explore.SkillConditions do
   """
   alias Yap.Calculations.{Grants, SkillRole}
   alias Yap.Calculations.Chains.Validation
-  alias Yap.Calculations.Interactions.Context
+  alias Yap.Calculations.Interactions.{Context, Pairings}
   alias Yap.Calculations.Synergies.Evidence
 
   def condition(%{"id" => id, "parts" => [%{"types" => types} | _]}), do: SkillRole.first_use(id, types)
@@ -47,19 +47,21 @@ defmodule Yap.Explore.SkillConditions do
         []
       end
 
-    conditions = for row <- rows, gem = combat.gems[row["id"]], gate = condition(gem), do: {gate, gem["name"]}
-    combo = for {:combo, name} <- conditions, do: name
+    conditions =
+      for row <- rows, gem = combat.gems[row["id"]], gate = condition(gem), do: {gate, row["id"], gem["name"]}
+
+    combo = for {:combo, _, name} <- conditions, do: name
     strike = if combo != [], do: usable_strike(combat)
-    snap = Enum.any?(conditions, &match?({:snap, _}, &1)) and frostbolt?(combat)
+    supplied = supplied_actions(combat, conditions)
 
     warnings =
-      for {gate, name} <- conditions,
+      for {gate, key, name} <- conditions,
           gate != :combo or is_nil(strike),
-          gate != :snap or not snap do
+          key not in supplied do
         name <> " · " <> requirement(gate)
       end
 
-    instructions = if snap, do: ["Cast Snap on a Frostbolt to create a larger cold blast."], else: []
+    instructions = for "SkillGemColdSnap" <- supplied, do: "Cast Snap on a Frostbolt to create a larger cold blast."
 
     {blocks, instructions} =
       if Enum.any?(rows, &(&1["id"] == "SkillGemToxicDomain")) do
@@ -97,10 +99,16 @@ defmodule Yap.Explore.SkillConditions do
     end
   end
 
-  defp frostbolt?(%{skills: %{"FrostboltPlayer" => skill}} = combat),
-    do: Validation.skill(combat, skill) == :ok
-
-  defp frostbolt?(_), do: false
+  defp supplied_actions(combat, conditions) do
+    if Enum.any?(conditions, fn {gate, _, _} -> gate in [:snap, :corpse] end) do
+      for {%{event: event, payoff: id}, _} <- Pairings.opportunities(combat),
+          event in [:frostbolt_blast, :sacrificed_skeleton],
+          uniq: true,
+          do: id
+    else
+      []
+    end
+  end
 
   defp usable_strike(combat) do
     usable_attack(combat, &strike?(combat.gems[&1.key]))
@@ -111,7 +119,7 @@ defmodule Yap.Explore.SkillConditions do
 
     Enum.find_value(Context.ordered_skills(combat), fn skill ->
       if accepts?.(skill) and is_nil(condition(combat.gems[skill.key])) and
-           SkillRole.independent_attack?(skill.effects, main, combat.totals) and
+           SkillRole.independent_attack?(skill.effects, main, combat.totals, skill.checked.stats) and
            skill.checked.stats["base_deal_no_damage"] != 1 and skill.checked.stats["supported_skill_is_triggered"] != 1 and
            Validation.skill(combat, skill) == :ok and is_nil(Validation.hit_blocker(combat, skill)) do
         skill.name
@@ -129,6 +137,7 @@ defmodule Yap.Explore.SkillConditions do
   defp requirement(:cursed), do: "Apply a curse before detonating it."
   defp requirement(:warp), do: "Use a Cullable enemy or a Ball Lightning projectile as the target."
   defp requirement(:detonate), do: "Deal enough damage with another skill or kill the target to detonate the seed."
+  defp requirement(:incoming_hit), do: "Bait a nearby hit. The retaliation fails if the hit Heavy Stuns you."
   defp requirement(:ailment), do: "Apply Freeze, Ignite or Shock first. The initial pulse deals no damage."
   defp requirement(:other), do: "Check the activation requirement before relying on this skill."
 

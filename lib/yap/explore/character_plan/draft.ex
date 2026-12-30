@@ -162,8 +162,11 @@ defmodule Yap.Explore.CharacterPlan.Draft do
       not Objective.valid_weights?(d.weights) or Map.keys(d.weights) -- supported != [] ->
         {:error, :priority}
 
+      map_size(d.pins) > Objective.limits().pins ->
+        {:error, :limit}
+
       true ->
-        Objective.validate(tree, d.class, %{"allocated" => %{}}, goal)
+        Objective.validate(tree, d.class, %{"allocated" => %{}}, goal, :character)
     end
   end
 
@@ -231,7 +234,10 @@ defmodule Yap.Explore.CharacterPlan.Draft do
   defp pinned(ctx, goal) do
     character = ctx.tree.classes[ctx.draft.class]
     {entries, _} = Passives.resolve(ctx.tree, ctx.gear, character, goal.ascendancy, goal.pins)
-    {totals, _, _} = Rules.passives(%{passives: entries, gear: ctx.gear, class: ctx.draft.class})
+
+    {totals, _, _} =
+      Rules.passives(%{passives: entries, gear: ctx.gear, class: ctx.draft.class, ascendancy: goal.ascendancy})
+
     {totals, entries}
   end
 

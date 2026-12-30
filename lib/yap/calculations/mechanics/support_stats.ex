@@ -32,9 +32,17 @@ defmodule Yap.Calculations.Mechanics.SupportStats do
            totem_duration: {"totem_duration_+%", :increase, :totem},
            ground_duration: {"ground_effect_duration_+%", :increase, :ground_effect},
            persistent_ground: {"ground_effects_cannot_trigger", :prevent, :ground_trigger},
+           detonation_time: {"skill_detonation_time_+%", :increase, :detonation},
+           short_fuse: {"support_fast_forward_detonation_time_+%_final", :multiply, :detonation},
+           detonator_only: {"grenade_only_detonate_from_detonators", :prevent, :automatic_detonation},
+           manual_reload: {"active_skill_cannot_manually_reload", :prevent, :manual_reload},
+           dodge_reload: {"crossbow_load_x_bolts_on_dodge", :add, :dodge_roll},
+           minion_immunity: {"minions_cannot_be_damaged", :prevent, :damage_taken},
+           harmless_minions: {"minions_deal_no_damage", :prevent, :damage_dealt},
            longer: {"support_more_duration_skill_effect_duration_+%_final", :multiply, :skill_duration},
            shorter: {"support_reduced_duration_skill_effect_duration_+%_final", :multiply, :skill_duration},
            limit_duration: {"support_limit_skill_effect_duration_+%_final", :multiply, :skill_duration},
+           agony_duration: {"support_chaotic_assassination_skill_effect_duration_+%_final", :multiply, :skill_duration},
            extra_limit: {"base_limit_+", :add, :curse_zone},
            ritual_delay: {"support_ritual_curse_curse_delay_+%_final", :multiply, :curse_delay},
            glory_cost: {"support_glory_required_+%_final", :multiply, :glory_required},
@@ -112,7 +120,7 @@ defmodule Yap.Calculations.Mechanics.SupportStats do
             | subject: field,
               operation: op,
               conditions: [:linked_skill, condition],
-              owner: if(field == :remnant_to_allies, do: :allies, else: :player),
+              owner: owner(field),
               modifies: %{field => n}
           }
         end
@@ -151,6 +159,10 @@ defmodule Yap.Calculations.Mechanics.SupportStats do
   end
 
   def effects(_, _, _), do: []
+
+  defp owner(:remnant_to_allies), do: :allies
+  defp owner(field) when field in [:minion_immunity, :harmless_minions], do: :minion
+  defp owner(_), do: :player
 
   defp compatible?(gem, link) do
     gem["allowed"] == (link["allowed_types"] || []) and

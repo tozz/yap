@@ -194,6 +194,13 @@ defmodule Yap.Calculations.Mechanics.Coverage do
     report = if opts[:gaps], do: Map.put(report, :gaps, gaps(rows, :unmapped)), else: report
 
     report =
+      if opts[:recommendations] do
+        Map.put(report, :recommendations, Inventory.recommendations(rows))
+      else
+        report
+      end
+
+    report =
       if opts[:queue] do
         Map.merge(report, %{queue: Inventory.queue(rows), families: gaps(rows, :all)})
       else

@@ -267,6 +267,10 @@ defmodule Yap.Calculations.Objective do
 
   def validate(_, _, _, _, _), do: {:error, :invalid}
 
+  # Draft validation has already bounded the player's pins. A character
+  # can also require a grant, its entrance, a mechanic and a transfer.
+  defp above_limit?(:character, pins, excluded), do: pins > @max_pins + 4 or excluded > @max_exclusions
+
   # Saved goals have already passed the player limits. A server-generated
   # experiment may also require one source and avoid its verified blockers.
   defp above_limit?(purpose, pins, excluded) when purpose in [:fit, :equipment],

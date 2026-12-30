@@ -87,6 +87,32 @@ defmodule Yap.Explore.ComparisonTest do
     end
   end
 
+  test "a Blood Mage item comparison uses the same free entrance and allowance as Complete tree", %{scope: scope} do
+    ws = workspace(scope, %{shadow([]) | "class" => "Witch", "ascendancy" => "Witch2"})
+
+    goal = %Objective{
+      ascendancy: "Witch2",
+      level: 50,
+      campaign: 0,
+      weights: %{life_percent: 8},
+      kind: :tree,
+      ascendancy_points: 8
+    }
+
+    {:ok, ws} = Explore.save_goal(scope, ws, :current, goal)
+    assert {:ok, %{routes: [preview | _]}} = Explore.routes(scope, ws, :current, goal)
+    assert preview.budget.ascendancy == 8
+
+    rows = compare(scope, ws, :all_hits, :plaguefinger, "1-gloves")
+    assert best(rows.direct).route.budget.ascendancy == 0
+
+    for side <- [rows.with_item, rows.without_item] do
+      route = best(side).route
+      assert route.budget.ascendancy == preview.budget.ascendancy
+      assert route.tree["allocated"]["8415"]
+    end
+  end
+
   test "both sides can compare the mechanic when no weighted bonus is reachable", %{scope: scope} do
     ws = workspace(scope, shadow([]))
     goal = %Objective{ascendancy: "Shadow1", level: 3, campaign: 0, weights: %{life_percent: 8}, kind: :tree}
@@ -97,10 +123,13 @@ defmodule Yap.Explore.ComparisonTest do
     assert best(rows.direct).works?
     assert [%{works?: true, verdict: %{active: [:splinter]}} | _] = rows.with_item.options
     # The spear supplies Necrotic Poison, but Viper Strike needs a
-    # dagger. That unavailable attack cannot justify optional branches.
+    # dagger. Fill the separate Ascendancy allowance without spending
+    # passive points on the unusable attack or buying Lethal Venom.
     item_route = best(rows.with_item).route
     assert item_route.changes["1"].missing_weapons == ["Viper Strike"]
-    assert item_route.tree["allocated"] == %{}
+    assert item_route.budget.passive == 0
+    assert item_route.budget.ascendancy == 8
+    refute item_route.tree["allocated"]["22050"]
     assert best(rows.without_item).verdict.active == [:lethal]
     assert best(rows.with_item).route.insights.benefits == best(rows.without_item).route.insights.benefits
   end

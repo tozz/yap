@@ -101,7 +101,8 @@ defmodule Yap.Explore.IdentityTest do
       assert next.goal == request.goal
       assert next.required == request.required
       assert {:ok, route} = Routes.generate(tree, next, :fresh)
-      selected = Selection.extend(tree, next, route.tree["allocated"])
+      profile = Yap.Calculations.Priorities.prepare(tree, input.gear, next)
+      selected = Selection.spend(tree, next, profile, route.tree["allocated"])
       assert map_size(selected) <= n
       refute selected["19530"]
       refute selected["11312"]
@@ -116,7 +117,8 @@ defmodule Yap.Explore.IdentityTest do
     assert selected.required["11312"] == "176"
     assert selected.goal.pins == pinned.pins
     assert {:ok, route} = Routes.generate(tree, selected, :fresh)
-    assert Selection.extend(tree, selected, route.tree["allocated"])["11312"] == "176"
+    profile = Yap.Calculations.Priorities.prepare(tree, input.gear, selected)
+    assert Selection.spend(tree, selected, profile, route.tree["allocated"])["11312"] == "176"
     assert request == Selection.plan(tree, request, put_in(input.gear["patch"], "2.0.0"), :boss, entries)
   end
 
@@ -233,7 +235,7 @@ defmodule Yap.Explore.IdentityTest do
     for skills <- [both, Enum.reverse(both)] do
       result = generate(scope, %{d | ascendancy: "Shadow1", skills: skills, weights: %{poison: 10}})
       assert hd(result.choices).direction.mechanic in [:stack, :all_hits, :necrotic]
-      assert Enum.any?(result.choices, &(&1.sequence.id == :ambush))
+      assert Enum.any?(result.choices, &match?(%{id: :ambush}, &1.sequence))
 
       for choice <- result.choices do
         assert both -- Enum.map(choice.plan["skills"], & &1["id"]) == []
@@ -315,10 +317,16 @@ defmodule Yap.Explore.IdentityTest do
     assert chosen.squire.name == "Ice Strike"
     bow = "base:Metadata/Items/Weapons/TwoHandWeapons/Bows/FourBow1"
     {:ok, d} = Draft.change(scope, d, {:rule, {:require, bow}})
-    assert %{choices: [archer]} = generate(scope, d)
-    assert archer.equipment.ids["main1"] == bow
-    assert archer.squire.weapon == "Quarterstaff"
-    refute archer.plan["skills"]
+    assert %{choices: [_ | _] = choices} = generate(scope, d)
+
+    for choice <- choices do
+      assert choice.equipment.ids["main1"] == bow
+      assert choice.squire.weapon == "Quarterstaff"
+      assert choice.squire.name == "Ice Strike"
+    end
+
+    assert Enum.any?(choices, & &1.plan["skills"])
+    assert archer = Enum.find(choices, &is_nil(&1.plan["skills"]))
     refute archer.plan["notes"] =~ "War Banner"
     assert {:ok, _} = CharacterPlan.save(scope, d, archer, "Archer")
   end
@@ -336,7 +344,9 @@ defmodule Yap.Explore.IdentityTest do
     assert Enum.count(three.plan["skills"], &(&1["id"] in ~w(SkillGemWolfPack SkillGemTameBeast SkillGemRhoaMount))) ==
              2
 
-    assert %{choices: [only]} = generate(scope, d)
+    assert %{choices: [_ | _] = choices} = generate(scope, d)
+    assert Enum.all?(choices, & &1.plan["allocated"]["52006"])
+    assert only = Enum.find(choices, &is_nil(&1.plan["allocated"]["41861"]))
     assert {:ok, id} = CharacterPlan.save(scope, d, only, "One")
     {:ok, ws} = Explore.open(scope, id)
     assert {:ok, choices} = Explore.synergies(scope, ws, :current, "1", :companions, :packs)
@@ -382,6 +392,20 @@ defmodule Yap.Explore.IdentityTest do
       assert result.choices == []
       assert Enum.any?(result.issues, &match?(%{reason: {:choice_before, ^decision, _}}, &1))
     end
+  end
+
+  test "an unresolved pinned path stops before catalogue trials and opens with the player's choice", %{scope: scope} do
+    {:ok, d} = Draft.open(scope, "Ranger")
+    d = %{d | ascendancy: "Ranger1", style: "ranged", weapon: "bow", pins: %{"12033" => true}}
+    publish = fn progress, _ -> send(self(), {:checked, progress.candidates, progress.compared}) end
+
+    assert {:ok, %{choices: [], issues: [%{reason: {:choice_before, "Projectile Proximity Specialisation", _}}]}} =
+             CharacterPlan.search(scope, d, :latest, 0, publish)
+
+    assert_received {:checked, 0, 0}
+    fixed = %{d | pins: Map.put(d.pins, "42416", "59542"), skills: ["SkillGemIceShot"]}
+    assert {:ok, %{choices: [_ | _] = choices}} = CharacterPlan.plan(scope, fixed)
+    assert Enum.all?(choices, &(Map.take(&1.plan["allocated"], Map.keys(fixed.pins)) == fixed.pins))
   end
 
   test "a weapon swap cannot silently disable an allocated skill grant", %{scope: scope} do
@@ -533,7 +557,10 @@ defmodule Yap.Explore.IdentityTest do
 
       for skill <- ~w(SkillGemSkeletalSniper SkillGemWolfPack SkillGemWarBanner) do
         assert %{choices: [result | _]} = generate(scope, %{d | ascendancy: "Mercenary1", skills: [skill], level: 55})
-        assert Map.has_key?(result.plan["allocated"], "15044") == (skill == "SkillGemWarBanner")
+        # A spare point can unlock the buff branch without activating
+        # the discount. A permanent minion alone is not a permanent buff.
+        assert result.budget.ascendancy == 8
+        assert Enum.any?(result.branches, &(&1.key == "15044" and &1.verified)) == (skill == "SkillGemWarBanner")
       end
 
       {:ok, ranger} = Draft.open(scope, "Ranger", v.revision)
@@ -558,7 +585,8 @@ defmodule Yap.Explore.IdentityTest do
       assert %{choices: [herald | _]} =
                generate(scope, %{d | ascendancy: "Duelist2", skills: ["SkillGemHeraldOfThunder"], level: 55})
 
-      refute herald.plan["allocated"]["7040"]
+      assert herald.budget.ascendancy == 8
+      refute Enum.any?(herald.branches, &(&1.key == "7040" and &1.verified))
     end
   end
 

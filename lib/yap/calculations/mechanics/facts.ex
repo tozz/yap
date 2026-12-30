@@ -388,7 +388,20 @@ defmodule Yap.Calculations.Mechanics.Facts do
     ]
   }
 
+  {amplifier, small_stat, gain} = Yap.Calculations.Mechanics.SmallPassives.rule()
+
   @passives %{
+    "59" =>
+      {"AscendancyWitch3Notable9", "curses_never_expire", {:additional_curses, 1}, [:persistent_curse],
+       [
+         requires: [:self_cast_curse],
+         conditions: [:direct_curse],
+         input_keys: ~w(curses_never_expire number_of_additional_curses_allowed)
+       ]},
+    "30115" => {amplifier, small_stat, gain, [:small_passive_bonus], [conditions: [:allocated_small_passive]]},
+    "60634" =>
+      {"AscendancyWarrior1Notable6", "titan_expanded_main_inventory", {:expanded_inventory, 1}, [:expanded_inventory],
+       []},
     "42275" =>
       {"AscendancyWarrior1Notable1", "your_slam_aftershock_chance_%", {:surpassing_chance, 35}, [:aftershock_chance],
        [requires: [:self_slam], conditions: [:chance]]},
@@ -483,6 +496,7 @@ defmodule Yap.Calculations.Mechanics.Facts do
                  scaling[gem],
                true <- Checks.provider?(gem, scaling[gem]["effects"]),
                true <- effect != "SquireCompanionPlayer" or Checks.squire?(scaling[gem]["effects"]),
+               true <- effect != "LeechBearerPlayer" or Checks.reservoir?(scaling[gem]["effects"]),
                {outputs, opts} <- grant(effect, main, source["stats"], gear["patch"]) do
             fact({kind, key}, name, effect, outputs, [origin: gem] ++ opts)
           else
@@ -493,7 +507,8 @@ defmodule Yap.Calculations.Mechanics.Facts do
           {expected, stat, {field, value}, outputs, opts} = rule
 
           if id == expected and source["stats"][stat] == value and additional_stats?(key, source["stats"], entry[:text]) do
-            fact({kind, key}, name, id, outputs, [modifies: %{field => value}, input_keys: [stat]] ++ opts)
+            opts = Keyword.put_new(opts, :input_keys, [stat])
+            fact({kind, key}, name, id, outputs, [modifies: %{field => value}] ++ opts)
           end
 
         Passive.candidate?(id) ->
@@ -515,6 +530,11 @@ defmodule Yap.Calculations.Mechanics.Facts do
     end
   end
 
+  defp additional_stats?("59", stats, text) do
+    stats["number_of_additional_curses_allowed"] == 1 and
+      text == ["[Curse|Curses] you inflict have infinite Duration", "You can apply an additional [Curse]"]
+  end
+
   defp additional_stats?("42275", _, text),
     do: text == ["35% [Surpassing] chance for [Slam] Skills you use yourself to cause an [Aftershock]"]
 
@@ -524,6 +544,10 @@ defmodule Yap.Calculations.Mechanics.Facts do
   defp additional_stats?("62523", stats, _), do: stats["enemies_in_presence_have_exposure"] == 1
   defp additional_stats?("63282", _, text), do: "Regenerate 3 [Darkness] per second" in (text || [])
   defp additional_stats?(_, _, _), do: true
+
+  defp grant("LeechBearerPlayer", _, %{"base_life_leech_does_not_stop_at_full_life" => 1}, _) do
+    {[:blood_reservoir], [requires: [:spell_leech, :life_pickup], conditions: [:recover_life, :manual_release]]}
+  end
 
   defp grant("LifeRemnantsPlayer", effect, stats, _) do
     if stats["skill_cost_base_life_equal_to_base_mana"] == 1 and
@@ -610,6 +634,23 @@ defmodule Yap.Calculations.Mechanics.Facts do
           owner: :linked_ally,
           requires: [:ally_attack],
           conditions: [:maintain_link]
+        )
+
+      :anchor_on_stun in flags and Checks.anchor?(primary) ->
+        fact(source, name, primary["id"], [:anchor_drop],
+          origin: origin,
+          requires: [:heavy_stun],
+          triggers: [:heavy_stun],
+          conditions: [:rare_or_unique_enemy, :target_at_impact],
+          timing: %{cooldown_ms: 2000, fall_ms: 1500}
+        )
+
+      :slam_chance in flags ->
+        fact(source, name, item["game_id"], [:conditional_jagged_ground],
+          requires: [:aftershock],
+          conditions: [:slam_aftershock, :chance],
+          modifies: %{chance_min: 10, chance_max: 20, surpassing_chance: 10},
+          timing: %{duration_ms: 4000}
         )
 
       :additional_slam_aftershock in flags ->

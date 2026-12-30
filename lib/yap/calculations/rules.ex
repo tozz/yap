@@ -5,11 +5,11 @@ defmodule Yap.Calculations.Rules do
   through to a similarly spelled additive stat.
   """
 
-  alias Yap.Calculations.Mechanics.{Modifiers, Passive}
+  alias Yap.Calculations.Mechanics.{Modifiers, Passive, SmallPassives}
   alias Yap.Calculations.PassiveText
 
   import Yap.Calculations.Mechanics.Release, only: [checked: 1]
-  @version 12
+  @version 13
   # A converted stat cannot be counted towards its original goal. We
   # retain its source in the report without pricing the conversion.
   @poison_damage ~w(poison opening duration slowed_duration faster extra_poison double_poison poison_chance opening_chance final_poison_duration reapply)a
@@ -190,6 +190,21 @@ defmodule Yap.Calculations.Rules do
   end
 
   def wisdom_options(_, _), do: nil
+
+  defp read(%{small: true} = entry, input) do
+    {values, partial?} = read(Map.delete(entry, :small), input)
+
+    if SmallPassives.active?(input) do
+      scaled =
+        Map.new(values, fn {stat, n} ->
+          {stat, if(restriction?(stat), do: n, else: SmallPassives.amount(n))}
+        end)
+
+      {scaled, partial?}
+    else
+      {values, partial?}
+    end
+  end
 
   defp read(%{withheld: true}, _), do: {%{}, true}
 

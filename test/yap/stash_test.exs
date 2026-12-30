@@ -86,6 +86,37 @@ defmodule Yap.StashTest do
     assert {:ok, _} = Stash.change(scope, row.pin, {:save, row.id, item(dagger(), %{"life" => 0})})
   end
 
+  test "a pasted mace or gloves retain the measured role modifier, including advanced ranges", %{pin: pin} do
+    for roll <- ["+2", "+2(2-3)"] do
+      text = """
+      Item Class: Two Hand Maces
+      Rarity: Unique
+      Tidebreaker
+      Pointed Maul
+      --------
+      #{roll} to Level of all Melee Skills
+      +26 to Intelligence
+      """
+
+      assert {:ok, %{item: %{id: "unique:334"}, data: data}} = Paste.read(pin, text)
+      assert data["rolls"] == %{"int" => 26, "melee_ranks" => 2}
+    end
+
+    for roll <- ["17", "17(10-20)"] do
+      text = """
+      Item Class: Gloves
+      Rarity: Unique
+      Caged Mammoth
+      Titan Mitts
+      --------
+      Aftershocks of Slam skills have #{roll}% chance to create Jagged Ground
+      """
+
+      assert {:ok, %{item: %{id: "unique:517"}, data: data}} = Paste.read(pin, text)
+      assert data["rolls"] == %{"ground_chance" => 17}
+    end
+  end
+
   test "a pasted unique uses only the allowed displayed measurements", %{pin: pin, scope: scope} do
     text = """
     Item Class: Gloves

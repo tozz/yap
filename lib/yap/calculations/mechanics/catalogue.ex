@@ -14,6 +14,7 @@ defmodule Yap.Calculations.Mechanics.Catalogue do
     Checks,
     Conversion,
     Encounters,
+    EquipmentRoles,
     Extraction,
     Facts,
     Fingerprint,
@@ -21,6 +22,7 @@ defmodule Yap.Calculations.Mechanics.Catalogue do
     Inventory,
     ItemEffects,
     Knowledge,
+    Pairings,
     Passive,
     Release,
     SocketEffects,
@@ -127,75 +129,79 @@ defmodule Yap.Calculations.Mechanics.Catalogue do
     known = MapSet.new(graph.changed)
     fixtures = MapSet.new(Evidence.keys())
     sequences = Recipes.suggested_keys()
-    {starters, suggestions} = Starters.options(tree, gems, scaling, known)
+    {starters, suggestions, pool} = Starters.options(tree, gems, scaling, known)
+    partners = Pairings.roles(pool, known)
+    suggested = MapSet.new(Enum.flat_map(starters, &(gems[&1]["recommended"] || [])))
     attack_links = MapSet.new(Support.combat_candidates())
     attacks = MapSet.new(Squire.attack_keys())
     encounters = MapSet.new(Encounters.keys())
-    candidates = Starters.keys()
     reviewed = MapSet.new(profiles, & &1.key)
     pending = MapSet.new(Profiles.pending(gear))
     public = MapSet.new(gems, fn {_, gem} -> gem["id"] end)
 
-    sockets =
-      for {key, gem} <- gems do
-        type = if gem["kind"] == "support", do: :support, else: :skill
-        id = {type, key}
-        private = scaling[gem["id"]]
-        linked = if id in known, do: [], else: SupportStats.effects(id, gem, private["effects"])
-        encounter = if id not in known, do: Encounters.socket(id, gem, private["effects"])
-        effects = Knowledge.effects(graph.knowledge, id) ++ linked ++ List.wrap(encounter)
-        conversion = if id not in known, do: Conversion.socket(key, gem, private["effects"])
-        fields = SocketEffects.extract(id, gem, private, effects ++ List.wrap(conversion))
+    socket = fn key, gem, partners, suggestions, suggested ->
+      type = socket_kind(gem)
+      id = {type, key}
+      private = scaling[gem["id"]]
+      linked = if id in known, do: [], else: SupportStats.effects(id, gem, private["effects"])
+      encounter = if id not in known, do: Encounters.socket(id, gem, private["effects"])
+      pairs = Extraction.pairs(id, gem, private, Map.get(partners, key, []))
+      effects = Knowledge.effects(graph.knowledge, id) ++ linked ++ List.wrap(encounter) ++ pairs
+      conversion = if id not in known, do: Conversion.socket(key, gem, private["effects"])
+      fields = SocketEffects.extract(id, gem, private, effects ++ List.wrap(conversion))
 
-        status =
-          cond do
-            is_nil(private) -> :missing
-            id in known -> :drift
-            key in encounters and is_nil(encounter) -> :drift
-            key in candidates and key not in starters -> :drift
-            key in attacks and not Squire.verified_attack?(key, gem, scaling) -> :drift
-            key in fixtures and not Evidence.matches?(key, gem, scaling) -> :drift
-            Map.has_key?(graph.facts, id) -> :indexed
-            key in fixtures or key in attacks or key in starters or key in suggestions or effects != [] -> :reviewed
-            conversion && :calculate in conversion.capabilities -> :reviewed
-            conversion || fields.effects != [] -> :recognized
-            true -> :unmapped
-          end
+      status =
+        cond do
+          is_nil(private) -> :missing
+          id in known -> :drift
+          key in encounters and is_nil(encounter) -> :drift
+          type == :skill and is_nil(pool[key]) -> :drift
+          key in attacks and not Squire.verified_attack?(key, gem, scaling) -> :drift
+          key in fixtures and not Evidence.matches?(key, gem, scaling) -> :drift
+          Map.has_key?(graph.facts, id) -> :indexed
+          key in fixtures or key in attacks or key in starters or key in suggestions or effects != [] -> :reviewed
+          conversion && :calculate in conversion.capabilities -> :reviewed
+          conversion || fields.effects != [] -> :recognized
+          true -> :unmapped
+        end
 
-        # Recommending the socket for a checked sequence is independent
-        # of knowing how to price its individual bonuses.
-        roles = [
-          {:starter, key in starters},
-          {:automatic_link, key in suggestions},
-          {:squire_attack, key in attacks},
-          {:sequence, key in fixtures and key in sequences},
-          {:attack_support, key in attack_links}
-        ]
+      # Recommending the socket for a checked sequence is independent
+      # of knowing how to price its individual bonuses.
+      roles = [
+        {:starter, key in starters},
+        {:automatic_link, key in suggestions},
+        {:squire_attack, key in attacks},
+        {:sequence, key in fixtures and key in sequences},
+        {:attack_support, key in attack_links}
+      ]
 
-        socket_roles =
-          for {role, true} <- roles,
-              status in [:reviewed, :indexed],
-              do: Extraction.socket(id, gem, private["effects"], role)
+      socket_roles =
+        for {role, true} <- roles,
+            status in [:reviewed, :indexed],
+            do: Extraction.socket(id, gem, private["effects"], role)
 
-        effects = socket_roles ++ effects ++ fields.effects
+      effects = socket_roles ++ effects ++ fields.effects
 
-        gaps = if status == :unmapped and type == :support, do: support_stats(private), else: []
+      gaps = if status == :unmapped and type == :support, do: support_stats(private), else: []
 
-        metadata = Map.drop(gem, ~w(icon groups))
-        dependencies = Map.take(scaling, Evidence.dependencies(key))
-        data = if dependencies == %{}, do: {metadata, private}, else: {metadata, private, dependencies}
+      metadata = Map.drop(gem, ~w(icon groups))
+      dependencies = Map.take(scaling, Evidence.dependencies(key))
+      data = if dependencies == %{}, do: {metadata, private}, else: {metadata, private, dependencies}
 
-        entry(
-          id,
-          gem["name"],
-          status,
-          data,
-          effects ++ List.wrap(conversion),
-          gaps
-        )
-        |> binding({:skill, gem["id"]})
-        |> Inventory.socket(fields, private)
-      end
+      entry(
+        id,
+        gem["name"],
+        status,
+        data,
+        effects ++ List.wrap(conversion),
+        gaps
+      )
+      |> binding({:skill, gem["id"]})
+      |> Inventory.socket(fields, private)
+      |> Inventory.socket_role(pool[key], gem, private, key in suggested)
+    end
+
+    sockets = for {key, gem} <- gems, do: socket.(key, gem, partners, suggestions, suggested)
 
     # Class and Ascendancy substitutions can keep the same socket while
     # changing both the numeric source and the actual granted skill.
@@ -234,6 +240,7 @@ defmodule Yap.Calculations.Mechanics.Catalogue do
         grants = Profiles.grants(item)
         {activated, grant_drift} = item_effects(id, item["name"], grants, scaling)
         extra = ItemEffects.inspect_lines(id, item, gear, scaling, names, activated)
+        role = EquipmentRoles.read(item, gear)
         origins = for %{origin: origin} when is_binary(origin) <- extra.effects, do: origin
 
         data =
@@ -257,7 +264,8 @@ defmodule Yap.Calculations.Mechanics.Catalogue do
             Map.has_key?(graph.facts, id) ->
               :indexed
 
-            provider in reviewed or Profiles.cold_dagger?(item, gear) or not is_nil(Profiles.restriction(item, gear)) ->
+            role != nil or provider in reviewed or Profiles.cold_dagger?(item, gear) or
+                not is_nil(Profiles.restriction(item, gear)) ->
               :reviewed
 
             extra.effects != [] ->
@@ -269,7 +277,7 @@ defmodule Yap.Calculations.Mechanics.Catalogue do
 
         effects =
           Knowledge.effects(graph.knowledge, id) ++
-            Extraction.unique(id, item, gear) ++ activated ++ extra.effects
+            Extraction.unique(id, item, gear) ++ activated ++ extra.effects ++ EquipmentRoles.effects(id, item, role)
 
         {id, row} = entry(id, item["name"], status, data, effects)
         # Unique inventory numbers are reused. The game word and visual
@@ -277,6 +285,7 @@ defmodule Yap.Calculations.Mechanics.Catalogue do
         {id, Map.put(row, :identity, {item["game_id"], item["visual_id"]})}
         |> binding({:item, {item["game_id"], item["visual_id"]}})
         |> Inventory.attach(length(item["effects"] || []), extra.pending)
+        |> Inventory.item_role(item)
       end
 
     # The private catalogue also contains unsupported and provisional
@@ -336,7 +345,7 @@ defmodule Yap.Calculations.Mechanics.Catalogue do
       fixtures
       |> MapSet.union(attacks)
       |> MapSet.union(encounters)
-      |> MapSet.union(candidates)
+      |> MapSet.union(starters)
       |> MapSet.union(MapSet.new(Facts.gem_keys() ++ Support.keys()))
 
     expected_gems = for key <- expected, do: {gem_kind(key), key}
@@ -380,9 +389,16 @@ defmodule Yap.Calculations.Mechanics.Catalogue do
 
     result =
       cond do
-        candidate -> Validation.verify(scan, tree, structural)
-        Release.bundled?(pin) -> scan
-        true -> Validation.unverified(scan)
+        candidate ->
+          scan
+          |> Validation.verify(tree, structural)
+          |> recheck_partners(tree, gems, scaling, socket, {partners, suggestions, suggested})
+
+        Release.bundled?(pin) ->
+          scan
+
+        true ->
+          Validation.unverified(scan)
       end
 
     if result[:validation_required] do
@@ -391,6 +407,50 @@ defmodule Yap.Calculations.Mechanics.Catalogue do
       Map.put(result, :checks, Checkpoints.run(tree, result.knowledge))
     end
   end
+
+  # A held socket cannot supply an interaction or recommend an automatic
+  # link. Rebuild only affected rows, retaining other roles if another
+  # eligible partner still supplies them. A hold cannot add new evidence.
+  defp recheck_partners(%{review: review} = scan, tree, gems, scaling, socket, previous) do
+    held = for {key, gem} <- gems, gem["id"] in review.skills, into: MapSet.new(), do: {socket_kind(gem), key}
+
+    if MapSet.size(held) == 0 do
+      scan
+    else
+      {partners, suggestions, suggested} = previous
+      {leads, links, pool} = Starters.options(tree, gems, scaling, held)
+      roles = Pairings.roles(pool, held)
+
+      active =
+        Map.new(partners, fn {key, prior} ->
+          allowed = Map.get(roles, key, [])
+          {key, Enum.filter(prior, &(&1 in allowed))}
+        end)
+
+      links = MapSet.intersection(suggestions, links)
+      listed = MapSet.intersection(suggested, MapSet.new(Enum.flat_map(leads, &(gems[&1]["recommended"] || []))))
+
+      for {key, gem} <- gems,
+          id = {socket_kind(gem), key},
+          id not in held,
+          partners[key] != active[key] or (key in suggestions and key not in links) or
+            (key in suggested and key not in listed),
+          reduce: scan do
+        acc ->
+          {^id, row} = socket.(key, gem, active, links, listed)
+
+          effects =
+            if row.effects == [],
+              do: Map.delete(acc.knowledge.effects, id),
+              else: Map.put(acc.knowledge.effects, id, row.effects)
+
+          summary = Map.put(summary(row), :validation, acc.records[id].validation)
+          %{acc | records: Map.put(acc.records, id, summary), knowledge: %{acc.knowledge | effects: effects}}
+      end
+    end
+  end
+
+  defp recheck_partners(scan, _, _, _, _, _), do: scan
 
   # A passive can lose its visible line before the corresponding private
   # export changes. Keep that socket in the comparison to withhold its bonus.
@@ -423,12 +483,12 @@ defmodule Yap.Calculations.Mechanics.Catalogue do
     end
   end
 
-  defp summaries(records) do
-    Map.new(records, fn {id, row} ->
-      summary = row |> Map.delete(:effects) |> Map.put(:capabilities, Knowledge.capabilities(row.effects))
-      {id, summary}
-    end)
-  end
+  defp summaries(records), do: Map.new(records, fn {id, row} -> {id, summary(row)} end)
+
+  defp summary(row), do: row |> Map.delete(:effects) |> Map.put(:capabilities, Knowledge.capabilities(row.effects))
+
+  defp socket_kind(%{"kind" => "support"}), do: :support
+  defp socket_kind(_), do: :skill
 
   defp support_stats(%{"effects" => [main | _]}) do
     for %{"id" => key} <- Values.primary(main)["static"]["stats"] || [], is_binary(key), uniq: true, do: key
@@ -589,7 +649,7 @@ defmodule Yap.Calculations.Mechanics.Catalogue do
         Enum.any?(effects, &(&1.category == :choice)) ->
           :choice
 
-        Enum.any?(effects, &(&1.category == :combat_stat)) ->
+        Enum.any?(effects, &(&1.category in [:combat_stat, :ascendancy_bonus])) ->
           :reviewed
 
         effects != [] ->

@@ -171,7 +171,12 @@ defmodule Yap.Explore.Routing do
   original passive weights and equipped items fixed across all attempts.
   """
   def refinement(ws, tree, %{kind: :tree, primary: :weighted} = goal, allocated) do
-    with {:ok, request} <- Routes.prepare(tree, ws.plan["class"], Explore.snapshot(ws, :current), goal, :character),
+    # Keep automatic Ascendancy choices traversable during a rebuild.
+    # Ordinary passives must remain movable even when a choice is fixed.
+    branches = Map.filter(allocated, fn {key, _} -> not is_nil(tree.nodes[key]["ascendancyId"]) end)
+    state = Map.update!(Explore.snapshot(ws, :current), "allocated", &Map.merge(&1, branches))
+
+    with {:ok, request} <- Routes.prepare(tree, ws.plan["class"], state, goal, :character),
          request = Map.put(request, :target, nil),
          {:ok, %{} = profile} <- profile(ws, :current, tree, request, :character, "1"),
          {:ok, route} <- Routes.finish(tree, request, :complete, allocated),
@@ -231,11 +236,25 @@ defmodule Yap.Explore.Routing do
          entries = Selection.entries(tree, request, gear),
          ids = Passives.granted_skills(entries),
          {:ok, input} <- Calculations.prepare_saved(ws, at, set, ids) do
-      Selection.plan(tree, request, input, scenario, entries)
+      inputs = branch_inputs(ws, at, request, input, ids)
+      Selection.plan(tree, request, inputs, scenario, entries)
     else
       _ -> request
     end
   end
+
+  # A split character has a second set of skills and weapons before
+  # either passive branch exists. An unused set cannot earn a benefit.
+  defp branch_inputs(ws, at, request, %{weapon_set: "1"} = input, ids) do
+    with true <- Routes.split_character?(request),
+         {:ok, other} <- Calculations.prepare_saved(ws, at, "2", ids) do
+      [input, other]
+    else
+      _ -> [input]
+    end
+  end
+
+  defp branch_inputs(_, _, _, input, _), do: [input]
 
   # With no route goals, an item experiment can adjust attributes, add
   # a branch or remove a conflicting passive. Don't erase the rest of the
@@ -342,14 +361,16 @@ defmodule Yap.Explore.Routing do
 
   # A calculated objective can need a minor attribute node to keep a
   # weapon active. Fill spare points only after protecting that result.
-  defp complete_ascendancy(ws, at, tree, %{selection: _} = request, %{target: target} = profile, route)
-       when not is_nil(target) do
+  defp complete_ascendancy(ws, at, tree, %{selection: _} = request, profile, route)
+       when route.budget.ascendancy < route.budget.ascendancy_limit do
     before = route.tree["allocated"]
 
-    with nodes when nodes != before <- Selection.extend(tree, request, before),
+    fitted = Priorities.for_routes(profile, [route])
+
+    with nodes when nodes != before <- Selection.spend(tree, request, fitted, before),
          {:ok, proposal} <- Routes.finish(tree, request, route.mode, nodes),
          {:ok, next} <- check(ws, at, tree, proposal, request),
-         nil <- Target.issue(next),
+         true <- is_nil(profile.target) or is_nil(Target.issue(next)),
          true <- issues(next) <= issues(route),
          true <- Target.score(next) >= Target.score(route),
          true <- Priorities.weighted(profile, Map.keys(nodes)) >= Priorities.weighted(profile, Map.keys(before)) do
@@ -593,7 +614,10 @@ defmodule Yap.Explore.Routing do
       routes
       |> Enum.filter(&(issues(&1) == fewest))
       |> Enum.filter(fn route ->
+        # A character can buy a useful branch without a numeric bonus,
+        # including before earning the first ordinary passive point.
         request.comparison or profile.target != nil or map_size(request.goal.pins) > 0 or
+          (request.purpose == :character and route.budget.ascendancy > 0) or
           Enum.any?(Priorities.totals(profile, route), fn {_, value} -> value > 0 end)
       end)
       |> rank(profile)

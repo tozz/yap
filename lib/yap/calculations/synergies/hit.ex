@@ -5,6 +5,7 @@ defmodule Yap.Calculations.Synergies.Hit do
   assume an ailment reaches its threshold.
   """
   alias Yap.Calculations.{Report, WeaponDamage}
+  alias Yap.Calculations.Mechanics.Values
 
   @elements ~w(fire cold lightning)
   @goals %{"fire" => :fire_damage, "cold" => :cold_damage, "lightning" => :lightning_damage}
@@ -60,11 +61,42 @@ defmodule Yap.Calculations.Synergies.Hit do
   defp elemental(item, type), do: item.damage |> Map.delete("physical") |> Map.put(type, :present)
   def positive?(damage, key), do: damage[key] == :present or match?(%{"max" => n} when n > 0, damage[key])
 
+  # Ammunition loads manually but the paired shot owns the hit,
+  # projectile tags and conversion. Do not borrow a triggered payload.
+  def part([primary | others]) do
+    active = primary["active_skill"]
+
+    if "CrossbowAmmoSkill" in (active["types"] || []) do
+      shots =
+        for effect <- others,
+            types = effect["active_skill"]["types"] || [],
+            "CrossbowSkill" in types,
+            "Crossbow" in (effect["active_skill"]["weapon_restrictions"] || []),
+            "Attack" in types and "Hit" in types,
+            not Enum.any?(~w(Triggered Minion UsedByProxy UsedByDemonShade), &(&1 in types)),
+            not Values.constant?(effect, "base_deal_no_damage", 1),
+            do: effect
+
+      case shots do
+        [shot] -> shot
+        _ -> nil
+      end
+    else
+      primary
+    end
+  end
+
   # A physical tag is neither necessary nor sufficient. Check an actual
   # weapon on this set, including the second dagger. Unmeasured bases are
   # possible targets. A measured weapon can also gain Physical damage.
   def physical_attack?(input, row, stats, totals) do
-    [main | _] = input.scaling[row.id]["effects"]
+    case part(input.scaling[row.id]["effects"]) do
+      nil -> false
+      main -> physical_weapon?(input, main, stats, totals)
+    end
+  end
+
+  defp physical_weapon?(input, main, stats, totals) do
     hand = input.equipment.items["main" <> input.weapon_set]
     off = input.equipment.items["off" <> input.weapon_set]
     weapons = if match?(%{type: "Dagger"}, hand) and match?(%{type: "Dagger"}, off), do: [hand, off], else: [hand]
@@ -301,7 +333,8 @@ defmodule Yap.Calculations.Synergies.Hit do
     end
   end
 
-  defp convert(types, totals) do
+  @doc "Apply competing hit conversions once, before gains and damage prohibitions."
+  def convert(types, totals) do
     # Avatar of Fire converts part of the original hit alongside other
     # conversions. Its separate prohibition is applied only when confirmed.
     fire = if types != [] and Map.has_key?(totals, :only_fire), do: ["fire"], else: []

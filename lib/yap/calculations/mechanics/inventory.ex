@@ -5,7 +5,7 @@ defmodule Yap.Calculations.Mechanics.Inventory do
   ranks. Missing provider data never makes a record look fully covered.
   Unattributed inputs are a work list, not a count of missing game rules.
   """
-  alias Yap.Calculations.Mechanics.Facts
+  alias Yap.Calculations.Mechanics.{Facts, SupportStats}
 
   def attach({id, row}, total, pending, keys \\ []) do
     {issues, keys} =
@@ -30,8 +30,18 @@ defmodule Yap.Calculations.Mechanics.Inventory do
     # An unstructured replacement has no stat-to-line mapping. Keep its
     # lines in review even if a separate reader can price an attribute.
     extra = max(0, length(node.text) - count - grant)
-    variants = for option <- options, option["child"] != true, do: :choice
-    pending = variants ++ List.duplicate(:stat, length(keys)) ++ List.duplicate(:passive_line, extra)
+    # A reviewed child is traced on its own row. Flat variants live on
+    # the parent, and may still include choices unknown to the planner.
+    reviewed =
+      for %{subject: :ascendancy, operation: :choose} = effect <- record.effects,
+          value <- effect.modifies.one_of,
+          do: value
+
+    variants = for option <- options, option["child"] != true, do: option["key"]
+    unreviewed = List.duplicate(:choice, length(variants -- reviewed))
+    point = node.source["skill_points"] == 1 and Enum.any?(record.effects, &(&1.category == :ascendancy_bonus))
+    lines = if point, do: max(0, extra - 1), else: extra
+    pending = unreviewed ++ List.duplicate(:stat, length(keys)) ++ List.duplicate(:passive_line, lines)
     pending = if missing_grant, do: [:missing_grant | pending], else: pending
     attach(row, count + grant + extra + length(variants), pending, keys)
   end
@@ -48,6 +58,69 @@ defmodule Yap.Calculations.Mechanics.Inventory do
     unknown = for ids <- parts, not Enum.any?(ids, &MapSet.member?(linked, &1)), do: :skill_part
     pending = List.duplicate(:stat, length(fields.pending)) ++ unknown
     attach(row, fields.total + length(parts), pending, fields.pending)
+  end
+
+  # Keep the reason beside the exact evidence the planner consulted. A
+  # patch hold can still revoke this decision before the report is read.
+  def socket_role({{:skill, _}, _} = entry, pool, _, _, _) do
+    decision(entry, pool[:reason] || :unverified_socket, pool[:style])
+  end
+
+  def socket_role({{:support, key}, _} = entry, _, gem, private, suggested) do
+    reason =
+      cond do
+        not SupportStats.provider?(key, gem, private["effects"]) -> :unverified_link
+        gem["lineage"] -> :lineage
+        not is_nil(gem["spirit"]) -> :extra_reservation
+        not suggested -> :no_suggesting_lead
+        true -> :outside_legal_picks
+      end
+
+    decision(entry, reason, nil)
+  end
+
+  def item_role({_, row} = entry, item) do
+    reason =
+      cond do
+        item["status"] == "ambiguous" -> :ambiguous_base
+        item["status"] != "matched" -> :missing_base
+        is_nil(item["base"]) -> :missing_base
+        Map.has_key?(row.inputs.pending, :missing_grant) -> :missing_grant
+        Map.has_key?(row.inputs.pending, :ambiguous_grant) -> :ambiguous_grant
+        Map.has_key?(row.inputs.pending, :unbound_grant) -> :unbound_grant
+        row.inputs.traced < row.inputs.total -> :unverified_modifiers
+        true -> :no_planning_rule
+      end
+
+    decision(entry, reason, nil)
+  end
+
+  defp decision({id, row}, reason, style) do
+    roles =
+      for effect <- row.effects, :recommend in effect.capabilities, role <- roles(effect), uniq: true, do: role
+
+    info = %{roles: Enum.sort(roles), style: style, reason: reason}
+    {id, Map.put(row, :selection, info)}
+  end
+
+  defp roles(%Facts{produces: [_ | _] = roles}), do: roles
+  defp roles(%Facts{subject: subject, category: category}), do: [subject || category]
+
+  def recommendations(rows) do
+    for {_, %{selection: info} = row} <- Enum.sort(rows) do
+      public = Map.take(row, [:kind, :key, :name, :status])
+      active = :recommend in row.capabilities
+
+      reason =
+        cond do
+          active -> nil
+          row.status == :missing and info.reason in [:ambiguous_base, :missing_base] -> info.reason
+          row.status in [:missing, :drift, :unverified] -> row.status
+          true -> info.reason
+        end
+
+      Map.merge(public, %{reason: reason, roles: if(active, do: info.roles, else: []), style: info.style})
+    end
   end
 
   def counts(rows) do

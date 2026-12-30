@@ -184,7 +184,7 @@ defmodule Yap.Calculations.Requirements do
   @doc "Whether the item itself can be verified independently of level and attribute investment."
   def verifiable?(item) do
     is_map_key(item.requirements, :str) and not is_nil(item.requirements.level) and
-      (not item.unique or item.flags != [] or item.reviewed)
+      (not item.unique or item.flags != [] or item.reviewed or not is_nil(item[:planning]))
   end
 
   defp paired?(%{type: type}), do: type in @paired

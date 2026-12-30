@@ -103,10 +103,11 @@ defmodule Yap.Calculations.SkillRole do
     case Path.basename(id) do
       "SkillGemColdSnap" -> :snap
       "SkillGemIncinerate" -> :fuel
-      "SkillGemWyvernDevour" -> :devour
+      key when key in ~w(SkillGemWyvernDevour WyvernDevourPlayer) -> :devour
       "SkillGemHexblast" -> :cursed
       "SkillGemLightningWarp" -> :warp
       "SkillGemLivingBombPlayer" -> :detonate
+      key when key in ~w(SkillGemDuplicity DuplicityPlayer) -> :incoming_hit
       key when key in ~w(SkillGemDetonateDead SkillGemProfaneRitual) -> :corpse
       _ -> condition_from_types(types)
     end
@@ -155,6 +156,20 @@ defmodule Yap.Calculations.SkillRole do
       (open_hands or status in [:matched, :unrestricted])
   end
 
+  # A manually placed trap or totem and a non-damaging curse count as
+  # uses. A proxy's follow-up and a passive reservation do not.
+  def manual_use?(input) do
+    Enum.any?(input.skills, fn row ->
+      with [%{"active_skill" => %{"is_manually_casted" => true, "types" => types}} | _] <-
+             input.scaling[row.id]["effects"],
+           nil <- first_use(row.id, types) do
+        Map.get(Checks.linked_skill(input, row).stats, "supported_skill_is_triggered", 0) <= 0
+      else
+        _ -> false
+      end
+    end)
+  end
+
   # Choosing a main damage skill and testing an event are different.
   # A travelling Strike can spend Valour. A triggered Herald cannot
   # establish an independent source of attack hits.
@@ -169,16 +184,42 @@ defmodule Yap.Calculations.SkillRole do
         is_nil(first_use(skill.id, types)),
         stats = Checks.linked_skill(input, skill).stats,
         direct?(stats),
-        usable_hit?(purpose, stats, totals),
-        independent_attack?(effects, main, totals) or spell_hit?(skill.id, effects, stats, totals),
-        do: types
+        independent_attack?(effects, main, totals, stats) or spell_hit?(skill.id, effects, stats, totals),
+        hit = Hit.part(effects),
+        usable_hit?(purpose, hit, stats, totals),
+        do: hit["active_skill"]["types"]
   end
 
-  defp usable_hit?(:hit, _, _), do: true
+  @doc "Check the hit and its applied supports. Secondary triggered parts have their own rules."
+  def permits_poison?(primary, stats, totals) do
+    Map.get(totals, :no_damage_over_time, 0) <= 0 and Map.get(totals, :only_fire, 0) <= 0 and
+      Enum.all?(
+        ~w(cannot_poison cannot_inflict_ailments cannot_inflict_damaging_ailments base_deal_no_chaos_damage),
+        fn key ->
+          stats[key] != 1 and not Context.constant?(primary, key, 1)
+        end
+      )
+  end
+
+  defp usable_hit?(:hit, _, _, _), do: true
+
+  defp usable_hit?(:elemental_critical_attack, primary, stats, totals) do
+    "Attack" in primary["active_skill"]["types"] and Map.get(stats, "global_cannot_crit", 0) <= 0 and
+      elemental?(stats, totals) and Map.get(totals, :elemental_to_chaos, 0) <= 0
+  end
+
+  defp usable_hit?(:additional_projectile, primary, stats, _) do
+    types = primary["active_skill"]["types"] || []
+    field = "number_of_projectiles_cannot_be_modified"
+
+    ("Projectile" in types or "ProjectileNumber" in types) and
+      "ProjectilesNumberModifiersNotApplied" not in types and
+      not Context.constant?(primary, field, 1) and Map.get(stats, field, 0) <= 0
+  end
 
   # Brink can build up Stun for another skill but cannot finish it.
   # Aftershocks still require only that the player used the slam.
-  defp usable_hit?(:heavy_stun, stats, totals) do
+  defp usable_hit?(:heavy_stun, _, stats, totals) do
     stats["cannot_cause_stun_but_allow_stun_buildup"] != 1 and
       stats["support_pin_buildup_pin_instead_of_stun"] != 1 and
       (Map.get(totals, :only_fire, 0) <= 0 or elemental?(stats, totals))
@@ -232,6 +273,37 @@ defmodule Yap.Calculations.SkillRole do
 
   def physical_spell_hit?(_, _, _, _), do: false
 
+  @doc "An independent physical hit on this set, after linked supports and conversion."
+  def physical_hit?(input, totals) do
+    Map.get(totals, :only_fire, 0) <= 0 and
+      Enum.any?(input.skills, fn row ->
+        case player_hits(%{input | skills: [row]}, totals) do
+          [types] ->
+            stats = Checks.linked_skill(input, row).stats
+
+            if "Attack" in types do
+              Hit.physical_attack?(input, row, stats, totals)
+            else
+              physical_spell_hit?(row.id, input.scaling[row.id]["effects"], stats, totals)
+            end
+
+          _ ->
+            false
+        end
+      end)
+  end
+
+  # The duration of a zone created by a support is a separate quantity
+  # from that of a curse directly applied to an enemy.
+  def direct_curse?(input) do
+    Enum.any?(input.skills, fn row ->
+      host = get_in(input.scaling, [row.id, "effects", Access.at(0)])
+
+      Mechanics.curse?(host) and
+        Map.get(Checks.linked_skill(input, row).stats, "curse_apply_as_curse_zone", 0) == 0
+    end)
+  end
+
   @doc "A possible triggered spell hit. Does not qualify as a manual cast or an opening hit."
   def curse_hit?(input, totals, scenario, mode \\ :any) do
     Map.get(totals, :only_fire, 0) <= 0 and
@@ -257,7 +329,7 @@ defmodule Yap.Calculations.SkillRole do
       end)
   end
 
-  @doc "A player hit on the very row carrying Pin, before checking the enemy's threshold."
+  @doc "An eligible player hit with an active Pin source, before the enemy's threshold."
   def pin?(input, totals) do
     Map.get(totals, :no_immobilise, 0) <= 0 and Enum.any?(input.skills, &pin?(input, &1, totals))
   end
@@ -267,20 +339,22 @@ defmodule Yap.Calculations.SkillRole do
          stats = Checks.linked_skill(input, row).stats,
          true <- Map.get(stats, "cannot_pin", 0) <= 0,
          nil <- prerequisite(stats) do
-      linked = Enum.any?(row.supports, &Mechanics.pin?(get_in(input.scaling, [&1, "effects", Access.at(0)])))
+      physical_pin =
+        get_in(input.equipment.items, ["boots", :planning, :role]) == :physical_pin or
+          Enum.any?(row.supports, &Mechanics.pin?(get_in(input.scaling, [&1, "effects", Access.at(0)])))
 
       cond do
         # Chainsting's permission only applies to hits with the weapon.
         "Attack" in (primary["active_skill"]["types"] || []) ->
           player_hits(%{input | skills: [row]}, totals) != [] and
             (Map.get(totals, :all_hits_pin, 0) > 0 or
-               (linked and Map.get(totals, :only_fire, 0) <= 0 and Hit.physical_attack?(input, row, stats, totals)))
+               (physical_pin and Map.get(totals, :only_fire, 0) <= 0 and Hit.physical_attack?(input, row, stats, totals)))
 
         # Bone Cage can Pin even after its hit is converted to fire.
         Context.constant?(primary, "base_all_damage_can_pin", 1) ->
           spell_hit?(row.id, effects, stats, totals)
 
-        linked ->
+        physical_pin ->
           physical_spell_hit?(row.id, effects, stats, totals)
 
         true ->
@@ -455,8 +529,16 @@ defmodule Yap.Calculations.SkillRole do
     end)
   end
 
-  def independent_attack?([primary | _] = effects, main, totals) do
-    manual_attack?(effects, main, totals) and "HasUsageCondition" not in primary["active_skill"]["types"]
+  def independent_attack?(effects, main, totals, stats \\ %{}) do
+    available_attack?(effects, main, totals, stats, nil)
+  end
+
+  # A producer may supply the missing projectile or detonator for a
+  # particular interaction. It never gives unrelated skills a free hit.
+  def available_attack?([primary | _] = effects, main, totals, stats, event) do
+    manual_attack?(effects, main, totals) and is_nil(first_use(primary["id"], primary["active_skill"]["types"])) and
+      (primary["id"] != "MagneticSalvoPlayer" or event == :lingering_arrow) and
+      (stats["grenade_only_detonate_from_detonators"] != 1 or event == :grenade)
   end
 
   defp manual_attack?([], _, _), do: false
@@ -474,7 +556,7 @@ defmodule Yap.Calculations.SkillRole do
   defp attack_hit?(primary, types, main) do
     cond do
       "CrossbowAmmoSkill" in types ->
-        not is_nil(main) and Evidence.allows_ammo?(main.implicits)
+        match?(%{type: "Crossbow"}, main) and Evidence.allows_ammo?(main.implicits)
 
       # Elemental Sundering's pulse requires an existing ailment.
       primary["id"] == "ElementalSunderingPlayer" ->

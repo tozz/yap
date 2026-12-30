@@ -46,6 +46,8 @@ defmodule Yap.Calculations.Mechanics.CombatStats do
     mana_cost_reduction: {"base_mana_cost_-%", :reduce, :mana_cost},
     life_cost: {"base_life_cost_+%", :increase, :life_cost},
     skill_duration: {"skill_effect_duration_+%", :increase, :always},
+    infusion_duration: {"infusion_duration_+%", :increase, :elemental_infusion},
+    grenade_fuse: {"grenade_fuse_duration_+%", :increase, :grenade},
     jagged_ground_duration: {"jagged_ground_duration_+%", :increase, :jagged_ground},
     totem_duration: {"totem_duration_+%", :increase, :totem},
     directed_totem: {"totem_only_uses_skill_when_owner_attacks", :require, :attack_projectile},
@@ -93,6 +95,13 @@ defmodule Yap.Calculations.Mechanics.CombatStats do
              do: field
 
   @caps [:physical_reduction_cap, :evade_cap]
+  def scalable?(id) do
+    case @by_id[id] do
+      {field, _, _} -> field not in @flags
+      nil -> false
+    end
+  end
+
   def amount(stat, 1) when stat in @caps, do: 50
   def amount(stat, _) when stat in @caps, do: 0
   def amount(_, raw), do: raw

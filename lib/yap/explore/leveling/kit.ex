@@ -7,7 +7,7 @@ defmodule Yap.Explore.Leveling.Kit do
   alias Yap.Calculations.Chains.{Orbit, Validation}
   alias Yap.Calculations.Interactions.Context
   alias Yap.Calculations.Synergies.Links
-  alias Yap.Explore.CharacterPlan.{Draft, Loadout}
+  alias Yap.Explore.CharacterPlan.{Draft, Loadout, Partnerships}
   alias Yap.Explore.Leveling.Sockets
   alias Yap.Explore.{SkillConditions, Trial}
 
@@ -148,8 +148,10 @@ defmodule Yap.Explore.Leveling.Kit do
     with {:ok, input} <- Calculations.prepare_saved(ws, :current, set),
          report = Calculations.evaluate(input),
          :ok <- Loadout.usable(ws, input, report),
-         combat = Context.build(input, report, state["skills"] || [], ctx.gems, []),
+         combat = Context.build(input, report, rows, ctx.gems, []),
          {:ok, warnings} <- Loadout.skill_constraints(ctx.gems, rows, report, combat.cost),
+         partners = Partnerships.dependencies(combat, Enum.map(rows, & &1["id"]), %{}),
+         false <- Keyword.has_key?(partners, :blocked),
          %{blocks: []} = gates <- SkillConditions.check(combat, rows),
          true <- gates.combo == [] or not is_nil(gates.strike),
          true <- rows == [] or Enum.any?(rows, &is_nil(SkillConditions.condition(ctx.gems[&1["id"]]))),
@@ -168,7 +170,7 @@ defmodule Yap.Explore.Leveling.Kit do
         orbit: orbit,
         impale: source,
         lethal: report.poison.repeat_blocked,
-        warnings: warnings ++ gates.warnings ++ gates.instructions,
+        warnings: warnings ++ gates.warnings ++ gates.instructions ++ Keyword.get_values(partners, :note),
         combo: gates.combo,
         strike: gates.strike,
         grants: for(grant <- ctx.grants, is_map_key(combat.sources, grant.effect), do: grant.effect),

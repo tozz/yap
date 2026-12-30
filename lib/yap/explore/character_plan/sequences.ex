@@ -7,8 +7,8 @@ defmodule Yap.Explore.CharacterPlan.Sequences do
 
   alias Yap.Calculations.Chains.Orbit
   alias Yap.Calculations.Interactions.Context
-  alias Yap.Calculations.Synergies.{Checks, Combinations, Evidence, Links, Recipes, Sequence, Triggers}
-  alias Yap.Explore.CharacterPlan.Style
+  alias Yap.Calculations.Synergies.{Checks, Combinations, Evidence, Hit, Links, Recipes, Sequence, Triggers}
+  alias Yap.Explore.CharacterPlan.{Partnerships, Style}
   alias Yap.Explore.SkillConditions
 
   # A second skill can depend on a producer even when another skill
@@ -53,6 +53,7 @@ defmodule Yap.Explore.CharacterPlan.Sequences do
       end
 
     combat = Context.build(input, report, rows, ctx.gems, scenario: ctx.draft.scenario)
+    issues = issues ++ Partnerships.dependencies(combat, keys, direction)
 
     issues =
       if Orbit.consumer() in keys and not (topic == :decay and sequence.id == Orbit.producer()) do
@@ -206,10 +207,24 @@ defmodule Yap.Explore.CharacterPlan.Sequences do
 
     if dir.mechanic do
       case id do
-        :bite -> %{direction | switch: "Use Viper’s Bite on the same enemy before the poison expires."}
-        :rhoa -> %{direction | title: "Wolves and a Rhoa"}
-        :pair when draft.synergy == :companions -> %{direction | title: "Wolves and a captured Beast"}
-        _ -> direction
+        :bite ->
+          %{
+            direction
+            | title: "Necrotic poison · Viper's Bite",
+              switch: "Use Viper’s Bite on the same enemy before the poison expires."
+          }
+
+        :opening when dir.mechanic == :necrotic ->
+          %{direction | title: "Necrotic poison · Lethal Venom"}
+
+        :rhoa ->
+          %{direction | title: "Wolves and a Rhoa"}
+
+        :pair when draft.synergy == :companions ->
+          %{direction | title: "Wolves and a captured Beast"}
+
+        _ ->
+          direction
       end
     else
       {play, switch, priorities} = guidance(topic, id)
@@ -509,11 +524,41 @@ defmodule Yap.Explore.CharacterPlan.Sequences do
     end
   end
 
-  def priorities(%{sequence: {:lightning_arrow, _}, weights: weights}, %{voltaxic: 1}) do
-    weights |> Map.drop([:lightning_damage, :elemental_attack]) |> Map.merge(%{chaos_damage: 10, attack_damage: 8})
-  end
+  @damage_goals %{
+    "lightning" => :lightning_damage,
+    "cold" => :cold_damage,
+    "fire" => :fire_damage,
+    "chaos" => :chaos_damage
+  }
 
-  def priorities(direction, _), do: direction.weights
+  # Inferred priorities follow the hit after equipment conversion. Resolve
+  # all sources at once so opposing conversions never feed each other.
+  # The player’s explicit weights are applied afterwards.
+  def priorities(%{weights: weights} = direction, effects) do
+    sources = for {element, goal} <- @damage_goals, element != "chaos", is_map_key(weights, goal), do: element
+
+    redirected =
+      for element <- sources,
+          target <- Hit.convert([element], effects),
+          reduce: Map.drop(weights, Enum.map(sources, &@damage_goals[&1])) do
+        goals ->
+          value = weights[@damage_goals[element]]
+          Map.update(goals, @damage_goals[target], value, &max(&1, value))
+      end
+
+    cond do
+      sources == [] or Enum.any?(~w(fire cold lightning), &is_map_key(redirected, @damage_goals[&1])) ->
+        redirected
+
+      match?(%{sequence: {:lightning_arrow, _}}, direction) ->
+        redirected
+        |> Map.drop([:elemental_attack, :elemental_damage])
+        |> Map.merge(%{chaos_damage: 10, attack_damage: 8})
+
+      true ->
+        Map.drop(redirected, [:elemental_attack, :elemental_damage])
+    end
+  end
 
   defp recipe(%{sequence: {topic, id}} = direction, scenario) do
     recipe = Recipes.get(topic, scenario, id)

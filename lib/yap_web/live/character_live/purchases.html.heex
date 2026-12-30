@@ -4,6 +4,8 @@
     class="btn sm link"
     id="show-allocated"
     phx-click="allocated"
+    phx-value-id={@direction}
+    phx-value-set={@weapon_set}
     aria-expanded={to_string(@allocated != nil)}
   >
     Inspect allocated passives <span class="icon fa-light-chevron-down" aria-hidden="true" />
@@ -16,6 +18,8 @@
       type="button"
       class="node"
       phx-click="inspect"
+      phx-value-id={@direction}
+      phx-value-set={@weapon_set}
       phx-value-key={node.key}
       data-game-tip={node.tip}
       phx-value-focus="true"

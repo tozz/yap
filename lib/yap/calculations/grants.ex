@@ -107,9 +107,16 @@ defmodule Yap.Calculations.Grants do
   def target(grant), do: "grant:#{grant.branch}:#{grant.key}"
 
   # Some persistent grants can reserve Spirit through their supports.
-  # Only an exported reservation establishes a cost for the skill itself.
-  def spirit(%{"static" => %{"reservations" => %{"spirit" => amount}}}) when is_integer(amount), do: amount
-  def spirit(_), do: 0
+  # With no Spirit, every exported rank of the base skill must be free.
+  def spirit(effect) do
+    case Scaling.reservation(effect) do
+      nil -> 0
+      amount when is_integer(amount) -> amount
+      _ -> :unknown
+    end
+  end
+
+  def reserves_spirit?(effect), do: spirit(effect) != 0
 
   def companion?(%{effect: effect, types: types}) do
     "CreatesCompanion" in types and effect != "WildProtectorPlayer"

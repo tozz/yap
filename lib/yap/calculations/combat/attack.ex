@@ -37,7 +37,7 @@ defmodule Yap.Calculations.Combat.Attack do
 
     is_nil(ctx.report.blockers[:generic_damage]) and
       Chains.player_hit?(row.main) and
-      SkillRole.independent_attack?(row.effects, hand, ctx.totals) and
+      SkillRole.independent_attack?(row.effects, hand, ctx.totals, row.checked.stats) and
       SkillRole.role(ctx.gems[row.key], row.effects) == :damage and
       row.checked.stats["base_deal_no_damage"] != 1 and
       row.checked.stats["supported_skill_is_triggered"] != 1 and
@@ -165,7 +165,7 @@ defmodule Yap.Calculations.Combat.Attack do
 
   defp available?(ctx, id) do
     source = Context.source(ctx, id)
-    not is_nil(source) and (Grants.spirit(source) == 0 or is_nil(ctx.report.blockers[:reservation]))
+    not is_nil(source) and (is_nil(ctx.report.blockers[:reservation]) or not Grants.reserves_spirit?(source))
   end
 
   def configure(%{ctx: ctx, row: row} = attack, values, mode) do

@@ -5,7 +5,8 @@ defmodule Yap.Calculations.Interactions.Glory do
   Time is measured in seconds. The last event is strictly before 30 s.
   """
 
-  alias Yap.Calculations.Interactions.Timing
+  alias Yap.Calculations.Chains.Validation
+  alias Yap.Calculations.Interactions.{Resources, Timing}
   alias Yap.Calculations.Mechanics.Encounters
   alias Yap.Calculations.SkillRole
   import Yap.Calculations.Interactions.Context
@@ -27,13 +28,16 @@ defmodule Yap.Calculations.Interactions.Glory do
     if applies?(ctx) && ctx.scenario != :opening do
       attacks = attacks(ctx)
 
-      [
-        if(attacks != [], do: field(:hits, "Player attack hits per second", 2, 0..10)),
-        if(source(ctx, @honour) && Enum.any?(attacks, & &1.strike),
-          do: field(:strikes, "Player strikes per second", 2, 0..10)
-        )
-      ]
-      |> Enum.reject(&is_nil/1)
+      fields =
+        [
+          if(attacks != [], do: field(:hits, "Player attack hits per second", 2, 0..10)),
+          if(source(ctx, @honour) && Enum.any?(attacks, & &1.strike),
+            do: field(:strikes, "Player strikes per second", 2, 0..10)
+          )
+        ]
+        |> Enum.reject(&is_nil/1)
+
+      if attacks == [], do: fields, else: fields ++ Resources.pools(ctx)
     else
       []
     end
@@ -46,12 +50,16 @@ defmodule Yap.Calculations.Interactions.Glory do
     main = ctx.items["main" <> ctx.input.weapon_set]
 
     for {_, %{reason: nil, main: effect, effects: effects} = row} <- Enum.sort(ctx.skills),
-        SkillRole.independent_attack?(effects, main, ctx.totals),
-        do: %{strike: "Strike" in effect["active_skill"]["types"], timer: Timing.recharge(ctx, row)}
+        SkillRole.independent_attack?(effects, main, ctx.totals, row.checked.stats),
+        :ok == Validation.skill(ctx, row),
+        is_nil(Validation.hit_blocker(ctx, row)),
+        row.checked.stats["base_deal_no_damage"] != 1,
+        row.checked.stats["supported_skill_is_triggered"] != 1,
+        do: %{row: row, strike: "Strike" in effect["active_skill"]["types"], timer: Timing.recharge(ctx, row)}
   end
 
   def evaluate(ctx, values) do
-    attacks = attacks(ctx)
+    attacks = Enum.filter(attacks(ctx), &(Resources.affordable(ctx, &1.row, values) == :ok))
     timers = Enum.map(attacks, & &1.timer)
     strikes = for %{strike: true, timer: timer} <- attacks, do: timer
     hits = Timing.attempts(Map.get(values, :hits, 1), timers)
@@ -148,6 +156,10 @@ defmodule Yap.Calculations.Interactions.Glory do
       p
     )
   end
+
+  defp actions(%{hits: [], opening: false, every_two: n}) when n > 0,
+    do:
+      "No usable player attack hits. Passive gain includes #{number(n)} Glory every 2 s before bonuses. Companion hits cannot supply your Glory."
 
   defp actions(%{hits: []}), do: "No usable player attack hits. Companion hits cannot supply your Glory."
 

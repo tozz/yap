@@ -35,7 +35,23 @@ defmodule Yap.Calculations.Completion do
       |> Enum.take(3)
 
     initial = Enum.map(routes, &seed(tree, request, profile, &1))
-    seeds = initial ++ Enum.map(combined, &seed(tree, request, profile, &1))
+    # An extra ordinary purchase can beat a direct Ascendancy bonus.
+    # Compare both after fitting equipment, for weights and measured goals.
+    funded =
+      for route <- routes ++ combined,
+          nodes <- Selection.grants(tree, request, route.tree["allocated"]),
+          {:ok, candidate} <- [Routes.finish(tree, request, route.mode, nodes)],
+          do: candidate
+
+    # A measured objective may have no useful first step. Include the
+    # connected paths behind free entrances and variants before pruning.
+    connected =
+      for route <- routes ++ combined ++ funded,
+          not is_nil(profile.target),
+          is_map_key(request, :selection),
+          do: connected_seed(tree, request, profile, route)
+
+    seeds = initial ++ Enum.map(combined ++ funded, &seed(tree, request, profile, &1)) ++ connected
 
     start = Enum.min_by(seeds, fn {nodes, _} -> {map_size(nodes), Priorities.rank(profile, nodes)} end)
 
@@ -335,19 +351,28 @@ defmodule Yap.Calculations.Completion do
     Enum.uniq_by(plans ++ upgraded, & &1.tree)
   end
 
-  # A new character is built around the chosen Ascendancy. Reserve the
-  # connected, verified branches before buying individual stat bonuses.
-  defp seed(tree, %{purpose: :character} = request, %{target: nil} = profile, route) do
-    nodes = Selection.extend(tree, request, route.tree["allocated"])
-    {Ascendancy.allocate(tree, request, profile, nodes), Detours.capacity(route)}
+  # Resolve the full connected Ascendancy before pricing the ordinary
+  # tree, including any extra passive points it grants.
+  defp connected_seed(tree, request, profile, route) do
+    nodes = Selection.spend(tree, request, profile, route.tree["allocated"])
+    budget = Allocation.budget(%{tree | limits: request.limits}, nodes)
+
+    # Reserve the actual set allowance after the Ascendancy is known.
+    # Conversions such as Weapon Master can specialise ordinary points.
+    # The paired pass can spend this room on shared or separate branches.
+    if route.sets == %{} and Routes.split_character?(request) do
+      {nodes, budget.limit - budget.set_limit}
+    else
+      {nodes, Detours.capacity(%{route | budget: budget})}
+    end
   end
 
+  defp seed(tree, request, %{target: nil} = profile, route), do: connected_seed(tree, request, profile, route)
+
+  # For measured objectives protect gear requirements and new damage
+  # sources first. The fitted result gets a final connected selection.
   defp seed(tree, request, profile, route) do
     nodes = Ascendancy.allocate(tree, request, profile, route.tree["allocated"])
-    # Weighted and measured bonuses take precedence. For a calculated
-    # objective, reserve room for gear requirements and new damage sources
-    # until the fitted result has been checked.
-    nodes = if profile.target, do: nodes, else: Selection.extend(tree, request, nodes)
     {nodes, Detours.capacity(route)}
   end
 

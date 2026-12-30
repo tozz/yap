@@ -13,12 +13,10 @@ defmodule Yap.Calculations.Interactions.Ground do
     scaling = ctx.input.scaling
 
     for attack <- rows,
-        attack.checked.links != [],
         Slams.candidate?(ctx.gems[attack.key]),
         %{produces: events} = release <- [read(ctx, attack.key)],
         :aftershock in events,
-        key <- attack.checked.links,
-        %{requires: [:aftershock], produces: [:jagged_ground]} = link <- [read(ctx, key)],
+        link = terrain(ctx, attack),
         totem <- rows,
         totem.key != attack.key,
         "SummonsTotem" in (totem.main["active_skill"]["types"] || []),
@@ -26,6 +24,30 @@ defmodule Yap.Calculations.Interactions.Ground do
       %{attack: attack, release: release, link: link, totem: totem, consumer: consumer}
     end
     |> List.first()
+  end
+
+  defp terrain(ctx, attack) do
+    reliable =
+      Enum.find_value(attack.checked.links, fn key ->
+        case read(ctx, key) do
+          %{requires: [:aftershock], produces: [:jagged_ground]} = link -> link
+          _ -> nil
+        end
+      end)
+
+    gloves = ctx.items["gloves"]
+
+    cond do
+      reliable != nil ->
+        reliable
+
+      match?(%{reviewed: true}, gloves) and :slam_chance in gloves.flags and has?(ctx, :slam_chance) ->
+        "unique:" <> key = gloves.id
+        Facts.unique(gloves.id, ctx.input.gear["uniques"][key], gloves.flags, [], %{})
+
+      true ->
+        nil
+    end
   end
 
   defp read(ctx, key) do
@@ -62,7 +84,7 @@ defmodule Yap.Calculations.Interactions.Ground do
 
     [
       result(
-        :ground_eruption,
+        event(setup),
         title,
         "No eruption on the first action",
         ["Place the totem and release a staged slam before the totem can trigger a fresh patch."],
@@ -84,13 +106,19 @@ defmodule Yap.Calculations.Interactions.Ground do
          %{} = payment <- Resources.place_and_channel(ctx, setup.totem, cost, setup.attack, rate, values.channel_ms) do
       [project(ctx, values, setup, payment, title)]
     else
-      {:error, reason} -> [unavailable(:ground_eruption, title, reason)]
-      _ -> [unavailable(:ground_eruption, title, "Check the channel rate and the placement cost at these ranks.")]
+      {:error, reason} -> [unavailable(event(setup), title, reason)]
+      _ -> [unavailable(event(setup), title, "Check the channel rate and the placement cost at these ranks.")]
     end
   end
 
+  defp event(%{link: %{source: {:unique, _}}}), do: :conditional_eruption
+  defp event(_), do: :ground_eruption
+
   defp trigger(ctx, attack) do
     cond do
+      attack.checked.stats["cannot_create_jagged_ground"] == 1 ->
+        {:error, "A support prevents this slam from creating Jagged Ground."}
+
       support(attack, :persistent_ground) > 0 ->
         {:error, "Persistent Ground prevents this patch from triggering."}
 
@@ -127,7 +155,24 @@ defmodule Yap.Calculations.Interactions.Ground do
     totem = s.totem
     delay = s.release.timing.aftershock_delay_ms
     minimum = s.release.timing.minimum_channel_ms
-    patch_ms = round(s.link.timing.duration_ms * duration(ctx, attack, :jagged_ground_duration))
+
+    chance =
+      if event(s) == :conditional_eruption do
+        case ctx.totals[:ground_chance] do
+          nil -> {s.link.modifies.chance_min, s.link.modifies.chance_max}
+          roll -> {roll, roll}
+        end
+      end
+
+    # The item creates its own patch. Global Jagged Ground modifiers
+    # still apply, but the slam's linked supports do not.
+    patch_ms =
+      if chance do
+        round(s.link.timing.duration_ms * max(0, 100 + stat(ctx, :jagged_ground_duration)) / 100)
+      else
+        round(s.link.timing.duration_ms * duration(ctx, attack, :jagged_ground_duration))
+      end
+
     totem_ms = round(s.consumer.timing.duration_ms * duration(ctx, totem, :totem_duration))
     hit_ms = values.totem_age_ms + values.channel_ms + values.patch_delay_ms + values.ground_hit_ms
     paid = payment.total.mana <= Map.get(values, :mana, 0) and payment.total.life < Resources.life(ctx, values)
@@ -148,7 +193,10 @@ defmodule Yap.Calculations.Interactions.Ground do
       paid: paid,
       payment: payment,
       host: attack.key,
-      link: elem(s.link.source, 1),
+      link: if(is_nil(chance), do: elem(s.link.source, 1)),
+      chance: chance,
+      provider: s.link.source,
+      links: attack.checked.links,
       totem: totem.key,
       rank: attack.rank,
       auto_release_after_max_ms: s.release.timing.auto_release_after_max_ms,
@@ -161,6 +209,15 @@ defmodule Yap.Calculations.Interactions.Ground do
 
     lines = [
       damage_warning(ctx, s),
+      if chance do
+        {low, high} = chance
+        roll = if low == high, do: "#{low}%", else: "#{low}–#{high}%"
+
+        "Each Slam Aftershock has a #{roll} chance to create ground. Timing below assumes one patch formed. The gloves add 10% Surpassing chance for another Aftershock."
+      end,
+      if has?(ctx, :anchor_on_stun) and not has?(ctx, :melee_ranks) do
+        "Testing the +3 melee skill level roll for cost. Enter the actual roll on your weapon."
+      end,
       if facts.additional_aftershocks > 0 do
         "The equipped mace adds one Aftershock to your own slam. It does not add one to the totem or guarantee another hit."
       end,
@@ -173,9 +230,13 @@ defmodule Yap.Calculations.Interactions.Ground do
     ]
 
     result(
-      :ground_eruption,
+      event(s),
       title,
-      failure || "One possible eruption · #{Resources.describe(payment.total)} total",
+      failure ||
+        if(chance,
+          do: "Conditional eruption · requires a ground roll",
+          else: "One possible eruption · #{Resources.describe(payment.total)} total"
+        ),
       lines,
       facts
     )

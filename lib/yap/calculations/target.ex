@@ -52,6 +52,7 @@ defmodule Yap.Calculations.Target do
     nodes = Map.merge(fixed, request.required)
     class = tree.classes[request.class]
     {entries, _} = Passives.resolve(tree, input.gear, class, request.goal.ascendancy, nodes)
+    input = %{input | passives: entries, ascendancy: request.goal.ascendancy}
     effects = Map.new(entries, fn {id, entry} -> {id, Rules.contributions(entry, input)} end)
     required = total(effects, nodes, %{})
     items = potential_items(input, required, key)

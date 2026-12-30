@@ -188,6 +188,7 @@ defmodule Yap.Explore.CharacterSearchTest do
 
     {:ok, %{fallback: fallback}} = CharacterPlan.search(scope, draft, :latest, 0, report)
     assert fallback
+    refute_received {:available, :comparing, false}
     assert_receive {:available, :alternative, false}
     assert_receive {:available, :comparing, true}
   end
@@ -245,10 +246,15 @@ defmodule Yap.Explore.CharacterSearchTest do
       if progress.stage == :clusters, do: send(self(), {key, progress, results})
     end
 
-    assert {:ok, %{choices: [best]}} = CharacterPlan.search(scope, draft, :latest, 56, report)
-    assert_received {^key, _, %{choices: [first]}}
-    {progress, %{choices: [^best]}} = latest(key)
-    assert progress.improved > 0
+    assert {:ok, %{choices: choices}} = CharacterPlan.search(scope, draft, :latest, 56, report)
+    assert_received {^key, before, %{choices: initial}}
+    {progress, %{choices: ^choices}} = latest(key)
+    # A two-companion interaction can rank ahead of this solo tree.
+    # Follow the same proposal from the start of cluster replacement.
+    assert first = Enum.find(initial, &(&1.direction.skills == ["SkillGemTameBeast"]))
+    assert best = Enum.find(choices, &(&1.plan["id"] == first.plan["id"]))
+    assert best.direction == first.direction
+    assert progress.improved > before.improved
     assert progress.failures == 0
     assert first.goal == best.goal
     assert first.plan["allocated"] != best.plan["allocated"]
@@ -317,6 +323,44 @@ defmodule Yap.Explore.CharacterSearchTest do
     change_stash(scope, draft)
     send(pid, :checkpoint)
     assert {:ok, %{status: :failed, result: nil, reason: :stale}} = Searches.follow(scope, old.id, self(), server)
+  end
+
+  test "a rechecked Life total does not veto an otherwise better Blood Mage route" do
+    scope = user_scope_fixture()
+    {:ok, base} = Draft.open(scope, "Witch")
+    draft = %{base | ascendancy: "Witch2", style: "caster", weapon: "wand", skills: ["SkillGemBoneCage"], level: 30}
+    key = make_ref()
+
+    report = fn progress, results ->
+      if progress.stage == :refining and progress.attempts == 0, do: send(self(), {key, results.choices})
+    end
+
+    assert {:ok, result} = CharacterPlan.search(scope, draft, :latest, 8, report)
+    assert_receive {^key, initial}
+    assert {first, best} = Enum.find(Enum.zip(initial, result.choices), fn {a, b} -> a.payments != b.payments end)
+    assert first.warnings -- first.payments == best.warnings -- best.payments
+    assert best.plan["notes"] =~ hd(best.payments)
+    assert {:ok, _} = CharacterPlan.save(scope, draft, best, "Refined Blood Mage")
+  end
+
+  test "deep searches reconnect a Duelist's automatic Formative Years choice" do
+    scope = user_scope_fixture()
+    {:ok, d} = Draft.open(scope, "Duelist")
+    draft = %{d | ascendancy: "Duelist1", style: "ranged", weapon: "bow", skills: ["SkillGemLightningRod"]}
+    {:ok, ctx} = Draft.load(scope, draft)
+    ctx = Map.put(ctx, :inventory, Draft.preview_inventory(scope, draft))
+    assert {:ok, %{choices: [first | _]}} = CharacterPlan.plan(scope, draft)
+    assert option = first.plan["allocated"]["30726"]
+    refute first.goal.pins["30726"]
+    ws = Loadout.workspace(ctx, Map.put(first.plan, "allocated", %{}), first.equipment)
+    assert {:ok, search} = Routing.refinement(ws, ctx.tree, first.goal, first.plan["allocated"])
+
+    for round <- [55, 59] do
+      trial = Routing.challenge(search, round)
+      assert trial.checked > 0
+      assert trial.failures == 0
+      assert Enum.all?(trial.routes, &(&1.tree["allocated"]["30726"] == option))
+    end
   end
 
   test "a fully pinned level two tree has no movable points to refine" do

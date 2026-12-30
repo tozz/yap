@@ -126,6 +126,10 @@ defmodule Yap.Calculations.Mechanics.Index do
 
   def sources(index, event), do: Map.get(index.providers, event, [])
 
+  def recommendations(index, event) do
+    Enum.filter(sources(index, event), &(:recommend in &1.capabilities))
+  end
+
   @doc "Events prevented by verified items and passives that a player requires."
   def prevented(index, sources) do
     for source <- sources, fact = index.facts[source], event <- fact.prevents, uniq: true, do: event

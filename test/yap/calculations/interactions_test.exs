@@ -50,6 +50,314 @@ defmodule Yap.Calculations.InteractionsTest do
     prepare(skills, %{"main1" => item(dagger())}, keys)
   end
 
+  test "a consumer cannot establish the interaction by itself or with an unrelated skill" do
+    bow = "base:Metadata/Items/Weapons/TwoHandWeapons/Bows/FourBow4"
+
+    for {keys, slot, event} <- [
+          {~w(SkillGemRaiseZombie SkillGemSkeletalSniper), %{}, :sacrificed_skeleton},
+          {~w(SkillGemSacrifice SkillGemRaiseZombie SkillGemRagingSpirits), %{}, :sacrificed_skeleton},
+          {~w(SkillGemSkeletalCleric SkillGemRagingSpirits), %{}, :reviving_skeleton},
+          {~w(SkillGemMagneticSalvo SkillGemLightningArrow), %{"main1" => item(bow)}, :lingering_arrow},
+          {~w(SkillGemFortifyingCry SkillGemLightningArrow), %{"main1" => item(bow)}, :shield_wave}
+        ] do
+      input = prepare(Enum.map(keys, &row/1), slot)
+      result = run(input, :boss)
+      refute result && Enum.any?(result.results, &(&1.facts[:pair][:event] == event))
+    end
+  end
+
+  test "an ally can benefit from War Banner only if the player can actually place it" do
+    skills = Enum.map(~w(SkillGemSkeletalSniper SkillGemWarBanner SkillGemViperStrike), &row/1)
+    input = prepare(skills, %{"main1" => item(dagger())})
+
+    available = fn hits ->
+      input
+      |> run(:boss, %{"hits" => hits})
+      |> Map.fetch!(:results)
+      |> Enum.any?(&match?(%{facts: %{opportunity: true, pair: %{event: :war_banner}}}, &1))
+    end
+
+    assert available.("2")
+    refute available.("0")
+  end
+
+  test "an unaffordable third attack cannot supply a missing Banner placement" do
+    slots = %{"main1" => item("base:Metadata/Items/Weapons/TwoHandWeapons/Crossbows/FourCrossbow1")}
+    skills = Enum.map(~w(SkillGemSkeletalSniper SkillGemWarBanner SkillGemFlashGrenade SkillGemExplosiveShot), &row/1)
+    input = prepare(skills, slots)
+
+    for {mana, available} <- [{"63", false}, {"64", true}] do
+      check = run(input, :boss, %{"hits" => "2", "mana" => mana})
+
+      assert Enum.any?(check.results, &match?(%{facts: %{opportunity: true, pair: %{event: :war_banner}}}, &1)) ==
+               available
+    end
+  end
+
+  test "an unrelated variable reservation does not suppress Spirits, but minion restrictions follow the exact host" do
+    sniper = row("SkillGemSkeletalSniper")
+    spirits = row("SkillGemRagingSpirits")
+    fire = row("SkillGemFireball")
+    check = run(prepare([spirits, sniper, fire], %{}), :boss)
+    assert Enum.any?(check.results, &match?(%{facts: %{opportunity: true, pair: %{event: :raging_spirits}}}, &1))
+
+    protected = row("SkillGemSkeletalSniper", ["SupportGemBrutusBrain"])
+    harmless = row("SkillGemRagingSpirits", ["SupportGemBrutusBrain"])
+
+    for {rows, event} <- [
+          {[protected, row("SkillGemWarBanner"), row("SkillGemViperStrike")], :war_banner},
+          {[protected, row("SkillGemSkeletalCleric")], :reviving_skeleton},
+          {[harmless, fire], :raging_spirits}
+        ] do
+      result = run(prepare(rows, %{"main1" => item(dagger())}), :boss, %{"hits" => "2"})
+      refute Enum.any?(result.results, &match?(%{facts: %{opportunity: true, pair: %{event: ^event}}}, &1))
+    end
+  end
+
+  test "the Cold blast must deal damage with the supports on Snap itself" do
+    bolt = row("SkillGemFrostbolt")
+
+    for {links, usable} <- [{[], true}, {["SupportGemBrutalityThree"], false}] do
+      check = run(prepare([bolt, row("SkillGemColdSnap", links)], %{}), :boss)
+
+      assert Enum.any?(check.results, &match?(%{facts: %{opportunity: true, pair: %{event: :frostbolt_blast}}}, &1)) ==
+               usable
+
+      unless usable, do: assert(Enum.any?(check.results, &(&1.summary =~ "prevent a Cold blast")))
+    end
+  end
+
+  test "Magnetic Salvo cannot charge a banner without any lingering arrows" do
+    slots = %{"main1" => item("base:Metadata/Items/Weapons/TwoHandWeapons/Bows/FourBow1")}
+    rows = [row("SkillGemMagneticSalvo"), row("SkillGemWarBanner")]
+    assert facts(run(prepare(rows, slots)), "WarBannerReservationPlayer").glory == 0
+    with_rod = rows ++ [row("SkillGemLightningRod")]
+    assert facts(run(prepare(with_rod, slots)), "WarBannerReservationPlayer").glory > 0
+  end
+
+  test "a grenade awaiting a detonator cannot trigger Toxic Bloom on its own" do
+    slots = %{"main1" => item("base:Metadata/Items/Weapons/TwoHandWeapons/Crossbows/FourCrossbow1")}
+
+    for {links, usable} <- [{[], true}, {["SupportGemPlannedFuse"], false}] do
+      rows = [row("SkillGemToxicDomain"), row("SkillGemFlashGrenade", links)]
+      check = run(prepare(rows, slots), :boss)
+
+      assert Enum.any?(check.results, &match?(%{facts: %{opportunity: true, pair: %{event: :toxic_bloom}}}, &1)) ==
+               usable
+
+      unless usable, do: assert(Enum.any?(check.results, &(&1.summary =~ "Planned Fuse")))
+    end
+  end
+
+  test "detonator-only grenades cannot supply an automatic explosion or a timed swap" do
+    slots = %{"main1" => item("base:Metadata/Items/Weapons/TwoHandWeapons/Crossbows/FourCrossbow1")}
+    gas = row("SkillGemGasGrenade", ["SupportGemPlannedFuse"])
+    grenade = row("SkillGemExplosiveGrenade", ["SupportGemPlannedFuse"])
+    shot = row("SkillGemExplosiveShot", ["SupportGemCombatReload"])
+
+    for rows <- [[gas, row("SkillGemExplosiveGrenade")], [row("SkillGemGasGrenade"), grenade]] do
+      check = run(prepare(rows, slots), :boss)
+      assert Enum.any?(check.results, &(&1.facts.status == :unavailable and &1.summary =~ "Planned Fuse"))
+      refute Enum.any?(check.results, &(&1.facts[:pair][:event] == :gas_cloud))
+    end
+
+    check = run(prepare([gas, shot], slots), :boss)
+    refute Enum.any?(check.results, &(&1.facts[:pair][:event] == :gas_cloud))
+    assert trigger = Enum.find(check.results, &(&1.facts[:pair][:event] == :grenade))
+    assert trigger.facts.requirements.fuse_ms == nil
+    assert Enum.any?(trigger.lines, &(&1 =~ "Dodge Roll"))
+  end
+
+  test "infusions match the actual element and consume a second action" do
+    for {first, second, kind} <- [
+          {"SkillGemOrbOfStorms", "SkillGemArc", :lightning_infusion},
+          {"SkillGemFrostBomb", "SkillGemIceNova", :cold_infusion},
+          {"SkillGemLivingBombPlayer", "SkillGemFireball", :fire_infusion},
+          {"SkillGemRagingSpirits", "SkillGemFireball", :raging_spirits}
+        ] do
+      input = prepare([row(first), row(second)], %{})
+
+      find = fn mode ->
+        Enum.find_value(run(input, mode).results, fn result ->
+          if result.facts[:pair] == %{source: first, payoff: second, event: kind}, do: result.facts
+        end)
+      end
+
+      assert %{status: :conditional, opportunity: true} = find.(:boss)
+      assert %{opportunity: false} = find.(:opening)
+
+      if kind == :lightning_infusion do
+        assert find.(:boss).requirements.benefit =~ "Chain further"
+      end
+    end
+
+    for keys <- [
+          ~w(SkillGemFrostBomb SkillGemArc),
+          ~w(SkillGemOrbOfStorms SkillGemFireball),
+          ~w(SkillGemRagingSpirits SkillGemArc),
+          ~w(SkillGemFireball)
+        ] do
+      check = run(prepare(Enum.map(keys, &row/1), %{}))
+      refute check && Enum.any?(check.results, &(&1.facts[:pair] != nil))
+    end
+  end
+
+  test "an unaffordable cast or a pair with all damage blocked cannot establish an Infusion" do
+    for {first, second, pins} <- [
+          {"SkillGemFrostBomb", "SkillGemIceNova", ~w(56349 51749)},
+          {"SkillGemOrbOfStorms", "SkillGemArc", ~w(56349 51749)},
+          {"SkillGemLivingBombPlayer", "SkillGemFireball", ~w(18684 42680)}
+        ] do
+      check = run(prepare([row(first), row(second)], %{}, pins), :boss)
+      refute Enum.any?(check.results, &(&1.facts[:pair] && &1.facts[:opportunity]))
+    end
+  end
+
+  test "linked and passive durations belong to the setup skill" do
+    pair = [row("SkillGemLivingBombPlayer", ["SupportGemOverabundance"]), row("SkillGemFireball")]
+    check = run(prepare(pair, %{}), :boss)
+
+    assert %{requirements: %{duration_ms: 7500}} =
+             Enum.find_value(check.results, fn r ->
+               if r.facts[:pair][:event] == :fire_infusion, do: r.facts
+             end)
+
+    check = run(prepare(pair, %{}), :boss, %{"mana" => "1"})
+    refute Enum.any?(check.results, &(&1.facts[:pair] && &1.facts[:opportunity]))
+  end
+
+  test "the infused wall needs a separate projectile from the player on this set" do
+    first = row("SkillGemOrbOfStorms")
+    wall = row("SkillGemFlameWall")
+
+    find = fn extra ->
+      check = run(prepare([first, wall] ++ extra, %{}), :boss)
+
+      if check do
+        Enum.find(check.results, &(&1.facts[:pair][:payoff] == "SkillGemFlameWall" and &1.facts[:opportunity]))
+      end
+    end
+
+    refute find.([])
+    refute find.([row("SkillGemArc")])
+    refute find.([row("SkillGemBallLightning")])
+    refute find.([row("SkillGemLightningArrow")])
+    assert result = find.([row("SkillGemFireball")])
+    assert result.facts.pair.projectile == "SkillGemFireball"
+    assert result.facts.requirements.wall_ms == 6400
+    assert result.facts.requirements.added_lightning == {3, 65}
+    assert Enum.any?(result.lines, &(&1 =~ "Fireball through"))
+    assert Enum.any?(result.lines, &(&1 =~ "6 bolts fired"))
+
+    shorter = row("SkillGemFlameWall", ["SupportGemIntenseAgony"])
+    check = run(prepare([first, shorter, row("SkillGemFireball")], %{}), :boss)
+    assert Enum.any?(check.results, &(&1.facts[:requirements][:wall_ms] == 4800))
+  end
+
+  test "an inhibitor on the consuming spell prevents that infusion" do
+    pair = [row("SkillGemOrbOfStorms"), row("SkillGemArc", ["SupportGemLightningInhibitor"])]
+    check = run(prepare(pair, %{}), :boss)
+    assert Enum.any?(check.results, &(&1.facts[:status] == :unavailable and &1.summary =~ "prevents consumption"))
+    refute Enum.any?(check.results, &(&1.facts[:pair] && &1.facts[:opportunity]))
+  end
+
+  test "loading ammunition does not pay for firing it" do
+    rows = Enum.map(~w(SkillGemFlashGrenade SkillGemExplosiveShot), &row/1)
+    slots = %{"main1" => item("base:Metadata/Items/Weapons/TwoHandWeapons/Crossbows/FourCrossbow1")}
+    input = prepare(rows, slots)
+
+    opportunities = fn mana ->
+      check = run(input, :boss, %{"mana" => to_string(mana)})
+      Enum.any?(check.results, &(&1.facts[:pair] && &1.facts[:opportunity]))
+    end
+
+    assert opportunities.(64)
+    refute opportunities.(63)
+    mage = %{prepare(rows, slots, ~w(8415)) | ascendancy: "Witch2"}
+    {:ok, %{"gems" => gems}} = Gems.fetch(input.scaling_revision)
+    assert {:ok, [note]} = Interactions.Resources.life_payments(mage, Calculations.evaluate(mage), rows, gems)
+    assert note =~ "Explosive Shot · 64 Life per use"
+  end
+
+  test "a live grenade and a cloud have distinct timings, a swapped out weapon cannot supply them" do
+    rows = Enum.map(~w(SkillGemGasGrenade SkillGemExplosiveShot), &row/1)
+    crossbow = "base:Metadata/Items/Weapons/TwoHandWeapons/Crossbows/FourCrossbow1"
+    input = prepare(rows, %{"main1" => item(crossbow)})
+    check = run(input, :boss)
+
+    assert %{requirements: %{duration_ms: 6000}} =
+             Enum.find_value(check.results, fn r -> if r.facts[:pair][:event] == :gas_cloud, do: r.facts end)
+
+    assert %{requirements: %{fuse_ms: 2000}} =
+             Enum.find_value(check.results, fn r -> if r.facts[:pair][:event] == :grenade, do: r.facts end)
+
+    for {support, expected} <- [{"SupportGemDomain", 9000}, {"SupportGemDomainTwo", nil}] do
+      extended = [row("SkillGemGasGrenade", [support]), row("SkillGemExplosiveShot")]
+      fitted = run(prepare(extended, %{"main1" => item(crossbow)}), :boss)
+
+      assert Enum.find_value(fitted.results, fn r ->
+               if r.facts[:pair][:event] == :gas_cloud, do: r.facts.requirements.duration_ms
+             end) == expected
+    end
+
+    invalid = run(prepare(rows, %{"main1" => item(dagger())}), :boss)
+    assert invalid && Enum.all?(invalid.results, &(&1.facts.status == :unavailable))
+  end
+
+  test "an Infusion has its own duration after the producer expires" do
+    skills = Enum.map(~w(SkillGemFrostBomb SkillGemFrostDarts), &row/1)
+
+    for {nodes, ms} <- [{[], 20_000}, {["64046"], 26_000}] do
+      check = run(prepare(skills, %{}, nodes), :boss)
+
+      assert %{expiry_ms: delay, infusion_ms: ^ms} =
+               Enum.find_value(check.results, fn r -> if r.facts[:pair], do: r.facts.requirements end)
+
+      assert delay > 0 and delay < 20_000
+    end
+  end
+
+  test "fuse modifiers belong to the grenade and the detonator that actually fire" do
+    slots = %{"main1" => item("base:Metadata/Items/Weapons/TwoHandWeapons/Crossbows/FourCrossbow1")}
+
+    for {support, passives, ms} <- [
+          {"SupportGemExpedite", [], 1800},
+          {"SupportGemExpediteTwo", ["53895"], 510},
+          {"SupportGemLongFuse", ["17882"], 3750},
+          {"SupportGemLongFuseTwo", ["29514"], 6600}
+        ] do
+      rows = [row("SkillGemExplosiveGrenade", [support]), row("SkillGemExplosiveShot")]
+      check = run(prepare(rows, slots, passives), :boss)
+
+      assert %{base_fuse_ms: 3000, fuse_ms: ^ms} =
+               Enum.find_value(check.results, fn r ->
+                 if r.facts[:pair][:event] == :grenade, do: r.facts.requirements
+               end)
+    end
+
+    rows = [row("SkillGemGasGrenade"), row("SkillGemExplosiveGrenade", ["SupportGemLongFuseTwo"])]
+    check = run(prepare(rows, slots), :boss)
+
+    assert %{fuse_ms: 5100, duration_ms: 6000} =
+             Enum.find_value(check.results, fn r ->
+               if r.facts[:pair][:event] == :gas_cloud, do: r.facts.requirements
+             end)
+
+    # The second grenade now explodes after the first cloud has expired.
+    slow = run(prepare(rows, slots, ["29514"]), :boss)
+    refute Enum.any?(slow.results, &(&1.facts[:pair][:event] == :gas_cloud and &1.facts[:opportunity]))
+  end
+
+  test "a melee hit alone cannot supply Toxic Pustule" do
+    slots = %{"main1" => item("base:Metadata/Items/Weapons/OneHandWeapons/OneHandSpears/FourSpear1")}
+    rows = [row("SkillGemToxicDomain"), row("SkillGemRake")]
+    input = prepare(rows, slots)
+    {:ok, %{"gems" => gems}} = Gems.fetch(input.scaling_revision)
+    combat = Interactions.Context.build(input, Calculations.evaluate(input), rows, gems, [])
+    assert Enum.any?(Yap.Explore.SkillConditions.check(combat, rows).blocks, &(&1 =~ "projectile attack"))
+    refute Enum.any?(Interactions.Pairings.find(combat), fn {pair, _} -> pair.event == :toxic_bloom end)
+  end
+
   test "a usable projectile cannot establish Toxic Pustule when Toxic Domain itself needs review" do
     slots = %{"main1" => item("base:Metadata/Items/Weapons/OneHandWeapons/OneHandSpears/FourSpear1")}
     rows = [row("SkillGemToxicDomain", ["SupportGemCorrosion"]), row("SkillGemLightningSpear")]
@@ -182,6 +490,92 @@ defmodule Yap.Calculations.InteractionsTest do
           run(prepare([totem], setup))
         ] do
       refute check && Enum.any?(check.results, &(&1.key == :ground_eruption))
+    end
+  end
+
+  defp titan(rows, items, nodes \\ []) do
+    input = prepare(rows, items, nodes)
+    %{input | class: "Warrior", ascendancy: "Warrior1", attributes: %{"str" => 300, "dex" => 7, "int" => 7}}
+  end
+
+  test "a chance on the gloves can free the ground socket but never supplies a reliable patch" do
+    totem = row("SkillGemShockwaveTotem")
+    slam = row("SkillGemSuperchargedSlam", ["SupportGemAftershockTwo"])
+    mace = %{"main1" => item("unique:197")}
+    gloves = Map.put(mace, "gloves", item("unique:517"))
+    uncertain = run(titan([slam, totem], gloves), :boss)
+
+    assert %{chance: {10, 20}, opportunity: true, link: nil, patch_ms: 4000} =
+             facts(uncertain, :conditional_eruption)
+
+    refute Enum.any?(uncertain.results, &(&1.key == :ground_eruption))
+
+    actual = Map.put(gloves, "gloves", item("unique:517", %{"ground_chance" => 17}))
+    late = run(titan([slam, totem], actual), :boss, %{"ground_hit_ms" => "4000"})
+    assert %{chance: {17, 17}, opportunity: false} = facts(late, :conditional_eruption)
+
+    longer = titan([slam, totem], actual, ["17330"])
+
+    assert %{patch_ms: 5600, opportunity: true} =
+             facts(run(longer, :boss, %{"ground_hit_ms" => "4500"}), :conditional_eruption)
+
+    refute facts(run(longer, :boss, %{"ground_hit_ms" => "5600"}), :conditional_eruption).opportunity
+    reliable = row("SkillGemSuperchargedSlam", ["SupportGemJaggedGroundTwo"])
+    check = run(titan([reliable, totem], actual), :boss)
+    assert %{chance: nil, link: "SupportGemJaggedGroundTwo"} = facts(check, :ground_eruption)
+    refute Enum.any?(check.results, &(&1.key == :conditional_eruption))
+
+    for input <- [
+          titan([slam, totem], mace),
+          titan([slam], actual),
+          titan([row("SkillGemRollingSlam"), totem], actual)
+        ] do
+      check = run(input)
+      refute check && Enum.any?(check.results, &(&1.key in [:conditional_eruption, :ground_eruption]))
+    end
+  end
+
+  test "Anchor Drop waits for an observed eligible Heavy Stun, its cooldown and its fall" do
+    mace = %{"main1" => item("unique:334")}
+    slam = row("SkillGemSuperchargedSlam", ["SupportGemJaggedGroundTwo"])
+    totem = row("SkillGemShockwaveTotem")
+    input = titan([slam, totem], mace)
+    assert %{triggers: 0, impacts: 0, cooldown_ms: 2000, fall_ms: 1500} = facts(run(input, :boss), :anchor_drop)
+
+    observed = fn input, time ->
+      facts(run(input, :boss, %{"stun_ms" => to_string(time), "stun_gap_ms" => "1250"}), :anchor_drop)
+    end
+
+    assert %{triggers: 12, impacts: 11, first_impact_ms: 3500} = observed.(input, 2000)
+    assert %{triggers: 1, impacts: 1} = observed.(input, 28_500)
+    assert %{triggers: 1, impacts: 0} = observed.(input, 28_501)
+    brink = row("SkillGemSuperchargedSlam", ["SupportGemBrink"])
+    assert %{status: :unavailable} = observed.(titan([brink, totem], mace), 1)
+    assert %{status: :unavailable} = observed.(titan([totem], mace), 1)
+
+    lower = titan([slam, totem], %{"main1" => item("unique:334", %{"melee_ranks" => 2})})
+    assert facts(run(input), :ground_eruption).rank == facts(run(lower), :ground_eruption).rank + 1
+  end
+
+  test "Anchor Drop still needs an affordable attack even if the player reports a Heavy Stun" do
+    rows = [row("SkillGemRollingSlam")]
+    input = prepare(rows, %{"main1" => item("unique:334")}, ~w(56349 51749))
+    input = put_in(input.attributes["str"], 500)
+    assert %{status: :unavailable} = facts(run(input, :boss, %{"stun_ms" => "1000"}), :anchor_drop)
+  end
+
+  test "Tidebreaker can occupy either hand and applies the melee cost at each active rank" do
+    ordinary = item("base:Metadata/Items/Weapons/OneHandWeapons/OneHandMaces/FourOneHandMace1")
+    mace = item("unique:334", %{"melee_ranks" => 2})
+
+    for {first, extra} <- [{ordinary, 2}, {mace, 4}, {item("unique:334"), 5}] do
+      rows = [row("SkillGemRollingSlam")]
+      input = prepare(rows, %{"main1" => first, "off1" => mace}, ["32349"])
+      input = put_in(input.attributes["str"], 500)
+      assert %{triggers: 1, impacts: 1} = facts(run(input, :boss, %{"stun_ms" => "1000"}), :anchor_drop)
+      {:ok, %{"gems" => gems}} = Gems.fetch(input.scaling_revision)
+      ctx = Interactions.Context.build(input, Calculations.evaluate(input), rows, gems, [])
+      assert hd(Interactions.Context.ordered_skills(ctx)).rank == ctx.rank + extra
     end
   end
 
@@ -372,6 +766,15 @@ defmodule Yap.Calculations.InteractionsTest do
     refute Enum.any?(run(removed).results, &(&1.key == :holyflame))
   end
 
+  test "a Knight without a player attack can build Glory over time but cannot spend it early" do
+    input = prepare([], %{}, ~w(60949 62406 7040))
+    result = Enum.find(run(input).results, &(&1.key == :chariot))
+    assert result.facts.glory == 28
+    assert result.facts.spent == []
+    assert Enum.any?(result.lines, &(&1 =~ "2 Glory every 2 s"))
+    assert facts(run(input, :opening), :chariot).glory == 0
+  end
+
   test "each skill charges separately and spends Glory only at the cap, with no free player strikes" do
     rows = [row("SkillGemViperStrike"), row("SkillGemWarBanner")]
     input = prepare(rows, %{"main1" => item(dagger())}, ~w(39210 7040))
@@ -430,6 +833,29 @@ defmodule Yap.Calculations.InteractionsTest do
       assert facts(run(input, :opening), "SkillGemTemporalChains").events == 0
       assert facts(run(input, :packs), "SkillGemTemporalChains").events > 0
     end
+  end
+
+  test "persistent curses outlast a single cast without inventing natural removals or permanent areas" do
+    key = "SkillGemTemporalChains"
+    persistent = prepare([row(key, ["SupportGemImpendingDoom"])], %{}, ["59"])
+    packs = run(persistent, :packs, %{"kills" => "2"})
+    assert %{duration: :infinite, events: 57} = first = facts(packs, key)
+    assert first.delay == 1500
+    assert facts(run(persistent, :boss), key).events == 0
+
+    removal = prepare([row(key, ["SupportGemImpendingDoomTwo"])], %{}, ["59"])
+    boss = run(removal, :boss, %{"removals" => "0"})
+    assert %{duration: :infinite, events: 0} = facts(boss, key)
+    assert facts(run(removal, :boss), key).events == 0
+    assert Enum.any?(hd(boss.results).lines, &String.contains?(&1, "expire"))
+    assert facts(run(removal, :boss, %{"removals" => "1"}), key).events == 1
+
+    ground = prepare([row(key, ["SupportGemDoedresUndoing"])], %{}, ["59"])
+    assert %{duration: duration, zones: 2} = facts(run(ground), key)
+    assert is_number(duration)
+
+    changed = put_in(persistent.passives["59"].source["stats"]["curses_never_expire"], 0)
+    assert is_number(facts(run(changed), key).duration)
   end
 
   test "activation alternatives respect actual gear requirements, supports and Whispers of Doom" do
@@ -912,15 +1338,49 @@ defmodule Yap.Calculations.InteractionsTest do
   test "only an independently damaging attack can supply the opening Glory" do
     slots = %{"main1" => item("base:Metadata/Items/Weapons/OneHandWeapons/OneHandSpears/FourSpear1")}
 
-    for name <- ~w(ToxicDomain ElementalSundering) do
+    talisman = item("base:Metadata/Items/Weapons/TwoHandWeapons/Talismans/Talisman1")
+
+    for {name, slots} <- [
+          {"ToxicDomain", slots},
+          {"ElementalSundering", slots},
+          {"WyvernDevour", %{"main1" => talisman}},
+          {"Duplicity", %{"main1" => item(dagger()), "off1" => item(dagger())}}
+        ] do
       input = prepare([row("SkillGem" <> name), row("SkillGemWarBanner")], slots)
-      assert facts(run(input, :opening), "WarBannerReservationPlayer").glory == 0
-      assert facts(run(input, :boss), "WarBannerReservationPlayer").glory == 0
+
+      for scenario <- [:opening, :boss] do
+        banner = facts(run(input, scenario), "WarBannerReservationPlayer")
+        assert banner.glory == 0
+        assert banner.spent == []
+      end
     end
 
     rows = [row("SkillGemViperStrike"), row("SkillGemWarBanner")]
     first = run(prepare(rows, %{"main1" => item(dagger())}), :opening)
     assert facts(first, "WarBannerReservationPlayer").glory == 1
+  end
+
+  test "a channel must be affordable for its minimum duration before it can enable an interaction" do
+    mace = item("base:Metadata/Items/Weapons/TwoHandWeapons/TwoHandMaces/FourTwoHandMace1")
+    rows = [row("SkillGemSuperchargedSlam"), row("SkillGemWarBanner")]
+    attack = prepare(rows, %{"main1" => mace})
+    glory = fn input, pools -> facts(run(input, :boss, pools), "WarBannerReservationPlayer").glory end
+    # 3,203 Mana per minute for at least 1,000 ms at rank 20.
+    assert glory.(attack, %{"mana" => "53"}) == 0
+    assert glory.(attack, %{"mana" => "54"}) > 0
+
+    life = prepare(rows, %{"main1" => mace}, ["51749"])
+    assert glory.(life, %{"life" => "53"}) == 0
+    assert glory.(life, %{"life" => "55"}) > 0
+
+    fire = prepare([row("SkillGemRagingSpirits"), row("SkillGemFlameblast")], %{})
+    # 3,450 Mana per minute for at least 490 ms.
+    for {mana, enabled} <- [{"28", false}, {"29", true}] do
+      check = run(fire, :boss, %{"mana" => mana})
+
+      assert Enum.any?(check.results, &match?(%{facts: %{opportunity: true, pair: %{event: :raging_spirits}}}, &1)) ==
+               enabled
+    end
   end
 
   test "a worn body armour supplies Kitavan Imprint and a Banner can restore both pools" do
@@ -1121,6 +1581,112 @@ defmodule Yap.Calculations.InteractionsTest do
                altered.gear
              )
     end
+  end
+
+  test "Vaal Pact still permits Remnant pickups but denies Life recovery from them" do
+    mage = prepare([row("SkillGemSpark")], %{}, ~w(33369 8415 52703))
+    result = run(mage, :boss, %{"hit_gap" => "1"})
+    assert %{collected: n, gain: 0, total: 0} = facts(result, :life_remnants)
+    assert n > 0
+
+    assert Enum.any?(
+             result.results,
+             &(&1.key == :blood_reservoir and Enum.any?(&1.lines, fn line -> line =~ "Vaal Pact" end))
+           )
+  end
+
+  test "manual Ascendancy grants pay their own ranked cost, including percentage Life costs" do
+    alias Interactions.Resources
+
+    for {id, effect, name} <- [{"65518", "DominatePlayer", "Dominate"}, {"26282", "ExsanguinatePlayer", "Exsanguinate"}] do
+      grants = [%{effect: effect, name: name}]
+      mage = %{prepare([], %{}, ["8415", id]) | ascendancy: "Witch2"}
+      report = Calculations.evaluate(mage)
+      assert {:ok, []} = Resources.life_payments(mage, report, [], %{})
+      assert {:ok, [note]} = Resources.life_payments(mage, report, [], %{}, grants)
+      amount = if name == "Dominate", do: 178, else: div(report.ratings.life, 20)
+      assert note =~ "#{name} · #{amount} Life per use"
+      ci = %{prepare([], %{}, ["8415", id, "56349"]) | ascendancy: "Witch2"}
+      assert {:error, {:blocked, message}} = Resources.check_skills(ci, Calculations.evaluate(ci), [], %{}, grants)
+      assert message =~ name
+    end
+  end
+
+  test "Convalescence pays for activation and minion commands are optional" do
+    alias Interactions.Resources
+
+    for {id, label, amount} <- [
+          {"SkillGemConvalescence", "Convalescence", 20},
+          {"SkillGemSkeletalSniper", "Skeletal Sniper command", 85}
+        ] do
+      rows = [row(id)]
+      mage = %{prepare(rows, %{}, ["8415"]) | ascendancy: "Witch2"}
+      {:ok, %{"gems" => gems}} = Gems.fetch(mage.scaling_revision)
+      assert {:ok, [note]} = Resources.life_payments(mage, Calculations.evaluate(mage), rows, gems)
+      assert note =~ "#{label} · #{amount} Life per use"
+      ci = prepare(rows, %{}, ~w(56349 51749))
+
+      if id == "SkillGemConvalescence" do
+        assert {:error, {:blocked, reason}} = Resources.check_skills(ci, Calculations.evaluate(ci), rows, gems)
+        assert reason =~ "Convalescence"
+      else
+        assert note =~ "Optional"
+        assert :ok = Resources.check_skills(ci, Calculations.evaluate(ci), rows, gems)
+      end
+    end
+  end
+
+  test "Mana Tempest requires Mana and a percentage upkeep is never priced as free" do
+    alias Interactions.Resources
+    rows = [row("SkillGemManaTempest")]
+    mage = %{prepare(rows, %{}, ["8415"]) | ascendancy: "Witch2"}
+    {:ok, %{"gems" => gems}} = Gems.fetch(mage.scaling_revision)
+    assert {:ok, [note]} = Resources.life_payments(mage, Calculations.evaluate(mage), rows, gems)
+    assert note =~ "Mana Tempest"
+    assert note =~ "maximum Mana"
+    without_mana = prepare(rows, %{}, ["51749"])
+
+    assert {:error, {:blocked, reason}} =
+             Resources.check_skills(without_mana, Calculations.evaluate(without_mana), rows, gems)
+
+    assert reason =~ "Mana Tempest"
+  end
+
+  test "Incinerate needs actual Mana expenditure even with another spell to generate fuel" do
+    rows = [row("SkillGemSpark"), row("SkillGemIncinerate")]
+    input = prepare(rows, %{}, ["51749"])
+    {:ok, %{"gems" => gems}} = Gems.fetch(input.scaling_revision)
+
+    assert {:error, {:blocked, reason}} =
+             Interactions.Resources.check_skills(input, Calculations.evaluate(input), rows, gems)
+
+    assert reason =~ "Incinerate"
+    assert reason =~ "Mana"
+    normal = prepare(rows, %{})
+    assert :ok = Interactions.Resources.check_skills(normal, Calculations.evaluate(normal), rows, gems)
+  end
+
+  test "Blood Mage pricing requires a real grant, an affordable first action and reports conditional storage" do
+    rows = [row("SkillGemSpark")]
+    input = prepare(rows, %{}, ~w(8415 52703))
+    mage = %{input | ascendancy: "Witch2"}
+    {:ok, %{"gems" => gems}} = Gems.fetch(input.scaling_revision)
+
+    price = fn input ->
+      Interactions.Resources.life_payments(input, Calculations.evaluate(input), rows, gems)
+    end
+
+    assert {:ok, [note]} = price.(mage)
+    assert note =~ "Spark"
+    assert note =~ "Life per use"
+    refute note =~ "0 Life per use"
+    assert {:error, :source} = price.(%{mage | granted_skills: []})
+    ci = prepare(rows, %{}, ~w(56349 8415))
+    assert {:error, {:blocked, _}} = price.(%{ci | ascendancy: "Witch2"})
+    assert %{capacity: amount, base_duration_ms: 4000, status: :conditional} = facts(run(mage), :blood_reservoir)
+    assert amount > 0
+    check = run(%{mage | granted_skills: []})
+    refute check && Enum.any?(check.results, &(&1.key == :blood_reservoir))
   end
 
   test "a different verified passive at the same socket cannot explain the original grant" do

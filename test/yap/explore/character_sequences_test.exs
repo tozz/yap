@@ -240,9 +240,8 @@ defmodule Yap.Explore.CharacterSequencesTest do
     {:ok, d} = Draft.open(scope, "Druid")
     wand = "base:Metadata/Items/Weapons/OneHandWeapons/Wands/FourWand1"
     result = run(scope, edit(scope, d, {:rule, {:require, wand}}))
-    assert [choice] = result.choices
-    assert choice.sequence.id == :channel
-    assert choice.equipment.ids["main1"] == wand
+    assert Enum.any?(result.choices, &match?(%{topic: :volcano, id: :channel}, &1.sequence))
+    assert Enum.all?(result.choices, &(&1.equipment.ids["main1"] == wand))
   end
 
   test "recognised attack pairs use the suggested branch and save share-safe guidance" do

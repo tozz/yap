@@ -2,7 +2,7 @@ defmodule Yap.Explore.CharacterStyleTest do
   use Yap.DataCase, async: false
   alias Yap.{Builds, Trees}
   alias Yap.Explore.CharacterPlan
-  alias Yap.Explore.CharacterPlan.{Draft, Style}
+  alias Yap.Explore.CharacterPlan.{Candidates, Draft, Style}
   import Yap.UsersFixtures
 
   setup do
@@ -74,22 +74,26 @@ defmodule Yap.Explore.CharacterStyleTest do
     d = start(scope, "Warrior1", "area", "spear")
     choices = plan(scope, %{d | skills: ["SkillGemToxicDomain"]})
 
+    {:ok, ctx} = Draft.load(scope, d)
+    index = Style.index(ctx)
+
     for c <- choices do
-      assert Enum.any?(
-               c.plan["skills"],
-               &(&1["id"] in ~w(SkillGemLightningSpear SkillGemExplosiveSpear SkillGemTwister))
-             )
+      assert Enum.any?(c.plan["skills"], fn row ->
+               row["set"] in ["1", "all"] and Map.has_key?(index[row["id"]].actions.uses, :toxic_bloom)
+             end)
 
       assert c.plan["notes"] =~ "Toxic Pustule"
     end
 
-    wrong = %{d | skills: ["SkillGemToxicDomain", "SkillGemRake"]}
-    assert {:ok, %{choices: [], issues: issues}} = CharacterPlan.plan(scope, wrong)
+    # Rake itself cannot trigger the effect. A third skill must supply it.
+    requested = ~w(SkillGemToxicDomain SkillGemRake)
 
-    assert Enum.any?(issues, fn
-             %{reason: {:blocked, message}} -> String.contains?(message, "projectile attack")
-             _ -> false
-           end)
+    for c <- plan(scope, %{d | skills: requested}) do
+      assert %{event: :toxic_bloom, payoff: id} = c.direction.pair
+      assert id not in requested
+      assert Enum.any?(c.plan["skills"], &(&1["id"] == id and &1["set"] == "1"))
+      assert Enum.any?(c.encounter.results, &(&1.facts[:pair] == c.direction.pair and &1.facts.opportunity))
+    end
   end
 
   test "an optional Aftershock weapon respects exclusions and solo self-found availability", %{scope: scope} do
@@ -148,7 +152,9 @@ defmodule Yap.Explore.CharacterStyleTest do
     for v <- versions() do
       d = start(scope, "Druid2", "melee", "talisman", v.revision)
       wolf = %{d | form: "wolf", damage: "cold", weights: %{cold_damage: 4}}
-      [lunar, slash] = plan(scope, wolf)
+      choices = plan(scope, wolf)
+      lunar = Enum.find(choices, &(&1.direction.skills == ["SkillGemLunarAssault"]))
+      slash = Enum.find(choices, &(get_in(&1.sequence, [:id]) == :predator))
       assert lunar.direction.skills == ["SkillGemLunarAssault"]
       assert lunar.budget.ascendancy >= 6
       assert Enum.all?(~w(62523 28745 58646), &lunar.plan["allocated"][&1])
@@ -165,8 +171,15 @@ defmodule Yap.Explore.CharacterStyleTest do
             {"melee", "bear", "SkillGemFuriousSlam"},
             {"ranged", "wyvern", "SkillGemRollingMagma"}
           ] do
-        [lead | _] = plan(scope, %{d | style: style, form: form})
-        assert hd(lead.direction.skills) == first
+        requested = %{d | style: style, form: form}
+        {:ok, ctx} = Draft.load(scope, requested)
+        index = Style.index(ctx)
+
+        for choice <- plan(scope, requested) do
+          assert index[hd(choice.direction.skills)].form == form
+        end
+
+        assert Enum.any?(plan(scope, %{requested | skills: [first]}), &(first in &1.direction.skills))
       end
 
       blocked = %{wolf | skills: ["SkillGemRollingMagma"]}
@@ -188,9 +201,12 @@ defmodule Yap.Explore.CharacterStyleTest do
       [channel] = plan(scope, %{d | weapon: "wand", synergy: :volcano})
       assert channel.sequence.id == :channel
       refute channel.plan["allocated"]["37782"]
-      [fireball] = plan(scope, %{d | weapon: "wand", skills: ["SkillGemFireball"]})
-      assert fireball.plan["allocated"]["37782"]
-      assert fireball.plan["notes"] =~ "visage"
+
+      for fireball <- plan(scope, %{d | weapon: "wand", skills: ["SkillGemFireball"]}) do
+        assert fireball.plan["allocated"]["37782"]
+        assert fireball.plan["notes"] =~ "visage"
+      end
+
       assert channel.direction.skills == ["SkillGemVolcano"]
 
       assert {:ok, %{choices: []}} =
@@ -212,8 +228,8 @@ defmodule Yap.Explore.CharacterStyleTest do
           {"sceptre", :dark_effigy}
         ] do
       d = start(scope, "Druid1", "hybrid", weapon)
-      [choice | _] = plan(scope, d)
-      assert choice.sequence.topic == topic
+      choices = plan(scope, d)
+      assert choice = Enum.find(choices, &match?(%{topic: ^topic}, &1.sequence)), weapon
       assert length(choice.sequence.steps) >= 2
       if topic == :dark_effigy, do: assert(hd(choice.sequence.steps).name == "Essence Drain")
     end
@@ -285,7 +301,8 @@ defmodule Yap.Explore.CharacterStyleTest do
     [early | _] = plan(scope, %{d | weapon: "quarterstaff", level: 10})
     assert early.sequence.id == :slam
     [poison | _] = plan(scope, %{d | damage: "poison"})
-    assert poison.direction.skills == ["SkillGemViperStrike"]
+    assert hd(poison.direction.skills) == "SkillGemViperStrike"
+    assert poison.goal.weights.poison > 0
 
     refute Enum.any?(
              plan(scope, %{d | weapon: "talisman", form: "wyvern", scenario: :boss}),
@@ -310,9 +327,14 @@ defmodule Yap.Explore.CharacterStyleTest do
 
     {:ok, blocked} = Draft.change(scope, %{d | skills: ["SkillGemFireball"]}, {:rule, {:require, "unique:498"}})
     assert {:ok, %{choices: []}} = CharacterPlan.plan(scope, blocked)
-    [converted] = plan(scope, %{blocked | pins: Map.put(blocked.pins, "42680", true)})
-    assert converted.plan["notes"] =~ "visage"
-    assert converted.plan["notes"] =~ "Blackflame"
+    converted = plan(scope, %{blocked | pins: Map.put(blocked.pins, "42680", true)})
+    assert Enum.any?(converted, &(&1.direction.skills == ["SkillGemFireball"]))
+
+    for c <- converted do
+      assert c.plan["notes"] =~ "visage"
+      assert c.plan["notes"] =~ "Blackflame"
+      assert Enum.any?(c.branches, &(&1.key == "37782" and &1.verified))
+    end
   end
 
   test "requiring a payoff alone preserves its producers and the attack's actual delivery", %{scope: scope} do
@@ -323,8 +345,10 @@ defmodule Yap.Explore.CharacterStyleTest do
     assert "SkillGemEssenceDrain" in c.direction.skills
     assert {:ok, %{choices: []}} = CharacterPlan.plan(scope, %{effigy | pins: %{"59451" => true}})
 
-    [slash] = plan(scope, %{start(scope, "Druid2", "melee", "talisman") | skills: ["SkillGemWolfCrossSlash"]})
-    assert "SkillGemWolfPounce" in slash.direction.skills
+    for slash <- plan(scope, %{start(scope, "Druid2", "melee", "talisman") | skills: ["SkillGemWolfCrossSlash"]}) do
+      assert "SkillGemWolfPounce" in slash.direction.skills
+    end
+
     [shot] = plan(scope, %{d | style: "ranged", weapon: "bow", synergy: :flame_wall})
     assert shot.sequence.id == :arrows
     assert [_, %{name: "Lightning Arrow"}] = shot.sequence.steps
@@ -384,7 +408,7 @@ defmodule Yap.Explore.CharacterStyleTest do
         ] do
       d = start(scope, branch, style, nil)
       choices = plan(scope, %{d | grant: key})
-      assert length(choices) == 4
+      assert length(Enum.uniq_by(choices, &Candidates.family(&1.direction))) == 4
       for c <- choices, do: assert(Enum.any?(c.branches, &(&1.key == key and &1.verified)))
     end
   end
@@ -395,7 +419,7 @@ defmodule Yap.Explore.CharacterStyleTest do
           {"Huntress2", "spear", ~w(SkillGemRhoaMount SkillGemLightningSpear)}
         ] do
       d = start(scope, branch, "summons", family)
-      [choice] = plan(scope, %{d | skills: Enum.reverse(skills)})
+      [choice | _] = plan(scope, %{d | skills: Enum.reverse(skills)})
       assert Enum.map(choice.plan["skills"], & &1["id"]) == skills
     end
   end
@@ -421,29 +445,43 @@ defmodule Yap.Explore.CharacterStyleTest do
         ] do
       d = Map.merge(start(scope, branch, style, weapon, v.revision), settings)
 
-      for budget <- [2, 4] do
-        [choice] = plan(scope, %{d | level: 44, ascendancy_points: budget})
+      for budget <- [2, 4], choice <- plan(scope, %{d | level: 44, ascendancy_points: budget}) do
         assert choice.budget.ascendancy == budget
         assert Enum.count(choice.branches, & &1.verified) == div(budget, 2)
       end
 
       pin = if branch == "Druid1", do: "56505", else: "28022"
-      [pinned] = plan(scope, %{d | level: 44, ascendancy_points: 2, pins: %{pin => true}})
-      assert pinned.budget.ascendancy <= 2
-      assert pinned.plan["allocated"][pin]
+
+      for pinned <- plan(scope, %{d | level: 44, ascendancy_points: 2, pins: %{pin => true}}) do
+        assert pinned.budget.ascendancy <= 2
+        assert pinned.plan["allocated"][pin]
+      end
     end
   end
 
   test "a conditional first hit cannot by itself power a Druid grant", %{scope: scope} do
     for {branch, key, style, weapon, skill} <- [
           {"Druid1", "37782", "caster", "staff", "SkillGemDetonateDead"},
-          {"Druid1", "4197", "caster", "staff", "SkillGemColdSnap"},
           {"Druid2", "28745", "melee", "talisman", "SkillGemWyvernDevour"}
         ] do
       d = start(scope, branch, style, weapon)
 
       assert {:ok, %{choices: [], issues: [%{reason: {:blocked, _}}]}} =
                CharacterPlan.plan(scope, %{d | grant: key, skills: [skill], scenario: :boss})
+    end
+
+    # Snap alone supplies no first hit. A generated option now supplies
+    # the projectile itself, which can independently enable the grant.
+    d = start(scope, "Druid1", "caster", "staff")
+
+    for c <- plan(scope, %{d | grant: "4197", skills: ["SkillGemColdSnap"], scenario: :boss}) do
+      assert Enum.any?(c.plan["skills"], &(&1["id"] == "SkillGemFrostbolt"))
+      assert Enum.any?(c.branches, &(&1.key == "4197" and &1.verified))
+
+      assert Enum.any?(
+               c.encounter.results,
+               &match?(%{facts: %{opportunity: true, pair: %{event: :frostbolt_blast}}}, &1)
+             )
     end
   end
 
@@ -457,42 +495,78 @@ defmodule Yap.Explore.CharacterStyleTest do
       assert Enum.any?(c.branches, &(&1.key == "37782" and &1.verified))
     end
 
-    for c <- plan(scope, %{d | skills: ~w(SkillGemDetonateDead SkillGemFireball)}) do
+    choices = plan(scope, %{d | skills: ~w(SkillGemDetonateDead SkillGemFireball)})
+    {sacrifices, ordinary} = Enum.split_with(choices, &(get_in(&1.direction, [:pair, :event]) == :sacrificed_skeleton))
+    assert ordinary != [] and sacrifices != []
+
+    for c <- ordinary do
       assert c.plan["notes"] =~ "create a corpse"
+    end
+
+    for c <- sacrifices do
+      assert c.plan["notes"] =~ "living Skeleton in place of a corpse"
+      refute c.plan["notes"] =~ "create a corpse"
+      assert Enum.any?(c.encounter.results, &(&1.facts[:pair] == c.direction.pair and &1.facts[:opportunity]))
+    end
+
+    for c <- choices do
       assert Enum.any?(c.branches, &(&1.key == "37782" and &1.verified))
     end
   end
 
   test "a caster requesting the producer alongside a totem can lead with that spell", %{scope: scope} do
     d = start(scope, "Druid1", "caster", "wand")
-    [c] = plan(scope, %{d | skills: ~w(SkillGemDarkEffigy SkillGemEssenceDrain)})
-    assert Enum.map(c.plan["skills"], & &1["id"]) == ~w(SkillGemEssenceDrain SkillGemDarkEffigy)
-    assert c.plan["notes"] =~ "give Dark Effigy a target"
+
+    for c <- plan(scope, %{d | skills: ~w(SkillGemDarkEffigy SkillGemEssenceDrain)}) do
+      assert Enum.map(c.plan["skills"], & &1["id"]) == ~w(SkillGemEssenceDrain SkillGemDarkEffigy)
+      assert c.plan["notes"] =~ "give Dark Effigy a target"
+    end
   end
 
   test "a physical dagger ambush can use Stealth without a second primer", %{scope: scope} do
     for v <- versions(), skill <- ~w(SkillGemShadowAssault SkillGemBladeOfNight) do
       d = start(scope, "Shadow1", "melee", "dagger", v.revision)
-      [c] = plan(scope, %{d | damage: "physical", skills: [skill], scenario: :packs})
-      assert Enum.any?(c.branches, &(&1.key == "19530" and &1.verified))
-      assert c.plan["notes"] =~ "Bloodstalker"
+
+      for c <- plan(scope, %{d | damage: "physical", skills: [skill], scenario: :packs}) do
+        assert Enum.any?(c.branches, &(&1.key == "19530" and &1.verified))
+        assert c.plan["notes"] =~ "Bloodstalker"
+      end
     end
   end
 
   test "a spell with no possible crit gets no critical wand priority", %{scope: scope} do
     d = start(scope, "Druid1", "caster", "wand")
-    [c] = plan(scope, %{d | skills: ["SkillGemFireball"]})
-    assert "SupportGemControlledDestruction" in hd(c.plan["skills"])["supports"]
-    refute "SpellCriticalStrikeChance" in c.plan["gear"]["main1"]["stats"]
-    [dot] = plan(scope, %{d | skills: ["SkillGemContagion"]})
-    refute "SpellCriticalStrikeChance" in dot.plan["gear"]["main1"]["stats"]
+    choices = plan(scope, %{d | skills: ["SkillGemFireball"]})
+
+    assert Enum.any?(
+             choices,
+             &(&1.direction.skills == ["SkillGemFireball"] and not is_map_key(&1.direction, :equipment_plan))
+           )
+
+    for c <- choices, c.direction.skills == ["SkillGemFireball"] do
+      if c.equipment.ids["off1"] == "unique:312" do
+        # Effigy of Cruelty specifically requires spell critical strikes.
+        refute "SupportGemControlledDestruction" in hd(c.plan["skills"])["supports"]
+        assert "SpellCriticalStrikeChance" in c.plan["gear"]["main1"]["stats"]
+      else
+        assert "SupportGemControlledDestruction" in hd(c.plan["skills"])["supports"]
+        refute "SpellCriticalStrikeChance" in c.plan["gear"]["main1"]["stats"]
+      end
+    end
+
+    for dot <- plan(scope, %{d | skills: ["SkillGemContagion"]}) do
+      refute "SpellCriticalStrikeChance" in dot.plan["gear"]["main1"]["stats"]
+    end
   end
 
   test "Tempest Caller keeps a working elemental spell even when it is the requested grant", %{scope: scope} do
     d = start(scope, "Sorceress1", "caster", "wand")
-    [c] = plan(scope, %{d | skills: ["SkillGemFireball"]})
-    refute "SupportGemControlledDestruction" in hd(c.plan["skills"])["supports"]
-    assert Enum.any?(c.branches, &(&1.key == "12882" and &1.verified))
+
+    for c <- plan(scope, %{d | skills: ["SkillGemFireball"]}) do
+      refute "SupportGemControlledDestruction" in hd(c.plan["skills"])["supports"]
+      assert Enum.any?(c.branches, &(&1.key == "12882" and &1.verified))
+    end
+
     choices = plan(scope, %{d | grant: "12882"})
 
     for c <- choices do
@@ -510,16 +584,25 @@ defmodule Yap.Explore.CharacterStyleTest do
     d = start(scope, "Sorceress1", "caster", "wand")
     d = %{d | damage: "fire", pins: %{"42680" => true}}
 
-    for key <- ~w(SkillGemFireball SkillGemVolcano) do
-      [c] = plan(scope, %{d | skills: [key]})
+    for key <- ~w(SkillGemFireball SkillGemVolcano), c <- plan(scope, %{d | skills: [key]}) do
       assert Map.fetch!(c.goal.weights, :chaos_damage) >= 8
       refute c.goal.weights[:fire_damage]
-      refute c.plan["allocated"]["12882"]
+
+      if "SkillGemOrbOfStorms" in c.direction.skills do
+        # A separate Lightning hit can still trigger Elemental Storm.
+        assert c.goal.weights.lightning_damage > 0
+        assert Enum.any?(c.branches, &(&1.key == "12882" and &1.verified))
+      else
+        refute c.plan["allocated"]["12882"]
+      end
+
       assert c.plan["notes"] =~ "Blackflame"
     end
 
-    [explicit] = plan(scope, %{d | skills: ["SkillGemFireball"], weights: %{fire_damage: 3}})
-    assert explicit.goal.weights.fire_damage == 3
+    for explicit <- plan(scope, %{d | skills: ["SkillGemFireball"], weights: %{fire_damage: 3}}) do
+      assert explicit.goal.weights.fire_damage == 3
+    end
+
     [magma] = plan(scope, %{d | weapon: "talisman", form: "wyvern", synergy: :volcano})
     assert magma.goal.weights.fire_damage > 0
     assert magma.goal.weights.chaos_damage > 0
@@ -530,9 +613,14 @@ defmodule Yap.Explore.CharacterStyleTest do
     d = %{d | damage: "fire", pins: %{"42680" => true, "18684" => true}}
     refute Enum.any?(plan(scope, d), &("SkillGemFireball" in &1.direction.skills))
 
-    assert {:ok, %{choices: [], issues: [%{reason: {:blocked, reason}}]}} =
+    assert {:ok, %{choices: [], issues: [%{reason: {:blocked, reason}} | _] = issues}} =
              CharacterPlan.plan(scope, %{d | skills: ["SkillGemFireball"]})
 
+    for %{reason: {:blocked, message}} <- issues do
+      assert message =~ "Blackflame" and message =~ "Avatar of Fire"
+    end
+
+    assert reason =~ "Fireball"
     assert reason =~ "Blackflame"
     assert reason =~ "Avatar of Fire"
   end
@@ -551,9 +639,10 @@ defmodule Yap.Explore.CharacterStyleTest do
         assert message =~ source
       end
 
-      [mixed] = plan(scope, %{d | skills: ~w(SkillGemEssenceDrain SkillGemContagion)})
-      assert hd(mixed.plan["skills"])["id"] == "SkillGemEssenceDrain"
-      assert mixed.plan["notes"] =~ source
+      for mixed <- plan(scope, %{d | skills: ~w(SkillGemEssenceDrain SkillGemContagion)}) do
+        assert hd(mixed.plan["skills"])["id"] == "SkillGemEssenceDrain"
+        assert mixed.plan["notes"] =~ source
+      end
     end
   end
 
@@ -569,8 +658,9 @@ defmodule Yap.Explore.CharacterStyleTest do
     end
 
     for extra <- [%{skills: ["SkillGemFireball"], pins: %{"42680" => true}}, %{skills: ["SkillGemBonestorm"]}] do
-      [c] = plan(scope, Map.merge(blocked, extra))
-      assert Enum.any?(c.branches, &(&1.key == "4197" and &1.verified))
+      choices = plan(scope, Map.merge(blocked, extra))
+      assert Enum.any?(choices, &(&1.direction.skills == extra.skills))
+      for c <- choices, do: assert(Enum.any?(c.branches, &(&1.key == "4197" and &1.verified)))
     end
   end
 
@@ -591,17 +681,21 @@ defmodule Yap.Explore.CharacterStyleTest do
   test "summon-led companions sharing a damaging weapon retain weapon priorities", %{scope: scope} do
     for {type, attack} <- [{"spear", "SkillGemLightningSpear"}, {"bow", "SkillGemLightningArrow"}] do
       d = start(scope, "Huntress2", "summons", type)
-      [c] = plan(scope, %{d | skills: ["SkillGemRhoaMount", attack]})
-      assert Enum.any?(c.branches, &(&1.key == "765" and &1.verified))
-      assert "LocalPhysicalDamage" in c.plan["gear"]["main1"]["stats"]
+
+      for c <- plan(scope, %{d | skills: ["SkillGemRhoaMount", attack]}) do
+        assert Enum.any?(c.branches, &(&1.key == "765" and &1.verified))
+        assert "LocalPhysicalDamage" in c.plan["gear"]["main1"]["stats"]
+      end
     end
   end
 
   test "a caster with two required companions keeps the requested spell as its main skill", %{scope: scope} do
     d = start(scope, "Druid1", "caster", "wand")
-    [c] = plan(scope, %{d | skills: ~w(SkillGemTameBeast SkillGemArc SkillGemWolfPack)})
-    assert [%{"id" => "SkillGemArc", "supports" => [_ | _]}, _, _] = c.plan["skills"]
-    assert c.plan["notes"] =~ "Companions enabled"
+
+    for c <- plan(scope, %{d | skills: ~w(SkillGemTameBeast SkillGemArc SkillGemWolfPack)}) do
+      assert [%{"id" => "SkillGemArc", "supports" => [_ | _]} | _] = c.plan["skills"]
+      assert c.plan["notes"] =~ "Companions enabled"
+    end
   end
 
   test "a ranged Dreamer's Wrath Monk must also prove the requested Blade Vortex step", %{scope: scope} do

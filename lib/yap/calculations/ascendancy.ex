@@ -5,6 +5,7 @@ defmodule Yap.Calculations.Ascendancy do
   decisions for the player to inspect and pin.
   """
 
+  alias Yap.Builds.Allocation
   alias Yap.Calculations.{Objective, Priorities, Routes, Rules}
 
   def verified(tree, request, entries, input) do
@@ -72,28 +73,48 @@ defmodule Yap.Calculations.Ascendancy do
 
   def suggestions(tree, request, profile, route) do
     nodes = route.tree["allocated"]
+    refunds = if route.budget.ascendancy < route.budget.ascendancy_limit, do: 0, else: 1
+    optional = if refunds == 0, do: [], else: replaceable(tree, request, profile, nodes)
+
     # Attributes and other calculated inputs can improve the primary
     # result, but only weighted stats have labels in the suggestions.
     goals = for {stat, _, _} <- Objective.priorities(), stat != :refunds, do: stat
 
     for key <- adjacent(tree, request, profile, nodes),
-        route.budget.ascendancy < route.budget.ascendancy_limit,
+        refunds == 0 or optional != [],
         effect = Map.take(profile.ascendancies[key], goals),
         bonuses = Enum.sort(Map.drop(effect, Map.keys(profile.blocked))),
         bonuses != [],
         request.goal.kind == :tree or Enum.any?(bonuses, fn {stat, _} -> stat in profile.keys end),
-        {:ok, _} <- [Routes.finish(tree, request, :extended, Map.put(nodes, key, true))] do
-      %{key: key, cost: 1, benefits: bonuses}
+        affordable?(tree, request, Map.put(nodes, key, true), key, optional, refunds) do
+      %{key: key, cost: 1, benefits: bonuses, refunds: refunds}
     end
   end
+
+  # A full preview can still offer an alternative. Only optional
+  # purchases added by this plan without a goal score may be exchanged.
+  defp replaceable(tree, %{purpose: :routes, goal: %{kind: :tree}} = request, profile, nodes) do
+    for key <- request.asc ++ request.asc_choices,
+        is_map_key(nodes, key),
+        not is_map_key(request.required, key),
+        not is_map_key(request.original, key),
+        tree.nodes[key]["isFree"] != true,
+        Map.get(profile.scores, key, 0) <= 0,
+        do: key
+  end
+
+  defp replaceable(_, _, _, _), do: []
 
   # A goal can sit on or behind a notable that changes how the character
   # plays. Surface the decision for inspection, never as an automatic buy.
   # Show one affordable example per notable. After the player pins it,
   # the next preview can expose the next decision along that branch.
   def decisions(tree, %{goal: %{kind: :tree}} = request, profile, route)
-      when route.budget.ascendancy < route.budget.ascendancy_limit do
+      when route.budget.ascendancy < route.budget.ascendancy_limit or request.purpose == :routes do
     nodes = route.tree["allocated"]
+    remaining = route.budget.ascendancy_limit - route.budget.ascendancy
+
+    optional = replaceable(tree, request, profile, nodes)
 
     choices =
       for key <- request.asc,
@@ -104,11 +125,15 @@ defmodule Yap.Calculations.Ascendancy do
           [notable] <- [Enum.filter(path, &tree.nodes[&1]["isNotable"])],
           key == notable or is_map_key(profile.ascendancies, key),
           next = Routes.purchases(tree, request, nodes, path),
-          [{:ok, spent}] <- [review_costs(tree, request, next, notable)] do
+          additions = Map.drop(next, Map.keys(nodes)),
+          cost = Allocation.set_cost(tree, additions),
+          refunds = max(0, cost - remaining),
+          affordable?(tree, request, next, notable, optional, refunds) do
         %{
           key: notable,
           target: key,
-          cost: spent - route.budget.ascendancy,
+          cost: cost,
+          refunds: refunds,
           benefits: Enum.sort(benefits)
         }
       end
@@ -120,17 +145,23 @@ defmodule Yap.Calculations.Ascendancy do
 
   def decisions(_, _, _, _), do: []
 
-  # For a choice like Formative Years, quote a cost only if every
-  # option leads to a valid path at that price. No choice is saved.
-  defp review_costs(tree, request, nodes, key) do
+  # A full tree may still be replanned. Quote a replacement only if
+  # removing the same optional points leaves a legal tree for every
+  # variant. At most eight paid points can enter this search.
+  defp affordable?(tree, request, nodes, key, _, 0) do
     options = tree.choices["options"][key] || [%{"key" => nodes[key]}]
 
-    for option <- options, uniq: true do
-      case Routes.finish(tree, request, :extended, Map.put(nodes, key, option["key"])) do
-        {:ok, plan} -> {:ok, plan.budget.ascendancy}
-        _ -> :unavailable
-      end
-    end
+    Routes.ascendancy_pin?(tree, request, nodes, key) and
+      Enum.all?(options, fn option ->
+        match?({:ok, _}, Routes.finish(tree, request, :extended, Map.put(nodes, key, option["key"])))
+      end)
+  end
+
+  defp affordable?(_, _, _, _, optional, n) when length(optional) < n, do: false
+
+  defp affordable?(tree, request, nodes, key, [step | rest], n) do
+    affordable?(tree, request, Map.delete(nodes, step), key, rest, n - 1) or
+      affordable?(tree, request, nodes, key, rest, n)
   end
 
   defp adjacent(tree, request, profile, nodes) do

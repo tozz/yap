@@ -138,6 +138,56 @@ defmodule Yap.Calculations.CalculatedPassivesTest do
     end
   end
 
+  test "measured goals compare free entrances and chosen variants before dropping empty starts" do
+    for v <- Trees.versions() do
+      {tree, gear} = data(v)
+
+      for {class, asc, level, points, purchase} <- [
+            {"Witch", "Witch2", 1, 2, {"3165", true}},
+            {"Witch", "Witch2", 1, 8, {"3165", true}},
+            {"Duelist", "Duelist1", 2, 4, {"34566", "49874"}}
+          ] do
+        ws = blank(tree, gear, class, level)
+
+        goal = %Objective{
+          kind: :tree,
+          primary: :life,
+          level: level,
+          campaign: 0,
+          ascendancy: asc,
+          ascendancy_points: points
+        }
+
+        route = best(ws, goal)
+        assert route.budget.ascendancy == points
+        assert purchase in route.tree["allocated"]
+        assert Enum.any?(route.insights.sources, &(&1.key == elem(purchase, 0) and &1.gain > 0))
+      end
+    end
+  end
+
+  test "calculated Evasion can use an extra ordinary point before the tree is scored" do
+    for version <- Trees.versions() do
+      {tree, gear} = data(version)
+      ws = blank(tree, gear, "Ranger", 2)
+
+      goal = %Objective{
+        kind: :tree,
+        primary: :evasion,
+        level: 2,
+        campaign: 0,
+        ascendancy: "Ranger3",
+        ascendancy_points: 8
+      }
+
+      route = best(ws, goal)
+      assert route.budget.ascendancy == 8
+      assert route.budget.passive == 2
+      assert Enum.all?(~w(12183 13828 49691), &route.tree["allocated"][&1])
+      assert Target.score(route) > Target.score(best(ws, %{goal | excluded: MapSet.new(["12183"])}))
+    end
+  end
+
   test "a small Ascendancy attribute bonus can improve calculated life without a weight" do
     for version <- Trees.versions() do
       {tree, gear} = data(version)
@@ -150,7 +200,18 @@ defmodule Yap.Calculations.CalculatedPassivesTest do
           ] do
         ws = blank(tree, gear, class, 25)
         goal = %Objective{kind: :tree, primary: :life, level: 25, campaign: 0, ascendancy: branch, ascendancy_points: 2}
-        route = best(ws, goal)
+
+        route =
+          if branch == "Warrior1" do
+            lineage = best(ws, goal)
+            strength = best(ws, %{goal | excluded: MapSet.new(["12000"])})
+            assert lineage.tree["allocated"]["12000"]
+            assert Target.score(lineage) > Target.score(strength)
+            strength
+          else
+            best(ws, goal)
+          end
+
         assert route.tree["allocated"][key]
         assert route.insights.benefits == []
         assert Enum.any?(route.insights.sources, &(&1.key == key and is_number(&1.gain) and &1.gain > 0))
@@ -180,7 +241,7 @@ defmodule Yap.Calculations.CalculatedPassivesTest do
       # the Monk needs both +5 bonuses to meet the gloves' 16 STR requirement.
       route = best(ws, goal)
       assert route.budget.passive == 10
-      assert route.budget.ascendancy == 1
+      assert route.budget.ascendancy == 2
       assert route.tree["allocated"]["20437"]
       assert route.changes["1"].blocked == %{}
       assert Target.score(route) == 80
@@ -196,14 +257,15 @@ defmodule Yap.Calculations.CalculatedPassivesTest do
       usable = item("base:Metadata/Items/Armours/Gloves/FourGlovesStr1", %{"armour" => 80})
       route = best(%{ws | items: %{"a" => usable}}, goal)
       assert Target.score(route) == 80
-      assert route.budget.ascendancy == 0
+      assert route.budget.ascendancy == 2
 
-      # Spending the last ordinary point elsewhere leaves the small
-      # short of the requirement. A smaller deficit alone earns nothing.
+      # Even if the spare Ascendancy points buy Strength, a smaller
+      # deficit alone cannot confer the blocked item's bonuses.
       full = %{goal | primary: :evasion, pins: Map.put(goal.pins, "14725", true)}
       route = best(ws, full)
       assert route.changes["1"].blocked["gloves"]
-      refute route.tree["allocated"]["20437"]
+      assert route.budget.ascendancy == 2
+      assert Target.score(route) == Target.score(best(ws, %{full | excluded: MapSet.new(["20437"])}))
     end
   end
 
@@ -231,7 +293,7 @@ defmodule Yap.Calculations.CalculatedPassivesTest do
 
       route = best(ws, goal)
       assert route.budget.passive == 9
-      assert route.budget.ascendancy == 1
+      assert route.budget.ascendancy == 2
       assert route.tree["allocated"]["20437"]
       assert Map.take(route.tree["allocated"], Map.keys(travel)) == travel
       assert route.changes["1"].blocked == %{}
@@ -240,13 +302,12 @@ defmodule Yap.Calculations.CalculatedPassivesTest do
     end
   end
 
-  test "buying an attribute bonus beyond a notable requires a manual decision" do
+  test "attribute bonuses behind unreviewed or trade-off notables still need a pin" do
     for version <- Trees.versions() do
       {tree, gear} = data(version)
 
       for {class, branch, notable, key} <- [
             {"Huntress", "Huntress3", "34785", "3223"},
-            {"Mercenary", "Mercenary3", "53108", "36822"},
             {"Warrior", "Warrior1", "60634", "27418"}
           ] do
         ws = blank(tree, gear, class, 25)
@@ -258,6 +319,22 @@ defmodule Yap.Calculations.CalculatedPassivesTest do
         assert pinned.tree["allocated"][key]
         assert Target.score(pinned) > Target.score(route)
       end
+
+      ws = blank(tree, gear, "Mercenary", 25)
+
+      goal = %Objective{
+        kind: :tree,
+        primary: :life,
+        level: 25,
+        campaign: 0,
+        ascendancy: "Mercenary3",
+        ascendancy_points: 8
+      }
+
+      route = best(ws, goal)
+      assert route.tree["allocated"]["53108"]
+      assert route.tree["allocated"]["36822"]
+      assert Target.score(route) >= Target.score(best(ws, %{goal | pins: %{"53108" => true}}))
     end
   end
 
@@ -313,9 +390,16 @@ defmodule Yap.Calculations.CalculatedPassivesTest do
         }
 
         route = best(ws, goal)
-        assert route.budget.ascendancy == 0
-        assert route.insights.ascendancy != []
+        assert route.budget.ascendancy == 2
         refute Enum.any?(route.insights.ascendancy, &(&1.key == key))
+
+        for option <- route.insights.ascendancy do
+          assert option.refunds == 1
+          assert option.benefits != []
+          for {stat, _} <- option.benefits, do: assert(List.keymember?(Objective.priorities(), stat, 0))
+        end
+
+        refute Enum.any?(route.insights.sources, &(&1.key == key))
       end
     end
   end

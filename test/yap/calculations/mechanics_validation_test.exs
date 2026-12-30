@@ -4,7 +4,7 @@ defmodule Yap.Calculations.MechanicsValidationTest do
   alias Yap.{Calculations, Explore, Gear, Gems, Repo, Trees}
   alias Yap.Builds.Plan
   alias Yap.Calculations.{Character, Grants, Objective, Passives, Rules}
-  alias Yap.Calculations.Mechanics.{Catalogue, Coverage, Index, Knowledge, Release, Validation}
+  alias Yap.Calculations.Mechanics.{Catalogue, Coverage, Index, Knowledge, Release, Sources, Validation}
   alias Yap.Explore.CharacterPlan
   alias Yap.Explore.CharacterPlan.{Directions, Discovery, Draft}
   alias Yap.Gems.Scaling
@@ -44,6 +44,84 @@ defmodule Yap.Calculations.MechanicsValidationTest do
   end
 
   defp build({p, t, g, i, s}), do: Catalogue.scan(p, t, g, i, s)
+
+  test "a changed Lich curse rule cannot drive a recommendation or extend combat duration" do
+    {pin, tree, gems, gear, scaling} = candidate(sample())
+    id = {:ascendancy, "59"}
+    good = build({pin, tree, gems, gear, scaling}).records[id]
+    assert :recommend in good.capabilities and :combat in good.capabilities
+    assert good.untraced == []
+
+    for {t, g} <- [
+          {put_in(tree.nodes["59"]["stats"], ["Curses expire sooner"]), gear},
+          {tree, put_in(gear["passives"]["59"]["stats"]["number_of_additional_curses_allowed"], 2)}
+        ] do
+      changed = build({pin, t, gems, g, scaling})
+      refute :recommend in changed.records[id].capabilities
+      refute :combat in changed.records[id].capabilities
+    end
+  end
+
+  test "a held Frostbolt cannot provide recommendation or combat evidence for Snap" do
+    {pin, tree, gems, gear, scaling} = candidate(sample())
+    changed = update_in(gems["SkillGemFrostbolt"]["recommended"], &tl/1)
+    result = build({pin, tree, changed, gear, scaling})
+    assert result.records[{:skill, "SkillGemFrostbolt"}].status == :unverified
+    snap = {:skill, "SkillGemColdSnap"}
+
+    refute Enum.any?(
+             Knowledge.effects(result.knowledge, snap),
+             &(&1.category == :partnership and &1.subject == :frostbolt_blast)
+           )
+
+    report = Coverage.compare(result, nil, recommendations: true)
+    roles = fn key -> Enum.find(report.recommendations, &(&1.key == key)).roles end
+    refute :frostbolt_blast in roles.("SkillGemColdSnap")
+    assert :lingering_arrow in roles.("SkillGemMagneticSalvo")
+  end
+
+  test "Ascendancy variants and supplemental purchases retain only reviewed recommendation evidence" do
+    {pin, tree, gems, gear, scaling} = fixture = sample()
+    base = build(fixture)
+
+    for key <- ~w(30726 34566 57008 52121 42416) do
+      effects = Knowledge.effects(base.knowledge, {:ascendancy, key})
+      assert Enum.any?(effects, &(&1.operation == :choose and :recommend in &1.capabilities)), key
+    end
+
+    for key <- ~w(51690 62406 34463) do
+      row = base.records[{:ascendancy, key}]
+      effects = Knowledge.effects(base.knowledge, {:ascendancy, key})
+      assert Enum.any?(effects, &(&1.category == :ascendancy_bonus and &1.capabilities == [:recognize, :recommend]))
+      assert row.untraced == []
+    end
+
+    karui = base.records[{:ascendancy, "49874"}]
+    assert karui.inputs.traced == karui.inputs.total and karui.inputs.total == 3
+    refute :recommend in karui.capabilities
+
+    held_child = put_in(tree.nodes["49874"]["stats"], ["A new drawback"])
+    held = build(candidate({pin, held_child, gems, gear, scaling}))
+    refute :recommend in held.records[{:ascendancy, "34566"}].capabilities
+
+    changed =
+      update_in(tree.choices["options"]["52121"], fn options ->
+        Enum.map(options, fn
+          %{"key" => "996"} = option -> Map.put(option, "stats", ["Unknown"])
+          option -> option
+        end)
+      end)
+
+    changed = put_in(changed.nodes["62406"]["stats"], ["A new drawback"])
+    changed = put_in(changed.nodes["1718"]["stats"], ["Change to a sibling"])
+    changed = build(candidate({pin, changed, gems, gear, scaling}))
+    assert :recommend in changed.records[{:ascendancy, "34566"}].capabilities
+    assert changed.records[{:ascendancy, "52121"}].status == :drift
+
+    for key <- ~w(52121 62406) do
+      refute :recommend in changed.records[{:ascendancy, key}].capabilities
+    end
+  end
 
   test "a verified stat is credited only to the part and provider that consumed it" do
     base = build(sample())
@@ -755,7 +833,12 @@ defmodule Yap.Calculations.MechanicsValidationTest do
     refute Enum.any?(Discovery.suggestions(Map.put(ctx, :grants, [])), &("SkillGemShroud" in &1.skills))
     assert {:ok, caster} = Draft.open(scope, "Sorceress", p.tree)
     assert {:ok, caster} = Draft.load(scope, %{caster | ascendancy: "Sorceress1"})
-    caster = Map.merge(caster, %{grants: [], owned: %{}, sources: %{passives: %{}, items: %{}}})
+    assert {:ok, spells} = Calculations.prepare(Plan.new(tree, caster.draft.class, false), p.gear)
+    sources = Sources.load(tree, %{spells | scaling_revision: p.gems, ascendancy: caster.draft.ascendancy})
+
+    caster =
+      Map.merge(caster, %{grants: Grants.options(caster), owned: %{}, sources: sources, index: Index.load(caster)})
+
     assert spark = Enum.find(Directions.candidates(caster), &(&1.skills == ["SkillGemSpark"]))
     assert {:ok, setup} = Directions.setup(caster, spark)
     assert [%{"supports" => links}] = setup.skills

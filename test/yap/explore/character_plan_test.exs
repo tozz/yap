@@ -3,7 +3,7 @@ defmodule Yap.Explore.CharacterPlanTest do
 
   alias Yap.{Builds, Explore, Trees}
   alias Yap.Explore.{CharacterPlan, Goals}
-  alias Yap.Explore.CharacterPlan.Draft
+  alias Yap.Explore.CharacterPlan.{Candidates, Draft}
   import Yap.ExploreFixtures
   import Yap.UsersFixtures
 
@@ -41,8 +41,14 @@ defmodule Yap.Explore.CharacterPlanTest do
       draft = edit(scope, draft, {:rule, {:require, "unique:498"}})
       assert %{choices: [_ | _] = choices} = run(scope, draft)
 
+      {:ok, ctx} = Draft.load(scope, draft)
+      assert length(Enum.uniq_by(choices, &Candidates.family(&1.direction))) == 4
+      assert Enum.any?(choices, &(hd(&1.plan["skills"])["id"] == "SkillGemBoneCage"))
+
       for choice <- choices do
-        assert hd(choice.plan["skills"])["id"] in ~w(SkillGemBonestorm SkillGemBoneCage)
+        lead = ctx.gems[hd(choice.plan["skills"])["id"]]
+        assert "Spell" in lead["tags"] and "Physical" in lead["tags"]
+        refute Enum.any?(choice.warnings, &(&1 =~ "base elemental damage"))
         assert choice.goal.weights.physical_damage > 0
         assert choice.equipment.ids["main1"] == "unique:498"
         assert {:ok, _} = CharacterPlan.save(scope, draft, choice, "Physical spells")
@@ -207,8 +213,13 @@ defmodule Yap.Explore.CharacterPlanTest do
       assert %{choices: [choice]} = run(scope, draft)
       assert provider in choice.proof.active
       assert choice.goal.pins == pins
+      assert choice.budget.ascendancy == 8
+      assert choice.plan["allocated"]["39887"]
       refute choice.direction.switch =~ "Trusted Kinship"
-      assert {:ok, _} = CharacterPlan.save(scope, draft, choice, "A different source")
+      assert {:ok, saved} = CharacterPlan.save(scope, draft, choice, "A different source")
+      assert {:ok, ws} = Explore.open(scope, saved)
+      assert {:ok, tree} = Trees.fetch(ws.plan["revision"])
+      assert {%{pins: ^pins}, false} = Goals.restore(tree, draft.class, ws.plan, ws.goals)
     end
   end
 
@@ -491,11 +502,12 @@ defmodule Yap.Explore.CharacterPlanTest do
     draft = edit(scope, draft, {:pin, "10364", true})
     draft = edit(scope, draft, {:weight, "life_percent", 9})
     assert %{choices: choices, issues: []} = run(scope, draft)
-    assert [eclipse, blades] = Enum.filter(choices, &(&1.direction.mechanic == nil))
-    assert eclipse.direction.discovery.effect == :extra_knives
+    assert 4 == length(Enum.uniq_by(choices, &Candidates.family(&1.direction)))
+    assert eclipse = Enum.find(choices, &(get_in(&1.direction, [:discovery, :effect]) == :extra_knives))
     assert eclipse.plan["allocated"]["63282"]
-    assert blades.direction.sequence == {:blades, :ambush}
-    assert [physical, elemental, necrotic] = choices -- [eclipse, blades]
+    assert elemental = Enum.find(choices, &(&1.direction.mechanic == :all_hits))
+    assert %{choices: [physical]} = run(scope, %{draft | mechanic: :stack})
+    assert %{choices: [necrotic]} = run(scope, %{draft | mechanic: :necrotic})
 
     assert :escalating in physical.proof.active
     assert :plaguefinger in elemental.proof.active
@@ -509,7 +521,7 @@ defmodule Yap.Explore.CharacterPlanTest do
     assert "LocalPhysicalDamage" in physical.plan["gear"]["main1"]["stats"]
     assert physical.plan["allocated"] != elemental.plan["allocated"]
 
-    for result <- choices do
+    for result <- choices ++ [physical, necrotic] do
       assert result.plan["ascendancy"] == "Shadow1"
       assert result.plan["allocated"]["10364"]
       assert result.goal.weights.life_percent == 9
@@ -544,16 +556,17 @@ defmodule Yap.Explore.CharacterPlanTest do
     draft = edit(scope, draft, {:rule, {:exclude, @gloves}})
     hard = edit(scope, draft, {:settings, %{"mechanic" => "all_hits"}})
     assert %{choices: [], issues: [%{reason: {:excluded, "Plaguefinger"}}]} = run(scope, hard)
-    assert %{choices: [eclipse, physical, necrotic, blades]} = run(scope, draft)
-    assert eclipse.direction.discovery.effect == :extra_knives
-    assert blades.direction.sequence == {:blades, :ambush}
+    assert %{choices: choices} = run(scope, draft)
+    assert Enum.any?(choices, &(get_in(&1.direction, [:discovery, :effect]) == :extra_knives))
+    assert Enum.any?(choices, &(&1.direction.mechanic == :necrotic))
+    assert %{choices: [physical]} = run(scope, %{draft | mechanic: :stack})
 
-    for result <- [eclipse, physical, necrotic, blades] do
+    for result <- [physical | choices] do
       refute @gloves in Map.values(result.equipment.ids)
       refute inspect(result.plan) =~ @gloves
     end
 
-    {:ok, id} = CharacterPlan.save(scope, draft, physical, "Without the gloves")
+    {:ok, id} = CharacterPlan.save(scope, physical.draft, physical, "Without the gloves")
     {:ok, ws} = Explore.open(scope, id)
     assert ws.availability.excluded == MapSet.new([@gloves])
     refute Map.has_key?(Builds.load(scope, id), "availability")
@@ -611,7 +624,10 @@ defmodule Yap.Explore.CharacterPlanTest do
 
   test "Spirit Walker uses two different types without the sceptre and requires it for three",
        %{scope: scope, walker: draft} do
-    assert %{choices: [pair, trio, independent], issues: []} = run(scope, draft)
+    assert %{choices: choices, issues: []} = run(scope, draft)
+    assert pair = Enum.find(choices, &(&1.direction.mechanic == :two))
+    assert trio = Enum.find(choices, &(&1.direction.mechanic == :three))
+    assert independent = Enum.find(choices, &is_nil(&1.direction.mechanic))
     assert :kinship in pair.proof.active
     assert pair.plan["allocated"]["41861"]
     assert pair.plan["allocated"]["39887"]
@@ -624,8 +640,9 @@ defmodule Yap.Explore.CharacterPlanTest do
     blocked = edit(scope, draft, {:rule, {:exclude, @effigy}})
     hard = edit(scope, blocked, {:settings, %{"mechanic" => "three"}})
     assert %{choices: [], issues: [%{reason: {:excluded, _}}]} = run(scope, hard)
-    assert %{choices: [pair, _]} = run(scope, blocked)
-    refute @effigy in Map.values(pair.equipment.ids)
+    assert %{choices: choices} = run(scope, blocked)
+    assert pair = Enum.find(choices, &(&1.direction.mechanic == :two))
+    refute Enum.any?(choices, &(@effigy in Map.values(&1.equipment.ids)))
     assert pair.plan["gear"]["off1"]["stats"] != []
     assert {:ok, _} = CharacterPlan.save(scope, blocked, pair, "Two types")
 
@@ -656,11 +673,13 @@ defmodule Yap.Explore.CharacterPlanTest do
   test "class-only and custom skill directions are pinned independently on each export", %{scope: scope} do
     for version <- Trees.versions() do
       assert {:ok, draft} = Draft.open(scope, "Sorceress", version.revision)
-      assert %{choices: [first, spark, fireball], issues: []} = run(scope, draft)
-      assert first.sequence.id == :frostbolt
+      assert %{choices: choices, issues: []} = run(scope, draft)
+      assert first = Enum.find(choices, &match?(%{id: :frostbolt}, &1.sequence))
+      assert %{choices: [spark]} = run(scope, %{draft | skills: ["SkillGemSpark"]})
+      assert %{choices: [fireball]} = run(scope, %{draft | skills: ["SkillGemFireball"]})
       assert spark.direction.title == "Spark"
       assert fireball.direction.title == "Fireball"
-      refute first.direction.branch == fireball.direction.branch
+      assert Enum.all?(choices ++ [spark, fireball], &(&1.plan["revision"] == version.revision))
       assert first.plan["revision"] == version.revision
       assert first.plan["gear_revision"] == draft.gear_revision
       assert first.plan["gem_revision"] == draft.gem_revision

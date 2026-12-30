@@ -12,12 +12,12 @@ The index tests check the runtime effects of all 27 Ascendancies against the ful
 
 1. Open a fresh draft for each class. Set its Ascendancy. Use the same level 90, 24 campaign points, eight Ascendancy points, empty stash and trade availability in every run. Do not select any play style, focus, weapon, gem, item, passive or priority.
 2. Run [the server comparison](../test/yap/explore/featured_builds_test.exs) separately for packs and a boss without adds, on both 1.0.0c and 1.0.1. All results are generated before checking for the expected effects. There are no guide downloads or imported layouts. A qualifying result may be one of several choices.
-3. Check what happens before granting access to locked skills. Repeat the Ritualist run with the Ritual unlock confirmed as a separate experiment. Check the recipient, links, activation, points and Ascendancy reasons on one complete candidate. Save and reopen that same plan.
+3. Check what happens before granting access to locked skills. Repeat the Ritualist run with the Ritual unlock confirmed as a separate experiment. Check the four leading directions for distinct skills, Ascendancy investment and a version without a required unique. Save and reopen every retained version. Inspect the recipient, links, activation and encounter assumptions on the qualifying builds.
 4. For a player-facing check, use **My builds → Plan a character**. Pick the play style in the table and leave the other preferences blank. The interface still requires a play style. Open **Why these passives?** and **Combat check**. Use **Adjust assumptions** to distinguish a steady source from a conditional one.
 
 ## Results and gaps
 
-These are the initial results on 1.0.1. The 30-second examples use the planner’s default assumptions. The comparison measures whether a direction exists, independent of its position in the list. Before this change, none of the eight class and encounter combinations met all their interaction checks. Several pieces already worked in isolation, including the Squire’s attack and Whirling Blades from Stealth.
+The 30-second examples on 1.0.1 use the planner’s default assumptions. The comparison measures whether a direction exists, independent of its position in the list. A focused combat test can establish what an interaction does. The class-only run must also discover a working combination on its own.
 
 | Reference and play style | What YAP found | What remains uncertain |
 | --- | --- | --- |
@@ -36,15 +36,114 @@ On both exports, against packs and a lone boss, the generated player linked **Te
 
 The same search also found **Hrimnor’s Hymn**. The weapon adds an Aftershock to the player's own slam. The second direction preserves the ordinary mace option for comparison. The weapon's level, damage rolls and contact with a target matter before treating it as an upgrade. Neither direction works without the ground-producing link. The test saves and reopens both.
 
-The player-facing **Area attacks** choice includes qualifying melee attacks and ranged payloads. An area effect on a triggered follow-up alone cannot establish the opening attack. For example, Toxic Domain needs a separate projectile hit. The planner compares reviewed Ascendancy branches after equipment fit, before ordinary passive weights. A missing prerequisite can still leave Ascendancy points unspent.
+The player-facing **Area attacks** choice includes qualifying melee attacks and ranged payloads. An area effect on a triggered follow-up alone cannot establish the opening attack. For example, Toxic Domain needs a separate projectile hit. The planner compares reviewed Ascendancy branches after equipment fit, before ordinary passive weights. If a particular trigger is missing, the planner can spend the points on other branches.
 
-Automatic searches [refine the first four directions that fit](../lib/yap/explore/character_plan/search.ex). More refinement time alone cannot find an item or branch that never entered those directions. On 1.0.1, the Titan example exposes three distinct gaps.
+The [enabler tests](../test/yap/explore/character_enablers_test.exs) compare changes to the setup before routing. The three Titan examples have different requirements.
 
-- **Hulking Form** increases the effect of small passives by 50%. Comparing its four-point path with Mountain Splitter requires recalculating eligible small passives, including rounding and any changes to equipment requirements. The planner currently leaves it unpriced.
-- **Caged Mammoth** gives Slam Aftershocks a 10–20% chance to create Jagged Ground. YAP recognizes that chance. It cannot yet estimate how often a fresh patch will be available for the totem. Removing Tectonic Ground must still break the benchmark’s reliable link.
-- **Tidebreaker** grants Anchor Drop on a Heavy Stun against a rare or unique enemy. The export includes a two-second cooldown and a 1.5-second fall time. A recommendation needs a verified connection between the weapon and the trigger, a qualifying stun and a target still in range when the hit lands.
+- **Hulking Form** costs four points including its prerequisites. The server fits another tree using the increased effect on eligible small passives. Each checked signed modifier is multiplied by 1.5 and truncated towards zero before addition. Travel attributes, Ascendancy nodes, notables, keystones and flags get no increase. A recommendation must improve at least one selected priority on the finished tree.
+- **Caged Mammoth** gives Slam Aftershocks a 10–20% chance to create Jagged Ground. A different support can occupy the freed socket. Removing Tectonic Ground still breaks the reliable link. The chance version assumes a patch actually formed. It remains separate from the reliable event in the index, the result and the timing check. The gloves can work alongside Hrimnor’s Hymn or Tidebreaker. The weapon and gloves must each be present in their own slot. Neither weapon guarantees a patch.
+- **Tidebreaker** grants Anchor Drop on a Heavy Stun against a rare or unique enemy. The player supplies the first stun and interval. The projection checks the two-second base cooldown and 1.5-second fall time. It assumes zero stuns by default and gives no damage credit for a delayed impact.
+
+For Blood Mage, the candidate with Sanguimancy checks the paid path beyond the free unlock. A one-point allowance can buy just the first minor passive. The plan reports the Life payment for each manual skill and rejects an unaffordable cast. The calculation assumes full Life before each use. Recovery, Leech and collection of Remnants are separate conditions. For Assassin the planner can combine a bow granting extra elemental damage with Plaguefinger and a projectile trigger for Toxic Domain. The hit still needs a successful Poison roll. An increase to elemental hit damage is a separate consideration from a direct bonus to Poison.
+
+The [action reader](../lib/yap/calculations/mechanics/pairings.ex) describes what each skill can supply and consume. [Pairing checks](../lib/yap/calculations/interactions/pairings.ex) run again with the actual weapons, sockets and restrictions. For example, an Infusion needs the right element and time to collect it. A grenade and the cloud it leaves have different windows. The cloud supplies its own explosion. None of these opportunities implies sustained uptime or a damage estimate.
+
+An infused Flame Wall needs three actions. Let Orb of Storms expire, collect the Infusion and cast Flame Wall, then fire a projectile through it. The check reads the wall’s duration and added Lightning range at the fitted rank. Remove the projectile and the planner drops this interaction. A cast can require more Mana or Life than the player can spend. Costs include the shot when using a crossbow, even if loading the ammunition is free. These checks allow recovery between actions and do not guarantee that the whole sequence fits the available time.
 
 The [index tests](../test/yap/calculations/mechanics_index_test.exs) change the identifiers of the attack and support, remove each provider in turn and block each intermediate event. The [combat checks](../test/yap/calculations/interactions_test.exs) also test wrong weapons, links, short channels, unaffordable payments and expiry. This is a regression test for combining reviewed roles. The solver still needs a way to fit and evaluate each new kind of interaction.
+
+## How directions compete
+
+Start with the player’s class, Ascendancy, style and constraints. The [skill inventory](../lib/yap/calculations/mechanics/skill_pool.ex) supplies legal starting actions and roles. Join actions that can supply and consume the same event. Try supports, equipment and enablers before fitting a passive tree. For example, an attack can earn Glory for War Banner while a summoned ally benefits from the banner. Both reservations have to fit. The player still needs to earn the Glory and fight within the banner’s area.
+
+A required skill can need another action. [Partner selection](../lib/yap/explore/character_plan/partnerships.ex) adds missing steps from the installed export and checks the resulting sockets on each active set. For example, asking for Skeletal Cleric and Raging Spirits can add both a reviving Skeleton for the Cleric and a Fire Spell for the Spirits. A required utility like Blink stays in the build while the search looks for damage skills. The player can also choose a weapon for the Knight’s Squire independently.
+
+When several steps are missing, the planner first tries to open with a skill that supplies one of them. Add **Toxic Domain** to that Cleric and Spirits example. With **Area attacks**, a projectile attack can trigger Toxic Pustule and serve as the opener. With **Melee**, the search may need a separate opener that shares a weapon with the projectile attack. Each weapon swap gets its own check for missing steps. Removing an optional link like Pin must preserve the providers for all three required skills.
+
+Try **Hybrid** with a bow, Toxic Domain, Skeletal Cleric and Despair. If the player also requires Elemental Storm or Align Fate, a bow attack and a Skeleton leave one role unfilled. The planner can add a separate damaging spell and checks the actual links on its weapon set. Despair cannot supply the hit for Elemental Storm.
+
+A Knight fighting alongside companions can use a player Strike for Honourbound and Oathsworn. The Squire’s own attack cannot satisfy this requirement. With a Rhoa and a spear, compare a mounted throw with a melee Strike that requires dismounting. A bow or a required piece of equipment changes which player actions are available. An explicitly chosen attack stays in the build. The planner can spend the remaining points on a different branch without crediting a missing Strike.
+
+The [encounter checks](../test/yap/calculations/interactions_test.exs) distinguish a target from a trigger. Snap can use a Frostbolt. Sacrifice can provide a living reviving Skeleton for Detonate Dead on a boss with no adds. A Shield Wall segment must shatter and hit to trigger Shield Wave. Resonating Shield cannot be empowered by Warcries. A linked restriction that prevents a minion from dealing damage disqualifies it as an attacking beneficiary of War Banner. Variable reservation costs still need a check against the intended minion count.
+
+An attack that first needs a corpse, a Cullable target or an incoming hit cannot supply opening Glory unassisted. The player must also be able to pay for the first release. At rank 20, Supercharged Slam costs 3,203 Mana per minute and requires a one-second channel. With no modifiers or recovery, 53 Mana falls short and 54 is sufficient. Paying Life instead still requires surviving the payment. Spending Life cannot fuel Incinerate on a tree with no Mana.
+
+The [search](../lib/yap/explore/character_plan/search.ex) checks different lead skills first. The first pass tries for four directions and two further versions. In the background, up to three workers keep checking combinations for up to three minutes of the five-minute search. They publish verified results along the way. A slow fit can reduce the time left for refinement. The count shows how many proposals the search checked. A proposal may try several hand layouts or fail a prerequisite before generating a tree.
+
+[Ranking](../lib/yap/explore/character_plan/candidates.ex) considers the requested skills and equipment, verified interactions, useful Ascendancy branches and dependence on drops. Open searches retain up to four directions with up to four versions each. When a chosen focus needs extra skills, the same time budget applies and each requested sequence can keep up to four versions. Use **Compare versions** to inspect changes to skills, supports, items, tree priorities, passive allocations and Ascendancy choices. The remaining search time goes to improving each tree against its own priorities. Scores for unrelated skills cannot predict which deals more damage. A shortlist can leave combinations unchecked.
+
+[Ascendancy selection](../lib/yap/calculations/ascendancy/selection.ex) compares connected purchases through the full allowance, normally eight points. The player’s chosen limit is independent of ordinary passive points. A free entrance, a choice with no immediate payoff or a first step with no useful stat can lead to a valuable branch. Required options stay fixed. For a character, the planner prioritises active interactions. In **Complete tree**, the requested goals take priority. It tests a separate path for a passive point grant because the extra ordinary point can outweigh a direct bonus. A saved option or a triggered benefit must still work with the fitted weapon, equipment and skills on that set. Unconfirmed triggers are explained separately.
+
+The [allowance tests](../test/yap/calculations/ascendancy_test.exs) cover every limit from zero to eight on all 27 Ascendancies in both exports. They also check that the fired crossbow shot determines whether a projectile modifier applies. Explosive Shot qualifies for both projectile count and projectile hit bonuses. Hailstorm Rounds qualifies for count alone. Siege Cascade has a fixed count and does not qualify for either bonus.
+
+Deadeye gains Tailwind on skill use. Placing a trap or totem can trigger it before a hit. A reservation alone cannot keep granting stacks. Stormweaver’s Constant Gale supplies Arcane Surge even without a damaging spell. A character using Blood Magic can still benefit from cast speed but has no Mana pool to regenerate.
+
+A Lich and an Abyssal Lich share Incessant Cacophony. A direct curse can last until removed, even on a lone boss. The area created by a ground support has its own duration. Against a lone boss the planner gives no credit for the explosions on the way to this passive. Against packs, the ordinary and alternate branches check their own damage types.
+
+A restriction can change which branches are useful. With Embrace the Night, a grant such as Summon Infernal Hound remains available if the export shows no base Spirit cost at any rank. Check reservation from added supports separately. With Avatar of Fire, the planner can take Rupture the Flesh to reach Curse Area without assigning a value to the explosion. A pin that rules out the entire branch is different. Chaos Inoculation leaves one Life and the only Blood Mage entrance makes skills cost Life. The planner explains that conflict and respects the pin.
+
+When priorities are comparable, different ways to use the same skills take precedence over minor equipment changes. In solo self-found mode, the planner looks for playable options first and separates plans that need a drop. Selecting a result while the search runs keeps it available even if it leaves the shortlist. A refined tree with the same build ID replaces the preview. The [completed search](../lib/yap/explore/character_plan/job.ex) preserves its final choices for saving.
+
+### Ascendancy checks
+
+We tried all 27 Ascendancies in all eight play styles without required skills, gear or pins. Each run covered 216 combinations. We saved and reopened every first-pass plan, compared skills, gear and both trees, then checked packs and a lone boss on each weapon set.
+
+| Tree | Starting encounter | Plans reopened | Spent 8/8 | Confirmed at least one notable | Plans with unique targets | Separate weapon trees |
+| --- | --- | ---: | ---: | ---: | ---: | ---: |
+| 1.0.0c | Lone boss | 1,250 | 1,250 | 1,181 | 162 | 11 |
+| 1.0.1 | Lone boss | 1,250 | 1,250 | 1,181 | 162 | 11 |
+| 1.0.1 | Packs | 1,250 | 1,250 | 1,182 | 133 | 9 |
+
+In all three runs, six combinations lacked a confirmed notable effect in every plan. These were traps on Assassin, Amazon, Spirit Walker, Witchhunter and Invoker, and totems on Infiltrator. A character can place a trap without delivering the hit that follows. The check keeps those triggers separate. The planner flags unconfirmed effects even when it spends 8/8.
+
+For **Complete tree**, the check used a fresh level 20 character, zero campaign points and allowances of one through eight. On each export it tried four sets of weights on every Ascendancy.
+
+- Attack damage 8 and maximum life 5
+- Faster poison 9, spell damage 8 and elemental damage 5
+- Attack speed 4 and Evasion 4
+- Projectile damage 8, poison magnitude 8 and Armour 5
+
+On each export all 864 searches spent the selected allowance. For each offered bonus or notable, the check pinned the choice on the original draft and regenerated. All 544 choices per export survived the new search. The [Duelist regression](../test/yap/calculations/completion_test.exs) covers a bonus behind Formative Years. Pin the prerequisite variant or save it on the source tree to make that bonus available.
+
+A separate check started with a blank tree, no equipment or skills, and a Life priority. It tried 12 keystones individually and in every pair on both exports. The set included Unwavering Stance, Embrace the Night, Avatar of Fire, Iron Reflexes, Vaal Pact, Necromantic Talisman, Resolute Technique, Mind Over Matter, Blood Magic, Chaos Inoculation, Eldritch Battery and Withering Disintegration.
+
+All 4,212 allocations passed the tree rules. Of those, 4,188 spent eight points. Each of the remaining 24 pinned Chaos Inoculation on Blood Mage, either alone or alongside another pin.
+
+### Five-minute searches on 1.0.1
+
+For a separate check of the player-facing search, run **Plan a character** with the styles below, packs, level 90, 24 campaign points, eight Ascendancy points, trade and an empty stash. Leave skills, weapons, item rules, pins and weights blank. Confirm the Ritual unlock only for Ritualist. Let the search finish before inspecting the versions.
+
+These are observations from one run with four schedulers. The time limit makes the number of comparisons sensitive to machine load. The tests above check the interactions independently of these counts.
+
+| Ascendancy | Style | Combinations checked | Versions reopened | Spent 8 points | Weapon swaps |
+| --- | --- | ---: | ---: | ---: | ---: |
+| Titan | Area attacks | 666 of 1,978 | 16 | 16 | 0 |
+| Blood Mage | Spellcasting | 231 of 231 | 16 | 16 | 2 |
+| Assassin | Ranged attacks | 650 of 810 | 16 | 16 | 0 |
+| Ritualist | Area attacks | 554 of 1,907 | 13 | 13 | 0 |
+| Knight | Minions and companions | 582 of 6,458 | 14 | 14 | 0 |
+
+All 75 versions retained their passives, weapon sets, skills, gear targets, names and notes after saving. Of these, 38 used at least one unique target. No targets appeared in the empty stash. The Knight spent all eight points even when the player used a spell. In four versions with Ember Fusillade, Glorious Entrance remained conditional. The character had no player attack to supplement passive Glory gain. The 30-second check showed 70 of the 100 Glory needed for Liberator’s Chariot.
+
+Blood Mage found Orb of Storms followed by Ember Fusillade, and Frost Bomb followed by Ice Nova with Heatshiver. Assassin found Whirling Blades with Eclipse, and Toxic Domain followed by Armour Piercing Rounds. Each preview was checked for packs and a lone boss on every available set.
+
+An earlier Assassin search kept a Flash Grenade and Explosive Shot swap. It fell outside the final four directions in this run. Requiring these two skills on either export returned both a single-set version and a split with 102 shared points and 11 points on each alternate branch. The swap had an 850 ms window before allowing for the switch, aiming and travel. Check that timing in game.
+
+A second Titan check required **Toxic Domain** alone. The search compared all 574 combinations it proposed, fitted 526 and kept four versions each for Cluster Grenade, Detonating Arrow, Electrocuting Arrow and Explosive Grenade. Each attack had one version with no unique requirement and three with an item target. Both grenade families included a Plaguefinger variant. All 16 versions reopened with 113 ordinary points and eight Ascendancy points. They reached Hulking Form through Colossal Capacity and also took Mysterious Lineage and Crushing Impacts.
+
+This setup still needs a projectile hit while the player stands in Toxic Bloom. A unique version is a way to use that item. The comparison does not establish that it deals more damage. The search limit applies to the options YAP can assemble from its current rules.
+
+### Two weapons, two jobs
+
+The [swap tests](../test/yap/explore/character_candidates_test.exs) require each action to work with just its active weapons and passives. Each branch has to serve its own priorities better than the opposite branch. Both sets share the main tree and the larger branch counts against the remaining allowance. Refinement reserves those points and rejects a gain on one set that would make the other worse.
+
+For a reproducible example on 1.0.1 choose **Mercenary → Tactician**, ranged attacks, Gas Arrow and Explosive Shot. Leave the weapon choice open. One level 90 preview used 94 shared points and 19 points for each weapon set. The bow set gained 111% skill effect duration from its branch. The crossbow set gained 120% projectile damage from its own branch. Only Set I affects the cloud window. Set II’s hit can detonate the cloud, but its projectile bonus earns no credit for the cloud explosion.
+
+This is conditional. The export does not establish that the cloud will survive switching weapons. The displayed time is an upper bound for the handoff with the listed base delays. Switching, aiming, reloading and projectile travel can consume the window. An active reservation or a secondary trigger such as Toxic Pustule cannot be assumed to remain available on a different set. Check the sequence in game before relying on it.
+
+Gas Grenade and Explosive Shot can use the same weapon type. Detonating a live grenade and detonating a formed cloud are separate proposals. Planned Fuse removes automatic detonation and its timer, so it cannot justify a timed swap. For [Elemental Infusions](https://poe2db.tw/Elemental_Infusions), the planner starts with 20 seconds after pickup and uses the smaller duration bonus across the two sets. The time before pickup and the time available to consume the Infusion are separate.
+
+An extra skill must fit its weapon and its supporting actions. For example, with Orb of Storms on Set I and Ember Fusillade on Set II, reserve Raging Spirits alongside the Fire Spell on Set II. A reservation that the export requires on both sets stays on both. When the campaign allowance is zero, a split must earn its points from a verified Ascendancy conversion. The planner will leave the sets together if it cannot justify both branches.
 
 ## What each effect can do
 
@@ -98,6 +197,8 @@ Rules give a meaning to each reviewed stat family. The server extracts matching 
 
 ## Reviewing an export
 
+Run `mix yap.mechanics.coverage --recommendations --json` for the decision on every active skill, Spirit skill, support and unique. The `recommendations` array lists the source, verified roles and any reason for withholding it. A role means the server can propose the source in some context. It still checks the player's constraints, prerequisites, equipment and actual interaction before offering a result. A unique with an unresolved base or unbound grant stays in the inventory until the mapping is verified. For the [equipment roles](../lib/yap/calculations/mechanics/equipment_roles.ex), the server checks every modifier and the base. A positive unmeasured roll never buys requirements.
+
 The background refresh and `mix yap.trees.sync` review the installed game data independently of artwork downloads. The background refresh checks the initial inventory and changed revisions. An incomplete release stays pending until the tree, gem, private scaling and gear data are available. The server keeps the last complete revision for a same-patch comparison while it waits for missing public or private rows, the unique item supplement, or matching gem and gear data. A failed review is retried and other releases can still be checked.
 
 ```sh
@@ -146,19 +247,19 @@ The comparison with 1.0.0c found 33 added sources, 147 changes and one removal. 
 
 | Source | Recognize | Calculate | Recommend | Combat | Unmapped | Missing | Total |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| Active and Spirit skills | 282 | 29 | 85 | 29 | 9 | 0 | 291 |
-| Support gems | 287 | 66 | 112 | 68 | 291 | 0 | 578 |
-| Ascendancy nodes | 348 | 203 | 219 | 50 | 133 | 0 | 481 |
-| Passive nodes | 3,206 | 2,238 | 2,043 | 273 | 1,231 | 0 | 4,437 |
-| Class overrides | 179 | 176 | 177 | 0 | 57 | 0 | 236 |
-| Unique items | 340 | 42 | 8 | 8 | 121 | 57 | 518 |
+| Active and Spirit skills | 283 | 29 | 184 | 162 | 8 | 0 | 291 |
+| Support gems | 318 | 74 | 163 | 76 | 260 | 0 | 578 |
+| Ascendancy nodes | 405 | 206 | 332 | 53 | 76 | 0 | 481 |
+| Passive nodes | 3,209 | 2,249 | 2,043 | 284 | 1,228 | 0 | 4,437 |
+| Class overrides | 184 | 176 | 182 | 0 | 52 | 0 | 236 |
+| Unique items | 344 | 44 | 31 | 10 | 117 | 57 | 518 |
 | Dagger bases | 2 | 2 | 0 | 2 | 24 | 0 | 26 |
-| Internal grants | 76 | 13 | 0 | 13 | 549 | 0 | 625 |
-| **All sources** | **4,720** | **2,769** | **2,644** | **443** | **2,415** | **57** | **7,192** |
+| Internal grants | 77 | 15 | 0 | 15 | 548 | 0 | 625 |
+| **All sources** | **4,822** | **2,795** | **2,935** | **602** | **2,313** | **57** | **7,192** |
 
-Compared with the previous readers on the same export, YAP recognizes at least one effect on 1,172 additional sources. Most of the gain comes from observations. The input review traces 9,074 of 26,305 inputs and still finds outstanding work on 1,636 sources with at least one identified effect.
+The input review traces 9,221 of 26,305 inputs and still finds outstanding work on 1,660 sources with at least one identified effect. Of the 184 skills with at least one recommendation role, 159 can lead a build independently. On this export, 285 uniques need more modifier checks, 122 have unbound grants, 22 have ambiguous grants and one lacks a planning rule. Another 57 have unresolved bases.
 
-The number of unmapped passive sockets dropped from 1,788 to 1,231. [Extraction](../lib/yap/calculations/mechanics/extraction.ex) separates the bonuses on each socket. [Recurring](../lib/yap/calculations/mechanics/recurring.ex) checks the signed amount against the displayed line as well as the structured stat ID. These observations carry no automatic score.
+The number of unmapped passive sockets dropped from 1,788 to 1,228. [Extraction](../lib/yap/calculations/mechanics/extraction.ex) separates the bonuses on each socket. [Recurring](../lib/yap/calculations/mechanics/recurring.ex) checks the signed amount against the displayed line as well as the structured stat ID. These observations carry no automatic score.
 
 The 57 missing unique items have no verified base match in this export. The importer found multiple possible matches for 39 and no match for 18. The planner leaves them unresolved.
 

@@ -43,6 +43,23 @@ function renderer() {
   };
 }
 
+test("inspection targets the exact character and weapon set on screen", () => {
+  const map = renderer();
+  const events = [];
+  const hook = { el: {}, map, pushEventTo: (_, event, payload) => events.push([event, payload]) };
+  preview(map, { ...projection(), direction: "A", set: "2" });
+  RouteMap.selectNode.call(hook, { key: "a" });
+  preview(map, { ...projection(), direction: "B", selected: "a" });
+  RouteMap.selectNode.call(hook, { key: "a" }, { pin: true });
+  preview(map, projection());
+  RouteMap.selectNode.call(hook, { key: "b" });
+  assert.deepEqual(events, [
+    ["inspect", { id: "A", key: "a", set: "2" }],
+    ["uninspect", { id: "B", set: "1" }],
+    ["inspect", { key: "b" }],
+  ]);
+});
+
 test("live improvements leave the camera alone until the player changes directions", () => {
   const map = renderer();
   map.update = (plan) => {

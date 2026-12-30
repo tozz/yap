@@ -51,9 +51,9 @@
           </button>
         </div>
         <p :if={!@job && @report} id="search-summary" class="footnote">{Options.search_summary(@report)}</p>
-        <div :if={@directions != []} class="directions" role="group" aria-label="Build directions">
+        <div :if={@groups != []} class="directions" role="group" aria-label="Build directions">
           <button
-            :for={dir <- @directions}
+            :for={dir <- @groups}
             :key={dir.id}
             id={"direction-#{dir.id}"}
             type="button"
@@ -64,15 +64,55 @@
           >
             <strong>{GameTips.inline(dir.title, dir.references)}</strong>
             <span>
-              {Options.branch(@branch_names, dir.branch)} ·
-              <%= if dir.uniques == [] do %>
-                No unique needed
-              <% else %>
-                {Enum.join(dir.uniques, ", ")}
+              {dir.points}/{@draft.ascendancy_points} Ascendancy ·
+              <%= cond do %>
+                <% dir.count > 1 -> %>
+                  {dir.count} versions
+                <% dir.uniques == [] -> %>
+                  No unique needed
+                <% true -> %>
+                  {Enum.join(dir.uniques, ", ")}
               <% end %>
             </span>
             <span :if={dir.optional}>Preview only · Drop needed</span>
           </button>
+        </div>
+        <div :if={@versions != []} class="versions" role="group" aria-label="Compare versions" id="compare-versions">
+          <strong>Compare versions</strong>
+          <button
+            :for={dir <- @versions}
+            :key={dir.id}
+            id={"version-#{dir.id}"}
+            type="button"
+            phx-click="choose"
+            phx-value-id={dir.id}
+            aria-pressed={to_string(@index == dir.index)}
+          >
+            {GameTips.inline(dir.label, dir.references)}
+            <small :if={dir.optional}> · Drop needed</small>
+          </button>
+        </div>
+        <div :if={@selected && @selected.swap && !@progression} class="swap" id="weapon-trees">
+          <div class="btn-group" role="group" aria-label="Preview weapon tree">
+            <button
+              :for={{set, label} <- [{"1", "Set I · Setup"}, {"2", "Set II · Follow-up"}]}
+              class="btn sm"
+              type="button"
+              id={"preview-set-#{set}"}
+              phx-click="show-set"
+              phx-value-id={@selected.plan["id"]}
+              phx-value-set={set}
+              aria-pressed={to_string(@weapon_set == set)}
+            >
+              {label}
+            </button>
+          </div>
+          <span>
+            {GameTips.inline(
+              if(@weapon_set == "1", do: @selected.swap.proof.setup, else: @selected.swap.proof.payoff),
+              @references
+            )} · {@selected.swap.spent[@weapon_set]} weapon set points
+          </span>
         </div>
         <div :if={!@job && @issues != []} id="omitted-directions" class="omitted">
           <p :for={issue <- @issues}><strong>{issue.title}</strong> · {Options.message(issue.reason)}</p>
@@ -109,11 +149,20 @@
             phx-hook="RouteDetails"
             tabindex="-1"
             phx-window-keydown="uninspect"
+            phx-value-id={@selected.plan["id"]}
+            phx-value-set={@weapon_set}
             phx-key="Escape"
           >
             <div class="line">
               <h3 id="socket-name" data-game-tip={@inspected.tip}>{@inspected.name}</h3>
-              <button type="button" class="btn sm" aria-label="Close passive details" phx-click="uninspect">
+              <button
+                type="button"
+                class="btn sm"
+                aria-label="Close passive details"
+                phx-click="uninspect"
+                phx-value-id={@selected.plan["id"]}
+                phx-value-set={@weapon_set}
+              >
                 <span class="icon fa-light-xmark" aria-hidden="true" />
               </button>
             </div>
@@ -128,23 +177,52 @@
         <.running
           :if={@job}
           report={@report}
-          choices={@choices}
+          groups={@groups}
           selected={@selected}
           references={@references}
           allocated={@allocated}
+          weapon_set={@weapon_set}
           search_id={@search_id}
         />
         <aside :if={!@job} class="controls" id="route-controls" aria-labelledby="direction-title">
           <h2 id="direction-title">{GameTips.inline(@selected.direction.title, @references)}</h2>
           <p id="character-budget" class="tally">
-            {@selected.budget.passive} / {@selected.budget.limit} shared · {@selected.budget.ascendancy} / {@selected.budget.ascendancy_limit} Ascendancy
+            {Options.budget(@selected)}
           </p>
+          <details :if={@differences} class="sequence" id="version-changes">
+            <summary>Changes from {GameTips.inline(@differences.title, @differences.references)}</summary>
+            <p :if={@differences.swap_changed}>
+              {if @selected.swap,
+                do: "Uses separate weapon trees for setup and follow-up.",
+                else: "Uses one weapon tree for both actions."}
+            </p>
+            <p :if={@differences.points != @selected.budget.ascendancy}>
+              Ascendancy points spent · {@differences.points} → {@selected.budget.ascendancy}
+            </p>
+            <p :if={@differences.added + @differences.removed > 0}>
+              Passive tree · {@differences.added} added, {@differences.removed} removed
+            </p>
+            <div :for={{label, adds, drops} <- @differences.lines}>
+              <strong>{label}</strong>
+              <p :if={adds != []}>Adds {GameTips.inline(Enum.join(adds, ", "), @differences.references)}</p>
+              <p :if={drops != []}>Leaves out {GameTips.inline(Enum.join(drops, ", "), @differences.references)}</p>
+            </div>
+          </details>
+          <div :if={@selected.swap} class="notice" id="swap-conditions">
+            <strong>Conditional weapon swap</strong>
+            <p>
+              Each set uses the shared tree plus its own passives. The larger branch counts towards your point limit.
+            </p>
+            <p :for={{id, name} <- [{"1", "Set I"}, {"2", "Set II"}]}>
+              <b>{name}</b> · {Options.benefits(@selected.swap, id)}
+            </p>
+          </div>
           <details :if={changes = Options.passive_changes(@report, @selected)} id="search-changes">
             <summary>Passive bonuses vs. first tree</summary>
             <p>{changes}</p>
           </details>
           <p>{GameTips.inline(@selected.direction.play, @references)}</p>
-          <p>{GameTips.inline(@selected.direction.switch, @references)}</p>
+          <p>{GameTips.inline(@selected.instructions, @references)}</p>
           <p :if={@selected.proof} class="evidence" id="character-source">
             {if @selected.proof.status == :conditional, do: "Conditional", else: "Enabled"} by
             <GameTips.names
@@ -155,17 +233,26 @@
             />
           </p>
           <details
-            :if={@selected.branches != []}
+            :if={@active_branches != []}
             class="sequence"
             id="character-ascendancy"
             phx-mounted={JS.ignore_attributes("open")}
           >
-            <summary>{Options.branch(@branch_names, @selected.direction.branch)} · Why these passives?</summary>
-            <div :for={node <- @selected.branches}>
+            <summary>
+              {Options.branch(@branch_names, @selected.direction.branch)} · {if Enum.any?(
+                                                                                  @active_branches,
+                                                                                  & &1.verified
+                                                                                ),
+                                                                                do: "Why these passives?",
+                                                                                else: "Unconfirmed effects"}
+            </summary>
+            <div :for={node <- @active_branches}>
               <button
                 type="button"
                 class="node"
                 phx-click="inspect"
+                phx-value-id={@selected.plan["id"]}
+                phx-value-set={@weapon_set}
                 phx-value-key={node.key}
                 phx-value-focus="true"
                 data-game-tip={@branch_tips[node.key]}
@@ -176,7 +263,13 @@
                 </span>
                 <span class="icon fa-light-crosshairs" aria-hidden="true" />
               </button>
-              <p :if={node.reason} class="hint">{GameTips.inline(node.reason, @references)}</p>
+              <p class="hint">
+                <%= if node.reason do %>
+                  <strong :if={!node.verified}>Conditional · </strong>{GameTips.inline(node.reason, @references)}
+                <% else %>
+                  No confirmed effect for this setup.
+                <% end %>
+              </p>
             </div>
           </details>
           <details
@@ -204,17 +297,19 @@
             <p :for={{_, text} <- @selected.sequence.issues} class="hint">{GameTips.inline(text, @references)}</p>
           </details>
           <.live_component
-            :if={@selected.encounter}
+            :if={@active_encounter}
             module={Encounter}
-            id={"plan-combat-#{@ticket}"}
+            id={"plan-combat-#{@ticket}-#{@weapon_set}"}
+            weapon_set={@weapon_set}
             current_scope={@current_scope}
             source={@selected}
             references={@references}
-            initial={@selected.encounter}
+            initial={@active_encounter}
           />
           <.live_component
             module={YapWeb.ExploreLive.CombatPanel}
-            id="combat-character"
+            id={if @selected.swap, do: "combat-character-#{@weapon_set}", else: "combat-character"}
+            weapon_set={@weapon_set}
             current_scope={@current_scope}
             source={@selected}
           />
@@ -279,18 +374,22 @@
             <p class="hint">Only owned copies can be equipped. Other items stay in Gear as targets.</p>
           <% end %>
           <p :if={@error} role="alert" id="character-error" class="warning">{@error}</p>
-          <.purchases allocated={@allocated} />
+          <.purchases allocated={@allocated} direction={@selected.plan["id"]} weapon_set={@weapon_set} />
           <div :if={@selected.squire} id="squire-target" class="notice">
             <strong data-game-tip={@references["Summon Squire"] || @branch_tips["52006"]}>Summon Squire · Level {@selected.squire.level}</strong>
             <p>{GameTips.inline(Squire.note(@selected.squire), @references)}</p>
           </div>
           <h3 :if={@links != []}>{if @selected.squire, do: "Your skills & supports", else: "Skills & supports"}</h3>
-          <p :if={@links != []} class="hint">Set I · Check gem tiers, sockets, reservation and rolls in game.</p>
+          <p :if={@links != []} class="hint">Check gem tiers, sockets, reservation and rolls in game.</p>
           <ul :if={@links != []} id="suggested-skills" class="links">
             <li :for={row <- @links}>
               <div :for={gem <- [row.skill | row.supports]} data-game-tip={gem.tip}>
                 <img src={~p"/gems/#{@draft.gem_revision}/icons/#{gem.id <> ".webp"}"} width="30" height="30" alt="" />
-                <span>{gem.label}<small :if={row.required and gem.id == row.skill.id}> · Required</small></span>
+                <span>
+                  {gem.label}<small :if={row.set && gem.id == row.skill.id}> · {row.set}</small><small :if={
+                    row.required and gem.id == row.skill.id
+                  }> · Required</small>
+                </span>
               </div>
             </li>
           </ul>
@@ -544,7 +643,7 @@
               Find build directions <span class="icon fa-light-arrow-right" aria-hidden="true" />
             </button>
           </div>
-          <p class="footnote">Tree {@draft.version} · Weapon set I · Previewing won’t create a build.</p>
+          <p class="footnote">Tree {@draft.version} · Previewing won’t create a build.</p>
         </section>
         <div class="portrait" aria-hidden="true">
           <img src={@portrait} alt="" fetchpriority="high" />

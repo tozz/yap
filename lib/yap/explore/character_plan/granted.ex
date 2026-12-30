@@ -59,7 +59,6 @@ defmodule Yap.Explore.CharacterPlan.Granted do
   def suggest(%{draft: d} = ctx, seeds) do
     with true <- d.class == "Duelist" and d.ascendancy in [nil, "Duelist2"],
          true <- d.skills == [] and is_nil(d.mechanic) and d.ascendancy_points >= 2,
-         true <- map_size(d.pins) < Yap.Calculations.Objective.limits().pins,
          %{} = grant <- Enum.find(options(ctx), &(&1.key == "52006" and &1.branch == "Duelist2")) do
       [direction(ctx, grant) | seeds]
     else
@@ -175,6 +174,28 @@ defmodule Yap.Explore.CharacterPlan.Granted do
   ]
 
   def dependent, do: Enum.map(@dependencies, &elem(&1, 0))
+
+  # A separate opening spell may be the only way to use the requested
+  # grant. These are candidates only. The actual links, critical chance,
+  # conversion and cooldown still have to pass check_focus/2.
+  def spell_openers(draft, pool) do
+    requested = [draft.grant | Map.keys(draft.pins)]
+
+    case Enum.find(~w(37782 12882), &(&1 in requested)) do
+      nil ->
+        nil
+
+      grant ->
+        for {key, %{role: :damage, reason: :lead, spell: spell, tags: types}} <- pool,
+            spell != nil,
+            spell_for?(grant, spell, types),
+            into: MapSet.new(),
+            do: key
+    end
+  end
+
+  defp spell_for?("12882", spell, types), do: "Hit" in types and SkillRole.spell_damage?(spell, %{}, %{}, :elemental)
+  defp spell_for?("37782", _, types), do: not Enum.any?(~w(Channel Buff Cooldown Triggered), &(&1 in types))
 
   def check_focus(draft, branches) do
     requested = [draft.grant | Map.keys(draft.pins)]

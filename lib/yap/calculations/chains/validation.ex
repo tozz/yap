@@ -113,7 +113,12 @@ defmodule Yap.Calculations.Chains.Validation do
       kind == :decay and stats["cannot_inflict_decay"] == 1 ->
         {:error, "This link prevents Decay."}
 
-      not SkillRole.independent_attack?(row.effects, target.items["main" <> target.input.weapon_set], target.totals) ->
+      not SkillRole.independent_attack?(
+        row.effects,
+        target.items["main" <> target.input.weapon_set],
+        target.totals,
+        stats
+      ) ->
         {:error, "This skill needs an independent player hit."}
 
       not match?(%{"kind" => "skill"}, gem) or SkillRole.role(gem, row.effects) != :damage ->

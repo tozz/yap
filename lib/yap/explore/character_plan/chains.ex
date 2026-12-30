@@ -5,7 +5,7 @@ defmodule Yap.Explore.CharacterPlan.Chains do
   """
   alias Yap.Calculations.{Chains, Equipment, SkillRole}
   alias Yap.Calculations.Chains.{Mirage, Orbit, Validation}
-  alias Yap.Explore.CharacterPlan.Style
+  alias Yap.Explore.CharacterPlan.{Partnerships, Style}
   alias Yap.Calculations.Interactions.Context
   alias Yap.Explore.{Availability, CharacterPlan.Granted}
 
@@ -31,8 +31,7 @@ defmodule Yap.Explore.CharacterPlan.Chains do
       is_nil(grant) and flame?(ctx) ->
         manual = alternatives(ctx, :vortex, nil)
 
-        if mirage && d.ascendancy in [nil, "Ranger1"] && d.ascendancy_points >= 2 &&
-             map_size(d.pins) < Yap.Calculations.Objective.limits().pins do
+        if mirage && d.ascendancy in [nil, "Ranger1"] && d.ascendancy_points >= 2 do
           manual ++ alternatives(ctx, :vortex, mirage)
         else
           manual
@@ -158,7 +157,8 @@ defmodule Yap.Explore.CharacterPlan.Chains do
     }
   end
 
-  def verify(ctx, %{direction: %{chain: kind, skills: [attack | rest]} = dir, skills: rows}, input, report, cost) do
+  def verify(ctx, %{direction: %{chain: kind} = dir, skills: rows}, input, report, cost) do
+    [attack | rest] = Partnerships.core_skills(dir)
     combat = Context.build(input, report, rows, ctx.gems, scenario: ctx.draft.scenario)
 
     with {:ok, path} <- path(kind, combat, attack),

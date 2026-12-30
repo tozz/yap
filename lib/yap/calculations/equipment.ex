@@ -6,7 +6,7 @@ defmodule Yap.Calculations.Equipment do
   """
 
   alias Yap.Calculations.WeaponDamage
-  alias Yap.Calculations.Mechanics.Release
+  alias Yap.Calculations.Mechanics.{EquipmentRoles, Release}
   alias Yap.Gear.Picker
 
   @shared ~w(helmet body gloves boots amulet ring1 ring2 belt)
@@ -108,10 +108,12 @@ defmodule Yap.Calculations.Equipment do
         base = gear["bases"][item["base"]]
         gear = Release.for_items(gear)
         {bonuses, flags, outside, reviewed} = unique_rules(item, gear)
+        role = if not reviewed and flags == [], do: EquipmentRoles.read(item, gear)
 
         {:ok,
          %{
            name: item["name"],
+           planning: role,
            type: base["item_class"] || item["item_class"],
            tags: base["tags"] || [],
            implicits: base["implicits"] || [],

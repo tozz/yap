@@ -9,6 +9,7 @@ defmodule Yap.Explore.Leveling.Sockets do
   alias Yap.Calculations.Chains.Orbit
   alias Yap.Calculations.Mechanics.Release
   alias Yap.Calculations.Synergies.Links
+  alias Yap.Explore.CharacterPlan.Partnerships
   alias Yap.Explore.SkillConditions
   alias Yap.Gems.Scaling
 
@@ -48,7 +49,10 @@ defmodule Yap.Explore.Leveling.Sockets do
 
     # Start with a damage source so a utility skill cannot take its weapon.
     damage = fn row -> roles[row["id"]] in [:damage, :minion, :totem] end
-    main = fn row -> damage.(row) and is_nil(SkillConditions.condition(ctx.gems[row["id"]])) end
+
+    main = fn %{"id" => key} = row ->
+      damage.(row) and not Partnerships.dependent?(key) and is_nil(SkillConditions.condition(ctx.gems[key]))
+    end
 
     {primary, other} = Enum.split_with(ready, main)
 

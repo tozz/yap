@@ -261,6 +261,28 @@ defmodule Yap.Calculations.GoalStatsTest do
     end
   end
 
+  test "measured and weighted objectives spend the last Ascendancy point with the fitted items in effect" do
+    ws = equipped("body", "unique:9")
+    {:ok, tree} = Trees.fetch(ws.plan["revision"])
+    ws = %{ws | plan: Plan.new(tree, "Mercenary", false)}
+
+    goal = %Objective{
+      kind: :tree,
+      level: 85,
+      campaign: 14,
+      primary: :life,
+      ascendancy: "Mercenary1",
+      ascendancy_points: 1
+    }
+
+    for objective <- [goal, %{goal | primary: :weighted, weights: %{attack_damage: 1}}] do
+      assert {:ok, %{routes: [best | _]}} = Routing.run(ws, :current, objective)
+      assert best.changes["1"].blockers[:reservation]
+      assert best.budget.ascendancy == 1
+      refute best.tree["allocated"]["29162"]
+    end
+  end
+
   test "a chest enabled during tree growth stops further investment in reservation" do
     ws = equipped("body", "unique:9")
     {:ok, tree} = Trees.fetch(ws.plan["revision"])

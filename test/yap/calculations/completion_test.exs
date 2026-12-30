@@ -96,13 +96,14 @@ defmodule Yap.Calculations.CompletionTest do
       goal = %{ctx.goal | pins: %{}, weights: Map.put(@weights, :critical_unique, 6)}
       [result | _] = run(tree, ws, goal)
       assert result.budget.passive == 108
-      assert result.budget.ascendancy == 2
+      assert result.budget.ascendancy == 8
       assert result.tree["allocated"]["42596"]
       assert result.tree["allocated"]["49159"]
       refute result.tree["allocated"]["22050"]
       assert Keyword.fetch!(result.insights.benefits, :poison) > 100
       assert Keyword.fetch!(result.insights.benefits, :evasion_percent) > 0
-      assert Enum.any?(result.insights.ascendancy, &(&1.key == "43404" and &1.cost == 1))
+      assert result.tree["allocated"]["43404"]
+      assert result.insights.ascendancy == []
 
       for {key, _} <- result.tree["allocated"] do
         refute tree.nodes[key]["isKeystone"]
@@ -218,7 +219,7 @@ defmodule Yap.Calculations.CompletionTest do
     assert evasion >= 643
   end
 
-  test "a single goal can run out of useful nodes, leaving spare points and optional Ascendancy steps", ctx do
+  test "a single goal can run out of ordinary passives while filling the independent Ascendancy", ctx do
     %{tree: tree, goal: current} = ctx
     ws = blank(tree, "Shadow")
     goal = %{current | weights: %{faster: 8}}
@@ -227,8 +228,9 @@ defmodule Yap.Calculations.CompletionTest do
     assert best.budget.passive < 108
     assert best.tree["allocated"]["55"]
     assert best.insights.benefits[:faster] == 92
-    assert best.budget.ascendancy == 2
-    assert Enum.sort(Enum.map(best.insights.ascendancy, & &1.key)) == ["43404", "49159"]
+    assert best.budget.ascendancy == 8
+    assert best.insights.ascendancy == []
+    assert best.tree["allocated"]["43404"] && best.tree["allocated"]["49159"]
     refute best.insights.benefits[:critical_unique]
     {:ok, request} = Routes.prepare(tree, "Shadow", ws.plan, goal)
     {:ok, gear} = Gear.fetch(ws.revision)
@@ -400,8 +402,11 @@ defmodule Yap.Calculations.CompletionTest do
     ws = blank(tree, "Shadow")
     goal = %{current | pins: %{}, weights: %{faster: 10}, ascendancy_points: 2}
     [best | _] = run(tree, ws, goal)
-    assert best.budget.ascendancy == 0
-    assert [%{key: "22050", target: "22050", cost: 2, benefits: [faster: 30]}] = best.insights.decisions
+    assert best.budget.ascendancy == 2
+    expected = if best.tree["allocated"]["42596"], do: 1, else: 2
+
+    assert [%{key: "22050", target: "22050", cost: ^expected, refunds: ^expected, benefits: [faster: 30]}] =
+             best.insights.decisions
 
     for changed <- [
           %{goal | ascendancy_points: 1},
@@ -415,21 +420,99 @@ defmodule Yap.Calculations.CompletionTest do
     end
   end
 
-  test "a matching bonus behind a notable is priced for review and only bought after pinning", %{tree: tree} do
+  test "the last Ascendancy point can buy a better weighted bonus on the ordinary tree", %{tree: tree} do
+    ws = blank(tree, "Ranger")
+
+    goal = %Objective{
+      kind: :tree,
+      weights: %{projectile_damage: 10, poison: 1},
+      level: 2,
+      campaign: 0,
+      ascendancy: "Ranger3",
+      ascendancy_points: 1
+    }
+
+    [best | _] = run(tree, ws, goal)
+    assert best.budget.ascendancy == 1
+    assert Enum.all?(~w(12183 56651 35234), &best.tree["allocated"][&1])
+    assert best.insights.benefits[:projectile_damage] == 20
+  end
+
+  test "a required ordinary path can spend a passive point from the Ascendancy", %{tree: tree} do
+    ws = blank(tree, "Duelist")
+
+    goal = %Objective{
+      ascendancy: "Duelist1",
+      kind: :tree,
+      weights: %{life_percent: 8},
+      pins: %{"23078" => true},
+      level: 32,
+      campaign: 0,
+      ascendancy_points: 8
+    }
+
+    [best | _] = run(tree, ws, goal)
+    assert best.tree["allocated"]["34463"]
+    assert best.budget.passive == best.budget.limit
+    assert best.budget.limit == 32
+    assert best.budget.ascendancy == 8
+    assert {:error, _} = Routing.run(ws, :current, %{goal | excluded: MapSet.new(["34463"])})
+  end
+
+  test "a Blood Mage can reach Life through the free entrance and respects a one-Life restriction", %{tree: tree} do
     ws = blank(tree, "Witch")
     goal = %Objective{ascendancy: "Witch2", kind: :tree, weights: %{life_percent: 8}, ascendancy_points: 2}
     [best | _] = run(tree, ws, goal)
-    assert best.budget.ascendancy == 0
+    assert best.budget.ascendancy == 2
     # Sanguimancy itself is free, the Life passive costs one point.
     assert tree.nodes["8415"]["isFree"]
-    assert [%{key: "8415", target: "3165", cost: 1, benefits: [life_percent: 3]}] = best.insights.decisions
+    assert best.tree["allocated"]["8415"]
+    assert best.tree["allocated"]["3165"]
+    assert Enum.any?(best.insights.branches, &(&1.key == "8415" and &1.reason =~ "Life cost"))
     [chosen | _] = run(tree, ws, %{goal | pins: %{"8415" => true}})
-    assert chosen.budget.ascendancy == 1
+    assert chosen.budget.ascendancy == 2
     assert chosen.tree["allocated"]["3165"]
     assert chosen.insights.decisions == []
+    [blocked | _] = run(tree, ws, %{goal | weights: %{shield_percent: 8}, pins: %{"56349" => true}})
+    refute blocked.tree["allocated"]["8415"]
+    assert blocked.budget.ascendancy == 0
   end
 
-  test "a manual choice can be reviewed without selecting a skill or allowing transit through it", %{tree: tree} do
+  test "an Ascendancy swap can be pinned from the source without an unconfirmed prerequisite", %{tree: tree} do
+    ws = blank(tree, "Duelist")
+
+    goal = %Objective{
+      ascendancy: "Duelist1",
+      kind: :tree,
+      weights: %{attack_damage: 8},
+      ascendancy_points: 4,
+      level: 20,
+      excluded: MapSet.new(["34463"])
+    }
+
+    [best | _] = run(tree, ws, goal)
+    assert best.tree["allocated"]["30726"] == "52303"
+    refute Enum.any?(best.insights.ascendancy, &(&1.key == "1276"))
+    assert {:error, {:unreachable, "1276"}} = Routing.run(ws, :current, %{goal | pins: %{"1276" => true}})
+
+    saved = %{
+      ws.plan
+      | "ascendancy" => goal.ascendancy,
+        "allocated" => Map.take(best.tree["allocated"], ~w(45394 30726))
+    }
+
+    for {source, fixed} <- [{ws, %{goal | pins: %{"30726" => "52303"}}}, {%{ws | plan: saved}, goal}] do
+      [other | _] = run(tree, source, fixed)
+      assert Enum.any?(other.insights.ascendancy, &(&1.key == "1276" and &1.refunds == 1))
+
+      [pinned | _] = run(tree, source, %{fixed | pins: Map.put(fixed.pins, "1276", true)})
+      assert pinned.budget.ascendancy == 4
+      assert pinned.tree["allocated"]["1276"]
+      assert pinned.tree["allocated"]["30726"] == "52303"
+    end
+  end
+
+  test "a reviewed variant can open a goal without overriding a player's choice", %{tree: tree} do
     ws = blank(tree, "Duelist")
 
     goal = %Objective{
@@ -441,13 +524,17 @@ defmodule Yap.Calculations.CompletionTest do
     }
 
     [best | _] = run(tree, ws, goal)
-    assert best.budget.ascendancy == 0
-    assert [%{key: "30726", target: "27144", cost: 3, benefits: [attack_damage: 15]}] = best.insights.decisions
-    refute best.tree["allocated"]["30726"]
+    assert best.budget.ascendancy == 3
+    assert best.tree["allocated"]["30726"] == "52303"
+    assert best.tree["allocated"]["27144"]
     [blocked | _] = run(tree, ws, %{goal | excluded: MapSet.new(["30726"])})
     assert blocked.insights.decisions == []
+    refute blocked.tree["allocated"]["30726"]
+    refute blocked.tree["allocated"]["27144"]
     [limited | _] = run(tree, ws, %{goal | ascendancy_points: 2})
     assert limited.insights.decisions == []
+    assert limited.budget.ascendancy == 2
+    refute limited.tree["allocated"]["27144"]
 
     for %{"key" => choice} <- tree.choices["options"]["30726"] do
       [result | _] = run(tree, ws, %{goal | pins: %{"30726" => choice}})
@@ -524,7 +611,8 @@ defmodule Yap.Calculations.CompletionTest do
     }
 
     [best | _] = run(tree, blank(tree, "Ranger"), goal)
-    assert best.budget.limit == 33
+    assert best.budget.limit == 34
+    assert best.tree["allocated"]["12183"]
     assert best.tree["allocated"]["16433"] == "12795"
     assert best.tree["allocated"]["22419"] == "int"
   end

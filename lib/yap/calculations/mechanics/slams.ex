@@ -105,6 +105,36 @@ defmodule Yap.Calculations.Mechanics.Slams do
     end
   end
 
+  # A chance for an extra wave can complement a chance-based source
+  # of terrain. Neither roll replaces a guaranteed patch.
+  defp evidence(
+         key,
+         %{
+           "kind" => "support",
+           "allowed" => ["Slam"],
+           "excluded" => ~w(UsedByProxy Triggered Persistent),
+           "adds" => [],
+           "spirit" => nil,
+           "lineage" => false
+         } = gem,
+         main
+       ) do
+    with true <- SupportStats.provider?(key, gem, [main]),
+         true <- Checks.socket_primary?(gem["id"], main["id"]),
+         %{"slam_aftershock_chance_%" => n} = stats when map_size(stats) == 1 and n in 1..100 <- Values.constants(main),
+         100 <- main["static"]["cost_multiplier"] do
+      {:support,
+       [
+         requires: [:self_slam],
+         produces: [:additional_aftershock_chance],
+         modifies: %{chance: n},
+         conditions: [:chance, :linked_to_slam]
+       ]}
+    else
+      _ -> nil
+    end
+  end
+
   defp evidence(_, _, _), do: nil
 
   defp stages?(%{"static" => %{"stat_text" => lines}}, stages) when is_map(lines) do

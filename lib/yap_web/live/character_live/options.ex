@@ -3,12 +3,12 @@ defmodule YapWeb.CharacterLive.Options do
 
   alias Yap.Calculations.{Grants, Mechanics, Objective}
   alias Yap.Calculations.Synergies.Recipes
-  alias Yap.Explore.CharacterPlan.{Draft, Sequences, Style}
+  alias Yap.Explore.CharacterPlan.{Candidates, Directions, Draft, Sequences, Style}
   alias YapWeb.ExploreLive.{ItemRules, Passives, Results}
   alias YapWeb.GameTips
 
   @limit 6
-  @slots ~w(main1 off1 helmet body gloves boots amulet ring1 ring2 belt)
+  @slots ~w(main1 off1 main2 off2 helmet body gloves boots amulet ring1 ring2 belt)
   @external_resource Path.expand("../../../../assets/js/hooks/goal_synonyms.json", __DIR__)
   @synonyms @external_resource |> File.read!() |> JSON.decode!()
 
@@ -301,12 +301,21 @@ defmodule YapWeb.CharacterLive.Options do
     passives = Passives.context(ctx.tree, ctx.draft.class, choice.plan, choice.goal)
 
     branches =
-      for node <- choice.branches, into: %{} do
-        {node.key, Passives.describe(passives, node.key, choice.plan["allocated"][node.key]).tip}
+      for node <- choice.branches do
+        entry = Passives.describe(passives, node.key, choice.plan["allocated"][node.key])
+        label = if entry.choice, do: "#{node.name} · #{entry.choice}", else: node.name
+        {node.key, label, entry.tip}
       end
 
     revision = ctx.draft.gem_revision
     references = Passives.references(passives, "1", revision)
+
+    references =
+      if choice.swap do
+        Map.merge(Passives.references(passives, "2", revision), references)
+      else
+        references
+      end
 
     references =
       case choice.direction do
@@ -314,10 +323,18 @@ defmodule YapWeb.CharacterLive.Options do
         _ -> references
       end
 
-    case choice.squire do
-      nil -> {branches, references}
-      squire -> {branches, Map.put(references, squire.name, GameTips.gem(revision, squire.attack))}
-    end
+    references =
+      case choice.squire do
+        nil -> references
+        squire -> Map.put(references, squire.name, GameTips.gem(revision, squire.attack))
+      end
+
+    # Keep both option tooltips in a comparison, even if the passive
+    # name is the same on the two trees.
+    references = for {_, label, tip} <- branches, into: references, do: {label, tip}
+    tips = Map.new(branches, fn {key, _, tip} -> {key, tip} end)
+    labels = for {_, label, _} <- branches, do: label
+    {tips, labels, references}
   end
 
   def selections(%{draft: draft} = ctx) do
@@ -376,12 +393,39 @@ defmodule YapWeb.CharacterLive.Options do
         :early -> "Finished early"
         :timeout -> "Time limit reached. Showing the best results so far"
         reason when reason in [:interrupted, :database] -> "Search interrupted. Showing the best results so far"
+        nil when p.compared < p.candidates -> "Shortlist ready"
         nil -> "Search complete"
       end
 
     gain = if p.improved == 1, do: "1 improvement", else: "#{p.improved} improvements"
     failures = if p.failures > 0, do: "Some alternatives couldn’t be checked"
-    [status, duration(ms), if(p.checked > 0, do: gain), failures] |> Enum.reject(&is_nil/1) |> Enum.join(" · ")
+
+    [status, duration(ms), comparisons(p), if(p.checked > 0, do: gain), failures]
+    |> Enum.reject(&is_nil/1)
+    |> Enum.join(" · ")
+  end
+
+  def comparisons(%{candidates: 0}), do: nil
+  def comparisons(%{candidates: 1}), do: nil
+  def comparisons(p), do: "#{p.compared} of #{p.candidates} combinations checked"
+
+  def budget(%{budget: b, swap: swap}) do
+    spent =
+      if swap do
+        used = b.passive + max(swap.spent["1"], swap.spent["2"])
+        "#{used} / #{b.limit} points · #{b.passive} shared · #{swap.spent["1"]} Set I · #{swap.spent["2"]} Set II"
+      else
+        "#{b.passive} / #{b.limit} shared"
+      end
+
+    "#{spent} · #{b.ascendancy} / #{b.ascendancy_limit} Ascendancy"
+  end
+
+  def benefits(swap, set) do
+    swap.measures[set].benefits
+    |> Enum.reject(fn {_, value} -> value == 0 end)
+    |> Enum.sort()
+    |> Results.benefits()
   end
 
   def remaining(budget) do
@@ -391,14 +435,13 @@ defmodule YapWeb.CharacterLive.Options do
     end
   end
 
-  def open_points(%{budget: budget}) when budget.ascendancy_limit - budget.ascendancy == 1 do
-    "Keep it for the next branch or choose a nearby passive in the editor."
-  end
-
   def open_points(%{plan: plan}) do
     nodes = plan["allocated"]
 
     case plan["ascendancy"] do
+      "Witch2" when is_map_key(nodes, "56349") and not is_map_key(nodes, "8415") ->
+        "Chaos Inoculation leaves one Life. Sanguimancy would add a Life cost to skills."
+
       "Witch2" when not is_map_key(nodes, "8415") ->
         "Sanguimancy unlocks this branch for free and adds a base life cost to skills. Pin it to plan with that cost."
 
@@ -427,7 +470,7 @@ defmodule YapWeb.CharacterLive.Options do
         "Unnamed Heartwood is useful with a totem. Pin another passive if you have a different setup in mind."
 
       _ ->
-        "Pin another passive or choose how to spend them in the editor."
+        "No more reviewed paths fit these choices. Check the remaining passives in the editor."
     end
   end
 
@@ -435,18 +478,131 @@ defmodule YapWeb.CharacterLive.Options do
     for {choice, index} <- Enum.with_index(choices) do
       dir = choice.direction
       uniques = for {_, "unique:" <> _ = key} <- Enum.sort(choice.equipment.ids), do: ctx.picker.items[key].summary.name
-      {branch_tips, references} = tips(ctx, choice)
+      {branch_tips, branches, references} = tips(ctx, choice)
 
       %{
         index: index,
         id: choice.plan["id"],
+        family: if(Directions.automatic?(ctx.draft), do: Candidates.family(dir), else: Candidates.focused_family(dir)),
+        enabler: ctx.tree.nodes[dir[:enabler]]["name"],
+        points: choice.budget.ascendancy,
+        branches: branches,
+        skills: for(row <- choice.plan["skills"] || [], do: ctx.gems[row["id"]]["name"]),
+        supports:
+          for(row <- choice.plan["skills"] || [], key <- row["supports"], uniq: true, do: ctx.gems[key]["name"]),
+        swap: not is_nil(choice.swap),
         title: dir.title,
         branch: dir.branch,
         optional: choice.optional,
         uniques: uniques,
+        priorities: for(w <- weights(choice.goal.weights), do: "#{w.label} #{w.value}/10"),
+        passives: ordinary_passives(ctx.tree, choice.plan),
         branch_tips: branch_tips,
         references: references
       }
+    end
+  end
+
+  defp ordinary_passives(tree, plan) do
+    for {set, nodes} <- Map.put(plan["sets"] || %{}, :shared, plan["allocated"]),
+        {key, value} <- nodes,
+        is_nil(tree.nodes[key]["ascendancyId"]),
+        into: MapSet.new(),
+        do: {set, key, value}
+  end
+
+  # Selection uses the original server ID even when a family moves or
+  # the player is comparing a version other than its leading result.
+  def groups(directions, index) do
+    grouped = Enum.group_by(directions, & &1.family)
+    selected = Enum.fetch!(directions, index)
+    versions = grouped[selected.family]
+
+    headers =
+      for first <- Enum.uniq_by(directions, & &1.family) do
+        dir = if first.family == selected.family, do: selected, else: first
+        Map.put(dir, :count, length(grouped[first.family]))
+      end
+
+    versions = labels(versions)
+    {headers, versions, differences(versions, selected)}
+  end
+
+  defp differences([], _), do: nil
+  defp differences([%{id: key} | _], %{id: key}), do: nil
+
+  defp differences([first | _], selected) do
+    fields = [
+      skills: "Skills",
+      supports: "Supports",
+      branches: "Ascendancy",
+      uniques: "Uniques",
+      priorities: "Tree priorities"
+    ]
+
+    lines =
+      for {key, label} <- fields,
+          before = first[key],
+          after_change = selected[key],
+          adds = after_change -- before,
+          drops = before -- after_change,
+          adds != [] or drops != [] do
+        {label, adds, drops}
+      end
+
+    added = MapSet.size(MapSet.difference(selected.passives, first.passives))
+    removed = MapSet.size(MapSet.difference(first.passives, selected.passives))
+
+    if lines != [] or selected.swap != first.swap or first.points != selected.points or added + removed > 0 do
+      %{
+        title: first.label,
+        added: added,
+        removed: removed,
+        references: Map.merge(first.references, selected.references),
+        lines: lines,
+        swap_changed: selected.swap != first.swap,
+        points: first.points
+      }
+    end
+  end
+
+  defp labels([_]), do: []
+
+  defp labels(versions) do
+    parts = fn dir -> String.split(dir.title, " · ") end
+    common = Enum.filter(parts.(hd(versions)), fn part -> Enum.all?(versions, &(part in parts.(&1))) end)
+
+    enabler =
+      Enum.find_value(versions, fn dir ->
+        if dir.enabler in parts.(dir) and dir.enabler not in common, do: dir.enabler
+      end)
+
+    split = Enum.any?(versions, & &1.swap)
+    shared = Enum.filter(hd(versions).uniques, fn name -> Enum.all?(versions, &(name in &1.uniques)) end)
+
+    for dir <- versions do
+      label =
+        case parts.(dir) -- common do
+          [] when not dir.swap and split ->
+            "Single set"
+
+          [] when is_nil(dir.enabler) and is_binary(enabler) ->
+            if enabler in dir.branches, do: "Standard", else: "Without " <> enabler
+
+          [] when dir.uniques != [] ->
+            case dir.uniques -- shared do
+              [] -> "Standard"
+              names -> Enum.join(names, ", ")
+            end
+
+          [] ->
+            "No unique needed"
+
+          rest ->
+            Enum.join(rest, " · ")
+        end
+
+      Map.put(dir, :label, label)
     end
   end
 
@@ -454,11 +610,15 @@ defmodule YapWeb.CharacterLive.Options do
     for row <- choice.plan["skills"] || [] do
       %{
         skill: skill(ctx.gems[row["id"]], row["id"]),
+        set: if(choice.swap, do: skill_set(row["set"])),
         required: row["id"] in ctx.draft.skills,
         supports: for(id <- row["supports"], do: skill(ctx.gems[id], id))
       }
     end
   end
+
+  defp skill_set("all"), do: "Both sets"
+  defp skill_set(set), do: "Set " <> Results.numeral(set)
 
   def targets(%{picker: picker, draft: draft}, choice) do
     for slot <- @slots, target = choice.plan["gear"][slot] do
@@ -467,7 +627,7 @@ defmodule YapWeb.CharacterLive.Options do
 
       %{
         slot: slot,
-        label: Results.slot_name(slot),
+        label: slot_name(slot, choice.swap),
         item: item.summary,
         unique: String.starts_with?(target["item"], "unique:"),
         exact: Map.has_key?(choice.equipment.ids, slot),
@@ -479,10 +639,17 @@ defmodule YapWeb.CharacterLive.Options do
     end
   end
 
-  def allocated(ctx, choice) do
+  defp slot_name(slot, %{}) when slot in ~w(main1 main2 off1 off2) do
+    Results.slot_name(slot) <> " · Set " <> Results.numeral(String.last(slot))
+  end
+
+  defp slot_name(slot, _), do: Results.slot_name(slot)
+
+  def allocated(ctx, choice, set) do
     passives = Passives.context(ctx.tree, ctx.draft.class, choice.plan, choice.goal)
 
     choice.plan["allocated"]
+    |> Map.merge(choice.plan["sets"][set] || %{})
     |> Enum.map(fn {key, value} -> Passives.describe(passives, key, value) end)
     |> Enum.sort_by(&{&1.type, &1.name, &1.key})
   end
@@ -495,11 +662,11 @@ defmodule YapWeb.CharacterLive.Options do
     end)
   end
 
-  def preview(choice, inspected, index, focus) do
+  def preview(choice, inspected, index, focus, set) do
     JSON.encode!(%{
       direction: choice.plan["id"],
       plan: Map.take(choice.plan, ~w(allocated sets ascendancy)),
-      set: "1",
+      set: set,
       added: [],
       removed: [],
       previous: [],
@@ -570,6 +737,7 @@ defmodule YapWeb.CharacterLive.Options do
     do: "Couldn’t fit the skills and required items on set I. Check weapon types and occupied slots."
 
   def message(:equipment), do: "Couldn’t meet the equipment requirements. Adjust the target level or item rules."
+  def message(:specialization), do: "No useful split between the two weapon trees fits this point allowance."
   def message(:unverified_item), do: "This item has unverified requirements. Remove it from required items."
   def message(:running), do: "You already have a search in progress."
   def message(:saving), do: "Another tab is saving this search. Wait for it to finish."

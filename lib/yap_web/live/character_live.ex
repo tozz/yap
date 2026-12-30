@@ -158,7 +158,7 @@ defmodule YapWeb.CharacterLive do
   end
 
   def handle_event(event, _, %{assigns: %{job: job}} = socket)
-      when not is_nil(job) and event not in ~w(choose inspect uninspect allocated), do: {:noreply, socket}
+      when not is_nil(job) and event not in ~w(choose show-set inspect uninspect allocated), do: {:noreply, socket}
 
   def handle_event("recover-draft", _, %{assigns: %{search_id: id}} = socket) when is_binary(id), do: {:noreply, socket}
 
@@ -296,9 +296,9 @@ defmodule YapWeb.CharacterLive do
 
   def handle_event("choose", %{"id" => id}, socket) do
     case Enum.find(socket.assigns.directions, &(&1.id == id)) do
-      nil -> {:noreply, socket}
-      %{index: index} when index == socket.assigns.index -> {:noreply, assign(socket, picked: true)}
-      option -> {:noreply, socket |> assign(picked: true) |> select(option.index)}
+      nil -> {:noreply, recover_pick(socket, id)}
+      %{index: index} when index == socket.assigns.index -> {:noreply, pick(socket)}
+      option -> {:noreply, socket |> select(option.index) |> pick()}
     end
   end
 
@@ -317,21 +317,34 @@ defmodule YapWeb.CharacterLive do
     {:noreply, assign(socket, progression: not socket.assigns.progression)}
   end
 
-  def handle_event("allocated", _, %{assigns: %{selected: %{} = choice, allocated: entries}} = socket) do
-    nodes = if is_nil(entries), do: Options.allocated(context(socket), choice)
-    {:noreply, assign(socket, allocated: nodes)}
-  end
+  def handle_event(
+        event,
+        %{"id" => id, "set" => set} = params,
+        %{assigns: %{selected: %{} = choice} = s} = socket
+      )
+      when event in ~w(allocated inspect uninspect show-set) and is_binary(id) and set in ~w(1 2) and
+             (event == "show-set" or s.weapon_set == set) do
+    # Until a version is picked the search can promote a new leader
+    # between a render and a click. Only the search can restore that
+    # earlier result. Never redirect a stale click to the new tree.
+    socket =
+      if event != "uninspect" and id != choice.plan["id"] and not s.picked and match?({:directions, _}, s.job) do
+        recover_pick(socket, id)
+      else
+        socket
+      end
 
-  def handle_event("inspect", %{"key" => key} = params, %{assigns: %{selected: %{} = choice}} = socket)
-      when is_binary(key) and byte_size(key) <= 20 do
-    ctx = context(socket)
-    passives = Passives.context(ctx.tree, ctx.draft.class, choice.plan, choice.goal)
-    inspected = Passives.inspect_node(passives, key, choice.plan, "1")
-    focus = if params["focus"] == "true" && inspected, do: inspected.socket
-    {:noreply, project(socket, inspected, focus)}
-  end
+    case socket.assigns do
+      %{selected: %{plan: %{"id" => ^id}, swap: %{}}, progression: false} when event == "show-set" ->
+        {:noreply, socket |> pick() |> show_set(set) |> project(nil)}
 
-  def handle_event("uninspect", _, %{assigns: %{selected: %{}}} = socket), do: {:noreply, project(socket, nil)}
+      %{selected: %{plan: %{"id" => ^id}}, weapon_set: ^set} ->
+        {:noreply, preview_action(socket, event, params)}
+
+      _ ->
+        {:noreply, socket}
+    end
+  end
 
   def handle_event("save", %{"name" => names}, %{assigns: %{selected: %{} = choice} = s} = socket)
       when is_map(names) do
@@ -345,6 +358,24 @@ defmodule YapWeb.CharacterLive do
   end
 
   def handle_event(_, _, socket), do: {:noreply, socket}
+
+  defp preview_action(%{assigns: s} = socket, "allocated", _) do
+    nodes = if is_nil(s.allocated), do: Options.allocated(context(socket), s.selected, s.weapon_set)
+    socket |> pick() |> assign(allocated: nodes)
+  end
+
+  defp preview_action(%{assigns: %{selected: choice}} = socket, "inspect", %{"key" => key} = params)
+       when is_binary(key) and byte_size(key) <= 20 do
+    ctx = context(socket)
+    passives = Passives.context(ctx.tree, ctx.draft.class, choice.plan, choice.goal)
+    inspected = Passives.inspect_node(passives, key, choice.plan, socket.assigns.weapon_set)
+    focus = if params["focus"] == "true" && inspected, do: inspected.socket
+    socket = if inspected, do: pick(socket), else: socket
+    project(socket, inspected, focus)
+  end
+
+  defp preview_action(socket, "uninspect", _), do: project(socket, nil)
+  defp preview_action(socket, _, _), do: socket
 
   defp edit(socket, action, next \\ :edit) do
     s = socket.assigns
@@ -505,6 +536,12 @@ defmodule YapWeb.CharacterLive do
       fallback: nil,
       choices: [],
       directions: [],
+      groups: [],
+      versions: [],
+      differences: nil,
+      weapon_set: "1",
+      active_encounter: nil,
+      active_branches: [],
       targets: [],
       issues: [],
       inspected: nil,
@@ -628,17 +665,58 @@ defmodule YapWeb.CharacterLive do
     end
   end
 
-  defp update_search(socket, job) do
+  # LiveView can process the next report before the click from the
+  # previous render. Restore only a choice verified by this search.
+  defp recover_pick(%{assigns: %{job: {:directions, search}} = s} = socket, id) do
+    with :ok <- Searches.keep(s.current_scope, search, id),
+         {:ok, job} <- Searches.get(s.current_scope, search),
+         updated = update_search(socket, job),
+         %{index: index} <- Enum.find(updated.assigns.directions, &(&1.id == id)) do
+      updated |> select(index) |> assign(picked: true)
+    else
+      _ -> expired_pick(socket)
+    end
+  end
+
+  defp recover_pick(socket, _), do: expired_pick(socket)
+
+  defp expired_pick(socket) do
+    put_flash(socket, :error, "That version has left the shortlist. Choose a version from the latest results.")
+  end
+
+  defp pick(%{assigns: %{job: nil}} = socket), do: assign(socket, picked: true)
+
+  defp pick(%{assigns: s} = socket) do
+    case Searches.keep(s.current_scope, s.search_id, s.selected.plan["id"]) do
+      :ok -> assign(socket, picked: true)
+      {:error, _} -> expired_pick(socket)
+    end
+  end
+
+  defp update_search(%{assigns: s} = socket, job) do
+    # A progress message can already be in the mailbox when the player
+    # makes a selection. Use the retained view if that message lost it.
+    job =
+      if s.picked && s.selected && job.result &&
+           not Enum.any?(job.result.choices, &(&1.plan["id"] == s.selected.plan["id"])) do
+        case Searches.get(s.current_scope, job.id) do
+          {:ok, latest} -> latest
+          _ -> job
+        end
+      else
+        job
+      end
+
     report = job |> Map.take([:status, :elapsed, :progress, :reason]) |> Map.put(:finishable, Job.finishable?(job))
     socket = assign(socket, report: report)
 
     case job.result do
       nil -> socket
-      result -> show_choices(socket, result)
+      result -> show_choices(socket, result, job.kept)
     end
   end
 
-  defp show_choices(%{assigns: s} = socket, result) do
+  defp show_choices(%{assigns: s} = socket, result, kept) do
     choices = Enum.sort_by(result.choices, & &1.optional)
     socket = assign(socket, issues: result.issues, fallback: result.fallback)
 
@@ -649,22 +727,37 @@ defmodule YapWeb.CharacterLive do
       socket = assign(socket, choices: choices, directions: directions)
 
       index =
-        if s.selected && (s.picked || s.inspected || s.allocated) do
-          Enum.find_index(choices, &(&1.plan["id"] == s.selected.plan["id"]))
+        cond do
+          s.selected && (s.picked || s.inspected || s.allocated) ->
+            current = Enum.at(s.directions, s.index)
+
+            Enum.find_index(directions, &(&1.id == current.id)) ||
+              Enum.find_index(directions, &(&1.family == current.family))
+
+          is_nil(s.selected) and not is_nil(kept) ->
+            Enum.find_index(directions, &(&1.id == kept.plan["id"]))
+
+          true ->
+            nil
         end
 
+      socket = if is_nil(s.selected) and not is_nil(kept), do: assign(socket, picked: true), else: socket
       index = index || 0
 
       if index == s.index && Enum.at(choices, index) == s.selected do
-        socket
+        group_versions(socket, index)
       else
         selected = select(socket, index)
 
-        if s.inspected do
+        if s.inspected && s.selected.plan["id"] == selected.assigns.selected.plan["id"] do
           choice = selected.assigns.selected
           ctx = context(selected)
           passives = Passives.context(ctx.tree, ctx.draft.class, choice.plan, choice.goal)
-          project(selected, Passives.inspect_node(passives, s.inspected.socket, choice.plan, "1"))
+
+          project(
+            selected,
+            Passives.inspect_node(passives, s.inspected.socket, choice.plan, selected.assigns.weapon_set)
+          )
         else
           selected
         end
@@ -672,12 +765,25 @@ defmodule YapWeb.CharacterLive do
     end
   end
 
+  defp group_versions(socket, index) do
+    {groups, versions, differences} = Options.groups(socket.assigns.directions, index)
+    assign(socket, groups: groups, versions: versions, differences: differences)
+  end
+
   defp select(socket, index) do
     choice = Enum.fetch!(socket.assigns.choices, index)
     ctx = context(socket)
     direction = Enum.fetch!(socket.assigns.directions, index)
 
+    set =
+      if socket.assigns.selected && socket.assigns.selected.plan["id"] == choice.plan["id"] do
+        socket.assigns.weapon_set
+      else
+        "1"
+      end
+
     socket
+    |> group_versions(index)
     |> assign(
       index: index,
       selected: choice,
@@ -685,19 +791,25 @@ defmodule YapWeb.CharacterLive do
       stage_edits: Map.put_new(socket.assigns.stage_edits, choice.plan["id"], %{name: choice.plan["name"]}),
       branch_tips: direction.branch_tips,
       references: direction.references,
-      allocated: if(socket.assigns.allocated, do: Options.allocated(ctx, choice)),
       ticket: Ecto.UUID.generate(),
       targets: Options.targets(ctx, choice),
       links: Options.skills(ctx, choice),
       weights: Options.weights(choice.goal.weights),
       error: nil
     )
+    |> show_set(set)
     |> project(nil)
+  end
+
+  defp show_set(%{assigns: %{selected: choice}} = socket, set) do
+    view = if set == "1", do: choice, else: choice.swap
+    nodes = if socket.assigns.allocated, do: Options.allocated(context(socket), choice, set)
+    assign(socket, weapon_set: set, active_encounter: view.encounter, active_branches: view.branches, allocated: nodes)
   end
 
   defp project(socket, inspected, focus \\ nil) do
     s = socket.assigns
-    assign(socket, inspected: inspected, preview: Options.preview(s.selected, inspected, s.index, focus))
+    assign(socket, inspected: inspected, preview: Options.preview(s.selected, inspected, s.index, focus, s.weapon_set))
   end
 
   defp added?("focus", key, d), do: key == Draft.target(d)

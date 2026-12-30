@@ -719,7 +719,7 @@ defmodule YapWeb.FinderTest do
   end
 
   @tag :no_skills
-  test "complete a tree without pins, then inspect and require an affordable Ascendancy step", %{view: view} do
+  test "complete a tree without pins, then exchange an optional Ascendancy point", %{view: view} do
     view |> element("#clear-route") |> render_click()
     view |> element("#plan-tree") |> render_click()
     assert has_element?(view, "#plan-tree[aria-pressed=true]")
@@ -737,9 +737,11 @@ defmodule YapWeb.FinderTest do
     assert has_element?(view, "#route-title", "Best trees found")
     assert has_element?(view, "#preview-complete[aria-pressed=true]", "Best match")
     assert has_element?(view, "#route-controls .summary", "/ 55 shared")
-    assert has_element?(view, "#route-controls .summary", "2 / 3 Ascendancy")
-    assert has_element?(view, "#tree-balance", "1 point left in Ascendancy")
+    assert has_element?(view, "#route-controls .summary", "3 / 3 Ascendancy")
+    refute has_element?(view, "#tree-balance", "point left in Ascendancy")
     assert has_element?(view, "#ascendancy-options", "Critical Hits against Unique Targets")
+    assert has_element?(view, "#ascendancy-49159 .price", "swap 1")
+    assert projection(view)["plan"]["allocated"]["43404"]
     refute projection(view)["plan"]["allocated"]["49159"]
     view |> element("#ascendancy-49159") |> render_click()
     assert projection(view)["focus"] == "49159"
@@ -747,6 +749,7 @@ defmodule YapWeb.FinderTest do
     assert has_element?(view, "#required-49159")
     generate(view)
     assert projection(view)["plan"]["allocated"]["49159"]
+    refute projection(view)["plan"]["allocated"]["43404"]
     refute has_element?(view, "#ascendancy-options")
     assert has_element?(view, "#route-controls .summary", "3 / 3 Ascendancy")
     view |> element("#edit-route") |> render_click()
@@ -773,7 +776,7 @@ defmodule YapWeb.FinderTest do
     assert projection(view)["plan"]["ascendancy"] == "Shadow1"
     assert has_element?(view, "#route_ascendancy_points option[selected][value='8']")
     generate(view)
-    assert has_element?(view, "#route-controls .summary", "2 / 8 Ascendancy")
+    assert has_element?(view, "#route-controls .summary", "8 / 8 Ascendancy")
     assert projection(view)["plan"]["allocated"]["42596"]
     assert projection(view)["plan"]["allocated"]["49159"]
     view |> element("#route-replace") |> render_click()
@@ -843,7 +846,7 @@ defmodule YapWeb.FinderTest do
     assert has_element?(view, "#ascendancy-purchases", "Poison Damage")
     refute has_element?(view, "#ascendancy-purchases", "Lethal Venom")
     assert has_element?(view, "#decision-22050", "+30% faster poison")
-    assert has_element?(view, "#decision-22050", "+1 pt")
+    assert has_element?(view, "#decision-22050", "1 pt · swap 1")
     refute projection(view)["plan"]["allocated"]["22050"]
     view |> element("#decision-22050") |> render_click()
     assert has_element?(view, "#route-socket", "Cannot inflict")
@@ -877,7 +880,7 @@ defmodule YapWeb.FinderTest do
     refute has_element?(view, "#passive-results button", "Herald of the Dreamer")
   end
 
-  test "reviewing Formative Years offers its skills without assuming one", ctx do
+  test "a player can replace the proposed Formative Years skill without losing the attack bonus", ctx do
     %{scope: scope, conn: conn} = ctx
     {:ok, tree} = Yap.Trees.fetch(shadow()["revision"])
     ws = workspace(scope, Builds.Plan.new(tree, "Duelist", false))
@@ -890,18 +893,18 @@ defmodule YapWeb.FinderTest do
     |> render_change()
 
     generate(view)
-    assert has_element?(view, "#decision-30726", "Formative Years")
-    assert has_element?(view, "#decision-30726", "Leads to +15% attack damage")
-    view |> element("#decision-30726") |> render_click()
+    assert projection(view)["plan"]["allocated"]["30726"] == "52303"
+    assert has_element?(view, "#route-branches", "Formative Years")
+    view |> element("#route-branches [phx-value-key='30726']") |> render_click()
     assert projection(view)["required"] == []
     refute has_element?(view, "#require-node")
     assert has_element?(view, "#route-socket .option", "Blood of the Arena")
-    view |> element("#route-socket .option", "Sand of the Dunes") |> render_click()
+    view |> element("#route-socket .option", "Blood of the Arena") |> render_click()
     assert projection(view)["required"] == ["30726"]
     generate(view)
-    assert projection(view)["plan"]["allocated"]["30726"] == "52303"
+    assert projection(view)["plan"]["allocated"]["30726"] == "49529"
     assert projection(view)["plan"]["allocated"]["27144"]
-    assert has_element?(view, "#ascendancy-purchases", "Sand of the Dunes")
+    assert has_element?(view, "#ascendancy-purchases", "Blood of the Arena")
   end
 
   test "clearing pins leaves exclusions in force", %{view: view} do
@@ -927,7 +930,9 @@ defmodule YapWeb.FinderTest do
     selected = projection(view)["plan"]["allocated"]
     assert selected["49159"]
     assert selected["22050"]
-    assert has_element?(view, "#tree-balance", "points left")
+    assert has_element?(view, "#route-controls .summary", "108 / 108 shared")
+    assert has_element?(view, "#route-controls .summary", "8 / 8 Ascendancy")
+    refute has_element?(view, "#tree-balance", "points left")
     assert has_element?(view, "#route-sources", "Critical Hits against Unique Targets")
     view |> element("#route-copy") |> render_click()
     assert has_element?(view, "#confirm-route", "Act 2")
@@ -1100,7 +1105,12 @@ defmodule YapWeb.FinderTest do
     assert has_element?(view, "#combat-route-form")
     assert has_element?(view, "#combat-route .pair", "Set I")
     view |> with_target("#combat-route") |> render_click("dismiss", %{})
-    assert has_element?(view, "#preview-complete .cost", "−6")
+    # Keep the extra passive point and refund only the third-set grant
+    # plus four weapon-set purchases. The new shared node costs one.
+    assert preview["plan"]["allocated"]["34463"]
+    refute preview["plan"]["allocated"]["50042"]
+    assert has_element?(view, "#route-controls .summary", "20 / 20 shared")
+    assert has_element?(view, "#preview-complete .cost", "−5")
     assert "59915" in preview["added"]
     refute "59915" in preview["removed"]
     assert "8478" in preview["removed"]

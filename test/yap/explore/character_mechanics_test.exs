@@ -110,7 +110,7 @@ defmodule Yap.Explore.CharacterMechanicsTest do
     {:ok, ws} = Explore.change(scope, Fixture.workspace(scope), {:spare, nil, fire, "main1", :current, "1"})
     [copy] = Map.keys(ws.items)
 
-    for draft <- [d, %{d | pins: %{"18684" => true}}] do
+    for draft <- [d, %{d | pins: %{"18684" => true}}, %{d | skills: ~w(SkillGemWhirlingBlades SkillGemRagingSpirits)}] do
       assert {:ok, result} = CharacterPlan.plan(scope, draft)
       assert c = discovered(result, :extra_knives), inspect(result.issues)
       assert c.equipment.copies["main1"] == copy and c.equipment.ids["off1"] == shield
@@ -119,6 +119,14 @@ defmodule Yap.Explore.CharacterMechanicsTest do
       refute c.plan["notes"] =~ "build Pin"
       refute Map.has_key?(c.goal.weights, :physical_damage)
       assert Enum.find(c.encounter.results, &(&1.key == :eclipse)).facts.uptime > 0
+
+      if draft.skills != [] do
+        assert Enum.any?(
+                 c.encounter.results,
+                 &match?(%{facts: %{opportunity: true, pair: %{event: :raging_spirits}}}, &1)
+               )
+      end
+
       assert {:ok, _} = CharacterPlan.save(scope, draft, c, "Dagger and shield")
     end
   end
@@ -181,6 +189,8 @@ defmodule Yap.Explore.CharacterMechanicsTest do
     {:ok, d} = Draft.change(scope, d, {:rule, {:require, "unique:112"}})
     assert {:ok, result} = CharacterPlan.plan(scope, d)
     assert c = discovered(result, :self_cast_curse)
+    assert hd(result.choices) == c
+    assert Enum.all?(result.choices, &(&1.optional and "unique:112" in &1.equipment.drops))
     assert c.optional and c.equipment.drops == ["unique:112"]
     refute "SupportGemFocusedCurse" in hd(c.plan["skills"])["supports"]
     assert {:error, :drop_only} = CharacterPlan.save(scope, d, c, "Conditional")
@@ -194,8 +204,13 @@ defmodule Yap.Explore.CharacterMechanicsTest do
     assert c = discovered(result, :linked_fire), inspect(result.issues)
     assert c.plan["allocated"]["52006"]
     assert Enum.all?(Map.keys(pins), &c.plan["allocated"][&1])
+    assert {:ok, saved} = CharacterPlan.save(scope, d, c, "Required pins")
+    assert {:ok, ws} = Yap.Explore.open(scope, saved)
+    assert {:ok, tree} = Yap.Trees.fetch(ws.plan["revision"])
+    expected = Map.put(pins, "52006", true)
+    assert {%{pins: ^expected}, false} = Yap.Explore.Goals.restore(tree, d.class, ws.plan, ws.goals)
+    assert c.goal.pins == expected
     refute c.goal.pins["8791"]
-    assert {:ok, _} = CharacterPlan.save(scope, d, c, "Required pins")
   end
 
   test "switching the player's weapon keeps the Squire's link instructions", %{scope: scope} do
@@ -227,8 +242,12 @@ defmodule Yap.Explore.CharacterMechanicsTest do
     assert %{reason: {:blocked, reason}} = Enum.find(result.issues, &String.contains?(&1.title, "Imminent Doom"))
     assert reason =~ "Despair"
     assert reason =~ "one maximum Life"
-    assert choice = Enum.find(result.choices, &(&1.direction.title == "Spark"))
-    assert {:ok, _} = CharacterPlan.save(scope, d, choice, "Mana instead")
+    assert result.choices != []
+    assert Enum.all?(result.choices, &is_nil(&1.plan["allocated"]["8415"]))
+    requested = %{d | skills: ["SkillGemSpark"]}
+    assert {:ok, %{choices: [choice | _]}} = CharacterPlan.plan(scope, requested)
+    assert Enum.any?(choice.plan["skills"], &(&1["id"] == "SkillGemSpark"))
+    assert {:ok, _} = CharacterPlan.save(scope, requested, choice, "Mana instead")
   end
 
   test "Blood Magic and one maximum Life also rule out unpayable fallback skills", %{scope: scope} do
@@ -236,9 +255,13 @@ defmodule Yap.Explore.CharacterMechanicsTest do
     d = %{d | scenario: :boss, pins: %{"56349" => true, "51749" => true}}
     assert {:ok, result} = CharacterPlan.plan(scope, d)
     assert result.choices == []
-    assert Enum.any?(result.issues, &match?(%{title: "Spark", reason: {:blocked, _}}, &1))
+    assert Enum.any?(result.issues, &match?(%{reason: {:blocked, _}}, &1))
 
-    for {style, skill} <- [{"caster", "SkillGemBonestorm"}, {"melee", "SkillGemRollingSlam"}] do
+    for {style, skill} <- [
+          {"caster", "SkillGemSpark"},
+          {"caster", "SkillGemBonestorm"},
+          {"melee", "SkillGemRollingSlam"}
+        ] do
       draft = %{d | style: style, skills: [skill]}
       assert {:ok, %{choices: [], issues: [%{reason: {:blocked, reason}} | _]}} = CharacterPlan.plan(scope, draft)
       assert reason =~ "one maximum Life"

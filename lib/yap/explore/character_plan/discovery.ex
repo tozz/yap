@@ -8,12 +8,12 @@ defmodule Yap.Explore.CharacterPlan.Discovery do
   allocated providers, sockets and encounter. Nothing is auto-equipped.
   """
   alias Yap.Calculations.Mechanics.{Index, Uses}
-  alias Yap.Calculations.{Profiles, Progression, SkillRole}
+  alias Yap.Calculations.{Objective, Profiles, Progression, SkillRole}
   alias Yap.Gems.Scaling
-  alias Yap.Explore.CharacterPlan.Granted
+  alias Yap.Explore.CharacterPlan.{Granted, Partnerships}
 
   def suggestions(
-        %{draft: %{ascendancy: asc, ascendancy_points: n, skills: [], synergy: nil, mechanic: nil, grant: nil} = d} =
+        %{draft: %{ascendancy: asc, ascendancy_points: n, synergy: nil, mechanic: nil, grant: nil} = d} =
           ctx
       )
       when is_binary(asc) and n >= 2 do
@@ -25,7 +25,7 @@ defmodule Yap.Explore.CharacterPlan.Discovery do
     if focus && is_nil(d.style) do
       []
     else
-      index = Index.load(ctx)
+      index = Map.get_lazy(ctx, :index, fn -> Index.load(ctx) end)
       excluded = Enum.map(d.availability.excluded, &{:unique, &1})
       required = Enum.map(d.availability.required, &{:unique, &1})
       pins = for {key, _} <- d.pins, kind <- [:passive, :ascendancy], do: {kind, key}
@@ -33,15 +33,26 @@ defmodule Yap.Explore.CharacterPlan.Discovery do
 
       index
       |> Index.chains(opts)
+      |> Enum.concat(conditional_paths(index, opts))
       |> Enum.flat_map(&with_branch(index, &1, opts))
       |> Enum.flat_map(&direction(ctx, index, &1, opts))
+      |> Enum.filter(&(d.skills == [] or Enum.any?(&1.skills, fn key -> key in d.skills end)))
       |> Enum.filter(&(is_nil(focus) or focus.key in &1.discovery.pins))
       |> Enum.sort_by(&rank(ctx, &1))
-      |> Enum.uniq_by(&{&1.discovery.effect, &1.discovery.items})
+      |> Enum.uniq_by(&{&1.discovery.effect, &1.discovery.sources, &1.skills, &1.links})
     end
   end
 
   def suggestions(_), do: []
+
+  # A chance to leave a patch is an independent proposal. Make the
+  # assumption only for this receiver, never in the reliable event graph.
+  defp conditional_paths(index, opts) do
+    for path <- Index.paths(index, :conditional_jagged_ground, opts),
+        [receiver] <- Index.paths(index, :ground_eruption, Keyword.put(opts, :available, [:jagged_ground])),
+        :jagged_ground in receiver.consumes,
+        do: path ++ [receiver]
+  end
 
   # A branch can improve an already functional chain. Keep such a bonus
   # distinct from the events required to start it. A chance to trigger
@@ -70,7 +81,10 @@ defmodule Yap.Explore.CharacterPlan.Discovery do
     tags = Enum.flat_map(dir.skills, &ctx.gems[&1]["tags"])
 
     shared = for key <- dir.links, tag <- ctx.gems[key]["tags"], tag in tags, do: tag
-    optional = if dir.discovery.effect == :ground_eruption, do: length(dir.discovery.items), else: 0
+
+    optional =
+      if dir.discovery.effect in [:ground_eruption, :conditional_eruption], do: length(dir.discovery.items), else: 0
+
     {-required, optional, -length(shared), -length(dir.discovery.sources), dir.discovery.sources}
   end
 
@@ -89,35 +103,69 @@ defmodule Yap.Explore.CharacterPlan.Discovery do
   defp ground(ctx, index, path, opts) do
     # Compare an optional weapon separately. A second Aftershock is
     # not a reason to discard the original weapon, or count two hits.
+    # A hit makes Heavy Stun worth testing. Recheck the attack on the
+    # finished character before showing a trigger as available.
+    more = extensions(ctx, index, path, Keyword.put(opts, :available, [:heavy_stun]))
+
     extras =
-      for %{source: {:unique, _}} = item <- extensions(ctx, index, path, opts),
-          :additional_slam_aftershock in item.produces,
+      for %{source: {:unique, _}} = item <- more,
+          Enum.any?(item.produces, &(&1 in [:additional_slam_aftershock, :anchor_drop])),
           do: item
+
+    wave =
+      more
+      |> Enum.filter(&(:additional_aftershock_chance in &1.produces))
+      |> Enum.max_by(& &1.modifies.chance, fn -> nil end)
 
     required = Enum.filter(extras, &(elem(&1.source, 1) in ctx.draft.availability.required))
     options = if required == [], do: [nil | extras], else: required
 
     for %{source: {:skill, _}, owner: :player} = host <- path,
         :aftershock in host.produces,
-        %{source: {:support, _}} = link <- path,
+        link <- path,
         :aftershock in link.requires,
+        chance <- [:conditional_jagged_ground in link.produces],
+        chance or :jagged_ground in link.produces,
+        not chance or ctx.draft.availability.mode == :trade or is_map_key(ctx.owned, elem(link.source, 1)) or
+          elem(link.source, 1) in ctx.draft.availability.required,
         %{source: {:ascendancy, _}} = bonus <- path,
         :aftershock_chance in bonus.produces,
         %{source: {:skill, _}, owner: :totem} = receiver <- [List.last(path)],
-        weapon <- options do
-      title = Enum.map_join([host, link, receiver] ++ List.wrap(weapon), " · ", & &1.name)
+        item <- options do
+      # The gloves replace a terrain link. A weapon can still improve
+      # the player's slam independently of how the patch is created.
+      {support, gloves} = if chance, do: {wave, link}, else: {link, nil}
+      parts = Enum.reject([host, support, receiver, gloves, item], &is_nil/1)
+      title = Enum.map_join(parts, " · ", & &1.name)
+      anchor = item != nil and :anchor_drop in item.produces
 
       notes = [
         "Place #{receiver.name} near the target. Channel #{host.name} for at least one stage and release in the totem’s reach.",
-        "Link #{link.name} to #{host.name}. Its Aftershocks leave Jagged Ground. The totem must slam the patch before it expires.",
-        "#{bonus.name} can add an Aftershock to your own slam. The plan works without that roll.",
-        if weapon do
-          "#{weapon.name} adds one Aftershock to your own slam. Compare this low-level mace with your weapon before switching. More hits and higher damage are not guaranteed."
+        if chance do
+          extra = if wave, do: " Use #{wave.name} for another chance at an Aftershock.", else: ""
+
+          "#{link.name} gives each Slam Aftershock a 10–20% chance to create Jagged Ground. The totem needs a successful roll before it can erupt." <>
+            extra
+        else
+          "Link #{link.name} to #{host.name}. Its Aftershocks leave Jagged Ground. The totem must slam the patch before it expires."
+        end,
+        "#{bonus.name} can add an Aftershock to your own slam.",
+        cond do
+          anchor ->
+            "#{item.name} can trigger Anchor Drop on a Heavy Stun against a rare or unique. Check the delayed hit separately."
+
+          item == nil ->
+            nil
+
+          true ->
+            "#{item.name} adds one Aftershock to your own slam. Compare this low-level mace with your weapon before switching. More hits and higher damage are not guaranteed."
         end
       ]
 
       weights = %{melee_damage: 8, area_of_effect: 6, totem_damage: 6, life_percent: 6, armour_percent: 4}
-      socketed(ctx, :ground_eruption, host, path ++ List.wrap(weapon), title, weights, notes)
+      event = if chance, do: :conditional_eruption, else: :ground_eruption
+      extras = if chance, do: [wave, item], else: [item]
+      socketed(ctx, event, host, path ++ Enum.reject(extras, &is_nil/1), title, weights, notes)
     end
   end
 
@@ -318,13 +366,28 @@ defmodule Yap.Explore.CharacterPlan.Discovery do
     }
   end
 
-  def pin(goal, %{discovery: discovery} = dir) do
-    transfers = for %{source: {:passive, key}} <- dir[:transfers] || [], do: key
-    pins = Enum.reduce(discovery.pins ++ transfers, goal.pins, &Map.put_new(&2, &1, true))
-    %{goal | pins: pins}
+  def pin(goal, %{discovery: discovery}) do
+    %{goal | pins: Enum.reduce(discovery.pins, goal.pins, &Map.put_new(&2, &1, true))}
   end
 
   def pin(goal, _), do: goal
+
+  # Required grants and permissions come first. If an optional transfer
+  # would crowd them out of the saved goals, try the variant without it.
+  def transfer(goal, %{transfers: [_ | _] = extras}) do
+    pins =
+      Enum.reduce(extras, goal.pins, fn %{source: {:passive, key}}, pins ->
+        Map.put_new(pins, key, true)
+      end)
+
+    if pins == goal.pins or map_size(pins) <= Objective.limits().pins do
+      {:ok, %{goal | pins: pins}}
+    else
+      {:error, :limit}
+    end
+  end
+
+  def transfer(goal, _), do: {:ok, goal}
 
   # Without player sockets a saved build resolves its granted skills
   # against the equipment export. A staggered sync is safe only when the
@@ -373,7 +436,8 @@ defmodule Yap.Explore.CharacterPlan.Discovery do
             :self_cast_curse -> dir.skills
             :linked_fire -> [:squire, :holyflame]
             :illusion -> [:illusion, :swarm]
-            :ground_eruption -> [:ground_eruption]
+            :ground_eruption -> [:ground_eruption, :anchor_drop]
+            :conditional_eruption -> [:conditional_eruption, :anchor_drop]
           end
 
         case Enum.find(results, &(&1.key in keys and &1.facts[:status] == :unavailable)) do
@@ -390,11 +454,13 @@ defmodule Yap.Explore.CharacterPlan.Discovery do
 
   defp check(spec, dir, events, flags, report, input) do
     case spec.effect do
-      :ground_eruption ->
-        with %{opportunity: true, host: host, link: link, totem: totem} = event <- events[:ground_eruption],
-             true <- dir.skills == [host, totem] and dir.links == [link],
+      ground when ground in [:ground_eruption, :conditional_eruption] ->
+        with %{opportunity: true, host: host, totem: totem} = event <- events[ground],
+             true <- Partnerships.core_skills(dir) == [host, totem] and dir.links == event.links,
+             true <- event.provider in spec.sources,
              true <- :additional_slam_aftershock not in spec.outputs or event.additional_aftershocks == 1,
-             true <- Enum.all?(spec.items, &(&1 == input.equipment.items["main" <> input.weapon_set][:id])),
+             true <- :anchor_drop not in spec.outputs or events[:anchor_drop][:weapon] in spec.items,
+             true <- ground_items?(spec.items, event.provider, input),
              true <- Enum.all?(spec.pins, &is_map(input.passives[&1][:source])) do
           :ok
         else
@@ -458,6 +524,13 @@ defmodule Yap.Explore.CharacterPlan.Discovery do
           _ -> {:error, :source}
         end
     end
+  end
+
+  defp ground_items?(items, terrain, input) do
+    Enum.all?(items, fn id ->
+      slot = if terrain == {:unique, id}, do: "gloves", else: "main" <> input.weapon_set
+      id == input.equipment.items[slot][:id]
+    end)
   end
 
   defp unpaid_curse(%{cost: %{mana: m, life: l} = cost, after_burst: %{mana: mana, life: life}})

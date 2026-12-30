@@ -103,9 +103,10 @@ defmodule Yap.Explore.CharacterPlan.Hands do
   def complete(slots, ctx, weapons) do
     primary = if slots["main1"], do: [slots["main1"]], else: weapons.main
 
-    # Interleave alternatives so a dozen possible shields for an
-    # unusable main hand cannot exhaust the search limit by themselves.
+    # Try one legal pairing per main hand before checking more shields.
+    # A usable weapon already in the stash can be of any compatible type.
     primary
+    |> Enum.sort_by(&is_nil(ctx.owned[&1]))
     |> Enum.flat_map(fn id ->
       slots
       |> Map.put("main1", id)
@@ -133,7 +134,7 @@ defmodule Yap.Explore.CharacterPlan.Hands do
     end
   end
 
-  # Consider an owned base, a mid-progression one and a low-attribute
+  # Consider all owned bases, a mid-progression one and a low-attribute
   # alternative per type. Search only bases available by the target level.
   defp bases(ctx, types, slot, sources, ammo, effects) do
     d = ctx.draft
@@ -171,7 +172,7 @@ defmodule Yap.Explore.CharacterPlan.Hands do
             |> Enum.map(&elem(&1, 1))
 
           bonus = if :extra_knives in effects and type == "Dagger", do: darkness_base(ctx.gear, entries)
-          Enum.uniq(Enum.take(owned, 1) ++ List.wrap(bonus) ++ [regular, simple])
+          Enum.uniq(owned ++ List.wrap(bonus) ++ [regular, simple])
       end
     end)
   end

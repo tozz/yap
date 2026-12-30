@@ -50,7 +50,7 @@ defmodule Yap.Calculations.Passives do
             choice(option, value, tree, gear, overrides)
           end
 
-        entry = effect(key, node, gear)
+        entry = effect(key, node, gear) |> Yap.Calculations.Mechanics.SmallPassives.mark(ascendancy, original, node)
         {key, Map.put(entry, :choice, if(entry[:withheld], do: nil, else: chosen))}
       end
 

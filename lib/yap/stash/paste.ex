@@ -12,6 +12,7 @@ defmodule Yap.Stash.Paste do
     "to strength" => :str,
     "to dexterity" => :dex,
     "to intelligence" => :int,
+    "to level of all melee skills" => :melee_ranks,
     "to maximum life" => :life,
     "to spirit" => :spirit,
     "to all attributes" => :all,
@@ -205,17 +206,30 @@ defmodule Yap.Stash.Paste do
   defp bonuses(lines, details) do
     fields = Enum.map(details.bonuses, &elem(&1, 0))
 
-    # Advanced copies include the possible roll range after the actual value.
-    pattern = ~r/^([+-]?\d{1,5})(?:\([+-]?\d{1,5}-[+-]?\d{1,5}\))?(%? [a-z ]+?)(?: \((?:implicit|rune|enchant)\))?$/
-
     for line <- lines,
-        [_, amount, stat] <- [Regex.run(pattern, String.downcase(line))],
-        key = @flat[String.trim(stat)],
+        {amount, key} <- [modifier(String.downcase(line))],
         target <- targets(key, fields),
         reduce: %{} do
       acc ->
         value = String.to_integer(amount)
         Map.update(acc, target, value, &(&1 + value))
+    end
+  end
+
+  # Advanced copies include the possible roll range after the actual value.
+  defp modifier("aftershocks of slam skills have " <> rest) do
+    case Regex.run(~r/^(\d{1,3})(?:\(\d{1,3}-\d{1,3}\))?% chance to create jagged ground$/, rest) do
+      [_, amount] -> {amount, :ground_chance}
+      _ -> nil
+    end
+  end
+
+  defp modifier(line) do
+    pattern = ~r/^([+-]?\d{1,5})(?:\([+-]?\d{1,5}-[+-]?\d{1,5}\))?(%? [a-z ]+?)(?: \((?:implicit|rune|enchant)\))?$/
+
+    case Regex.run(pattern, line) do
+      [_, amount, stat] -> {amount, @flat[String.trim(stat)]}
+      _ -> nil
     end
   end
 

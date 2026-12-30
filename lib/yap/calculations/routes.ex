@@ -57,6 +57,14 @@ defmodule Yap.Calculations.Routes do
     end
   end
 
+  # A split can use the same skill and weapon on both sets. Before the
+  # first allocation the second equipped hand distinguishes that case.
+  def split_character?(%{purpose: :character, state: state}) do
+    not is_nil(state["gear"]["main2"]) and Enum.any?(state["skills"] || [], &(&1["set"] in ["2", "all"]))
+  end
+
+  def split_character?(_), do: false
+
   # In an equipment experiment the item itself can be the only goal.
   # The ordinary Routes workflow still requires a pin or weighted goal.
   defp ready(%{kind: :route}, purpose) when purpose in [:equipment, :fit], do: :ok
@@ -204,7 +212,18 @@ defmodule Yap.Calculations.Routes do
          {:ok, path} <- connect(tree, request, regular_cost, roots, ordinary, known),
          shared = purchases(tree, request, known, path),
          {:ok, allocated} <- support_sets(tree, request, shared, regular_cost) do
-      finish(tree, request, mode, allocated)
+      case finish(tree, request, mode, allocated) do
+        {:error, reason} = error when reason == :set_limit or elem(reason, 0) == :passive_limit ->
+          Enum.find_value(Yap.Calculations.Ascendancy.Selection.grants(tree, request, allocated), error, fn funded ->
+            case finish(tree, request, mode, funded) do
+              {:ok, _} = route -> route
+              _ -> nil
+            end
+          end)
+
+        result ->
+          result
+      end
     end
   end
 
@@ -215,11 +234,21 @@ defmodule Yap.Calculations.Routes do
     generate(tree, %{request | required: required}, :fresh)
   end
 
-  # Allow unselected notables only when inspecting the path. Generating
-  # a proposal always requires the player to choose the effect first.
+  # Inspect all variants when quoting a path. Automatic proposals are
+  # restricted to individually reviewed options in Ascendancy.Variants.
   def review_path(tree, request, nodes, key) do
     review = %{request | asc: request.asc ++ request.asc_choices}
     connect_asc(tree, review, nodes, [key], :fresh)
+  end
+
+  # Pinning saves only the inspected node. A different variant selected
+  # by this preview cannot be used in transit on the next search.
+  def ascendancy_pin?(_, %{asc_choices: []}, _, _), do: true
+
+  def ascendancy_pin?(tree, request, nodes, key) do
+    available = Map.take(nodes, [key | request.asc])
+    open = open_costs(tree, available, available)
+    MapSet.member?(Graph.reachable(tree.links, [request.branch], open), key)
   end
 
   def finish(tree, request, mode, allocated) do

@@ -161,6 +161,30 @@ defmodule Yap.Calculations do
     end
   end
 
+  @doc """
+  Price independent characters in parallel after the initial preview.
+  Leave one scheduler available when possible. Each fit can itself
+  compare routes, so serialize that inner work within its own worker.
+  Linked tasks stop with the monitored search, including early finish.
+  """
+  def survey(candidates, evaluate) do
+    workers = (System.schedulers_online() - 1) |> max(1) |> min(3)
+
+    Task.Supervisor.async_stream(
+      Yap.Calculations.Supervisor,
+      candidates,
+      fn entry ->
+        Process.flag(:priority, :low)
+        Process.put({__MODULE__, :survey}, true)
+        Yap.Gems.Scaling.with_cache(fn -> candidate(evaluate, entry) end)
+      end,
+      max_concurrency: workers,
+      ordered: true,
+      timeout: :infinity
+    )
+    |> Stream.map(&outcome/1)
+  end
+
   @doc "Bounded worker pool for independent server-side alternatives."
   def compare(candidates, evaluate) when is_function(evaluate, 1), do: compare(candidates, evaluate, 2)
 
@@ -173,24 +197,26 @@ defmodule Yap.Calculations do
   end
 
   def compare(candidates, evaluate, workers) when is_function(evaluate, 1) and workers in 1..3 do
+    serial = Process.get({__MODULE__, :survey}, false)
+
     Yap.Calculations.Supervisor
     |> Task.Supervisor.async_stream(
       candidates,
       fn value ->
-        if workers == 3, do: Process.flag(:priority, :low)
+        if serial or workers == 3, do: Process.flag(:priority, :low)
         candidate(evaluate, value)
       end,
       ordered: true,
-      max_concurrency: min(System.schedulers_online(), workers),
+      max_concurrency: if(serial, do: 1, else: min(System.schedulers_online(), workers)),
       timeout: 10_000,
       on_timeout: :kill_task
     )
-    |> Enum.map(fn
-      {:ok, result} -> result
-      {:exit, :timeout} -> {:error, :timeout}
-      {:exit, _} -> {:error, :calculation_failed}
-    end)
+    |> Enum.map(&outcome/1)
   end
+
+  defp outcome({:ok, result}), do: result
+  defp outcome({:exit, :timeout}), do: {:error, :timeout}
+  defp outcome({:exit, _}), do: {:error, :calculation_failed}
 
   # Keep the workers linked to their search so cancelling a LiveView task
   # stops its outstanding work. Isolate individual calculation failures

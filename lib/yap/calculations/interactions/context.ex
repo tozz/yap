@@ -5,7 +5,7 @@ defmodule Yap.Calculations.Interactions.Context do
   """
 
   alias Yap.Calculations.{Grants, Passives, Progression, Requirements, Rules, SkillRole, Squire}
-  alias Yap.Calculations.Mechanics.{CombatStats, Knowledge, SupportStats, Values}
+  alias Yap.Calculations.Mechanics.{CombatStats, Knowledge, SmallPassives, SupportStats, Values}
   alias Yap.Calculations.Mechanics.Checks, as: Evidence
   alias Yap.Calculations.Synergies.{Checks, Links}
 
@@ -53,7 +53,7 @@ defmodule Yap.Calculations.Interactions.Context do
            key: key,
            main: main,
            name: row.name,
-           rank: Progression.rank(level) + SupportStats.levels(links),
+           rank: Progression.rank(level) + SupportStats.levels(links) + melee_ranks(main, items),
            checked: checked,
            effects: effects,
            links: links,
@@ -83,10 +83,13 @@ defmodule Yap.Calculations.Interactions.Context do
     cost = Links.cost(rows, gems, input)
     granted = sources |> Map.values() |> Grants.companion_effects() |> Enum.sort()
 
+    amplified = SmallPassives.active?(input)
+
     stats =
       for {_, entry} <- input.passives,
-          %{source: %{"stats" => raw}} when is_map(raw) <- [entry, entry.choice],
+          %{source: %{"stats" => raw}} = passive when is_map(raw) <- [entry, entry.choice],
           {key, amount} when is_integer(amount) <- raw,
+          amount = SmallPassives.combat_stat(passive, amplified, key, amount),
           reduce: %{} do
         acc -> Map.update(acc, key, amount, &(&1 + amount))
       end
@@ -112,6 +115,18 @@ defmodule Yap.Calculations.Interactions.Context do
       squire: squire(input, gems, Keyword.get(opts, :squire)),
       report: report
     }
+  end
+
+  # A blank Tidebreaker roll is tested at the higher (+3) melee cost.
+  # Do not use the assumed value to claim a damage improvement.
+  defp melee_ranks(main, items) do
+    if "Melee" in (main["active_skill"]["types"] || []) do
+      Enum.sum_by(items, fn {_, item} ->
+        if :anchor_on_stun in item.flags, do: Map.get(item.values, :melee_ranks, 3), else: 0
+      end)
+    else
+      0
+    end
   end
 
   # Character generation places its chosen attack first. Preserve that
@@ -177,16 +192,18 @@ defmodule Yap.Calculations.Interactions.Context do
     added =
       case type do
         :totem_duration -> support(row, :totem_duration)
-        :jagged_ground_duration -> support(row, :ground_duration)
+        field when field in [:jagged_ground_duration, :ground_duration] -> support(row, :ground_duration)
         _ -> 0
       end
 
-    increased = max(0, 100 + stat(ctx, :skill_duration) + stat(ctx, type) + added)
+    specific = if type in [:skill_duration, :ground_duration], do: 0, else: stat(ctx, type)
+    increased = max(0, 100 + stat(ctx, :skill_duration) + specific + added)
 
     increased / 100 *
       multiplier(row, :longer) *
       multiplier(row, :shorter) *
       multiplier(row, :limit_duration) *
+      multiplier(row, :agony_duration) *
       multiplier(row, "support_swift_affliction_skill_effect_and_damaging_ailment_duration_+%_final")
   end
 

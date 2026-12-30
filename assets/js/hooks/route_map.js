@@ -136,11 +136,6 @@ export const RouteMap = {
       if (signal.aborted) return;
       const portrait = new Image();
       portrait.src = portraitUrl(character);
-      const select = (node, { pin } = {}) => {
-        if (node && !(pin && this.map.selected === node.key)) this.pushEventTo(this.el, "inspect", { key: node.key });
-        else if (this.map.selected) this.pushEventTo(this.el, "uninspect", {});
-      };
-
       const events = {
         hover: (node) => {
           if (this.map.hover === node?.key) return;
@@ -153,7 +148,7 @@ export const RouteMap = {
           fit(this.map);
           if (this.map.selected) reveal(this.map, this.el);
         },
-        select,
+        select: (node, options) => this.selectNode(node, options),
       };
 
       const data = JSON.parse(this.el.dataset.preview);
@@ -182,6 +177,13 @@ export const RouteMap = {
       return;
     }
     map.draw();
+  },
+  selectNode(node, { pin } = {}) {
+    // The displayed tree can trail a new search leader by a patch.
+    const { direction, set } = this.map.snapshot;
+    const target = direction ? { id: direction, set } : {};
+    if (node && !(pin && this.map.selected === node.key)) this.pushEventTo(this.el, "inspect", { ...target, key: node.key });
+    else if (this.map.selected) this.pushEventTo(this.el, "uninspect", target);
   },
 
   updated() {

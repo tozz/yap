@@ -14,7 +14,9 @@ The active stash supplies new characters. When you opt in to matching items, the
 
 ## During the search
 
-The first trees appear as soon as they pass the character checks. Inspect a passive or switch directions while YAP tries other routes. It keeps the best verified tree for each direction separately. **Passive bonuses vs. first tree** shows the gains and losses for that direction’s priorities. These are changes to passive modifiers. Actual damage still depends on skills, equipment and the encounter.
+The first trees appear as soon as they pass the character checks. Inspecting a passive, opening the allocated list or switching weapon sets keeps that version available while YAP tries other routes. The tree can still improve. **Passive bonuses vs. first tree** shows gains and losses for that direction’s priorities. Actual damage still depends on skills, equipment and the encounter.
+
+Under **Compare versions**, choose another version and open **Changes from…** to see how it differs from the first. Two versions can wear the same required unique. For example, **Standard** can keep the original tree priorities while the **Blackbraid** version gives Armour more weight.
 
 - **Use results so far** stops the calculation and opens the verified results. Review the build before deciding whether to save. An SSF direction that needs an unowned drop stays preview-only.
 - **Cancel search** discards the results and keeps the draft open. **Change plan** returns to editing after the search finishes.
@@ -42,6 +44,8 @@ Owned copies must meet the target level. When three companion types or all hit d
 
 Require skills in any order. If you require both a companion and an attack, your play style tells YAP which one should lead. When a buff, movement skill or curse sets up an attack, the attack drives the tree. Independent damage skills can give separate directions. A sequence keeps its producers together. Choose **Mechanic or combo** to fix the focus. For a hybrid, combine different kinds of skills or use a skill with a supporting Ascendancy effect. Use **Area attacks** for attacks like Blade Vortex or Flame Breath that lack the Melee and Projectile tags.
 
+- **Warrior → Titan → Area attacks** with **Toxic Domain** as the only required skill lets you explore what triggers Toxic Pustule. Leave the weapon open. Compare a bow or crossbow follow-up, then use **Compare versions** to inspect alternative gear. Open **Why these passives?** to see how Hulking Form affects small passives.
+- **Mercenary → Tactician → Ranged attacks** with **Gas Arrow** and **Explosive Shot** can use a bow for setup and a crossbow for detonation. Switch between **Set I · Setup** and **Set II · Follow-up** to inspect their separate passives. Check the [timing assumptions](explore-mechanics.md#two-weapons-two-jobs) before relying on the cloud surviving a swap.
 - **Druid → Shaman → Melee → Talisman → Werewolf** with Cold can lead with Lunar Assault. Compare Pounce marking an enemy before Cross Slash. Check the explanation for Apocalypse to see how to build Glory.
 - **Druid → Oracle → Spellcasting** with Fire can channel Volcano alone with a wand or use a talisman to trigger eruptions with Rolling Magma as a Wyvern or Furious Slam as a Bear. Align Fate requires a compatible spell. Channelling Volcano by itself does not qualify.
 - **Shadow → Assassin → Melee → Dagger** with Poison gives you a place to try **Plaguefinger**. Search for the item under **Mechanic or combo** to require all hit damage for poison.
@@ -57,7 +61,13 @@ When an Ascendancy skill needs a way to trigger it, the planner can compare up t
 
 [Grants](../lib/yap/calculations/grants.ex) resolves each provider after class and Ascendancy overrides. A grant can be a target even if a full rotation has yet to be verified. Such a target describes the provider and flags the remaining checks. The planner never places a granted skill in a player gem socket.
 
-[Ascendancy selection](../lib/yap/calculations/ascendancy/selection.ex) checks which connected combinations can help the character. It considers the equipped weapon set, required purchases, restrictions and encounter before filling the regular tree. New characters spend their Ascendancy allowance on verified branches first, then on useful minor stats. With empty weapon slots, planning can use the intended skill. Once you choose a weapon, recommendations check its compatibility at the target level. The combat check requires a usable weapon for weapon-specific skills. Measured objectives reserve points for attributes and other verified gains. Manual variants, transformative choices and unsupported effects can leave points open. Branch preferences affect which paths are considered. They do not add an artificial damage bonus to a calculation.
+[Ascendancy selection](../lib/yap/calculations/ascendancy/selection.ex) uses a separate allowance. **Plan a character** and **Complete tree** aim to spend all eight points, or the smaller number you chose. **Connect pins** buys the requested path. The planner compares connected branches, including branches behind free entrances and reviewed choices. It honours your pins and exclusions. A grant of an extra ordinary passive point can fund the last node on a required path.
+
+You can pin up to eight passives. Your choices take priority when saving goals. For example, with seven pins a Knight can keep the Squire grant as the eighth target and leave the optional Strength transfer out. If you already pinned eight, the grant can still appear on the saved tree.
+
+The planner prioritises the character’s interactions or your chosen tree goals. It can spend remaining points on a conditional benefit. Open **Why these passives?** to see the required trigger. If none of the selected notables has a confirmed effect for this setup, the heading reads **Unconfirmed effects**. Conditional effects add no assumed damage. With empty hands the planner can consider the intended skill. Once you choose a weapon, recommendations check its compatibility at the target level. The combat check requires a usable weapon for weapon-specific skills.
+
+You may see points left if an explicit restriction, unavailable choice or an unverified effect prevents a safe path. For example, with Chaos Inoculation pinned, the planner cannot assume you can pay Sanguimancy’s Life costs. A measured objective also protects equipment requirements and its calculated result.
 
 ### Checking a direction
 
@@ -82,7 +92,7 @@ A replacement must improve the original weighted priorities, keep the same skill
 - **Screamcatcher** blocks elemental damage. The planner suggests physical spells in place of its default elemental spells. Pinning Blackflame Covenant keeps the fire spell options that convert fire damage to chaos. If you request an elemental spell directly, the preview explains the restriction and keeps your choice.
 - [Reviewed skill sequences](explore-skill-synergies.md) work across classes. Choosing **Twister** offers close, ranged, fire and parry setups. Each includes the skills that produce the required effects. Open **How to play** for the order, cost and conditions. The instructions are saved in Notes.
 - Other starting directions use skill tags, catalogue recommendations and verified weapon and support compatibility. They do not prove a rotation, uptime, damage or access to every gem tier. Skills needing another active skill socketed inside them are outside the editor's skill model.
-- The target uses weapon set I. The server checks supported hand rules, attributes and level requirements. Some Ascendancy points can remain available when no reviewed bonuses justify spending them. Generic slot priorities are guidance and provide no assumed numerical bonuses.
+- A single-set plan uses Set I. [Two-set plans](explore-mechanics.md#two-weapons-two-jobs) assign each skill to its working weapon set and keep separate passive branches where appropriate. The server checks supported hand rules, attributes and level requirements. Generic slot priorities provide no assumed numerical bonuses.
 - Saving rechecks the proposal against its pinned data and any selected private inventory. The private equipment loadout, goals and rules are written in the same transaction. Source builds and real equipment records are unchanged.
 
 ## Plan progression

@@ -278,10 +278,13 @@
         <%= case group do %>
           <% "decision" -> %>
             <p class="hint">
-              These bonuses need a notable. Review its other effects before pinning it. The cost includes the path to the bonus.
+              Review the notable before pinning it. The cost includes its path. A swap replaces optional Ascendancy points.
             </p>
           <% "ascendancy" -> %>
-            <p class="hint">Inspect a verified bonus to pin it and recalculate.</p>
+            <p class="hint">
+              Inspect a bonus to pin it and replan.
+              <span :if={Enum.any?(entries, &(&1.refunds > 0))}>A swap replaces an optional Ascendancy point.</span>
+            </p>
           <% "nearby" -> %>
             <p class="hint">Extra cost and bonuses include the path. Inspect a notable to require it and replan.</p>
         <% end %>
@@ -304,7 +307,13 @@
               )}
             </small>
           </span>
-          <span class="price">+{entry.cost} {if entry.cost == 1, do: "pt", else: "pts"}</span>
+          <span class="price">
+            <%= if group in ["decision", "ascendancy"] and entry.refunds > 0 do %>
+              {entry.cost} {if entry.cost == 1, do: "pt", else: "pts"} · swap {entry.refunds}
+            <% else %>
+              +{entry.cost} {if entry.cost == 1, do: "pt", else: "pts"}
+            <% end %>
+          </span>
         </button>
       </section>
       <h3>Passive changes</h3>

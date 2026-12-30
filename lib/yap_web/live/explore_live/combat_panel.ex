@@ -289,21 +289,22 @@ defmodule YapWeb.ExploreLive.CombatPanel do
 
   defp run(socket, params) do
     %{current_scope: scope, source: source} = socket.assigns
+    set = socket.assigns[:weapon_set] || "1"
     socket = socket |> cancel() |> assign(error: nil, resetting: params == :reset)
     params = if params == :reset, do: %{}, else: params
 
     if params["recommend"] == "true" or match?({_, _, _, %WeaponSets{}}, source) do
       job = {:combat, make_ref()}
-      socket |> assign(job: job) |> start_async(job, fn -> evaluate(scope, source, params) end)
+      socket |> assign(job: job) |> start_async(job, fn -> evaluate(scope, source, params, set) end)
     else
-      finish(socket, evaluate(scope, source, params))
+      finish(socket, evaluate(scope, source, params, set))
     end
   rescue
     _ in [DBConnection.ConnectionError, Postgrex.Error] -> finish(socket, {:error, :database})
   end
 
-  defp evaluate(scope, %CharacterPlan{} = preview, params), do: CharacterPlan.combat(scope, preview, params)
-  defp evaluate(scope, {ws, at, set, subject}, params), do: Explore.combat(scope, ws, at, set, subject, params)
+  defp evaluate(scope, %CharacterPlan{} = preview, params, set), do: CharacterPlan.combat(scope, preview, params, set)
+  defp evaluate(scope, {ws, at, set, subject}, params, _), do: Explore.combat(scope, ws, at, set, subject, params)
 
   @impl true
   def handle_async(job, {:ok, result}, %{assigns: %{job: job}} = socket),

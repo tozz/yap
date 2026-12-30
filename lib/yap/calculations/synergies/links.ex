@@ -181,8 +181,17 @@ defmodule Yap.Calculations.Synergies.Links do
   def cost(rows, gems, input) do
     skills = active(rows, input.weapon_set)
     cost = socket_cost(skills, gems, input)
-    grant_cost = Enum.sum_by(Grants.effects(input), &Grants.spirit/1)
-    %{cost | base: cost.base + grant_cost, companions: Enum.uniq(cost.companions ++ Grants.companions(input))}
+    grants = Grants.effects(input)
+
+    cost =
+      Enum.reduce(grants, cost, fn grant, cost ->
+        case Grants.spirit(grant) do
+          :unknown -> %{cost | unknown: [grant["active_skill"]["display_name"] | cost.unknown]}
+          amount -> %{cost | base: cost.base + amount}
+        end
+      end)
+
+    %{cost | companions: Enum.uniq(cost.companions ++ Grants.companion_effects(grants))}
   end
 
   def reserves_spirit?(row, gems, input) do

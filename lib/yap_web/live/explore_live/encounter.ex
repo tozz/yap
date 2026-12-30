@@ -87,7 +87,7 @@ defmodule YapWeb.ExploreLive.Encounter do
   defp change(%{assigns: s} = socket, params) do
     outcome =
       case s.source do
-        %CharacterPlan{} = preview -> CharacterPlan.encounter(s.current_scope, preview, params)
+        %CharacterPlan{} = preview -> CharacterPlan.encounter(s.current_scope, preview, params, s[:weapon_set] || "1")
         {ws, at, set} -> Explore.encounter(s.current_scope, ws, at, set, params)
       end
 

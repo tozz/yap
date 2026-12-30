@@ -5,6 +5,7 @@ defmodule Yap.Calculations.Mechanics.Extraction do
   stat, a selectable bonus, a grant and a scored modifier are distinct.
   """
   alias Yap.Calculations.{Ascendancy, Branches, Passives, Profiles, Rules}
+  alias Yap.Calculations.Ascendancy.{Bonuses, Variants}
   alias Yap.Calculations.Mechanics.{CombatStats, Facts, Knowledge, Modifiers, Recurring, Uses}
 
   def passive(id, node, socket, input, scaling) do
@@ -72,13 +73,76 @@ defmodule Yap.Calculations.Mechanics.Extraction do
 
     grants = grant(id, node, socket, scaling)
 
+    options =
+      case id do
+        {:ascendancy, key} -> Variants.reviewed(input.tree, input.gear, key)
+        _ -> nil
+      end
+
+    purchases = purchases(id, node, socket, input, options)
+
     %{
-      effects: measured ++ observed ++ grants ++ List.wrap(choice),
+      effects: measured ++ observed ++ grants ++ List.wrap(choice) ++ purchases,
       gaps: gaps,
-      drift: drift or CombatStats.drift?(stats),
+      drift: drift or options == :drift or CombatStats.drift?(stats),
       numeric: measured != []
     }
   end
+
+  # A reviewed optional purchase is recommendation evidence. Its
+  # contribution to a calculated stat is decided independently above.
+  defp purchases(id, node, %{"ascendancyId" => branch}, input, options) when is_binary(branch) do
+    cond do
+      is_list(options) ->
+        [
+          %Facts{
+            source: id,
+            name: node.name,
+            effect: node.id,
+            category: :choice,
+            subject: :ascendancy,
+            operation: :choose,
+            modifies: %{one_of: options},
+            conditions: [:selected_option],
+            input_keys: Map.keys(node.source["stats"]),
+            capabilities: [:recognize, :recommend]
+          }
+        ]
+
+      Variants.child?(node) ->
+        [
+          %Facts{
+            source: id,
+            name: node.name,
+            effect: node.id,
+            category: :ascendancy_bonus,
+            subject: :ascendancy,
+            operation: :option,
+            input_keys: Map.keys(node.source["stats"])
+          }
+        ]
+
+      Bonuses.evidence(input.tree, input.key, Map.put(node, :choice, nil)) ->
+        [
+          %Facts{
+            source: id,
+            name: node.name,
+            effect: node.id,
+            category: :ascendancy_bonus,
+            subject: :ascendancy,
+            operation: :allocate,
+            conditions: [:remaining_points],
+            input_keys: Map.keys(node.source["stats"]),
+            capabilities: [:recognize, :recommend]
+          }
+        ]
+
+      true ->
+        []
+    end
+  end
+
+  defp purchases(_, _, _, _, _), do: []
 
   defp modifier(id, node, stat, value, eligible) do
     {subject, operation, condition} = Modifiers.scope(stat)
@@ -180,6 +244,24 @@ defmodule Yap.Calculations.Mechanics.Extraction do
       conditions: needs,
       capabilities: [:recognize, :recommend]
     }
+  end
+
+  def pairs(_, _, _, []), do: []
+
+  def pairs(source, gem, %{"effects" => [main | _]}, roles) do
+    for {role, event} <- roles do
+      %Facts{
+        source: source,
+        name: gem["name"],
+        effect: main["id"],
+        origin: gem["id"],
+        category: :partnership,
+        operation: role,
+        subject: event,
+        conditions: [:legal_socket, :compatible_style, :weapon_requirements, :second_action],
+        capabilities: [:recognize, :recommend, :combat]
+      }
+    end
   end
 
   def socket(source, gem, [main | _], role) do

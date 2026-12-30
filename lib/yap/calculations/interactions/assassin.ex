@@ -1,7 +1,7 @@
 defmodule Yap.Calculations.Interactions.Assassin do
   @moduledoc false
 
-  alias Yap.Calculations.Interactions.{Darkness, Poison, Resources}
+  alias Yap.Calculations.Interactions.{Darkness, Pairings, Poison, Resources}
   alias Yap.Calculations.Mechanics.{Checks, Encounters, Parameters}
   import Yap.Calculations.Interactions.Context
 
@@ -49,11 +49,11 @@ defmodule Yap.Calculations.Interactions.Assassin do
     |> Enum.reject(&is_nil/1)
   end
 
-  defp stealth(ctx) do
+  def stealth(ctx) do
     shroud = ctx.skills["ShroudPlayer"]
 
     cond do
-      shroud && is_nil(shroud.reason) && Checks.verified?("SkillGemShroud", shroud.effects) -> "Shroud"
+      shroud && Pairings.usable(ctx, shroud) == :ok && Checks.verified?("SkillGemShroud", shroud.effects) -> "Shroud"
       Encounters.bloodstalker?(source(ctx, @blood)) -> "Bloodstalker"
       true -> nil
     end

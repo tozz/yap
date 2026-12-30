@@ -131,11 +131,16 @@ defmodule Yap.Calculations.DetoursTest do
       for trial <- [goal, %{goal | kind: :tree, weights: %{poison: 8}}] do
         [best | _] = search(tree, plan, trial, items)
         assert best.budget.passive == 27
-        assert Enum.sort(Map.keys(best.tree["allocated"])) == Enum.sort(Map.keys(base.tree["allocated"]))
+        # Completing the tree spends the remaining Ascendancy points.
+        # The ordinary route and both weapon requirements must stay put.
+        extra = Map.drop(best.tree["allocated"], Map.keys(base.tree["allocated"]))
+        assert Enum.all?(extra, fn {key, _} -> tree.nodes[key]["ascendancyId"] == "Shadow1" end)
+        assert Map.keys(base.tree["allocated"]) -- Map.keys(best.tree["allocated"]) == []
+        assert best.budget.ascendancy == if(trial.kind == :tree, do: 8, else: 2)
         assert best.travel_changes == %{str: 4, int: 2}
 
         assert Enum.frequencies(Map.values(best.tree["allocated"])) == %{
-                 true => 11,
+                 true => 11 + map_size(extra),
                  "str" => 4,
                  "int" => 2,
                  "dex" => 12

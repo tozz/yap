@@ -258,6 +258,59 @@ defmodule Yap.Explore.CharacterSearchesTest do
     assert %{status: :ready} = Searches.latest(current, server)
   end
 
+  test "a selected preview survives re-ranking, uses its improved tree and stays scoped to the job" do
+    server = start()
+    s = scope()
+    {:ok, job} = Searches.start(s, draft(s), 1, server)
+    assert_receive {:started, pid, _, _, 1}, 1_000
+    chosen = %{plan: %{"id" => "original"}, score: 2}
+    refined = %{chosen | score: 5}
+    better = %{plan: %{"id" => "competing"}, score: 4}
+
+    publish = fn choice ->
+      send(pid, {:publish, result(choice)})
+      assert_receive :reported, 1_000
+    end
+
+    publish.(chosen)
+    assert {:ok, %{result: %{choices: [^chosen]}}} = Searches.get(s, job.id, server)
+    publish.(better)
+    # The listener and a second tab can both fetch before the click
+    # from the original render reaches this process.
+    for _ <- 1..3, do: assert({:ok, %{result: %{choices: [^better]}}} = Searches.get(s, job.id, server))
+    assert {:error, :unavailable} = Searches.keep(scope(), job.id, "original", server)
+    assert {:error, :stale} = Searches.keep(s, job.id, "invented", server)
+    assert :ok = Searches.keep(s, job.id, "original", server)
+    assert {:ok, %{result: %{choices: [^better, ^chosen]}}} = Searches.get(s, job.id, server)
+    publish.(refined)
+    assert {:ok, %{result: %{choices: [^refined]}}} = Searches.get(s, job.id, server)
+    publish.(better)
+    assert :ok = Searches.finish(s, job.id, server)
+    assert {:ok, %{status: :ready, result: %{choices: [^better, ^refined]}}} = Searches.get(s, job.id, server)
+    assert :ok = Searches.keep(s, job.id, "competing", server)
+    assert {:ok, %{result: %{choices: [^better, ^refined]}}} = Searches.get(s, job.id, server)
+    assert {:error, :stale} = Searches.keep(s, job.id, "invented", server)
+  end
+
+  test "changing the selection only keeps the last pick outside the result" do
+    server = start()
+    s = scope()
+    {:ok, job} = Searches.start(s, draft(s), 1, server)
+    assert_receive {:started, pid, _, _, 1}, 1_000
+    [a, b, c] = for id <- ~w(a b c), do: %{plan: %{"id" => id}}
+
+    for item <- [a, b] do
+      send(pid, {:publish, result(item)})
+      assert_receive :reported, 1_000
+      assert :ok = Searches.keep(s, job.id, item.plan["id"], server)
+    end
+
+    watch(s, job.id, server)
+    assert_receive {:search_progress, _, _}, 1_000
+    send(pid, {:return, {:ok, result(c)}})
+    assert_receive {:done, {:ok, %{result: %{choices: [^c, ^b]}}}}, 1_000
+  end
+
   test "a drop-only preview cannot finish in the middle of checking its alternative" do
     server = start()
     s = scope()

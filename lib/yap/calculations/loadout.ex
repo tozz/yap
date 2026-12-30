@@ -161,7 +161,7 @@ defmodule Yap.Calculations.Loadout do
     grants =
       for {id, provider} <- Enum.sort(passive ++ equipped),
           [primary | _] <- [ctx.input.scaling[id]["effects"]],
-          not (Grants.spirit(primary) > 0 and is_map_key(ctx.report.blockers, :reservation)),
+          not (is_map_key(ctx.report.blockers, :reservation) and Grants.reserves_spirit?(primary)),
           effect <- ctx.input.scaling[id]["effects"] || [],
           %{"active_skill" => %{"display_name" => name}} <- [effect],
           is_map_key(ctx.sources, effect["id"]),
