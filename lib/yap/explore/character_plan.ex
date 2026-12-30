@@ -10,11 +10,12 @@ defmodule Yap.Explore.CharacterPlan do
   alias Yap.Calculations.{Grants, Interactions, Mechanics, Objective, Progression, Routes, SkillRole, Squire}
   alias Yap.Calculations.Ascendancy.Effects
   alias Yap.Calculations.Interactions.Resources
-  alias Yap.Calculations.Mechanics.{Index, Sources}
-  alias Yap.Calculations.Synergies.Links
+  alias Yap.Calculations.Mechanics.{Index, SkillHit, Sources}
+  alias Yap.Calculations.Synergies.{Checks, Hit, Links}
   alias Yap.Explore.{Availability, Collection, Goals, Leveling, Routing}
 
   alias Yap.Explore.CharacterPlan.{
+    Composition,
     Directions,
     Discovery,
     Draft,
@@ -40,6 +41,7 @@ defmodule Yap.Explore.CharacterPlan do
     :equipment,
     :budget,
     :proof,
+    :reservation,
     :sequence,
     :branches,
     :encounter,
@@ -71,7 +73,7 @@ defmodule Yap.Explore.CharacterPlan do
 
   def progression(scope, %__MODULE__{} = preview) do
     with_preview(scope, preview, fn ws ->
-      Routing.exclusive(fn -> Leveling.generate(ws, :current, preview.goal) end)
+      Routing.exclusive(fn -> Leveling.generate(ws, :current, preview.goal, Composition.progression(preview)) end)
     end)
   end
 
@@ -154,7 +156,8 @@ defmodule Yap.Explore.CharacterPlan do
   defp refinement(ctx, choice) do
     equipment = choice.equipment
 
-    with {:ok, setup} <- Directions.setup(ctx, choice.direction),
+    with {:ok, setup} <- Directions.setup(ctx, Composition.proposal(choice.direction)),
+         {:ok, setup} <- Directions.equip(ctx, setup, equipment),
          false <- empty_start?(setup.goal),
          plan = Map.put(template(ctx, setup, equipment), "id", choice.plan["id"]),
          # Keep the fixed branches in the routing request. Routes excludes
@@ -215,7 +218,7 @@ defmodule Yap.Explore.CharacterPlan do
   defp generate_direction(ctx, dir) do
     case Directions.variants(ctx, dir) do
       [] -> {:error, :style_conflict}
-      variants -> first_working(variants, &generate_variant(ctx, &1))
+      variants -> first_working(variants, fn dir -> Composition.fit(ctx, dir, &generate_variant/2) end)
     end
   end
 
@@ -224,10 +227,11 @@ defmodule Yap.Explore.CharacterPlan do
          {:ok, options} <- Loadout.options(ctx, setup) do
       # Check a simpler base when a mid-level weapon cannot be equipped.
       first_working(options, fn equipment ->
-        plan = template(ctx, setup, equipment)
-        ws = Loadout.workspace(ctx, plan, equipment)
-
-        with {:ok, _} <- Plan.validate(ctx.tree, plan) do
+        with {:ok, setup} <- Directions.equip(ctx, setup, equipment),
+             plan = template(ctx, setup, equipment),
+             ws = Loadout.workspace(ctx, plan, equipment),
+             {:ok, _} <- Plan.validate(ctx.tree, plan),
+             :ok <- fixed_weapon_spell(ctx, setup, ws) do
           if empty_start?(setup.goal) do
             verify(ctx, setup, equipment, plan)
           else
@@ -248,6 +252,24 @@ defmodule Yap.Explore.CharacterPlan do
       end)
     end
   end
+
+  # When a required weapon disables elemental damage, changing ordinary
+  # passives cannot restore it. Check the actual links, all fitted items
+  # and pinned conversions before routing each variation. Swaps still
+  # need the complete tree and the active skills on each set.
+  defp fixed_weapon_spell(ctx, %{effects: %{no_elemental_damage: n}, direction: dir} = setup, ws)
+       when n > 0 and not is_map_key(dir, :swap) do
+    with {:ok, input} <- Calculations.prepare_saved(ws, :current, "1") do
+      totals =
+        for {_, item} <- input.equipment.items, flag <- item.flags, into: Draft.pin_effects(ctx, setup.goal) do
+          {flag, 1}
+        end
+
+      main_spell(input, totals, ctx.draft)
+    end
+  end
+
+  defp fixed_weapon_spell(_, _, _), do: :ok
 
   # A mandatory Ascendancy path through an unselected effect cannot
   # be opened by changing skills or equipment. Check it once before
@@ -403,7 +425,7 @@ defmodule Yap.Explore.CharacterPlan do
          {:ok, proof} <- prove(setup.direction.mechanic, tree, first.input, first.report),
          {:ok, encounter} <- forecast(ctx, setup, first),
          {:ok, instructions, gear, swap} <- finish(ctx, setup, first, ws, encounter),
-         branches = Swaps.branches(first.branches, swap, ctx),
+         branches = Swaps.branches(Granted.confirm(first.branches, encounter), swap, ctx),
          {:ok, benefits} <- Enablers.verify(Map.put(setup, :budget, budget), first.input, branches, first.report),
          :ok <- Granted.check_focus(draft, branches),
          warnings = Enum.uniq(first.warnings ++ ((swap && swap.warnings) || [])),
@@ -424,6 +446,7 @@ defmodule Yap.Explore.CharacterPlan do
          equipment: equipment,
          budget: budget,
          proof: proof,
+         reservation: first.reservation,
          sequence: sequence,
          branches: branches,
          encounter: encounter,
@@ -470,10 +493,13 @@ defmodule Yap.Explore.CharacterPlan do
          :ok <- main_spell(input, report.totals, ctx.draft),
          cost = Links.cost(rows, ctx.gems, input),
          {:ok, skill_warnings} <- Loadout.skill_constraints(ctx.gems, rows, report, cost),
+         :ok <- poison_weapon(input, report, rows),
+         :ok <- Composition.check(ctx, active, cost, report.totals),
          :ok <- Resources.check_skills(input, report, rows, ctx.gems, active.grants),
          :ok <- EquipmentPlans.verify(active, input, report, ctx.gems, ctx.draft.scenario),
          {:ok, additional} <- prove(active.additional, ctx.tree, input, report),
-         {:ok, sequence} <- Sequences.verify(ctx, active, input, report, cost),
+         {:ok, primary} <- Sequences.verify(ctx, active, input, report, cost),
+         {:ok, sequence} <- Yap.Explore.CharacterPlan.Chains.combine(ctx, active, input, report, cost, primary),
          {:ok, dependencies} <- Sequences.dependencies(ctx, active, input, report, cost, sequence),
          {:ok, payments} <- Resources.life_payments(input, report, rows, ctx.gems, active.grants) do
       warnings =
@@ -484,6 +510,7 @@ defmodule Yap.Explore.CharacterPlan do
          rows: rows,
          input: input,
          report: report,
+         reservation: cost,
          payments: payments,
          warnings: warnings,
          sequence: sequence,
@@ -491,6 +518,34 @@ defmodule Yap.Explore.CharacterPlan do
        }}
     end
   end
+
+  # A poison opener can have a weapon target without known rolls. A
+  # measured hand that cannot poison must give way to a different copy.
+  defp poison_weapon(%{skills: [first | _]} = input, report, [%{"id" => id} | _])
+       when id in ~w(SkillGemViperStrike SkillGemPoisonBurstArrow) do
+    checked = Checks.linked_skill(input, first, hd(report.skills))
+
+    blocked =
+      case id do
+        "SkillGemViperStrike" ->
+          hands = Hit.poison_hands(input, report, checked)
+          hands != [] and Enum.all?(hands, &(&1 == :ineligible))
+
+        "SkillGemPoisonBurstArrow" ->
+          damage = SkillHit.fitted(input, first, checked.stats, report.totals)
+
+          not Enum.any?(damage, &(&1 in ["physical", "chaos"])) and
+            not (damage != [] and report.totals[:all_hit_damage] == 1)
+      end
+
+    if blocked do
+      {:error, {:blocked, "The weapon cannot supply poison damage for #{first.name}. Try physical or chaos damage."}}
+    else
+      :ok
+    end
+  end
+
+  defp poison_weapon(_, _, _), do: :ok
 
   defp main_spell(%{skills: [first | _]} = input, totals, draft) do
     automatic = Directions.automatic?(draft) and Path.basename(first.id) not in draft.skills
@@ -529,7 +584,14 @@ defmodule Yap.Explore.CharacterPlan do
 
     mount = if Enum.any?(skills, &(&1["id"] == "SkillGemRhoaMount")), do: riding(main, input)
 
-    Enum.reject([companions, mount | flags], &is_nil/1) ++ elemental_warnings(input, totals, sequence)
+    pact =
+      if Enum.any?(skills, fn row ->
+           Enum.any?(row["supports"], &(&1 in ~w(SupportGemMinionPact SupportGemMinionPactTwo)))
+         end) do
+        "Minion Pact only boosts damage if a nearby minion has enough Life to pay the full cost."
+      end
+
+    Enum.reject([companions, mount, pact | flags], &is_nil/1) ++ elemental_warnings(input, totals, sequence)
   end
 
   # Wielding a spear lets you mount, but a melee strike still needs you
@@ -664,6 +726,7 @@ defmodule Yap.Explore.CharacterPlan do
     limits = label <> " Check gem tiers, sockets, reservation and actual item rolls before switching."
 
     ([direction.play, instructions, ally] ++
+       setup.notes ++
        reasons ++
        Sequences.notes(sequence) ++ [caution, limits | warnings ++ ((proof && proof.notes) || [])])
     |> Enum.reject(&is_nil/1)
@@ -701,7 +764,7 @@ defmodule Yap.Explore.CharacterPlan do
     ws = Loadout.workspace(ctx, preview.plan, preview.equipment)
     ws = %{ws | version: elem(preview.inventory_version, 1)}
 
-    with :ok <- Leveling.confirm(ws, proposal, preview.goal),
+    with :ok <- Leveling.confirm(ws, proposal, preview.goal, Composition.progression(preview)),
          {:ok, plan, _} <- Leveling.insert(preview.plan, proposal, choices, 0) do
       {:ok, %{preview | plan: plan}}
     end
@@ -710,12 +773,16 @@ defmodule Yap.Explore.CharacterPlan do
   defp add_progression(_, _, _), do: {:error, :invalid}
 
   defp recheck(ctx, preview) do
-    dir = preview.direction
+    dir = Composition.proposal(preview.direction)
 
-    with true <- Enum.any?(Directions.candidates(ctx), &(dir in Directions.variants(ctx, &1))),
+    base = Composition.base(dir)
+
+    with true <- Enum.any?(Directions.candidates(ctx), &(base in Directions.variants(ctx, &1))),
+         true <- dir in Composition.variants(ctx, base),
          {:ok, setup} <- Directions.setup(ctx, dir),
          {:ok, options} <- Loadout.options(ctx, setup),
          true <- preview.equipment in options,
+         {:ok, setup} <- Directions.equip(ctx, setup, preview.equipment),
          snapshot = Map.take(preview.plan, ~w(id allocated sets)),
          plan = Map.merge(template(ctx, setup, preview.equipment), snapshot),
          {:ok, ^preview} <- verify(ctx, setup, preview.equipment, plan) do

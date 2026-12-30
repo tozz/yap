@@ -41,6 +41,7 @@ defmodule Yap.Explore.FeaturedBuildsTest do
     assert length(leaders) == 4, inspect(Enum.map(leaders, & &1.direction.title))
     assert length(Enum.uniq_by(leaders, & &1.plan["skills"])) == 4
     assert Enum.any?(leaders, &(length(&1.plan["skills"] || []) >= 2))
+
     assert Enum.any?(leaders, &(&1.equipment.drops == []))
 
     for c <- leaders do
@@ -48,6 +49,9 @@ defmodule Yap.Explore.FeaturedBuildsTest do
     end
 
     for c <- choices do
+      assert [lead | _] = c.plan["skills"]
+      assert length(lead["supports"]) == draft.support_limit, c.direction.title
+      assert Enum.all?(c.plan["skills"] || [], &(length(&1["supports"]) <= draft.support_limit))
       assert c.budget.ascendancy == draft.ascendancy_points, c.direction.title
       assert c.plan["ascendancy"] == draft.ascendancy
       assert c.draft.skills == [] and c.draft.pins == %{}
@@ -227,6 +231,11 @@ defmodule Yap.Explore.FeaturedBuildsTest do
         c = Enum.find(unlocked.choices, &(event(&1, :swarm) && event(&1, :illusion)))
         assert c
         assert c.plan["allocated"]["38813"]
+        assert {:ok, guide} = CharacterPlan.progression(scope, c)
+        opening = hd(guide.stages)
+        refute opening.snapshot["allocated"]["38813"]
+        assert [%{"id" => attack, "supports" => [_]} | _] = opening.snapshot["skills"]
+        assert attack == hd(c.plan["skills"])["id"]
         assert event(c, :swarm).facts.hits > 0
         assert event(c, :illusion).facts.conditional == event(c, :swarm).facts.hits
         assert event(c, :illusion).facts.incoming == 0

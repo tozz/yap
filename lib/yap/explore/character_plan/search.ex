@@ -317,6 +317,7 @@ defmodule Yap.Explore.CharacterPlan.Search do
     improved =
       Enum.find_value(trial.routes, fn route ->
         with {:ok, choice} <- verify.(route),
+             true <- Candidates.preserves?(best, choice),
              true <- Swaps.preserves?(best, choice),
              true <- preserves_warnings?(best, choice) do
           {route, choice}

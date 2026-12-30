@@ -3,7 +3,8 @@ defmodule Yap.Explore.CharacterPlan.Chains do
   Use a verified payoff, the player's required attack and compatible hands
   to seed character planning. Recheck the chain against the resulting tree.
   """
-  alias Yap.Calculations.{Chains, Equipment, SkillRole}
+  alias Yap.Calculations.{Chains, Equipment, Progression, SkillRole}
+  alias Yap.Gems.Scaling
   alias Yap.Calculations.Chains.{Mirage, Orbit, Validation}
   alias Yap.Explore.CharacterPlan.{Partnerships, Style}
   alias Yap.Calculations.Interactions.Context
@@ -47,6 +48,71 @@ defmodule Yap.Explore.CharacterPlan.Chains do
     end
   end
 
+  # Don't spend a complete tree search on a requested payoff when the
+  # proposed bar has no candidate attack. The final set still has to
+  # prove its weapon, active links and independent Mirage socket.
+  def required(%{draft: d} = ctx, dir, skills, flags) do
+    requested = [d.grant | Map.keys(d.pins)]
+
+    cond do
+      "34567" in requested and Map.get(flags, :only_fire, 0) > 0 -> Granted.check_focus(d, [])
+      dir[:chain] != nil or dir[:swap] != nil -> :ok
+      not Enum.any?(~w(34817 5817), &(&1 in requested)) -> :ok
+      complement(ctx, dir, skills, flags) != nil -> :ok
+      true -> Granted.check_focus(d, [])
+    end
+  end
+
+  # A sequence can supply another Ascendancy action without giving up
+  # its original payoff. Check only the skills already on this set.
+  def complement(_, %{chain: _}, _, _), do: nil
+  def complement(_, %{swap: _}, _, _), do: nil
+  def complement(%{draft: %{ascendancy_points: n}}, _, _, _) when n < 2, do: nil
+
+  def complement(ctx, %{branch: "Monk3"}, skills, flags) do
+    if Map.get(flags, :only_fire, 0) <= 0 do
+      partner(ctx, :decay, "34817", Chains.provider(:decay), skills)
+    end
+  end
+
+  def complement(ctx, %{branch: "Ranger1"}, skills, flags) do
+    if Map.get(flags, :no_projectile_attacks, 0) <= 0 do
+      partner(ctx, :mirage, "5817", Mirage.provider(), skills)
+    end
+  end
+
+  def complement(_, _, _, _), do: nil
+
+  defp partner(ctx, kind, key, origin, skills) do
+    d = ctx.draft
+
+    if Enum.any?(ctx.grants, &(&1.key == key and &1.id == origin and &1.branch == d.ascendancy)) do
+      ids = for id <- skills, ctx.gems[id]["kind"] == "skill", do: ctx.gems[id]["id"]
+      data = Scaling.reviewed(d.gem_revision, [origin | ids])
+      rank = Progression.rank(d.level)
+
+      proof =
+        case kind do
+          :mirage -> Mirage.evidence(data, rank)
+          :decay -> Chains.evidence(kind, data, rank)
+        end
+
+      if proof do
+        Enum.find_value(skills, fn id ->
+          gem = ctx.gems[id]
+
+          with [main | _] = parts <- data[gem["id"]]["effects"],
+               :damage <- SkillRole.role(gem, parts),
+               %{} <- Chains.attack(kind, main, proof, parts) do
+            %{kind: kind, provider: key, attack: id}
+          else
+            _ -> nil
+          end
+        end)
+      end
+    end
+  end
+
   defp flame?(ctx) do
     Enum.any?(ctx.draft.availability.required, fn key ->
       case Equipment.describe(ctx.gear, key) do
@@ -57,7 +123,7 @@ defmodule Yap.Explore.CharacterPlan.Chains do
   end
 
   defp alternatives(%{draft: d} = ctx, kind, grant) do
-    max_count = if grant && (d.grant || is_map_key(d.pins, grant.key)), do: 3, else: 1
+    explicit = not is_nil(grant) and (d.grant != nil or is_map_key(d.pins, grant.key))
     roles = SkillRole.classify(ctx.gems, d.gem_revision, d.skills)
     attacks = for {key, :damage} <- roles, do: key
 
@@ -87,8 +153,17 @@ defmodule Yap.Explore.CharacterPlan.Chains do
       cond do
         orbit -> Enum.filter(pool, &(&1.key == Orbit.producer()))
         required != [] -> required
-        attacks != [] and max_count == 1 -> []
+        attacks != [] and not explicit -> []
         true -> (Enum.uniq_by(pool, & &1.weapons) ++ pool) |> Enum.uniq_by(& &1.key)
+      end
+
+    # Keep the quick, direct catalogue query short. A character search
+    # already spreads alternatives across leads and has its own budget.
+    max_count =
+      cond do
+        d.style != nil -> length(selected)
+        explicit -> 3
+        true -> 1
       end
 
     selected
@@ -157,28 +232,73 @@ defmodule Yap.Explore.CharacterPlan.Chains do
     }
   end
 
+  def combine(ctx, %{direction: %{composition: %{grant: %{} = action}}, skills: rows}, input, report, cost, primary) do
+    combat = Context.build(input, report, rows, ctx.gems, scenario: ctx.draft.scenario)
+
+    case path(action.kind, combat, action.attack) do
+      {:ok, chain} ->
+        extra = sequence(ctx, action.kind, action.attack, chain, cost, nil)
+        {:ok, combine_steps(primary, extra)}
+
+      {:error, reason} ->
+        {:error, {:blocked, reason}}
+    end
+  end
+
+  def combine(_, _, _, _, _, primary), do: {:ok, primary}
+
+  defp combine_steps(nil, extra), do: extra
+
+  defp combine_steps(primary, extra) do
+    # A required attack may be a separate action from the original
+    # recipe. Keep the actual trigger in the instructions in either case.
+    [activate, trigger | finish] = extra.steps
+    via = Enum.find_index(primary.steps, &(&1.skill == extra.id))
+
+    actions =
+      if is_nil(via) do
+        primary.steps ++ [trigger]
+      else
+        List.update_at(primary.steps, via, fn step ->
+          %{step | instruction: step.instruction <> " " <> trigger.instruction}
+        end)
+      end
+
+    combined = [activate | actions] ++ finish
+    %{primary | steps: combined, issues: Enum.uniq(primary.issues ++ extra.issues)}
+  end
+
   def verify(ctx, %{direction: %{chain: kind} = dir, skills: rows}, input, report, cost) do
-    [attack | rest] = Partnerships.core_skills(dir)
+    [attack | _] = Partnerships.core_skills(dir)
     combat = Context.build(input, report, rows, ctx.gems, scenario: ctx.draft.scenario)
 
     with {:ok, path} <- path(kind, combat, attack),
-         {:ok, path} <- extraction(combat, path, rest),
          {:ok, companion} <- payload(dir, combat, attack) do
-      steps =
-        for step <- path.steps, do: %{name: step.skill, skill: step.skill, instruction: step.instruction, links: []}
-
-      issues = for text <- [companion, path.condition, warning(kind)], is_binary(text), do: {:conditional, text}
-      {:ok, %{topic: kind, id: attack, scenario: ctx.draft.scenario, cost: cost, steps: steps, issues: issues}}
+      {:ok, sequence(ctx, kind, attack, path, cost, companion)}
     else
       {:error, reason} -> {:error, {:blocked, reason}}
     end
   end
 
-  defp extraction(_, path, []), do: {:ok, path}
+  defp sequence(ctx, kind, attack, path, cost, companion) do
+    steps =
+      for step <- path.steps, do: %{name: step.skill, skill: step.skill, instruction: step.instruction, links: []}
 
-  defp extraction(combat, path, ["SkillGemBladeVortex"]) do
-    with {:ok, _} <- Orbit.check(combat) do
-      {:ok, %{path | steps: Orbit.steps(path.steps)}}
+    issues = for text <- [companion, path.condition, warning(kind)], is_binary(text), do: {:conditional, text}
+    %{topic: kind, id: attack, scenario: ctx.draft.scenario, cost: cost, steps: steps, issues: issues}
+  end
+
+  # A requested chain and a complementary Herald must both check the
+  # actual sockets. The vortex can come from the player's required skills.
+  defp path(:decay, combat, attack) do
+    with {:ok, path} <- Validation.check(:decay, combat, combat, attack) do
+      if attack == Orbit.producer() and Map.has_key?(combat.skills, "BladeVortexPlayer") do
+        with {:ok, _} <- Orbit.check(combat) do
+          {:ok, %{path | steps: Orbit.steps(path.steps)}}
+        end
+      else
+        {:ok, path}
+      end
     end
   end
 

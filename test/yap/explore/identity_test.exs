@@ -71,7 +71,9 @@ defmodule Yap.Explore.IdentityTest do
         assert result.goal.pins == %{}
         refute result.plan["allocated"]["22050"]
         assert result.plan["notes"] =~ "Dark Fortune"
-        assert hd(result.plan["skills"])["supports"] == ["SupportGemMartialTempo"]
+        links = hd(result.plan["skills"])["supports"]
+        assert length(links) == 5
+        assert "SupportGemMartialTempoTwo" in links
       end
 
       assert %{choices: [boss | _]} = generate(scope, %{blades | scenario: :boss})

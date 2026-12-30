@@ -4,10 +4,10 @@ defmodule Yap.Calculations.Ascendancy.Effects do
   preference numbers order choices within one Ascendancy. They never
   enter damage, equipment checks or the player's passive weights.
   """
-  alias Yap.Calculations.{Grants, Passives, Requirements, Rules, SkillRole}
+  alias Yap.Calculations.{Chains, Grants, Passives, Progression, Requirements, Rules, SkillRole}
   alias Yap.Calculations.Ascendancy.{Notables, Variants}
   alias Yap.Calculations.Interactions.Context
-  alias Yap.Calculations.Mechanics.{Facts, Knowledge}
+  alias Yap.Calculations.Mechanics.{Encounters, Facts, Knowledge, SkillHit}
   alias Yap.Gear.Equipment
   alias Yap.Calculations.Synergies.{Checks, Hit}
   alias Yap.Gems.Scaling
@@ -26,7 +26,14 @@ defmodule Yap.Calculations.Ascendancy.Effects do
     input = put_in(input.equipment.items, Requirements.potential(input, totals))
     totals = with_items(input, totals)
     use = uses(input, scenario, totals, fixed, open_hands, grants)
-    variants = Variants.propose(tree, request, input.gear, use, entries)
+
+    variants =
+      Variants.propose(tree, request, input.gear, use, entries)
+      |> Map.filter(fn {key, _} ->
+        prerequisites?(key, entries, grants, input.gear) and
+          Enum.all?(prerequisites(key), &usable?(entries[&1].source, grants, input, totals))
+      end)
+
     {use, variants} = gateway(request, use, entries, grants, input.gear, variants)
 
     reserves = Notables.reserves(asc, use)
@@ -89,7 +96,7 @@ defmodule Yap.Calculations.Ascendancy.Effects do
       variant = if supported, do: Variants.guidance(key, entry, use)
 
       reason =
-        if supported and (is_nil(variant) or Variants.active?(key, entry, use)) do
+        if supported and (key != "22050" or use.poison) and (is_nil(variant) or Variants.active?(key, entry, use)) do
           reason = variant || detail(key, reasons, entry, input.scaling, input.gear)
           adjust_recovery(reason, key, use)
         end
@@ -98,7 +105,13 @@ defmodule Yap.Calculations.Ascendancy.Effects do
         reason || variant || (supported && conditional(key, entry, input, use)) ||
           if(grant && name, do: "Grants #{name}. Check its conditions before use.")
 
-      %{key: key, name: entry.name, grant: name, reason: guidance, verified: is_binary(reason)}
+      branch = %{key: key, name: entry.name, grant: name, reason: guidance, verified: is_binary(reason)}
+
+      if key == "34567" and branch.verified and not use.chaos_hit do
+        Map.put(branch, :requires, :decay)
+      else
+        branch
+      end
     end
   end
 
@@ -152,7 +165,7 @@ defmodule Yap.Calculations.Ascendancy.Effects do
     Enum.all?([key | prerequisites(key)], &usable?(entries[&1].source, grants, input, totals))
   end
 
-  defp detail(key, _, entry, scaling, gear) when key in ["22050", "8415", "52006", "30233", "38813"] do
+  defp detail(key, _, entry, scaling, gear) when key in ["22050", "8415", "52006", "38813"] do
     if mechanic?(key, entry, scaling, gear) do
       case key do
         "22050" ->
@@ -163,9 +176,6 @@ defmodule Yap.Calculations.Ascendancy.Effects do
 
         "52006" ->
           "The Squire fights with its own weapon and socketed skills."
-
-        "30233" ->
-          "Ritual Sacrifice uses a rare corpse or costs 20% of Life for a random modifier. No modifier is assumed."
 
         "38813" ->
           "Requires the endgame Ritual unlock. Sprinting through enemies can hit both them and you."
@@ -188,6 +198,36 @@ defmodule Yap.Calculations.Ascendancy.Effects do
   end
 
   defp verified?(entry, {:mechanic, key}, grants, gear), do: mechanic?(key, entry, grants, gear)
+
+  defp verified?(entry, {:encounter, key}, grants, _) do
+    origin = entry.source["granted_skill"]
+    not is_nil(Encounters.grant({:ascendancy, key}, entry, grants[origin]["effects"]))
+  end
+
+  defp verified?(
+         %{
+           source: %{
+             "id" => "AscendancyMonk3Notable5",
+             "granted_skill" => "Metadata/Items/Gem/SkillGemAscendancyIntoTheBreach" = origin
+           }
+         },
+         {:grant, "IntoTheBreachPlayer"},
+         grants,
+         _
+       ) do
+    case Knowledge.grant(origin, grants[origin]) do
+      %{effect: "IntoTheBreachPlayer", main: main} ->
+        "GeneratesRemnants" in main["active_skill"]["types"] and
+          Context.constant?(main, "breach_flame_chaos_addition_%", 7) and
+          Context.constant?(main, "breach_flame_life_leech_%", 20) and
+          Context.constant?(main, "breach_flame_mana_leech_%", 20)
+
+      _ ->
+        false
+    end
+  end
+
+  defp verified?(_, {:grant, "IntoTheBreachPlayer"}, _, _), do: false
 
   defp verified?(entry, {:grant, effect}, grants, _) do
     origin = entry.source["granted_skill"]
@@ -241,32 +281,6 @@ defmodule Yap.Calculations.Ascendancy.Effects do
     blades = "SkillGemWhirlingBlades" in ids
     stealth = has?(player, "GrantsStealth") or "SkillGemEclipse" in ids
 
-    ambush_poison =
-      Enum.any?(input.equipment.items, fn {_, item} -> item[:planning][:role] == :ambush_poison end) and
-        (stealth or
-           Enum.any?([{"19530", "BloodstalkerPlayer"}, {"11312", "IntoTheShadowsPlayer"}], fn {key, effect} ->
-             entry = fixed[key]
-
-             entry != nil and verified?(entry, {:grant, effect}, grants, input.gear) and
-               usable?(entry.source, grants, input, totals)
-           end))
-
-    poison =
-      Enum.any?(input.skills, fn row ->
-        stats = Checks.linked_skill(input, row).stats
-        hits = SkillRole.player_hits(%{input | skills: [row]}, totals)
-
-        # A reviewed positive chance on Plaguefinger can make any of
-        # these direct hits eligible. Do not rely on a damage type tag.
-        eligible =
-          Path.basename(row.id) in ~w(SkillGemViperStrike SkillGemPoisonBurstArrow) or
-            (totals[:all_hit_damage] == 1 and hits != []) or
-            (ambush_poison and Enum.any?(hits, &("Attack" in &1 and "DoesNotBreakStealth" not in &1)) and
-               Hit.physical_attack?(input, row, stats, totals))
-
-        eligible and SkillRole.permits_poison?(hd(input.scaling[row.id]["effects"]), stats, totals)
-      end)
-
     %{
       active: parts != [] or persistent != [] or active_grant?(fixed, grants, input, totals),
       leech_only: Map.get(totals, :leech_only, 0) > 0,
@@ -276,6 +290,8 @@ defmodule Yap.Calculations.Ascendancy.Effects do
       hit: hits != [],
       attack: attack,
       strike: has?(attacks, "Strike"),
+      combo: has?(attacks, "Strike") and Enum.any?(player, &("ComboStacking" in &1 and "HasUsageCondition" in &1)),
+      chaos_hit: input.ascendancy == "Monk3" and chaos_hit?(input, totals),
       projectile_hit: has?(hits, "Projectile"),
       additional_projectile:
         input.ascendancy == "Ranger1" and SkillRole.player_hits(input, totals, :additional_projectile) != [],
@@ -330,15 +346,82 @@ defmodule Yap.Calculations.Ascendancy.Effects do
           (input.ascendancy == "Shadow1" and Enum.any?(attacks, &("DoesNotBreakStealth" not in &1))) or
           (input.ascendancy == "Shadow1" and SkillRole.ambush_attack?(input, totals)),
       darkness: viper or blades or "SkillGemEclipse" in ids,
-      poison: poison,
+      poison: input.ascendancy == "Shadow1" and poison?(input, totals, stealth, fixed, grants),
       companion: Enum.any?(ids, &(&1 in ~w(SkillGemTameBeast SkillGemWolfPack SkillGemRhoaMount))),
       tame: "SkillGemTameBeast" in ids,
       procession: mechanic?("38813", fixed["38813"], grants, input.gear),
-      dreamer: Map.has_key?(fixed, "34817") and attack and Map.get(totals, :only_fire, 0) <= 0,
+      dreamer:
+        attack and Map.get(totals, :only_fire, 0) <= 0 and
+          chain?(:decay, "34817", fixed, grants, input, totals),
+      mirage:
+        attack and Map.get(totals, :no_projectile_attacks, 0) <= 0 and
+          chain?(:mirage, "5817", fixed, grants, input, totals),
       dodge: not has?(player, "DodgeReplacement"),
       sanguimancy: mechanic?("8415", fixed["8415"], grants, input.gear),
       glory: has?(player, "CanGainGlory") or Map.has_key?(fixed, "7040")
     }
+  end
+
+  defp poison?(input, totals, stealth, fixed, grants) do
+    ambush_poison =
+      Enum.any?(input.equipment.items, fn {_, item} -> item[:planning][:role] == :ambush_poison end) and
+        (stealth or
+           Enum.any?([{"19530", "BloodstalkerPlayer"}, {"11312", "IntoTheShadowsPlayer"}], fn {key, effect} ->
+             entry = fixed[key]
+
+             entry != nil and verified?(entry, {:grant, effect}, grants, input.gear) and
+               usable?(entry.source, grants, input, totals)
+           end))
+
+    Enum.any?(input.skills, fn row ->
+      stats = Checks.linked_skill(input, row).stats
+      hits = SkillRole.player_hits(%{input | skills: [row]}, totals)
+
+      # A reviewed positive chance on Plaguefinger can make any of
+      # these direct hits eligible. Do not rely on a damage type tag.
+      innate =
+        Path.basename(row.id) in ~w(SkillGemViperStrike SkillGemPoisonBurstArrow) and
+          Enum.any?(SkillHit.fitted(input, row, stats, totals), &(&1 in ["physical", "chaos"]))
+
+      eligible =
+        innate or
+          (totals[:all_hit_damage] == 1 and hits != []) or
+          (ambush_poison and Enum.any?(hits, &("Attack" in &1 and "DoesNotBreakStealth" not in &1)) and
+             Hit.physical_attack?(input, row, stats, totals))
+
+      eligible and SkillRole.permits_poison?(hd(input.scaling[row.id]["effects"]), stats, totals)
+    end)
+  end
+
+  defp chaos_hit?(input, totals) do
+    Enum.any?(input.skills, fn row ->
+      SkillRole.player_hits(%{input | skills: [row]}, totals) != [] and
+        "chaos" in SkillHit.fitted(input, row, Checks.linked_skill(input, row).stats, totals)
+    end)
+  end
+
+  # A grant alone is not a trigger. The provider and the individual
+  # attack must be usable together on this set, including the final links.
+  defp chain?(kind, key, fixed, grants, input, totals) do
+    with %{source: %{} = source} = entry <- fixed[key],
+         true <- verified?(entry, {:encounter, key}, grants, input.gear),
+         true <- usable?(source, grants, input, totals) do
+      proof = if kind == :decay, do: Chains.evidence(:decay, grants, Progression.rank(input.equipment.level))
+
+      Enum.any?(input.skills, fn row ->
+        with [main | _] = effects <- input.scaling[row.id]["effects"],
+             true <- SkillRole.links_present?(input, row),
+             stats = Checks.linked_skill(input, row).stats,
+             true <- kind != :decay or (proof != nil and stats["cannot_inflict_decay"] != 1),
+             %{} <- Chains.attack(kind, main, proof, effects) do
+          Enum.any?(SkillRole.player_hits(%{input | skills: [row]}, totals), &("Attack" in &1))
+        else
+          _ -> false
+        end
+      end)
+    else
+      _ -> false
+    end
   end
 
   # A player can start with a granted action alone. Its provider has

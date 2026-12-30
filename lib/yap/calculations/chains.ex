@@ -93,17 +93,17 @@ defmodule Yap.Calculations.Chains do
 
     # Mirage's grant and separate socket are verified on the equipped set.
     ids = Enum.map(pool, fn {_, gem} -> gem["id"] end)
-    lookup = if kind == :mirage, do: ids, else: [provider(kind) | ids]
+    lookup = if kind in [:mirage, :mirage_socket], do: ids, else: [provider(kind) | ids]
     scaling = Scaling.reviewed(revision, lookup)
 
     proof =
       case kind do
-        :mirage -> nil
+        mode when mode in [:mirage, :mirage_socket] -> nil
         :decay -> evidence(:decay, scaling, Progression.rank(level))
         :vortex -> evidence(:vortex, scaling, 1)
       end
 
-    if kind == :mirage or proof != nil do
+    if kind in [:mirage, :mirage_socket] or proof != nil do
       matches(kind, pool, scaling, preferred, weapons, proof)
     else
       []
@@ -168,6 +168,9 @@ defmodule Yap.Calculations.Chains do
       when is_list(types) and is_list(weapons) do
     cond do
       not player_hit?(effect) ->
+        nil
+
+      kind == :decay and not SkillRole.ready_attack?(effect, nil) ->
         nil
 
       # The loader does no damage. Its separate fired part has to supply
@@ -254,13 +257,17 @@ defmodule Yap.Calculations.Chains do
     end
   end
 
-  defp match_attack(:mirage, active, effect, _) do
+  # The player must launch a projectile. The separate socket uses
+  # Mirage Deadeye's own restrictions, which also allow attacks such
+  # as Twister that do not originate a projectile from the player.
+  defp match_attack(kind, active, effect, _) when kind in [:mirage, :mirage_socket] do
     types = active["types"]
     weapons = Enum.filter(active["weapon_restrictions"], &(&1 in ~w(Bow Spear Crossbow)))
 
-    if weapons != [] and "Projectile" in types and "ProjectilesFromUser" in types do
+    if weapons != [] and "Projectile" in types and (kind == :mirage_socket or "ProjectilesFromUser" in types) do
       priority =
         cond do
+          "ProjectilesFromUser" not in types -> 6
           "Bow" in weapons -> arrow_priority(effect)
           "DetonatesAfterTime" in types -> 5
           "Spear" in weapons -> 3

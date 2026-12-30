@@ -7,9 +7,9 @@ defmodule Yap.Explore.Leveling.Sockets do
   alias Yap.Builds.Skills
   alias Yap.Calculations.{Progression, SkillRole}
   alias Yap.Calculations.Chains.Orbit
-  alias Yap.Calculations.Mechanics.Release
+  alias Yap.Calculations.Mechanics.{Release, Starters, SupportSets}
   alias Yap.Calculations.Synergies.Links
-  alias Yap.Explore.CharacterPlan.Partnerships
+  alias Yap.Explore.CharacterPlan.{Partnerships, Sequences}
   alias Yap.Explore.SkillConditions
   alias Yap.Gems.Scaling
 
@@ -157,6 +157,76 @@ defmodule Yap.Explore.Leveling.Sockets do
         |> Enum.min(fn -> {0, nil} end)
         |> elem(1)
     end
+  end
+
+  defp required(%{planning: d} = ctx, state, rows, stage, effects) do
+    # Frenzied Riposte can grant a charge at one socket. Lunar Bombardment
+    # needs that trigger. Keep the largest legal subset of available gems.
+    groups = Sequences.required(%{draft: d, effects: effects}, d.direction)
+
+    candidates =
+      for row <- rows, [_ | _] = links <- [groups[row["id"]]] do
+        %{row | "supports" => Enum.filter(links, &available?(ctx, &1, stage.tier, effects))}
+      end
+
+    for %{"id" => key, "supports" => [_ | _] = links} <- link(ctx, state, candidates, stage.links),
+        into: %{},
+        do: {key, links}
+  end
+
+  # A late unique can replace a required link. It has not been equipped
+  # at this checkpoint, so look up the exact support on the current patch.
+  defp available?(ctx, key, tier, effects) do
+    gem = ctx.gems[key]
+
+    Release.socket?(ctx.draft.gem_revision, gem) and support(ctx.gems, key, tier) == key and
+      not Starters.unsuitable?(gem, effects)
+  end
+
+  # Standalone guides keep the author's sockets. While generating a
+  # character, each stage gets its own search with its own tier and
+  # passive restrictions. No endgame unique, rare gem or future roll
+  # is assumed to be available.
+  def plan(%{planning: nil} = ctx, state, rows, stage, _), do: link(ctx, state, rows, stage.links)
+
+  def plan(%{planning: d} = ctx, state, rows, stage, effects) do
+    required = required(ctx, state, rows, stage, effects)
+
+    critical =
+      d.ascendancy in ["Sorceress1", "Witch2"] or
+        Enum.any?([:critical_damage, :critical_unique], &(Map.get(d.weights, &1, 0) > 0))
+
+    opts = %{
+      allocated: state["allocated"],
+      required: required,
+      prefer: %{},
+      tier: stage.tier,
+      limit: stage.links,
+      effects: effects,
+      critical: critical,
+      rapid: (ctx.dreamer and is_map_key(state["allocated"], "34817")) or Map.get(d.weights, :attack_speed, 0) > 0,
+      boss: d.scenario == :boss,
+      exclude: Partnerships.links(ctx, d.direction)[:exclude],
+      trade: false,
+      elemental: false,
+      all_hits: false,
+      stacks: d.direction[:mechanic] == :stack and effects[:lethal] != 1
+    }
+
+    case SupportSets.fit(ctx, rows, opts) do
+      {:ok, planned} -> planned
+      _ -> fallback(ctx, state, rows, stage, effects)
+    end
+  end
+
+  def fallback(%{planning: nil}, _, rows, _, _), do: rows
+
+  def fallback(ctx, state, rows, stage, effects) do
+    # Never reintroduce a link that relied on the destination's gear
+    # after a cost or trigger check rejected the first combination.
+    required = required(ctx, state, rows, stage, effects)
+    minimal = for row <- rows, do: %{row | "supports" => Map.get(required, row["id"], [])}
+    link(ctx, state, minimal, stage.links)
   end
 
   # A later link can make an earlier one legal. Check complete groups,

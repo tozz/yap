@@ -92,7 +92,7 @@ defmodule Yap.Calculations.Chains.Mirage do
     hand = ctx.items["main" <> ctx.input.weapon_set]
 
     with %{type: type} when type in ~w(Bow Spear Crossbow) <- hand do
-      candidates = Chains.discover(:mirage, ctx.gems, ctx.input.scaling_revision, ctx.level, [], [type])
+      candidates = Chains.discover(:mirage_socket, ctx.gems, ctx.input.scaling_revision, ctx.level, [], [type])
       ids = for c <- candidates, do: ctx.gems[c.key]["id"]
       skills = Scaling.reviewed(ctx.input.scaling_revision, ids)
 

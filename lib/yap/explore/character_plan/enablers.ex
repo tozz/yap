@@ -7,7 +7,7 @@ defmodule Yap.Explore.CharacterPlan.Enablers do
   """
   alias Yap.Calculations.Mechanics.{Index, SmallPassives}
   alias Yap.Calculations.Rules
-  alias Yap.Explore.CharacterPlan.{Draft, Partnerships, Style}
+  alias Yap.Explore.CharacterPlan.{Draft, Style}
 
   def expand(%{draft: %{ascendancy: branch, skills: [], ascendancy_points: points} = d} = ctx, candidates)
       when branch in ["Witch3", "Witch3b"] and points >= 4 and d.mechanic == nil and d.synergy == nil and d.grant == nil do
@@ -51,42 +51,29 @@ defmodule Yap.Explore.CharacterPlan.Enablers do
 
   def expand(_, candidates), do: candidates
 
-  # A curse can justify the branch even when an enemy will not die.
-  # Match the leading skill's damage tags, or try a general utility curse.
-  # Tags schedule a fit only. Keep the original setup and require evidence
-  # of the lasting curse on an active set before offering the alternative.
-  @damage ~w(Chaos Fire Cold Lightning Physical)
+  # Schedule the lasting curse as a requirement. Let the same selection
+  # that sees the fitted weapon, conversions and level choose the curse.
   defp curse_options(ctx, index, key, candidates) do
     pool = Style.index(ctx)
 
     curses =
       for %{source: {:skill, id}} <- Index.recommendations(index, :self_cast_curse),
-          %{minimum: level} <- [pool[id]],
+          %{minimum: level, utility: :curse} <- [pool[id]],
           level <= ctx.draft.level,
-          tags when is_list(tags) <- [ctx.gems[id]["tags"]],
-          do: {id, Enum.filter(tags, &(&1 in @damage)), level}
+          do: id
 
     Enum.flat_map(candidates, fn dir ->
-      with [lead | _] <- dir.skills,
-           true <- Enum.all?(dir.skills, &eligible_for_curse?(pool[&1])),
-           tags when is_list(tags) <- ctx.gems[lead]["tags"],
-           {id, _, _} <- curse_for(curses, tags) do
-        alternative = Partnerships.add_partners(ctx, dir, [id])
-        [Map.put(alternative, :enabler, key), dir]
+      if curses != [] and dir.skills != [] and Enum.all?(dir.skills, &eligible_for_curse?(pool[&1])) do
+        variant = Map.merge(dir, %{enabler: key, curses: curses, title: dir.title <> " · Lasting curse"})
+        [variant, dir]
       else
-        _ -> [dir]
+        [dir]
       end
     end)
   end
 
   defp eligible_for_curse?(%{tags: tags}), do: "AppliesCurse" not in tags
   defp eligible_for_curse?(_), do: false
-
-  defp curse_for(curses, tags) do
-    curses
-    |> Enum.filter(fn {_, types, _} -> types == [] or Enum.any?(types, &(&1 in tags)) end)
-    |> Enum.min_by(fn {id, types, level} -> {types == [], level, id} end, fn -> nil end)
-  end
 
   defp variants(%{skills: skills} = dir, [%{source: {:ascendancy, key}}], goal)
        when skills != [] or key == "8415" do

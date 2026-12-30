@@ -360,7 +360,10 @@ defmodule Yap.Explore.CharacterSequencesTest do
     scope = user_scope_fixture()
     {:ok, monk} = Draft.open(scope, "Monk")
     assert %{choices: [choice]} = run(scope, %{monk | skills: ["SkillGemFallingThunder"]})
-    assert [%{"id" => "SkillGemFallingThunder", "supports" => ["SupportGemMartialTempo"]}] = choice.plan["skills"]
+    assert [%{"id" => "SkillGemFallingThunder", "supports" => links}] = choice.plan["skills"]
+    assert length(links) == 5
+    assert "SupportGemMartialTempoTwo" in links
+    refute "SupportGemPerpetualCharge" in links
     assert choice.sequence.id == :slam
   end
 
@@ -406,7 +409,14 @@ defmodule Yap.Explore.CharacterSequencesTest do
       assert choice.goal.weights.chaos_damage == 10
       refute Map.has_key?(choice.goal.weights, :lightning_damage)
       refute Map.has_key?(choice.goal.weights, :elemental_attack)
-      refute Enum.any?(choice.plan["skills"], &("SupportGemPrimalArmament" in &1["supports"]))
+
+      for row <- choice.plan["skills"] do
+        refute Enum.any?(
+                 row["supports"],
+                 &(&1 in ~w(SupportGemPrimalArmament SupportGemPrimalArmamentTwo SupportGemElementalPenetration))
+               )
+      end
+
       assert choice.plan["notes"] =~ "Voltaxic Rift"
     end
 
@@ -620,7 +630,7 @@ defmodule Yap.Explore.CharacterSequencesTest do
       assert choice.goal.weights.life_percent == 8
       assert choice.goal.weights.fire_damage == 10
       refute Map.has_key?(choice.goal.weights, :chaos_damage)
-      assert Enum.any?(choice.plan["skills"], &("SupportGemPrimalArmament" in &1["supports"]))
+      assert Enum.any?(choice.plan["skills"], &("SupportGemPrimalArmamentTwo" in &1["supports"]))
       refute choice.plan["notes"] =~ "Scale the converted hit with chaos"
     end
   end

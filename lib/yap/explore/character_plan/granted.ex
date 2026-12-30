@@ -167,6 +167,7 @@ defmodule Yap.Explore.CharacterPlan.Granted do
   # These grants need a compatible skill, even if the provider is
   # connected and the character has enough points to buy it.
   @dependencies [
+    {"34567", "Archon of Chayula needs a chaos hit to build Glory."},
     {"28745", "Apocalypse needs a hit that can deal elemental damage to build Glory."},
     {"37782", "Align Fate needs a damaging spell you can cast without channelling or a cooldown."},
     {"4197", "Moment of Vulnerability needs a hit and a target primed for immobilisation."},
@@ -174,6 +175,28 @@ defmodule Yap.Explore.CharacterPlan.Granted do
   ]
 
   def dependent, do: Enum.map(@dependencies, &elem(&1, 0))
+
+  @payoffs %{
+    "34817" => {:decay, "Herald of Chayula needs a player attack that can inflict Decay."},
+    "5817" => {:mirage, "Mirage Deadeye needs a player projectile and a separate, compatible socket."}
+  }
+
+  # Routing can recognize a potential trigger. Only a fitted set
+  # establishes a usable attack and (for Mirage) an independent payload.
+  def confirm(branches, encounter) do
+    Enum.map(branches, fn branch ->
+      with true <- branch.verified,
+           {key, reason} <- payoff(branch),
+           false <- Enum.any?(encounter.results, &(&1.key == key and &1.facts[:status] == :conditional)) do
+        %{branch | verified: false, reason: reason}
+      else
+        _ -> branch
+      end
+    end)
+  end
+
+  defp payoff(%{key: "34567", requires: :decay}), do: {:decay, "Charge Archon with a chaos hit or a Herald explosion."}
+  defp payoff(branch), do: @payoffs[branch.key]
 
   # A separate opening spell may be the only way to use the requested
   # grant. These are candidates only. The actual links, critical chance,
@@ -199,9 +222,10 @@ defmodule Yap.Explore.CharacterPlan.Granted do
 
   def check_focus(draft, branches) do
     requested = [draft.grant | Map.keys(draft.pins)]
+    payoffs = for {id, {_, reason}} <- @payoffs, do: {id, reason}
 
     missing =
-      Enum.find(@dependencies, fn {key, _} ->
+      Enum.find(@dependencies ++ payoffs, fn {key, _} ->
         key in requested and not Enum.any?(branches, &(&1.key == key and &1.verified))
       end)
 

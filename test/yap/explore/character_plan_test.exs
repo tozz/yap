@@ -24,7 +24,7 @@ defmodule Yap.Explore.CharacterPlanTest do
     draft = %{draft | skills: ["SkillGemBonestorm"]}
     assert %{choices: [solo]} = run(scope, draft)
     refute "SupportGemMinionPact" in hd(solo.plan["skills"])["supports"]
-    assert length(hd(solo.plan["skills"])["supports"]) == 2
+    assert length(hd(solo.plan["skills"])["supports"]) == 5
 
     buff = %{draft | skills: ["SkillGemBonestorm", "SkillGemSacrifice"]}
     assert %{choices: [without_minion]} = run(scope, buff)
@@ -33,6 +33,9 @@ defmodule Yap.Explore.CharacterPlanTest do
     pair = %{draft | skills: ["SkillGemBonestorm", "SkillGemSkeletalSniper"]}
     assert %{choices: [summoner]} = run(scope, pair)
     assert "SupportGemMinionPact" in hd(summoner.plan["skills"])["supports"]
+    assert Enum.any?(summoner.warnings, &(&1 =~ "Minion Pact"))
+    assert summoner.plan["notes"] =~ "nearby minion"
+    refute solo.plan["notes"] =~ "Minion Pact"
   end
 
   test "Screamcatcher steers automatic spell choices away from blocked base damage", %{scope: scope} do
@@ -361,15 +364,17 @@ defmodule Yap.Explore.CharacterPlanTest do
   end
 
   test "required poison and personal attacks cannot ignore a verified damage prohibition", %{scope: scope} do
-    for {class, skill, actions} <- [
-          {"Ranger", "SkillGemPoisonBurstArrow", [{:pin, "59451", true}]},
-          {"Ranger", "SkillGemPoisonBurstArrow", [{:rule, {:require, "unique:470"}}]},
-          {"Sorceress", "SkillGemSpark", [{:pin, "18684", true}, {:rule, {:require, "unique:498"}}]}
+    for {class, skill, actions, cause} <- [
+          {"Ranger", "SkillGemPoisonBurstArrow", [{:pin, "59451", true}], "Withering Disintegration"},
+          {"Ranger", "SkillGemPoisonBurstArrow", [{:rule, {:require, "unique:470"}}], "Avatar of Fire"},
+          {"Sorceress", "SkillGemSpark", [{:pin, "18684", true}, {:rule, {:require, "unique:498"}}],
+           "Screamcatcher and Avatar of Fire"}
         ] do
       {:ok, draft} = Draft.open(scope, class)
       draft = Enum.reduce(actions, %{draft | skills: [skill]}, &edit(scope, &2, &1))
       assert %{choices: [], issues: [%{reason: {:blocked, reason}}]} = run(scope, draft)
       assert reason =~ "prevent"
+      assert reason =~ cause
     end
   end
 

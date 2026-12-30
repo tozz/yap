@@ -59,7 +59,14 @@ defmodule Yap.Explore.LevelingCompanionsTest do
     assert Enum.any?(guide.stages, & &1.snapshot["allocated"]["52006"])
 
     for step <- guide.stages do
-      assert step.snapshot["skills"] == choice.plan["skills"]
+      assert [
+               %{"id" => "SkillGemChargedSlash", "supports" => attack},
+               %{"id" => "SkillGemWarBanner", "supports" => banner}
+             ] =
+               step.snapshot["skills"]
+
+      assert length(attack) == step.links
+      assert length(banner) == min(step.links, 2)
       assert step.snapshot["gear"]["main1"]["item"] =~ "Sword"
       refute step.snapshot["gear"]["off1"]
       refute step.snapshot["allocated"]["41861"]

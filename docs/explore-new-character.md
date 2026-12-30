@@ -55,7 +55,7 @@ Require skills in any order. If you require both a companion and an attack, your
 - On a Deadeye, require **The Flame of Hope** and **Ice Shot**. Compare firing into Blazing Vortex yourself with adding **Mirage Deadeye**. Choose a Projectile Proximity Specialisation to unlock Endless Munitions. See [Weapon sets](explore-weapon-sets.md) for the swap checks.
 - You can also pin **Mirage Deadeye** by itself. Try requiring a spear and Lightning Spear, or a crossbow and Permafrost Bolts. Check Notes for a second attack to socket in the Mirage. Combat keeps the Mirage’s observed damage separate and flags attacks whose timing it cannot estimate.
 - On **Shadow → Infiltrator**, searching for **Ice Fragments** lets you pin the specific option that grants it. A skill described only by a passive choice stays out of **Mechanic or combo** until its scaling is available.
-- Search for **Into the Shadows** in Skills to choose the Stealth variant. The provider becomes a required passive. **Queen’s Procession** additionally requires confirmation of its endgame Ritual unlock. A target level or a point allowance alone cannot establish that unlock.
+- Search for **Into the Shadows** in Skills to choose the Stealth variant. The provider becomes a required passive. **Queen’s Procession** additionally requires confirmation of its endgame Ritual unlock. When YAP suggests the swarm for an area build, it also looks for an early attack you can use before the unlock and between sprints.
 
 When an Ascendancy skill needs a way to trigger it, the planner can compare up to four working directions. For example, **Elemental Storm** needs one spell hit that can both crit and deal elemental damage. A physical crit on another spell won’t help a Fireball linked to Controlled Destruction. Check the first step of a boss encounter too. Detonate Dead alone needs a corpse, while a Frostbolt gives Snap a target.
 
@@ -94,6 +94,20 @@ A replacement must improve the original weighted priorities, keep the same skill
 - Other starting directions use skill tags, catalogue recommendations and verified weapon and support compatibility. They do not prove a rotation, uptime, damage or access to every gem tier. Skills needing another active skill socketed inside them are outside the editor's skill model.
 - A single-set plan uses Set I. [Two-set plans](explore-mechanics.md#two-weapons-two-jobs) assign each skill to its working weapon set and keep separate passive branches where appropriate. The server checks supported hand rules, attributes and level requirements. Generic slot priorities provide no assumed numerical bonuses.
 - Saving rechecks the proposal against its pinned data and any selected private inventory. The private equipment loadout, goals and rules are written in the same transaction. Source builds and real equipment records are unchanged.
+
+## Skills and supports
+
+Set **Supports per skill** from one to five. This is the most you want on each skill in the finished build. Each row shows the role of the skill, its weapon set where relevant and how many sockets it uses. You can still add or change links in Skills after saving.
+
+For example, try **Monk → Acolyte of Chayula → Melee** without a focus. A compatible attack can build Decay with Herald of Chayula. The planner can add that interaction to an attack that already has a setup of its own. Look for the provider in Ascendancy and the activation and payoff in **How to play**. Herald of the Dreamer grants the ability, so you don't have to find a separate gem for it.
+
+Compare Bloodied Blade at three and four supports in Trade. Uhtred’s Augury grants extra levels with exactly two other supports. The fourth socket can replace it along with adding a new effect. The planner skips these exact-count Lineage gems in solo self-found mode and in earlier milestones.
+
+Ordinary supports can change too. Against packs on 1.0.1, Siege Ballista with three supports favours Magnified Area II. With four, the combination of Prolonged Duration II and Hardy Totems II can replace that area bonus and give the totem more time and Life.
+
+Choosing a weapon can change both the curse and the supports. For example, a dagger with only fire damage needs a way to make that damage count toward poison before YAP will choose poison supports. An effect such as Plaguefinger can make that possible. A support that favours fire at the expense of cold or lightning also needs a suitable damage mix.
+
+Required links come first. The planner checks the other sockets for useful effects on that skill, including how the group changes its cost. A curse or a persistent buff can have fewer useful options than an attack. YAP skips optional supports that reserve extra Spirit and leaves sockets open when it cannot justify another link. Check your actual unlocks, gem attributes, Spirit and ability to sustain the cost in game. The ranking cannot predict total damage.
 
 ## Plan progression
 

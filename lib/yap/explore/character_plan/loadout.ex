@@ -182,6 +182,37 @@ defmodule Yap.Explore.CharacterPlan.Loadout do
     end
   end
 
+  # Give the first curse suggestion a real damage source when all the
+  # copies of the required weapon agree. Refit against the chosen hands
+  # below even when the player owns several different rolls.
+  def required_damage(ctx) do
+    ranges =
+      for id <- ctx.draft.availability.required,
+          {_, raw} <- Map.get(ctx[:owned] || %{}, id, []),
+          is_map(raw["damage"]),
+          uniq: true,
+          do: Hit.present(raw["damage"])
+
+    case ranges do
+      [types] when types != [] -> types
+      _ -> nil
+    end
+  end
+
+  def weapon_damage(ctx, equipment, set) do
+    types =
+      for slot <- ["main" <> set, "off" <> set],
+          id = equipment.ids[slot],
+          raw = ctx.inventory.items[equipment.copies[slot]],
+          is_map(raw["damage"]),
+          {:ok, hand} <- [Equipment.describe(ctx.gear, id)],
+          type <- Hit.present(Hit.ranges(Map.put(hand, :damage, raw["damage"]))),
+          uniq: true,
+          do: type
+
+    if types != [], do: types
+  end
+
   def workspace(ctx, plan, equipment) do
     items = items(ctx, equipment.ids, equipment.copies)
 
@@ -232,16 +263,20 @@ defmodule Yap.Explore.CharacterPlan.Loadout do
       poison && report.blockers[:poison] ->
         {:error, {:blocked, hd(report.blockers.poison)}}
 
-      Map.get(report.totals, :no_damage_over_time, 0) > 0 ->
-        check_damage_over_time(Enum.map(skills, &catalogue[&1["id"]]), :all)
-
-      Map.get(report.totals, :only_fire, 0) > 0 ->
-        check_damage_over_time(Enum.map(skills, &catalogue[&1["id"]]), :chaos)
-
       true ->
-        {:ok, []}
+        damage_over_time(catalogue, skills, report.totals)
     end
   end
+
+  # A pinned damage prohibition is already fixed before routing. Use
+  # the same lead/secondary test on the final set, including its gear.
+  def damage_over_time(catalogue, skills, %{no_damage_over_time: n}) when n > 0,
+    do: check_damage_over_time(Enum.map(skills, &catalogue[&1["id"]]), :all)
+
+  def damage_over_time(catalogue, skills, %{only_fire: n}) when n > 0,
+    do: check_damage_over_time(Enum.map(skills, &catalogue[&1["id"]]), :chaos)
+
+  def damage_over_time(_, _, _), do: {:ok, []}
 
   # A mixed spell can still hit, and a secondary skill can supply
   # utility. Adding a buff doesn't turn a blocked lead into a damage source.

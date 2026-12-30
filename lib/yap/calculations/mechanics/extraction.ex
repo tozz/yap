@@ -283,13 +283,20 @@ defmodule Yap.Calculations.Mechanics.Extraction do
 
   defp socket_conditions(:squire_attack, _), do: [:own_weapon, :own_socket]
   defp socket_conditions(:starter, _), do: [:legal_socket, :compatible_style, :weapon_requirements]
+  defp socket_conditions(:utility, %{"kind" => "spirit"}), do: [:legal_socket, :compatible_skill, :spirit]
+  defp socket_conditions(:utility, _), do: [:legal_socket, :manual_cast, :curse_delay]
 
   defp socket_conditions(:automatic_link, gem) do
-    if "Minion Pact" in gem["families"] do
-      [:legal_socket, :linked_skill, :minion_present]
-    else
-      [:legal_socket, :linked_skill]
-    end
+    active =
+      cond do
+        "Minion Pact" in gem["families"] -> [:minion_present]
+        "Charge Profusion" in gem["families"] -> [:charge_source]
+        "Heightened Charges" in gem["families"] -> [:charge_source]
+        gem["lineage"] -> [:exact_support_count, :trade]
+        true -> []
+      end
+
+    [:legal_socket, :linked_skill | active]
   end
 
   defp socket_conditions(_, _), do: [:legal_socket]

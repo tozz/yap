@@ -102,7 +102,7 @@ defmodule Yap.Calculations.Interactions.Context do
       rank: Progression.rank(level),
       scenario: Keyword.get(opts, :scenario, :packs),
       patch: input.gear["patch"],
-      viper_rank: input.viper_level,
+      viper_rank: skills["ViperStrikePlayer"][:checked][:level][:level] || input.viper_level,
       skills: skills,
       attributes: Rules.attributes(input.attributes, totals),
       sources: sources,

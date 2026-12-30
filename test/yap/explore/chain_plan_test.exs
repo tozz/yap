@@ -147,8 +147,12 @@ defmodule Yap.Explore.ChainPlanTest do
         assert first.plan["notes"] =~ "separately in Mirage Deadeye"
         refute first.plan["notes"] =~ "Vortex"
 
-        assert Enum.map(first.plan["skills"], & &1["id"]) |> Enum.sort() ==
-                 if(required == [], do: ["SkillGemIceShot"], else: required)
+        if required == [] do
+          assert Enum.map(first.plan["skills"], & &1["id"]) ==
+                   ~w(SkillGemIceShot SkillGemElementalWeakness SkillGemWindDancer)
+        else
+          assert Enum.sort(Enum.map(first.plan["skills"], & &1["id"])) == required
+        end
 
         assert {:ok, report} = CharacterPlan.combat(scope, first, %{"clone" => "100"})
         assert Enum.any?(report.fields, &(&1.key == :clone))

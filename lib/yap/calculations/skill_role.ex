@@ -536,9 +536,14 @@ defmodule Yap.Calculations.SkillRole do
   # A producer may supply the missing projectile or detonator for a
   # particular interaction. It never gives unrelated skills a free hit.
   def available_attack?([primary | _] = effects, main, totals, stats, event) do
-    manual_attack?(effects, main, totals) and is_nil(first_use(primary["id"], primary["active_skill"]["types"])) and
-      (primary["id"] != "MagneticSalvoPlayer" or event == :lingering_arrow) and
+    manual_attack?(effects, main, totals) and ready_attack?(primary, event) and
       (stats["grenade_only_detonate_from_detonators"] != 1 or event == :grenade)
+  end
+
+  def ready_attack?(primary, event) do
+    is_nil(first_use(primary["id"], primary["active_skill"]["types"])) and
+      (primary["id"] != "MagneticSalvoPlayer" or event == :lingering_arrow) and
+      primary["id"] != "ElementalSunderingPlayer"
   end
 
   defp manual_attack?([], _, _), do: false

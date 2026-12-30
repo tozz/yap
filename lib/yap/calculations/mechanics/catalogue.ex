@@ -29,6 +29,7 @@ defmodule Yap.Calculations.Mechanics.Catalogue do
     Starters,
     Support,
     SupportStats,
+    UtilitySkills,
     Validation,
     Values
   }
@@ -135,6 +136,7 @@ defmodule Yap.Calculations.Mechanics.Catalogue do
     attack_links = MapSet.new(Support.combat_candidates())
     attacks = MapSet.new(Squire.attack_keys())
     encounters = MapSet.new(Encounters.keys())
+    utility = MapSet.new(UtilitySkills.keys())
     reviewed = MapSet.new(profiles, & &1.key)
     pending = MapSet.new(Profiles.pending(gear))
     public = MapSet.new(gems, fn {_, gem} -> gem["id"] end)
@@ -152,23 +154,48 @@ defmodule Yap.Calculations.Mechanics.Catalogue do
 
       status =
         cond do
-          is_nil(private) -> :missing
-          id in known -> :drift
-          key in encounters and is_nil(encounter) -> :drift
-          type == :skill and is_nil(pool[key]) -> :drift
-          key in attacks and not Squire.verified_attack?(key, gem, scaling) -> :drift
-          key in fixtures and not Evidence.matches?(key, gem, scaling) -> :drift
-          Map.has_key?(graph.facts, id) -> :indexed
-          key in fixtures or key in attacks or key in starters or key in suggestions or effects != [] -> :reviewed
-          conversion && :calculate in conversion.capabilities -> :reviewed
-          conversion || fields.effects != [] -> :recognized
-          true -> :unmapped
+          is_nil(private) ->
+            :missing
+
+          id in known ->
+            :drift
+
+          key in encounters and is_nil(encounter) ->
+            :drift
+
+          type == :skill and is_nil(pool[key]) ->
+            :drift
+
+          key in utility and is_nil(get_in(pool, [key, :utility])) ->
+            :drift
+
+          key in attacks and not Squire.verified_attack?(key, gem, scaling) ->
+            :drift
+
+          key in fixtures and not Evidence.matches?(key, gem, scaling) ->
+            :drift
+
+          Map.has_key?(graph.facts, id) ->
+            :indexed
+
+          key in utility or key in fixtures or key in attacks or key in starters or key in suggestions or effects != [] ->
+            :reviewed
+
+          conversion && :calculate in conversion.capabilities ->
+            :reviewed
+
+          conversion || fields.effects != [] ->
+            :recognized
+
+          true ->
+            :unmapped
         end
 
       # Recommending the socket for a checked sequence is independent
       # of knowing how to price its individual bonuses.
       roles = [
         {:starter, key in starters},
+        {:utility, key in utility},
         {:automatic_link, key in suggestions},
         {:squire_attack, key in attacks},
         {:sequence, key in fixtures and key in sequences},
@@ -346,6 +373,7 @@ defmodule Yap.Calculations.Mechanics.Catalogue do
       |> MapSet.union(attacks)
       |> MapSet.union(encounters)
       |> MapSet.union(starters)
+      |> MapSet.union(utility)
       |> MapSet.union(MapSet.new(Facts.gem_keys() ++ Support.keys()))
 
     expected_gems = for key <- expected, do: {gem_kind(key), key}

@@ -27,7 +27,7 @@ defmodule Yap.Explore.CharacterPlan.Partnerships do
   # which sockets describe the original chain or discovery.
   def core_skills(dir), do: dir.skills -- Map.get(dir, :partners, [])
 
-  def anchors(%{draft: %{skills: [_ | _], grant: nil, mechanic: nil, synergy: nil} = d} = ctx) do
+  def anchors(%{draft: %{skills: [_ | _], mechanic: nil, synergy: nil} = d} = ctx) do
     pool = Style.index(ctx)
 
     utility = fn key ->
@@ -341,6 +341,9 @@ defmodule Yap.Explore.CharacterPlan.Partnerships do
   # links and final passives are checked again on each active set.
   def permitted(%{pair: pair}, effects) do
     cond do
+      pair[:projectile] != nil and Map.get(effects, :only_fire, 0) > 0 ->
+        {:error, :source}
+
       pair.event == :toxic_bloom and
           (Map.get(effects, :only_fire, 0) > 0 or Map.get(effects, :no_damage_over_time, 0) > 0) ->
         {:error, {:blocked, "Poison damage is blocked on this set."}}
@@ -542,7 +545,6 @@ defmodule Yap.Explore.CharacterPlan.Partnerships do
     preferred = if poison?, do: poison_links(ctx), else: []
 
     [
-      secondary: not is_nil(pair),
       additional: additional_links(ctx, pair),
       prefer: preferred,
       host: get_in(direction, [:equipment_plan, :host]),

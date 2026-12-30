@@ -61,6 +61,20 @@ defmodule Yap.Calculations.Mechanics.SupportStats do
 
   def key(field), do: elem(Map.fetch!(@stats, field), 0)
 
+  # A few supports (including Perpetual Charge) export this per rank.
+  # The planner does not know which rank the player has, so budget for
+  # the highest published cost instead of assuming a free multiplier.
+  def cost_multiplier(effect) do
+    base = effect["static"]["cost_multiplier"]
+
+    for {_, %{"cost_multiplier" => cost}} <- effect["per_level"] || %{},
+        is_integer(cost),
+        reduce: if(is_integer(base), do: base) do
+      nil -> cost
+      previous -> max(previous, cost)
+    end
+  end
+
   def inputs(%Facts{category: :support_stat, subject: :pool_loss}), do: [@loss]
   def inputs(%Facts{category: :support_stat, subject: field}) when is_map_key(@stats, field), do: [key(field)]
   def inputs(_), do: []
@@ -76,6 +90,30 @@ defmodule Yap.Calculations.Mechanics.SupportStats do
       level -> level + (Values.value(link, id) || 0)
     end
   end
+
+  # With a fixed number of landed hits at the player's attack interval,
+  # rank and payment are already accounted for elsewhere. Only a whole
+  # support with one known stat and no secondary effect can be ignored
+  # when applying the remaining links to each hit.
+  @rank_stats for {_, {id, _, _}} <- @ranks, do: id
+  @separate_stats @rank_stats ++ ~w(attack_speed_+% base_skill_area_of_effect_+% support_inspiration_cost_+%_final)
+  def separate_from_hit?([
+        %{
+          "is_support" => true,
+          "support_gem" => socket,
+          "stat_sets" => [%{"id" => id, "static" => %{"stats" => [stat]}} = set],
+          "id" => id,
+          "static" => %{"cost_multiplier" => cost} = static
+        } = effect
+      ])
+      when is_integer(cost) and cost > 0 and map_size(static) == 1 and is_map(socket) do
+    Map.drop(set["static"], ~w(stats stat_text tooltip_order)) == %{} and
+      stat["type"] == "constant" and stat["id"] in @separate_stats and is_integer(stat["value"]) and
+      (socket["added_types"] || []) == [] and (socket["added_minion_types"] || []) == [] and
+      Enum.all?([effect, set], fn part -> Enum.all?(part["per_level"] || %{}, fn {_, rank} -> rank == %{} end) end)
+  end
+
+  def separate_from_hit?(_), do: false
 
   def timer(%{"static" => %{"cooldown" => ms, "stored_uses" => stock}} = effect)
       when is_integer(ms) and ms > 0 and is_integer(stock) and stock > 0 do

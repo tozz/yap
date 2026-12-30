@@ -89,7 +89,7 @@ defmodule Yap.Explore.CharacterMechanicsTest do
     {:ok, d} = Draft.change(scope, %{d | scenario: :boss, weapon: "sword"}, {:rule, {:require, "unique:9"}})
     assert {:ok, result} = CharacterPlan.plan(scope, d)
     assert choice = discovered(result, :linked_fire)
-    assert [%{"id" => "SkillGemChargedSlash"}] = choice.plan["skills"]
+    assert [%{"id" => "SkillGemChargedSlash"}, %{"id" => "SkillGemElementalWeakness"}] = choice.plan["skills"]
     assert choice.budget.ascendancy == 8
     assert Enum.all?(choice.branches, & &1.verified)
     assert choice.plan["notes"] =~ "Holyflame Link"

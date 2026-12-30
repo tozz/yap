@@ -8,7 +8,7 @@ defmodule Yap.Explore.CharacterPlan.Swaps do
   alias Yap.Builds.Allocation
   alias Yap.Calculations.Interactions
   alias Yap.Calculations.Interactions.{Context, Pairings}
-  alias Yap.Explore.CharacterPlan.{EquipmentPlans, Loadout}
+  alias Yap.Explore.CharacterPlan.{EquipmentPlans, Granted, Loadout}
   alias Yap.Explore.WeaponSets.Specialize
 
   def extend(ctx, %{direction: %{swap: _}} = setup, equipment, plan) do
@@ -45,6 +45,7 @@ defmodule Yap.Explore.CharacterPlan.Swaps do
             squire: setup.squire && setup.squire.attack
           ),
         branches: final.branches,
+        reservation: final.reservation,
         payments: final.payments,
         warnings: final.warnings
       }
@@ -58,8 +59,9 @@ defmodule Yap.Explore.CharacterPlan.Swaps do
 
   def branches(first, nil, _), do: first
 
-  def branches(first, %{branches: second, spent: spent}, ctx) do
-    by_key = Map.new(second, &{&1.key, &1})
+  def branches(first, %{branches: second, spent: spent, encounter: encounter}, ctx) do
+    confirmed = Granted.confirm(second, encounter)
+    by_key = Map.new(confirmed, &{&1.key, &1})
     extra = Enum.max(Map.values(spent)) - ctx.draft.campaign
 
     for left <- first do

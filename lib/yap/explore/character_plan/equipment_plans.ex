@@ -308,6 +308,18 @@ defmodule Yap.Explore.CharacterPlan.EquipmentPlans do
   defp roles(%{equipment_plan: plan}), do: Enum.map(plan.targets, & &1.role)
   defp roles(_), do: []
 
+  # A forced conversion is already fixed before choosing supports or
+  # spending points. Apply the same exclusion as the fitted set once.
+  def permitted(%{swap: _}, _), do: :ok
+
+  def permitted(dir, %{only_fire: n}) when n > 0 do
+    if Enum.any?(roles(dir), &needs_non_fire?/1), do: {:error, :equipment}, else: :ok
+  end
+
+  def permitted(_, _), do: :ok
+
+  defp needs_non_fire?(role), do: role in @physical or role == :chill_fire
+
   def verify(%{direction: %{swap: _, equipment_plan: plan}}, input, _, _, _) when plan.set != input.weapon_set, do: :ok
 
   def verify(%{direction: %{equipment_plan: plan} = dir, skills: rows}, input, report, gems, scenario) do
@@ -381,15 +393,17 @@ defmodule Yap.Explore.CharacterPlan.EquipmentPlans do
           (active.(:no_elemental_damage) or stats["deal_no_elemental_damage"] == 1 or active.(:elemental_to_chaos)) ->
         false
 
+      needs_non_fire?(role) and active.(:only_fire) ->
+        false
+
       role in @physical and
-          (active.(:only_fire) or stats["deal_no_physical_damage"] == 1 or
-             not Hit.physical_attack?(ctx.input, original, stats, totals)) ->
+          (stats["deal_no_physical_damage"] == 1 or not Hit.physical_attack?(ctx.input, original, stats, totals)) ->
         false
 
       role == :extra_elements and measured != %{} and "physical" not in Hit.present(measured) ->
         false
 
-      role == :chill_fire and (active.(:only_fire) or stats["active_skill_never_freeze_shock_ignite"] == 1) ->
+      role == :chill_fire and stats["active_skill_never_freeze_shock_ignite"] == 1 ->
         false
 
       role == :physical_pin and stats["cannot_pin"] == 1 ->

@@ -7,7 +7,7 @@ defmodule Yap.Explore.Leveling.Kit do
   alias Yap.Calculations.Chains.{Orbit, Validation}
   alias Yap.Calculations.Interactions.Context
   alias Yap.Calculations.Synergies.Links
-  alias Yap.Explore.CharacterPlan.{Draft, Loadout, Partnerships}
+  alias Yap.Explore.CharacterPlan.{Composition, Draft, Loadout, Partnerships}
   alias Yap.Explore.Leveling.Sockets
   alias Yap.Explore.{SkillConditions, Trial}
 
@@ -15,8 +15,8 @@ defmodule Yap.Explore.Leveling.Kit do
     ctx = put_in(ctx.draft.level, stage.level)
     ctx = %{ctx | grants: Enum.filter(ctx.grants, &is_map_key(state["allocated"], &1.key))}
     goal = %{ctx.goal | pins: state["allocated"], ascendancy: state["ascendancy"]}
-    effects = Draft.pin_effects(ctx, goal)
-    candidates = Sockets.candidates(ctx, state, stage)
+    effects = Draft.effects(ctx, goal)
+    candidates = Composition.stage(ctx, state, Sockets.candidates(ctx, state, stage), effects)
 
     candidates =
       if effects[:lethal] == 1 do
@@ -25,19 +25,59 @@ defmodule Yap.Explore.Leveling.Kit do
         candidates
       end
 
-    rows = Sockets.link(ctx, state, candidates, stage.links)
+    rows = Sockets.plan(ctx, state, candidates, stage, effects)
     base = %{snapshot: state, sets: [], companions: 0, cautions: []}
 
     result =
       case fit(ctx, state, rows) do
-        nil -> reduce(ctx, state, candidates, stage.links, base)
-        kit -> kit
+        nil ->
+          # A new support can cost an early skill its trigger or its
+          # first payment. Retry the stage's required groups before
+          # dropping an action from this milestone.
+          fallback = Sockets.fallback(ctx, state, candidates, stage, effects)
+          kept = if ctx.planning && rows != fallback, do: fit(ctx, state, fallback)
+          working = kept || reduce(ctx, state, fallback, stage.links, base)
+          relink(ctx, state, working, stage, effects)
+
+        kit ->
+          kit
       end
 
     snapshot = result.snapshot
     gear = Map.merge(snapshot["gear"] || %{}, inherited(ctx, state))
     snapshot = if gear == %{}, do: snapshot, else: Map.put(snapshot, "gear", gear)
     %{result | snapshot: Trial.remove_excluded(snapshot, ctx.draft.availability.excluded)}
+  end
+
+  defp relink(%{planning: nil}, _, kit, _, _), do: kit
+
+  defp relink(ctx, state, kit, stage, effects) do
+    # Removing a locked companion or a setup that cannot fire yet
+    # changes the support pool. Solve the surviving bar from scratch.
+    # A missing partner must not empty every socket on the main attack.
+    core = kit.snapshot["skills"] || []
+    linked = Sockets.plan(ctx, state, core, stage, effects)
+
+    if linked == core do
+      kit
+    else
+      fit(ctx, state, linked) || relink_rows(ctx, state, linked, kit)
+    end
+  end
+
+  # A payment or trigger can still block one row. Retain all other
+  # actions and their mandatory supports during each retry.
+  defp relink_rows(ctx, state, linked, kit) do
+    Enum.reduce(Enum.with_index(linked), kit, fn {row, i}, best ->
+      rows = best.snapshot["skills"]
+      required = Enum.at(rows, i)["supports"]
+
+      if row["supports"] == required or required -- row["supports"] != [] do
+        best
+      else
+        fit(ctx, state, List.replace_at(rows, i, row)) || best
+      end
+    end)
   end
 
   # Preserve authored non-weapon priorities, including an explicit
@@ -148,6 +188,7 @@ defmodule Yap.Explore.Leveling.Kit do
     with {:ok, input} <- Calculations.prepare_saved(ws, :current, set),
          report = Calculations.evaluate(input),
          :ok <- Loadout.usable(ws, input, report),
+         ^rows <- Composition.stage(ctx, state, rows, report.totals),
          combat = Context.build(input, report, rows, ctx.gems, []),
          {:ok, warnings} <- Loadout.skill_constraints(ctx.gems, rows, report, combat.cost),
          partners = Partnerships.dependencies(combat, Enum.map(rows, & &1["id"]), %{}),

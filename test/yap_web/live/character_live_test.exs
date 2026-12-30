@@ -482,14 +482,18 @@ defmodule YapWeb.CharacterLiveTest do
     assert has_element?(restored, "#character-sequence", "Boss without adds")
     assert has_element?(restored, "#character-sequence li:first-child", "Combat Frenzy")
     assert has_element?(restored, "#character-sequence li:last-child", "Prolonged Duration")
-    assert has_element?(restored, "#character-sequence", "30 Spirit")
+    assert has_element?(restored, "#character-sequence", "base Spirit")
     assert has_element?(restored, "#character-sequence", "Pin needs")
     assert has_element?(restored, "#suggested-skills", "Catalysing Elements")
     refute has_element?(restored, "#route-controls", "interactions are unverified")
     restored |> form("#save-character") |> render_submit()
     {"/builds/" <> id, _} = assert_redirect(restored)
     plan = Builds.load(ctx.scope, id)
-    assert length(plan["skills"]) == 4
+
+    assert Enum.map(plan["skills"], & &1["id"]) ==
+             ~w(SkillGemTwister SkillGemCombatFrenzy SkillGemWhirlingSlash SkillGemExplosiveSpear
+                SkillGemElementalWeakness SkillGemWindDancer)
+
     assert plan["notes"] =~ "4. Twister"
     assert plan["notes"] =~ "Boss without adds"
   end
@@ -514,7 +518,9 @@ defmodule YapWeb.CharacterLiveTest do
     assert has_element?(view, ".directions > button:nth-child(1)", "Chain to a rod")
     assert has_element?(view, ".directions > button:nth-child(2)", "Arrow alone")
     refute has_element?(view, ".directions > button:nth-child(3)")
-    assert has_element?(view, "#character-sequence li:first-child", "Lightning Rod")
+    assert has_element?(view, "#character-sequence li:first-child", "Mirage Deadeye")
+    assert has_element?(view, "#character-sequence li:nth-child(2)", "Lightning Rod")
+    assert has_element?(view, "#character-sequence li:last-child", "Lightning Arrow")
     click(view, ".directions > button:nth-child(2)")
     refute has_element?(view, "#suggested-skills", "Lightning Rod")
     assert has_element?(view, "#character-sequence", "Elemental Armament")
@@ -563,12 +569,31 @@ defmodule YapWeb.CharacterLiveTest do
     run(view, focus: "grant:Monk3:34817")
     assert preview(view)["plan"]["allocated"]["34817"]
     refute has_element?(view, "#suggested-skills", "Dreamer's Wrath")
+    assert has_element?(view, "#character-composition", "verified notables")
+    assert has_element?(view, "#route-controls .hint", "reserve more Spirit")
+    assert has_element?(view, "#suggested-skills li:first-child .count", "5/5 sockets")
+    assert has_element?(view, "#suggested-skills li:first-child strong[data-game-tip]")
+    assert has_element?(view, "#suggested-skills .sockets [data-game-tip]")
     render_click(view, "inspect", %{"key" => "34817", "id" => preview(view)["direction"], "set" => "1"})
     assert has_element?(view, "#route-socket .grant", "inflict Decay")
     assert has_element?(view, "#route-socket .related strong", "Dreamer's Wrath")
     assert has_element?(view, "#route-socket .related p", "on a living target")
     refute has_element?(view, "#route-socket .related p", "[Decay]")
     assert Builds.list(ctx.scope) == []
+  end
+
+  test "the support allowance reopens with the search and applies to each skill", ctx do
+    {:ok, view, _} = live(ctx.conn, ~p"/builds/plan?class=Monk")
+    assert has_element?(view, "#support_limit option[selected]", "5")
+    run(view, ascendancy: "Monk3", style: "melee", focus: "grant:Monk3:34817", support_limit: "3")
+    assert has_element?(view, "#suggested-skills li:first-child .count", "3/3 sockets")
+    refute has_element?(view, "#suggested-skills .sockets span:nth-child(4)")
+    assert has_element?(view, "#suggested-skills .sockets", "Uhtred's Augury")
+
+    %{id: id} = Yap.Explore.CharacterPlan.Searches.latest(ctx.scope)
+    {:ok, reopened, _} = live(ctx.conn, ~p"/builds/plan?#{[search: id]}")
+    assert has_element?(reopened, "#suggested-skills li:first-child .count", "3/3 sockets")
+    assert has_element?(reopened, "#suggested-skills .sockets", "Uhtred's Augury")
   end
 
   test "Knight plans a companion attack without giving its weapon or skill to the player", ctx do
@@ -608,7 +633,7 @@ defmodule YapWeb.CharacterLiveTest do
     refute has_element?(view, "#plan-matches [phx-value-key='grant:Duelist2:52006']")
   end
 
-  test "the Ritual unlock is explicit and the granted attack needs no fake skill row", ctx do
+  test "the Ritual unlock stays explicit and the opening attack is socketed separately from the grant", ctx do
     {:ok, view, _} = live(ctx.conn, ~p"/builds/plan?class=Huntress")
     refute has_element?(view, "#ritual_unlocked")
     choose(view, ascendancy: "Huntress3", style: "area")
@@ -622,7 +647,8 @@ defmodule YapWeb.CharacterLiveTest do
     assert has_element?(view, "#no-directions", "Ritual unlock")
     run(view, ritual_unlocked: "true")
     assert has_element?(view, "#character-ascendancy", "Devotion to the King")
-    refute has_element?(view, "#suggested-skills")
+    assert has_element?(view, "#suggested-skills [data-skill='SkillGemRake'] .host", "5/5")
+    refute has_element?(view, "#suggested-skills", "Queen's Procession")
   end
 
   test "a generated sequence distinguishes requested skills from suggested skills", ctx do
@@ -630,8 +656,9 @@ defmodule YapWeb.CharacterLiveTest do
     render_click(view, "add", %{"kind" => "skill", "key" => "SkillGemExplosiveSpear"})
     run(view, ascendancy: "Huntress1", style: "ranged", focus: "skill:twister")
     assert has_element?(view, "#character-sequence", "Combat Frenzy")
-    assert has_element?(view, "#suggested-skills li > div:first-child", "Explosive Spear · Required")
-    refute has_element?(view, "#suggested-skills li > div:first-child", "Combat Frenzy · Required")
+    assert has_element?(view, "#suggested-skills [data-skill='SkillGemExplosiveSpear'] .host", "Required")
+    assert has_element?(view, "#suggested-skills [data-skill='SkillGemCombatFrenzy'] .host")
+    refute has_element?(view, "#suggested-skills [data-skill='SkillGemCombatFrenzy'] .host", "Required")
   end
 
   test "a weapon swap previews each allocation and saves the selected two-set version", ctx do
@@ -689,6 +716,58 @@ defmodule YapWeb.CharacterLiveTest do
     assert Enum.map(ws.plan["skills"], & &1["set"]) == ~w(1 2 all)
     assert ws.plan["gear"]["main2"]["item"] =~ "/Crossbows/"
     assert ws.items == %{}
+  end
+
+  test "the focus picker counts the mandatory sockets on the same host", %{scope: scope} do
+    alias Yap.Explore.CharacterPlan.Draft
+    alias YapWeb.CharacterLive.Options
+
+    {:ok, d} = Draft.open(scope, "Huntress")
+    {:ok, ctx} = Draft.load(scope, %{d | ascendancy: "Huntress1", style: "ranged", weapon: "spear", support_limit: 1})
+    ctx = Map.put(ctx, :grants, Yap.Calculations.Grants.options(ctx))
+    assert {[], _} = Options.matches(ctx, "focus", "After a parry", 0)
+    {results, _} = Options.matches(put_in(ctx.draft.support_limit, 2), "focus", "After a parry", 0)
+    assert Enum.any?(results, &(&1.id == "skill:twister"))
+  end
+
+  test "the Knight's required buff cannot displace the player's attack or hide a changed socket", %{scope: scope} do
+    alias Yap.Explore.CharacterPlan
+    alias Yap.Explore.CharacterPlan.Draft
+    alias YapWeb.CharacterLive.Options
+
+    {:ok, d} = Draft.open(scope, "Duelist")
+
+    d = %{
+      d
+      | ascendancy: "Duelist2",
+        style: "summons",
+        weapon: "spear",
+        grant: "52006",
+        skills: ~w(SkillGemTimeOfNeed SkillGemTwister),
+        support_limit: 1
+    }
+
+    {:ok, ctx} = Draft.load(scope, d)
+    assert {:ok, %{choices: [first | _]}} = CharacterPlan.plan(scope, d)
+    [main, buff | _] = Options.skills(ctx, first)
+    assert {main.role, main.skill.id} == {"Main skill", "SkillGemTwister"}
+    assert {buff.role, buff.skill.id} == {"Persistent skill", "SkillGemTimeOfNeed"}
+    assert Enum.map(main.supports, & &1.id) == ["SupportGemUhtredsExodus"]
+
+    # Keep one host using the shared support. Losing it from another
+    # host must still show up in the comparison.
+    [attack, other | _] = first.plan["skills"]
+    linked = for row <- [attack, other], do: %{row | "supports" => ["SupportGemMagnifiedEffectTwo"]}
+    one = put_in(first.plan["skills"], linked)
+
+    two =
+      one
+      |> put_in([Access.key(:plan), "id"], Ecto.UUID.generate())
+      |> put_in([Access.key(:plan), "skills", Access.at(0), "supports"], [])
+
+    {_, _, comparison} = Options.groups(Options.directions(ctx, [one, two]), 1)
+    assert [{"Supports", [], [removed]}] = comparison.lines
+    assert removed == "Twister · " <> ctx.gems["SupportGemMagnifiedEffectTwo"]["name"]
   end
 
   test "a required unique can change tree priorities without making the two versions indistinguishable", %{scope: scope} do
@@ -768,7 +847,10 @@ defmodule YapWeb.CharacterLiveTest do
     assert has_element?(view, "#combat-packs[aria-pressed=true]")
     click(view, "#combat-opening")
     assert has_element?(view, "#check-eclipse", "0 of 100 Glory")
-    refute has_element?(view, "#combat-assumptions")
+    assert has_element?(view, "#combat-assumptions #combat-mana")
+    refute has_element?(view, "#combat-kills")
+    refute has_element?(view, "#combat-critical")
+    refute has_element?(view, "#combat-ambush")
     click(view, "#combat-boss")
     assert has_element?(view, "#check-bloodstalker", "No Prey kills")
     refute has_element?(view, "#combat-kills")

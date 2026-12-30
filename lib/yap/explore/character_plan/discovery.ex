@@ -456,7 +456,8 @@ defmodule Yap.Explore.CharacterPlan.Discovery do
     case spec.effect do
       ground when ground in [:ground_eruption, :conditional_eruption] ->
         with %{opportunity: true, host: host, totem: totem} = event <- events[ground],
-             true <- Partnerships.core_skills(dir) == [host, totem] and dir.links == event.links,
+             true <- Partnerships.core_skills(dir) == [host, totem],
+             true <- Enum.all?(dir.links, &(&1 in event.links)),
              true <- event.provider in spec.sources,
              true <- :additional_slam_aftershock not in spec.outputs or event.additional_aftershocks == 1,
              true <- :anchor_drop not in spec.outputs or events[:anchor_drop][:weapon] in spec.items,

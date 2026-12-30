@@ -3,7 +3,7 @@ defmodule Yap.Calculations.Report do
   Known contributions and dependencies for one weapon set. No DPS, effective
   life, crafting validity or unconditional uptime is inferred from this report.
   """
-  alias Yap.Calculations.Mechanics.{Conversion, Support, Values}
+  alias Yap.Calculations.Mechanics.{Conversion, Support, SupportStats, Values}
   alias Yap.Calculations.{Character, Passives, Requirements, Rules, SkillRole, Viper}
 
   def toxicity_effect, do: "Overwhelming Toxicity doubles your poison limit. Poisons have 50% less duration."
@@ -460,13 +460,19 @@ defmodule Yap.Calculations.Report do
 
   defp skill(row, input, active, totals, verified) do
     {effects, primary, weapon, restrictions} = check_weapon(row, input, active, totals, verified)
-    supports = Enum.flat_map(row.supports, fn key -> input.scaling[key]["effects"] || [] end)
+    providers = Enum.map(row.supports, fn key -> input.scaling[key]["effects"] || [] end)
+    supports = Enum.concat(providers)
     # A withheld link can carry a damage restriction. Do not construct
     # parts for the skill as though that link had been unsocketed.
     viper =
       primary["id"] == "ViperStrikePlayer" and Character.supported?(input) and SkillRole.links_present?(input, row)
 
     no_chaos = prevents_chaos?(supports)
+
+    rank =
+      if viper and is_integer(input.viper_level) do
+        input.viper_level + SupportStats.levels(for [main | _] <- providers, do: main)
+      end
 
     parts =
       for effect <- effects, viper, effect["id"] in ~w(ViperStrikePlayer TriggeredViperStrikeNovaPlayer) do
@@ -477,7 +483,7 @@ defmodule Yap.Calculations.Report do
           name: effect["active_skill"]["display_name"],
           description: effect["active_skill"]["description"],
           triggered: effect != primary,
-          multiplier: if(Conversion.weapon(effect) != :changed, do: Viper.damage_multiplier(effect, input.viper_level)),
+          multiplier: if(Conversion.weapon(effect) != :changed, do: Viper.damage_multiplier(effect, rank)),
           poison: values["global_poison_on_hit"] == 1,
           more: values["active_skill_poison_effect_+%_final"],
           separate: values["display_skill_hits_with_both_weapons_when_dual_wielding"] == 1,
@@ -487,11 +493,12 @@ defmodule Yap.Calculations.Report do
       end
 
     linked =
-      for key <- row.supports,
+      for [effect] <- providers,
           viper,
-          [effect] <- [input.scaling[key]["effects"]],
           support = verified_support(effect),
           do: support
+
+    separate = if viper, do: Enum.count(providers, &SupportStats.separate_from_hit?/1), else: 0
 
     %{
       id: row.id,
@@ -502,8 +509,8 @@ defmodule Yap.Calculations.Report do
       parts: parts,
       supports: linked,
       requested_level: if(viper, do: input.viper_level),
-      level: if(viper, do: viper_values(primary, input.viper_level)),
-      other_supports: length(row.supports) - length(linked)
+      level: if(viper, do: viper_values(primary, rank)),
+      other_supports: length(row.supports) - length(linked) - separate
     }
   end
 

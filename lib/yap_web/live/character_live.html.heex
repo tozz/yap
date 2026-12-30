@@ -188,6 +188,7 @@
           <h2 id="direction-title">{GameTips.inline(@selected.direction.title, @references)}</h2>
           <p id="character-budget" class="tally">
             {Options.budget(@selected)}
+            <small id="character-composition">{Options.composition(@selected)}</small>
           </p>
           <details :if={@differences} class="sequence" id="version-changes">
             <summary>Changes from {GameTips.inline(@differences.title, @differences.references)}</summary>
@@ -291,9 +292,7 @@
                 </p>
               </li>
             </ol>
-            <p :if={@selected.sequence.cost.base > 0} class="evidence">
-              Known base reservation · {@selected.sequence.cost.base} Spirit
-            </p>
+            <p :if={@reservation} class="evidence">{GameTips.inline(@reservation, @references)}</p>
             <p :for={{_, text} <- @selected.sequence.issues} class="hint">{GameTips.inline(text, @references)}</p>
           </details>
           <.live_component
@@ -380,15 +379,41 @@
             <p>{GameTips.inline(Squire.note(@selected.squire), @references)}</p>
           </div>
           <h3 :if={@links != []}>{if @selected.squire, do: "Your skills & supports", else: "Skills & supports"}</h3>
-          <p :if={@links != []} class="hint">Check gem tiers, sockets, reservation and rolls in game.</p>
+          <p :if={@reservation && !@selected.sequence} class="evidence">{GameTips.inline(@reservation, @references)}</p>
+          <p :if={@links != []} class="hint">
+            Check gem tiers and costs in game.
+            <%= if Enum.any?(@links, &(length(&1.supports) < @draft.support_limit)) do %>
+              YAP leaves sockets open when extra supports would reserve more Spirit or have no verified benefit.
+            <% end %>
+          </p>
+          <p :if={@links == []} class="hint">
+            This interaction uses granted skills. Add your own skills and supports in the Skills tab.
+          </p>
           <ul :if={@links != []} id="suggested-skills" class="links">
-            <li :for={row <- @links}>
-              <div :for={gem <- [row.skill | row.supports]} data-game-tip={gem.tip}>
-                <img src={~p"/gems/#{@draft.gem_revision}/icons/#{gem.id <> ".webp"}"} width="30" height="30" alt="" />
+            <li :for={row <- @links} data-skill={row.skill.id}>
+              <div class="host">
+                <img
+                  src={~p"/gems/#{@draft.gem_revision}/icons/#{row.skill.id <> ".webp"}"}
+                  width="34"
+                  height="34"
+                  alt=""
+                  data-game-tip={row.skill.tip}
+                />
                 <span>
-                  {gem.label}<small :if={row.set && gem.id == row.skill.id}> · {row.set}</small><small :if={
-                    row.required and gem.id == row.skill.id
-                  }> · Required</small>
+                  <strong data-game-tip={row.skill.tip}>{row.skill.label}{if row.set, do: " · " <> row.set}</strong>
+                  <small>{row.role}{if row.required, do: " · Required"}</small>
+                </span>
+                <small class="count">
+                  {length(row.supports)}/{@draft.support_limit} {if @draft.support_limit == 1,
+                    do: "socket",
+                    else: "sockets"}
+                </small>
+              </div>
+              <p :if={row.reason} class="hint">{GameTips.inline(row.reason, @references)}</p>
+              <div :if={row.supports != []} class="sockets">
+                <span :for={gem <- row.supports} data-game-tip={gem.tip}>
+                  <img src={~p"/gems/#{@draft.gem_revision}/icons/#{gem.id <> ".webp"}"} width="24" height="24" alt="" />
+                  {gem.label}
                 </span>
               </div>
             </li>
@@ -556,6 +581,13 @@
                   field={@settings_form[:ascendancy_points]}
                   min="0"
                   max={@limits["ascendancy"]}
+                  required
+                />
+                <.input
+                  type="select"
+                  label="Supports per skill"
+                  field={@settings_form[:support_limit]}
+                  options={for count <- 1..5, do: {to_string(count), count}}
                   required
                 />
               </div>

@@ -533,8 +533,38 @@ defmodule Yap.Calculations.MechanicsKnowledgeTest do
     assert :combat in effect(snapshot.knowledge, {:skill, "SkillGemDefianceBanner"}, :encounter).capabilities
   end
 
+  test "a change of socket count or tier only selects supports with published evidence" do
+    alias Yap.Calculations.Mechanics.{Starters, SupportSets}
+
+    for version <- ~w(1.0.0c 1.0.1) do
+      release = pin(version)
+      {:ok, tree} = Trees.fetch(release.tree)
+      {:ok, %{"gems" => gems}} = Gems.snapshot(release.gems)
+      ctx = %{tree: tree, gems: gems, draft: %{gem_revision: release.gems}}
+      catalogue = Catalogue.load(release)
+      hosts = Starters.skills(gems, Gems.Scaling.snapshot(release.gems))
+
+      Gems.Scaling.with_cache(fn ->
+        for {key, skill} <- hosts,
+            skill.reason == :lead or skill.utility != nil,
+            count <- 1..5,
+            opts <- [%{tier: count, trade: false}, %{tier: 5, trade: true, boss: true}] do
+          row = %{"id" => key, "set" => "all", "supports" => []}
+          assert {:ok, [result]} = SupportSets.fit(ctx, [row], Map.put(opts, :limit, count))
+          assert length(result["supports"]) <= count
+
+          for link <- result["supports"] do
+            assert gems[link]["level"] <= opts.tier
+            assert opts.trade or not gems[link]["lineage"]
+            assert :recommend in catalogue.records[{:support, link}].capabilities, inspect({version, key, link})
+          end
+        end
+      end)
+    end
+  end
+
   test "automatic starter and support roles reflect valid picks, including conditional links on both versions" do
-    alias Yap.Calculations.Mechanics.Starters
+    alias Yap.Calculations.Mechanics.{Starters, SupportSets}
 
     for version <- ~w(1.0.0c 1.0.1) do
       release = pin(version)
@@ -555,6 +585,16 @@ defmodule Yap.Calculations.MechanicsKnowledgeTest do
         assert :recommend in Knowledge.capabilities(Knowledge.effects(knowledge, {:skill, key}))
       end
 
+      {:ok, tree} = Trees.fetch(release.tree)
+      ctx = %{tree: tree, gems: gems, draft: %{gem_revision: release.gems}}
+      row = %{"id" => "SkillGemFlickerStrike", "set" => "all", "supports" => []}
+      assert {:ok, [host]} = SupportSets.fit(ctx, [row], %{effects: %{weapon_damage: ["chaos"]}})
+      assert "SupportGemAncestralCallTwo" in host["supports"]
+
+      for key <- host["supports"] do
+        assert :recommend in Knowledge.capabilities(Knowledge.effects(knowledge, {:support, key})), key
+      end
+
       pact = effect(knowledge, {:support, "SupportGemMinionPact"}, :socket)
       assert pact.subject == :automatic_link
       assert :minion_present in pact.conditions
@@ -562,7 +602,8 @@ defmodule Yap.Calculations.MechanicsKnowledgeTest do
     end
 
     {pin, tree, gems, gear, scaling} = inputs()
-    # Unearth still lists Minion Pact far beyond the first two valid links.
+    # Unearth still lists Minion Pact, but the action creating the
+    # minions cannot supply its own sacrifice.
     edited = put_in(gems, ["SkillGemBonestorm", "recommended"], [])
     current = Catalogue.scan(pin, tree, edited, gear, scaling)
     refute :recommend in current.records[{:support, "SupportGemMinionPact"}].capabilities

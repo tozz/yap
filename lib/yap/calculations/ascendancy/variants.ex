@@ -12,7 +12,8 @@ defmodule Yap.Calculations.Ascendancy.Variants do
     "34566" => {"Duelist", "Duelist1", ~w(49874)},
     "57008" => {"Duelist", "Duelist1", ~w(25284)},
     "52121" => {"Duelist", "Duelist2", ~w(996 48839)},
-    "42416" => {"Ranger", "Ranger1", ~w(41875 59542)}
+    "42416" => {"Ranger", "Ranger1", ~w(41875 59542)},
+    "52395" => {"Monk", "Monk3", ~w(664 56331 26283)}
   }
 
   # The variant text and, where present, its separate child passive
@@ -99,6 +100,15 @@ defmodule Yap.Calculations.Ascendancy.Variants do
     [{"52121", if(use.boss, do: "48839", else: "996")}]
   end
 
+  defp options("Monk3", use) when use.active do
+    cond do
+      use.hit and use.non_fire -> [{"52395", "664"}]
+      use.life -> [{"52395", "56331"}]
+      use.mana -> [{"52395", "26283"}]
+      true -> []
+    end
+  end
+
   # A skill can scale with projectile count without dealing a projectile
   # hit. Proximity is then a connector only, never a damage bonus.
   defp options("Ranger1", use) when use.projectile_hit or use.additional_projectile do
@@ -110,6 +120,7 @@ defmodule Yap.Calculations.Ascendancy.Variants do
   defp priority("42416"), do: 16
   defp priority("52121"), do: 15
   defp priority("34566"), do: 30
+  defp priority("52395"), do: 30
   defp priority(_), do: 20
 
   # Opening a branch can still be worthwhile when an optional skill
@@ -119,6 +130,9 @@ defmodule Yap.Calculations.Ascendancy.Variants do
   def active?("30726", %{choice: %{id: "52303"}}, use), do: use.heavy_stun and use.immobilise
   def active?("42416", _, use), do: use.projectile_hit
   def active?("34566", _, use), do: use.life
+  def active?("52395", %{choice: %{id: "664"}}, use), do: use.hit and use.non_fire
+  def active?("52395", %{choice: %{id: "56331"}}, use), do: use.active and use.life
+  def active?("52395", %{choice: %{id: "26283"}}, use), do: use.active and use.mana
   def active?(_, _, use), do: use.active
 
   def guidance(key, entry, use) do
@@ -135,6 +149,13 @@ defmodule Yap.Calculations.Ascendancy.Variants do
       _ when key == "42416" and not use.projectile_hit ->
         "Opens the projectile branch. The distance bonus requires projectile hits."
 
+      _ when key == "52395" ->
+        if active?(key, entry, use) do
+          reason(key, entry)
+        else
+          "Remnants are easier to collect. Check whether the selected Flame can help this character."
+        end
+
       text ->
         text
     end
@@ -147,6 +168,32 @@ defmodule Yap.Calculations.Ascendancy.Variants do
   end
 
   defp reason(_, _), do: nil
+
+  defp describe("52395", %{
+         source: %{
+           "id" => "AscendancyMonk3Notable6_Choice",
+           "stats" => %{"remnant_effect_+%" => 50, "remnant_pickup_range_+%" => 50} = stats
+         },
+         choice: %{source: nil, grants: nil} = option
+       })
+       when map_size(stats) == 2 do
+    case option do
+      %{
+        id: "664",
+        text: ["All [FlamesOfChayula|Flames of Chayula] that you manifest are [PurpleFlamesOfChayula|Purple]"]
+      } ->
+        "Collect Purple Flames from Into the Breach for extra Chaos damage. The bonus depends on pickups."
+
+      %{id: "56331", text: ["All [FlamesOfChayula|Flames of Chayula] that you manifest are [RedFlamesOfChayula|Red]"]} ->
+        "Collect Red Flames from Into the Breach to leech Life."
+
+      %{id: "26283", text: ["All [FlamesOfChayula|Flames of Chayula] that you manifest are [BlueFlamesOfChayula|Blue]"]} ->
+        "Collect Blue Flames from Into the Breach to leech Mana."
+
+      _ ->
+        nil
+    end
+  end
 
   defp describe("30726", %{source: %{"stats" => %{"dummy_display_weaponmaster_youth" => 1} = stats}, choice: choice})
        when map_size(stats) == 1 do

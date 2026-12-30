@@ -20,7 +20,7 @@ defmodule Yap.Explore.Leveling do
   @fields ~w(allocated ascendancy sets skills gear)
   @pins ~w(gem_revision gear_revision)
 
-  def generate(ws, at, requested \\ nil) do
+  def generate(ws, at, requested \\ nil, planning \\ nil) do
     with %{} = target <- Explore.snapshot(ws, at),
          {:ok, tree} <- Trees.fetch(ws.plan["revision"]),
          {:ok, picker} <- Gear.Picker.fetch(tree.version, ws.revision),
@@ -63,6 +63,7 @@ defmodule Yap.Explore.Leveling do
 
       ctx = %{
         draft: draft,
+        planning: planning,
         tree: tree,
         class: class,
         character: tree.classes[class],
@@ -116,7 +117,7 @@ defmodule Yap.Explore.Leveling do
   defp bridge(_, _), do: nil
 
   # Planning allowances, not a promise about quest, trial or drop timing.
-  defp checkpoints(goal) do
+  defp checkpoints(goal, draft) do
     for {title, level, quests, asc, links, tier} <- [
           {"First skills", min(12, div(goal.level, 3)), 0, 0, 1, 2},
           {"First Ascendancy", min(36, div(goal.level * 2, 3)), 6, 2, 2, 3},
@@ -126,14 +127,15 @@ defmodule Yap.Explore.Leveling do
       campaign = min(min(quests, goal.campaign), div(level, 4))
       points = if goal.ascendancy && level >= 30, do: min(min(asc, goal.ascendancy_points), 2 * div(level, 30)), else: 0
       title = if title == "First Ascendancy" and points == 0, do: "Core skills", else: title
-      %{title: title, level: level, campaign: campaign, asc: points, links: links, tier: tier}
+      limit = if draft, do: min(draft.support_limit, links), else: links
+      %{title: title, level: level, campaign: campaign, asc: points, links: limit, tier: tier}
     end
     |> Enum.uniq_by(& &1.level)
   end
 
   defp propose(ctx, bridge) do
     {stages, _} =
-      Enum.reduce(checkpoints(ctx.goal), {[], @empty}, fn point, {acc, previous} ->
+      Enum.reduce(checkpoints(ctx.goal, ctx.planning), {[], @empty}, fn point, {acc, previous} ->
         standard = stage(ctx, previous, point)
 
         chosen =
@@ -208,10 +210,10 @@ defmodule Yap.Explore.Leveling do
   end
 
   @doc "Regenerate under the write lock. Only positions and titles come from the player."
-  def confirm(ws, %__MODULE__{} = proposal, goal \\ nil) do
+  def confirm(ws, %__MODULE__{} = proposal, goal \\ nil, planning \\ nil) do
     Gems.Scaling.with_cache(fn ->
       with true <- proposal.source == Routing.source(ws),
-           {:ok, ^proposal} <- generate(ws, proposal.at, goal) do
+           {:ok, ^proposal} <- generate(ws, proposal.at, goal, planning) do
         :ok
       else
         _ -> {:error, :stale}

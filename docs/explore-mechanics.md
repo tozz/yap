@@ -84,7 +84,31 @@ A restriction can change which branches are useful. With Embrace the Night, a gr
 
 When priorities are comparable, different ways to use the same skills take precedence over minor equipment changes. In solo self-found mode, the planner looks for playable options first and separates plans that need a drop. Selecting a result while the search runs keeps it available even if it leaves the shortlist. A refined tree with the same build ID replaces the preview. The [completed search](../lib/yap/explore/character_plan/job.ex) preserves its final choices for saving.
 
+### Skill and support checks
+
+Run `mix test test/yap/explore/character_composition_test.exs` for the targeted checks. The Monk case uses a fresh melee Acolyte of Chayula on each export. It tests packs and a lone boss, with no chosen skill or passive. It checks which notables have an active use, verifies the granted steps and reopens every leading direction. The four featured builds and Titan remain the independent checks above.
+
+[Composition](../lib/yap/explore/character_plan/composition.ex) keeps the required actions and can add a compatible Ascendancy grant, a curse, a defensive reservation and a complementary buff. The grant must have a usable action on the right set. For example, an attack can supply Decay for Dreamer’s Wrath even when the attack has its own sequence. A Mirage needs a compatible payload. The planner tries a smaller set of optional skills if an addition breaks a requirement. Requested skills and mandatory links stay fixed.
+
+[Utility selection](../lib/yap/explore/character_plan/utility.ex) budgets up to 30 base Spirit before level 26 and 60 from then on for a setup with added reservations. These are planning allowances. An unknown reservation leaves no room for an automatic buff. The character still needs to unlock the skills and cover the actual costs. When the planner knows the weapon rolls, it checks damage after conversion on the chosen set. Plaguefinger can justify targeting elemental rolls on a future dagger. A purely physical dagger still needs a source of elemental damage before Elemental Armament can help.
+
+On 1.0.1, a five-minute melee Monk run compared 383 proposals and retained 16 versions. Each used all eight Ascendancy points and linked five supports to its main attack. All 16 used Herald of the Dreamer, Archon of Chayula, Waking Dream and Lucid Dreaming. They each had four to six socketed skills. The link choices and equipment survived saving and reopening. The combat check still needs the actual attack rate, contact count and Decay assumptions to compare burst damage.
+
+For a separate progression check we reopened 66 guides, including all 198 interim stages. We tried the five reference cases with the play styles above, a ranged Deadeye, and the melee Monk at each support allowance from one to five. Each stage kept its exact skill rows and stayed within its socket and tier limits.
+
+We also checked 216 checkpoints from 72 generated plans on 1.0.1. The twelve class and style combinations included the Ritualist with Ritual unlocked and the three-companion Spirit Walker. Every checkpoint had a usable lead with one support at level 12, two at 36 and three at 68. The Ritualist could attack before unlocking the swarm. Waiting for the third companion left the other skills linked.
+
+For the 1.0.0c boss check, we paired levels 20, 36, 62, 80 and 100 with one through five supports and zero, two, four, six and eight Ascendancy points. Across the five reference cases, Spirit Walker, Acolyte of Chayula and Oracle, all 240 reopened plans respected both limits. These are final targets in Trade, so the player may still need to obtain the higher tiers. The earlier checkpoints have their own tier restrictions.
+
+The 1.0.1 first pass also covered all 216 combinations of 27 Ascendancies and eight play styles against packs. Each draft used level 90, 24 campaign points, eight Ascendancy points, five supports per skill, trade and an empty stash. We kept the default unlocks and left other choices blank. We saved and reopened 1,250 plans and requested both encounter checks for each active weapon set, including nine swaps.
+
+- All 1,250 plans spent eight points and used five supports on their first skill. Of these, 1,249 had at least two skill rows. The remaining plan used a single channelled Volcano. All 20,337 selected support links across 5,111 skill rows had recommendation evidence for this export.
+- 1,097 plans had at least two confirmed notables, 94 had one and 59 had none. The six combinations listed below still lacked a confirmed notable in every plan.
+- These checks cover saved choices and support compatibility. They cannot establish damage, resource sustain or how a conditional effect performs in game.
+
 ### Ascendancy checks
+
+The following Ascendancy and five-minute search measurements predate automatic skill composition.
 
 We tried all 27 Ascendancies in all eight play styles without required skills, gear or pins. Each run covered 216 combinations. We saved and reopened every first-pass plan, compared skills, gear and both trees, then checked packs and a lone boss on each weapon set.
 
@@ -110,6 +134,8 @@ A separate check started with a blank tree, no equipment or skills, and a Life p
 All 4,212 allocations passed the tree rules. Of those, 4,188 spent eight points. Each of the remaining 24 pinned Chaos Inoculation on Blood Mage, either alone or alongside another pin.
 
 ### Five-minute searches on 1.0.1
+
+The [Rustler experiment](../bench/explore_rustler/README.md) measures search speed separately. It checks matching results at equal work before counting how many extra proposals or alternative trees the same time allows. YAP continues to use the Elixir solver.
 
 For a separate check of the player-facing search, run **Plan a character** with the styles below, packs, level 90, 24 campaign points, eight Ascendancy points, trade and an empty stash. Leave skills, weapons, item rules, pins and weights blank. Confirm the Ritual unlock only for Ritualist. Let the search finish before inspecting the versions.
 
@@ -164,7 +190,11 @@ Each effect lists its [supported uses](../lib/yap/calculations/mechanics/uses.ex
 
 [Values](../lib/yap/calculations/mechanics/values.ex) resolves one named part and rank. [Parameters](../lib/yap/calculations/mechanics/parameters.ex) checks common quantities for discovery and encounters. [Support](../lib/yap/calculations/mechanics/support.ex) checks linked modifiers separately from the active skill. [Conversion](../lib/yap/calculations/mechanics/conversion.ex) keeps inherent hit conversions distinct from global ones. [Modifiers](../lib/yap/calculations/mechanics/modifiers.ex) describes the scope of character bonuses and [CombatStats](../lib/yap/calculations/mechanics/combat_stats.ex) identifies passives used in specific encounters.
 
-[Starters](../lib/yap/calculations/mechanics/starters.ex) runs the same two-link picker used for new characters. The inventory tries ordinary and critical builds with and without a summon. It checks each supported restriction separately to find alternatives that the picker can actually fit. For example, Blood Magic rules out Zenith and Withering Disintegration rules out Swift Affliction. Minion Pact needs a minion. The inventory does not enumerate every combination of restrictions. A support further down a suggested list earns no credit for simply being listed. A socket choice alone carries only Recognize and Recommend.
+[Starters](../lib/yap/calculations/mechanics/starters.ex) and the [support selector](../lib/yap/calculations/mechanics/support_sets.ex) run the same checks for the catalogue and new characters. The inventory exercises one through five sockets, support tiers, critical hits, summons, charge sources and spenders, and several damage restrictions. The trials sample combinations. A name on an export’s list of suggested gems earns no automatic recommendation.
+
+For each host, the server reserves the links that make a required interaction work. It checks [candidate effects](../lib/yap/calculations/mechanics/support_pool.ex) against the active skill, encounter, equipment and restrictions. It tries groups from up to twelve candidates, preferring a fuller group and accounting for compounded costs. It validates the result against the whole skill bar. A new allowance starts a fresh comparison. A three-support group with Uhtred’s Augury must change when a fourth link displaces its exact-count bonus. Secondary skills can leave sockets open.
+
+These priorities cannot establish sustained damage or resource recovery. The catalogue counts a selectable socket under Recognize and Recommend. Calculate and Combat each require separate evidence.
 
 [SupportStats](../lib/yap/calculations/mechanics/support_stats.ex) and [Encounters](../lib/yap/calculations/mechanics/encounters.ex) describe the specific part that a combat check can use. Atziri’s Impatience can shorten the cooldown of a supported skill. It also removes resources on use. YAP recognizes that loss and withholds a remaining-pool estimate until the loss can be modeled. A single Mana cost cannot stand in for both the initial payment and an ongoing channel. A missing payment row cannot establish that an action is free.
 
@@ -247,17 +277,19 @@ The comparison with 1.0.0c found 33 added sources, 147 changes and one removal. 
 
 | Source | Recognize | Calculate | Recommend | Combat | Unmapped | Missing | Total |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| Active and Spirit skills | 283 | 29 | 184 | 162 | 8 | 0 | 291 |
-| Support gems | 318 | 74 | 163 | 76 | 260 | 0 | 578 |
+| Active and Spirit skills | 283 | 29 | 190 | 162 | 8 | 0 | 291 |
+| Support gems | 289 | 74 | 118 | 76 | 289 | 0 | 578 |
 | Ascendancy nodes | 405 | 206 | 332 | 53 | 76 | 0 | 481 |
 | Passive nodes | 3,209 | 2,249 | 2,043 | 284 | 1,228 | 0 | 4,437 |
 | Class overrides | 184 | 176 | 182 | 0 | 52 | 0 | 236 |
 | Unique items | 344 | 44 | 31 | 10 | 117 | 57 | 518 |
 | Dagger bases | 2 | 2 | 0 | 2 | 24 | 0 | 26 |
 | Internal grants | 77 | 15 | 0 | 15 | 548 | 0 | 625 |
-| **All sources** | **4,822** | **2,795** | **2,935** | **602** | **2,313** | **57** | **7,192** |
+| **All sources** | **4,793** | **2,795** | **2,896** | **602** | **2,342** | **57** | **7,192** |
 
-The input review traces 9,221 of 26,305 inputs and still finds outstanding work on 1,660 sources with at least one identified effect. Of the 184 skills with at least one recommendation role, 159 can lead a build independently. On this export, 285 uniques need more modifier checks, 122 have unbound grants, 22 have ambiguous grants and one lacks a planning rule. Another 57 have unresolved bases.
+The input review traces 9,185 of 26,305 inputs and still finds outstanding work on 1,630 sources with at least one identified effect. Of the 190 skills with at least one recommendation role, 159 can lead a build independently. On this export, 285 uniques need more modifier checks, 122 have unbound grants, 22 have ambiguous grants and one lacks a planning rule. Another 57 have unresolved bases.
+
+The previous selector counted 163 supports as recommendable on this same export. The current count of 118 reflects stricter effect checks and the groups that won the catalogue trials. It counts distinct gems across the export. A single skill can use more supports even when this count falls. The manual Skills editor still accepts legal links outside the automatic suggestions.
 
 The number of unmapped passive sockets dropped from 1,788 to 1,228. [Extraction](../lib/yap/calculations/mechanics/extraction.ex) separates the bonuses on each socket. [Recurring](../lib/yap/calculations/mechanics/recurring.ex) checks the signed amount against the displayed line as well as the structured stat ID. These observations carry no automatic score.
 

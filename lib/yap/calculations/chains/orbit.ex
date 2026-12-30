@@ -7,7 +7,7 @@ defmodule Yap.Calculations.Chains.Orbit do
   alias Yap.Calculations.Chains
   alias Yap.Calculations.Chains.Validation
   alias Yap.Calculations.Interactions.{Context, Timing}
-  alias Yap.Calculations.Synergies.Sequence
+  alias Yap.Calculations.Synergies.{Hit, Sequence}
 
   @whirl "SkillGemWhirlingBlades"
   @blade "SkillGemBladeVortex"
@@ -36,9 +36,12 @@ defmodule Yap.Calculations.Chains.Orbit do
   end
 
   defp supplies?(ctx, skill) do
+    input = ctx.input
+
     producer?(skill.key) and Validation.skill(ctx, skill) == :ok and is_nil(Validation.hit_blocker(ctx, skill)) and
       usable?(skill) and skill.checked.stats["cannot_impale"] != 1 and
-      Context.value(skill.main, "inflict_impale_X_times_on_hit") == 1
+      Context.value(skill.main, "inflict_impale_X_times_on_hit") == 1 and
+      Hit.physical_attack?(put_in(input.equipment.items, ctx.items), skill.main, skill.checked.stats, ctx.totals)
   end
 
   def check(ctx) do
@@ -47,9 +50,7 @@ defmodule Yap.Calculations.Chains.Orbit do
          true <- whirl.key == @whirl and blade.key == @blade,
          :ok <- Validation.skill(ctx, blade),
          :ok <- extraction(ctx, blade),
-         true <- usable?(whirl) and usable?(blade),
-         true <- whirl.checked.stats["cannot_impale"] != 1,
-         1 <- Context.value(whirl.main, "inflict_impale_X_times_on_hit"),
+         true <- supplies?(ctx, whirl) and usable?(blade),
          true <- "Channel" in blade.main["active_skill"]["types"],
          true <- "Dagger" in blade.main["active_skill"]["weapon_restrictions"],
          1 <- Context.value(blade.main, "blade_vortex_number_of_extractions_per_use_time"),

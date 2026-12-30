@@ -252,7 +252,7 @@ defmodule Yap.Calculations.Combat do
     do: rank_warning(ctx, "Herald of Chayula", values.herald)
 
   defp rank_warning(%{mechanic: :viper, ctx: ctx}, _),
-    do: rank_warning(ctx, "Viper Strike", ctx.viper_rank)
+    do: rank_warning(ctx, "Viper Strike", ctx.input.viper_level)
 
   defp rank_warning(_, _), do: nil
 

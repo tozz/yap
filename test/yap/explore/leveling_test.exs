@@ -59,7 +59,13 @@ defmodule Yap.Explore.LevelingTest do
     assert "LocalPhysicalDamage" in opening.snapshot["gear"]["main1"]["stats"]
     refute "FireDamage" in opening.snapshot["gear"]["ring1"]["stats"]
     assert opening.snapshot["notes"] =~ "Plaguefinger"
-    assert late.snapshot["skills"] == choice.plan["skills"]
+    assert [%{"id" => "SkillGemViperStrike", "set" => "1", "supports" => early}] = late.snapshot["skills"]
+    assert [%{"id" => "SkillGemViperStrike", "set" => "1", "supports" => final}] = choice.plan["skills"]
+    assert length(early) == 3 and length(final) == 5
+    assert "SupportGemSwiftAfflictionTwo" in early
+    assert "SupportGemDeadlyPoisonTwo" in early
+    refute "SupportGemPrimalArmamentTwo" in early
+    assert "SupportGemPrimalArmamentTwo" in final
 
     for {first, second} <- [
           {opening.snapshot, mid.snapshot},
@@ -105,13 +111,24 @@ defmodule Yap.Explore.LevelingTest do
     assert {:ok, id} = CharacterPlan.save(scope, choice.draft, choice, "Tamer", {guide, %{1 => "Second companion"}})
     assert {:ok, ws} = Explore.open(scope, id)
     assert {:ok, again} = Explore.progression(scope, ws, :current)
-    assert again.stages == guide.stages
+    assert Builds.load(scope, id)["milestones"] == [Map.put(second.snapshot, "title", "Second companion")]
+    assert Enum.map(again.stages, & &1.snapshot["allocated"]) == Enum.map(guide.stages, & &1.snapshot["allocated"])
+    assert Enum.map(again.stages, & &1.snapshot["gear"]) == Enum.map(guide.stages, & &1.snapshot["gear"])
+    # Generating stages from the saved editor keeps the author's links.
+    # The character search can also suggest different interim families.
+    for stage <- again.stages, row <- stage.snapshot["skills"] do
+      final = Enum.find(choice.plan["skills"], &(&1["id"] == row["id"]))
+      assert final
+      assert length(row["supports"]) <= stage.links
+    end
+
+    assert {:ok, ^again} = Explore.progression(scope, ws, :current)
   end
 
   test "Monk and Flame of Hope start with usable dagger and bow alternatives", %{scope: scope, tree: tree} do
     {_, monk} = direction(scope, tree, "Monk", %{ascendancy: "Monk3", pins: %{"34817" => true}})
     [start, middle, _] = monk.stages
-    assert [%{"id" => "SkillGemEtherealKnives"}] = start.snapshot["skills"]
+    assert [%{"id" => "SkillGemEtherealKnives"}, %{"id" => "SkillGemWindDancer"}] = start.snapshot["skills"]
     refute hd(start.sets).decay
     assert hd(middle.sets).decay
     assert middle.snapshot["notes"] =~ "Dreamer"

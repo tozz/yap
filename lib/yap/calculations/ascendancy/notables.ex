@@ -66,6 +66,8 @@ defmodule Yap.Calculations.Ascendancy.Notables do
        "Weapon accuracy adds physical damage. Check the actual weapon roll."}
     ],
     "Ranger1" => [
+      {"5817", 44, [:mirage], {:encounter, "5817"},
+       "Fire a projectile attack to trigger Mirage Deadeye. Its separate attack cannot spend your charges."},
       {"37336", :reserve, [], {"chance_to_gain_1_more_frenzy_charge_%", 50},
        "You need a personal source of Frenzy Charges for the chance to gain an additional charge."},
       {"12033", 40, ~w(additional_projectile)a, {"number_of_additional_projectiles", 1},
@@ -263,9 +265,9 @@ defmodule Yap.Calculations.Ascendancy.Notables do
     "Monk1" => [
       {"39552", 12, ~w(active)a, {"enable_chakras", 1},
        "Adds rune-only sockets for your helmet, body armour, gloves and boots. Choose the runes separately."},
-      {"41751", 27, ~w(melee)a, {"additional_combo_gain_on_hit", 1},
+      {"41751", 27, [:combo], {"additional_combo_gain_on_hit", 1},
        "Gain additional Combo when you build Combo. Use a finisher to spend it."},
-      {"61586", 29, ~w(melee)a, {"can_gain_combo_from_any_attack_hit", 1},
+      {"61586", 29, [:combo], {"can_gain_combo_from_any_attack_hit", 1},
        "Attack hits can build Combo across weapon sets."},
       {"51546", 26, ~w(hit immobilise)a, {"chance_%_to_gain_one_stone_skin_stack_on_immobilising", 100},
        "Immobilise enemies to gain Mountain’s Teachings."}
@@ -291,9 +293,11 @@ defmodule Yap.Calculations.Ascendancy.Notables do
        "Melee critical hits trigger Elemental Expression."}
     ],
     "Monk3" => [
-      {"34567", 38, [:dreamer], {:grant, "ArchonOfChayulaPlayer"},
+      {"34817", 56, [:dreamer], {:encounter, "34817"},
+       "Activate Herald of Chayula. Build Decay with your attack hits and use Dreamer's Wrath on a living enemy."},
+      {"34567", 38, [{:either, :dreamer, :chaos_hit}], {:grant, "ArchonOfChayulaPlayer"},
        "Chaos hits can build Glory. Use Archon at 100 Glory. Check the actual time to charge it."},
-      {"31116", 24, [:dreamer, :dodge], {:grant, "VoidIllusionPlayer"},
+      {"31116", 24, [:attack, :dodge, :non_fire], {:grant, "VoidIllusionPlayer"},
        "Dodge rolling creates a short-lived Shade. Its explosion requires an enemy hit to destroy it."},
       {"50098", 33, ~w(active)a, {:grant, "IntoTheBreachPlayer"},
        "Open a Breach to collect Flames of Chayula. Check any reservation added by supports."},
@@ -352,13 +356,16 @@ defmodule Yap.Calculations.Ascendancy.Notables do
     "23352" => [:curse, :kills],
     "62523" => [:hit],
     "16204" => [:persistent],
-    "41751" => [:melee],
+    "41751" => [:combo],
+    "61586" => [:combo],
     "63713" => [:elemental_critical_hit],
     "7621" => [:hit],
     "23587" => [:hit]
   }
 
   @conditions %{
+    "41751" => "Pair a Strike with a skill that spends Combo to gain the extra Combo.",
+    "61586" => "Add a skill that spends Combo before relying on hits across weapon sets.",
     "8867" => "Use a spell to benefit from cast speed. Mana regeneration needs a Mana pool.",
     "7040" =>
       "Liberator’s Chariot needs full Glory. Player attacks can supplement passive Glory gain. Companion hits cannot charge it.",

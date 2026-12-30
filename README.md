@@ -241,6 +241,8 @@ Run `mix yap.mechanics.coverage` to see which effects Explore can recognize, cal
 
 Sign in and choose **My builds → Plan a character**, or select a class and tree version in the class picker. Choose an Ascendancy and play style. Pick a weapon and form or let YAP choose. Refine the search with a preferred damage type, encounter, required skills, passives or priorities. Compare versions of each direction. For a weapon swap, inspect the setup and follow-up skills, Gear and passives on their own sets. Check in game that the setup persists through the swap. Save a direction as a new private build, with or without suggested milestones.
 
+**Supports per skill** defaults to five. Try the same direction with three and then four sockets. The planner [reconsiders the whole group](docs/explore-new-character.md#skills-and-supports) each time. The preview shows each skill’s role, its links and the base Spirit reservation.
+
 **Find build directions** runs in the background. Inspect the first verified trees as the search compares other paths and clusters. **Use results so far** ends the search and opens the results for review. **Cancel search** returns to the draft. You can leave and return through **My builds**. The server keeps the latest unsaved search for up to 30 minutes after completion. Restarting the server clears it.
 
 Use **Item rules** in the [character planner](docs/explore-new-character.md) or an existing build’s Explore workspace to exclude unavailable items, require specific pieces and reuse private exclusion lists. **Solo self-found** keeps unowned uniques in optional previews. An exclusion applies even if the collection includes a copy.

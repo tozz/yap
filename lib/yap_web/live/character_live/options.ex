@@ -3,7 +3,7 @@ defmodule YapWeb.CharacterLive.Options do
 
   alias Yap.Calculations.{Grants, Mechanics, Objective}
   alias Yap.Calculations.Synergies.Recipes
-  alias Yap.Explore.CharacterPlan.{Candidates, Directions, Draft, Sequences, Style}
+  alias Yap.Explore.CharacterPlan.{Candidates, Composition, Directions, Draft, Sequences, Style, Utility}
   alias YapWeb.ExploreLive.{ItemRules, Passives, Results}
   alias YapWeb.GameTips
 
@@ -488,8 +488,7 @@ defmodule YapWeb.CharacterLive.Options do
         points: choice.budget.ascendancy,
         branches: branches,
         skills: for(row <- choice.plan["skills"] || [], do: ctx.gems[row["id"]]["name"]),
-        supports:
-          for(row <- choice.plan["skills"] || [], key <- row["supports"], uniq: true, do: ctx.gems[key]["name"]),
+        supports: support_names(choice, ctx.gems),
         swap: not is_nil(choice.swap),
         title: dir.title,
         branch: dir.branch,
@@ -500,6 +499,14 @@ defmodule YapWeb.CharacterLive.Options do
         branch_tips: branch_tips,
         references: references
       }
+    end
+  end
+
+  defp support_names(choice, gems) do
+    for row <- choice.plan["skills"] || [], key <- row["supports"] do
+      host = gems[row["id"]]["name"]
+      prefix = if choice.swap, do: skill_set(row["set"]) <> " · ", else: ""
+      prefix <> host <> " · " <> gems[key]["name"]
     end
   end
 
@@ -607,14 +614,74 @@ defmodule YapWeb.CharacterLive.Options do
   end
 
   def skills(ctx, choice) do
-    for row <- choice.plan["skills"] || [] do
+    for {row, i} <- Enum.with_index(choice.plan["skills"] || []) do
+      {role, reason} = purpose(choice.direction, ctx.gems[row["id"]], row["id"], i)
+
       %{
         skill: skill(ctx.gems[row["id"]], row["id"]),
+        role: role,
+        reason: reason,
         set: if(choice.swap, do: skill_set(row["set"])),
         required: row["id"] in ctx.draft.skills,
         supports: for(id <- row["supports"], do: skill(ctx.gems[id], id))
       }
     end
+  end
+
+  defp purpose(dir, gem, id, index) do
+    cond do
+      id in Composition.extra(dir) ->
+        {role, reason} = Utility.describe(id)
+        name = %{setup: "Setup", payoff: "Follow-up", buff: "Buff", defence: "Defence"}
+        {Map.fetch!(name, role), reason}
+
+      dir[:pair][:source] == id ->
+        {"Setup", nil}
+
+      dir[:pair][:payoff] == id ->
+        {"Follow-up", nil}
+
+      "Companion" in gem["tags"] ->
+        {"Companion", nil}
+
+      gem["kind"] == "spirit" ->
+        {"Persistent skill", nil}
+
+      index == 0 ->
+        {"Main skill", nil}
+
+      Enum.any?(gem["parts"], &("AppliesCurse" in &1["types"])) ->
+        {"Curse", nil}
+
+      true ->
+        {"Secondary skill", nil}
+    end
+  end
+
+  def composition(choice) do
+    rows = choice.plan["skills"] || []
+    supports = Enum.sum_by(rows, &length(&1["supports"]))
+    notables = Enum.count(choice.branches, & &1.verified)
+    skills = if length(rows) == 1, do: "1 skill", else: "#{length(rows)} skills"
+    links = if supports == 1, do: "1 support", else: "#{supports} supports"
+    picks = if notables == 1, do: "1 verified notable", else: "#{notables} verified notables"
+
+    case rows do
+      [] -> "Interaction only · Granted skills · " <> picks
+      _ -> Enum.join([skills, links, picks], " · ")
+    end
+  end
+
+  def reservation(%{base: 0, unknown: [], life: []}), do: nil
+
+  def reservation(cost) do
+    [
+      if(cost.base > 0, do: "#{cost.base} base Spirit"),
+      if(cost.unknown != [], do: "Check Spirit for " <> Enum.join(cost.unknown, ", ")),
+      if(cost.life != [], do: "Check Life for " <> Enum.join(cost.life, ", "))
+    ]
+    |> Enum.reject(&is_nil/1)
+    |> Enum.join(" · ")
   end
 
   defp skill_set("all"), do: "Both sets"
@@ -717,6 +784,10 @@ defmodule YapWeb.CharacterLive.Options do
   def message(:limit), do: "There’s no room for all the required passives and mechanic sources. Remove a pin."
   def message(:priority), do: "Check that the goal fits this Ascendancy and its weight is between 1 and 10."
   def message(:skills), do: "Choose up to three compatible skills and check their support restrictions."
+
+  def message(:support_limit),
+    do: "Choose one to five supports per skill. A required combination may need more sockets."
+
   def message(:skill_data), do: "Weapon requirements are missing for this skill in this export. Try a different skill."
   def message(:source), do: "A mechanic source is missing in this export. Change the mechanic."
   def message(:grant), do: "Choose an available skill for this Ascendancy."

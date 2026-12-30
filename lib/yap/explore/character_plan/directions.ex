@@ -6,17 +6,19 @@ defmodule Yap.Explore.CharacterPlan.Directions do
   """
   alias Yap.Calculations.{Equipment, Grants, Mechanics, Objective, Progression, SkillRole}
   alias Yap.Calculations.Interactions.Resources
-  alias Yap.Calculations.Mechanics.{Release, SkillPool, Starters}
+  alias Yap.Calculations.Mechanics.{Release, SkillPool, Starters, SupportSets}
   alias Yap.Calculations.Synergies.{Evidence, Links, Recipes}
 
   alias Yap.Explore.CharacterPlan.{
     Candidates,
     Chains,
+    Composition,
     Discovery,
     Draft,
     Enablers,
     EquipmentPlans,
     Granted,
+    Loadout,
     Partnerships,
     Sequences,
     Style
@@ -528,6 +530,19 @@ defmodule Yap.Explore.CharacterPlan.Directions do
 
   defp alternatives(_, %{companion_attack: _} = dir), do: [dir]
 
+  defp alternatives(
+         %{draft: %{ritual_unlocked: true, skills: []} = d} = ctx,
+         %{grant: %{effect: "QueensProcessionReservationPlayer"}, skills: []} = dir
+       ) do
+    with true <- d.style in ["area", "hybrid"] or (is_nil(d.style) and is_nil(d.grant)),
+         attack when is_binary(attack) <- Candidates.area_opener(ctx) do
+      note = "Use #{ctx.gems[attack]["name"]} before the Ritual unlock and between sprints."
+      [%{dir | skills: [attack], switch: note <> " " <> dir.switch}, dir]
+    else
+      _ -> [dir]
+    end
+  end
+
   defp alternatives(%{draft: %{skills: []}}, %{grant: grant, skills: [_ | _]} = dir)
        when grant.effect in ["SquireCompanionPlayer", "BloodstalkerPlayer", "IntoTheShadowsPlayer"] do
     fallback = %{dir | skills: [], switch: "Choose your own attack for the equipped weapon."}
@@ -662,27 +677,32 @@ defmodule Yap.Explore.CharacterPlan.Directions do
   end
 
   def setup(ctx, direction) do
+    prepare(ctx, direction, Composition.effects(ctx, direction))
+  end
+
+  defp prepare(ctx, direction, effects) do
     %{draft: d, tree: tree, sources: sources, gems: gems} = ctx
-    skills = Enum.uniq(direction.skills ++ Enum.sort(d.skills))
-    skills = Sequences.complete(ctx, skills)
+    core = Composition.core(ctx, direction)
+    skills = core ++ Composition.extra(direction)
     branch = direction.branch
     base = d |> Draft.objective() |> Enablers.pin(direction)
     travel = Objective.new(tree, d.class, %{}).travel
-    effects = EquipmentPlans.effects(direction, Draft.effects(ctx, %{base | ascendancy: branch}))
     preferred = %{direction | weights: Style.weights(d, direction.weights, effects)}
     weights = preferred |> Sequences.priorities(effects) |> converted_priorities(ctx, preferred, effects)
     weights = Map.take(weights, Enum.map(Objective.available_priorities(branch), &elem(&1, 0)))
     goal = %{base | ascendancy: branch, weights: Map.merge(weights, d.weights), travel: travel}
 
-    goal = Discovery.pin(goal, direction)
+    goal = goal |> Discovery.pin(direction) |> Composition.pin(direction)
 
     with {:ok, goal, grants, squire} <- Granted.setup(ctx, goal, direction),
-         :ok <- Discovery.check_grants(ctx, direction, skills, grants, squire),
+         :ok <- Discovery.check_grants(ctx, direction, core, grants, squire),
          {:ok, additional} <- additional_permission(direction.mechanic, skills, grants),
          roles = List.wrap(direction.item) ++ if(additional == :three, do: [:effigy], else: []),
          true <- Enum.all?(skills, &Draft.skill?(gems, &1)) or {:error, :skills},
-         :ok <- Partnerships.preflight(ctx, skills),
+         :ok <- Chains.required(ctx, direction, skills, effects),
+         :ok <- preflight(ctx, direction, core, skills),
          :ok <- Partnerships.permitted(direction, effects),
+         :ok <- EquipmentPlans.permitted(direction, effects),
          true <- Enum.all?(roles, &Map.has_key?(sources.items, &1)) or {:error, :source},
          :ok <- payload(gems, skills),
          {:ok, goal} <- constrain(goal, direction, additional, ctx),
@@ -690,6 +710,7 @@ defmodule Yap.Explore.CharacterPlan.Directions do
          :ok <- Objective.validate(tree, d.class, %{"allocated" => %{}}, goal, :character),
          :ok <- compatible(direction.mechanic, skills, gems, sources),
          {:ok, rows} <- linked(Map.put(ctx, :effects, effects), skills, direction),
+         {:ok, _} <- Loadout.damage_over_time(gems, rows, effects),
          :ok <- pinned_spells(ctx, direction, rows, effects),
          true <- checked_rows?(rows, gems, d.gem_revision) or {:error, :skill_data},
          :ok <- reservation(effects, rows, ctx),
@@ -702,6 +723,7 @@ defmodule Yap.Explore.CharacterPlan.Directions do
          direction: direction,
          goal: goal,
          skills: rows,
+         notes: Composition.notes(direction, gems),
          jobs: set_priorities(ctx, direction, effects),
          key_items: items,
          additional: additional,
@@ -711,6 +733,16 @@ defmodule Yap.Explore.CharacterPlan.Directions do
        }}
     end
   end
+
+  defp preflight(ctx, %{curses: choices}, _, skills) do
+    if Enum.any?(skills, &(&1 in choices)) do
+      Partnerships.preflight(ctx, skills)
+    else
+      {:error, :source}
+    end
+  end
+
+  defp preflight(ctx, _, core, _), do: Partnerships.preflight(ctx, core)
 
   # A fully converted Fire spell cannot regain damage from a passive
   # detour when both opposing keystones are required. Inspect the same
@@ -866,6 +898,25 @@ defmodule Yap.Explore.CharacterPlan.Directions do
     end)
   end
 
+  # When two copies of the same base have different displayed damage,
+  # the compatible support group belongs to the actual hand on each set.
+  # Use this same step again for refinements and when reopening a preview.
+  def equip(ctx, setup, equipment) do
+    sets = if setup.direction[:swap], do: ~w(1 2), else: ["1"]
+
+    by_set =
+      for key <- sets, into: %{} do
+        {key, Map.put(setup.effects, :weapon_damage, Loadout.weapon_damage(ctx, equipment, key))}
+      end
+
+    if Enum.all?(by_set, fn {_, flags} -> flags == setup.effects end) do
+      {:ok, setup}
+    else
+      direction = Composition.equip(ctx, setup.direction, by_set["1"])
+      prepare(Map.put(ctx, :by_set, by_set), direction, by_set["1"])
+    end
+  end
+
   defp linked(_, [], %{grant: _}), do: {:ok, []}
 
   defp linked(%{tree: tree, gems: gems} = ctx, [first | _] = ids, direction) do
@@ -879,7 +930,9 @@ defmodule Yap.Explore.CharacterPlan.Directions do
 
     rows =
       Enum.map(rows, fn row ->
-        if Enum.any?(gems[row["id"]]["parts"], &("ReserveInAllSets" in &1["types"])) do
+        shared = direction[:swap] != nil and row["id"] in Composition.extra(direction)
+
+        if shared or Enum.any?(gems[row["id"]]["parts"], &("ReserveInAllSets" in &1["types"])) do
           %{row | "set" => "all"}
         else
           row
@@ -905,32 +958,62 @@ defmodule Yap.Explore.CharacterPlan.Directions do
 
           put_in(rows, [Access.at(0), "supports"], links)
 
-        direction[:companion_attack] ->
-          # No charge engine is assumed for an optional player attack.
-          exclude = ["Charge Profusion", "Lunar Bombardment", "Minion Pact"]
-          exclude = if ctx.draft.scenario == :packs, do: exclude, else: ["Behead", "Bounty", "Tear" | exclude]
-          Starters.link(tree, gems, rows, ctx.effects, false, ctx.draft.gem_revision, exclude: exclude)
-
-        direction.mechanic || Map.has_key?(direction, :sequence) || Map.has_key?(direction, :grant) ||
-            Map.has_key?(direction, :chain) ->
-          rows
-
         true ->
-          critical =
-            ctx.draft.ascendancy in ["Sorceress1", "Witch2"] or
-              Enum.any?([:critical_damage, :critical_unique], fn key ->
-                Map.get(ctx.draft.weights, key, 0) > 0 or
-                  (is_map_key(direction, :equipment_plan) and Map.get(direction.weights, key, 0) > 0)
-              end)
-
-          options = Partnerships.links(ctx, direction)
-          Starters.link(tree, gems, rows, ctx.effects, critical, ctx.draft.gem_revision, options)
+          rows
       end
 
-    if Starters.legal?(tree, gems, linked) do
-      Sequences.link(ctx, direction, linked)
-    else
-      {:error, :skills}
+    with true <- Starters.legal?(tree, gems, linked) or {:error, :skills},
+         {:ok, seeded} <- Sequences.link(ctx, direction, linked) do
+      options = link_options(ctx, direction, seeded)
+      SupportSets.fit(ctx, seeded, Map.put(options, :minimal, Composition.minimal?(direction)))
     end
+  end
+
+  defp link_options(ctx, dir, seeded) do
+    d = ctx.draft
+    opts = Partnerships.links(ctx, dir)
+
+    preferred = Map.put(opts[:additional], opts[:host] || hd(seeded)["id"], opts[:prefer])
+
+    excluded =
+      if :instant_curse in (dir[:discovery][:outputs] || []) do
+        ["Focused Curse" | opts[:exclude]]
+      else
+        opts[:exclude]
+      end
+
+    excluded =
+      if dir[:companion_attack] do
+        ["Charge Profusion", "Lunar Bombardment", "Minion Pact" | excluded]
+      else
+        excluded
+      end
+
+    %{
+      required: Sequences.required(ctx, dir),
+      prefer: preferred,
+      limit: d.support_limit,
+      tier: 5,
+      effects: ctx.effects,
+      by_set: ctx[:by_set],
+      trade: d.availability.mode == :trade,
+      critical: critical?(d, dir),
+      rapid:
+        dir[:chain] == :decay or dir[:composition][:grant][:kind] == :decay or
+          Map.get(d.weights, :attack_speed, 0) > 0,
+      boss: d.scenario == :boss,
+      exclude: excluded,
+      elemental: dir.mechanic == :all_hits or ctx.effects[:all_hit_damage] == 1,
+      all_hits: dir.mechanic == :all_hits or ctx.effects[:all_hit_damage] == 1,
+      stacks: dir.mechanic == :stack and ctx.effects[:lethal] != 1
+    }
+  end
+
+  defp critical?(d, direction) do
+    d.ascendancy in ["Sorceress1", "Witch2"] or
+      Enum.any?([:critical_damage, :critical_unique], fn key ->
+        Map.get(d.weights, key, 0) > 0 or
+          (is_map_key(direction, :equipment_plan) and Map.get(direction.weights, key, 0) > 0)
+      end)
   end
 end

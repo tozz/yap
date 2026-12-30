@@ -89,6 +89,12 @@ defmodule Yap.Calculations.Synergies.Hit do
   # A physical tag is neither necessary nor sufficient. Check an actual
   # weapon on this set, including the second dagger. Unmeasured bases are
   # possible targets. A measured weapon can also gain Physical damage.
+  def physical_attack?(_, _, _, %{only_fire: n}) when n > 0, do: false
+
+  def physical_attack?(input, %{"stat_sets" => _} = main, stats, totals) do
+    physical_weapon?(input, main, stats, totals)
+  end
+
   def physical_attack?(input, row, stats, totals) do
     case part(input.scaling[row.id]["effects"]) do
       nil -> false
@@ -300,10 +306,9 @@ defmodule Yap.Calculations.Synergies.Hit do
       for type <- ~w(physical cold), Map.get(skill.stats, "added_#{type}_damage_%_ward_cost", 0) > 0, do: type
 
     base = intrinsic(key, Enum.uniq(base ++ added))
-    gained = gains(base, totals, skill.stats)
 
-    (convert(base, totals) ++ gained)
-    |> Enum.uniq()
+    base
+    |> converted_hit(totals, skill.stats)
     |> Enum.reject(fn
       "chaos" ->
         skill.no_chaos or not is_nil(blockers[:chaos_damage])
@@ -317,6 +322,12 @@ defmodule Yap.Calculations.Synergies.Hit do
   end
 
   def present(ranges), do: Enum.filter(WeaponDamage.types(), &positive?(ranges, &1))
+
+  # Gain-as-extra uses the input to global conversions. Its result
+  # cannot be fed back through a second round of conversion.
+  def converted_hit(base, totals, stats) do
+    Enum.uniq(convert(base, totals) ++ gains(base, totals, stats))
+  end
 
   # Lightning Arrow and Permafrost Bolts convert 80%. Tempest Flurry's
   # first three hits retain physical damage even though its finisher
@@ -337,7 +348,7 @@ defmodule Yap.Calculations.Synergies.Hit do
   def convert(types, totals) do
     # Avatar of Fire converts part of the original hit alongside other
     # conversions. Its separate prohibition is applied only when confirmed.
-    fire = if types != [] and Map.has_key?(totals, :only_fire), do: ["fire"], else: []
+    fire = if types != [] and Map.get(totals, :only_fire, 0) > 0, do: ["fire"], else: []
 
     fire ++
       Enum.flat_map(types, fn type ->

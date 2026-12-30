@@ -5,7 +5,7 @@ defmodule Yap.Calculations.Mechanics.Starters do
   how to evaluate its damage or what to equip alongside it.
   """
   alias Yap.Builds.Skills
-  alias Yap.Calculations.Mechanics.{Release, SkillPool, SupportStats}
+  alias Yap.Calculations.Mechanics.{SkillPool, SupportSets}
 
   def skills(gems, scaling) do
     for {key, gem} <- gems,
@@ -56,82 +56,17 @@ defmodule Yap.Calculations.Mechanics.Starters do
       ["Innervate", "Fire Exposure", "Fiery Death", "Combustion"] ++ @shocks ++ @ignites ++ @immobilise
   }
 
-  # A blocked first choice can promote a later suggestion. Exercise
-  # each restriction independently, without assuming that two item or
-  # passive restrictions can be activated together.
-  @contexts [%{} | Enum.map(Map.keys(@exclusions), &%{&1 => 1})]
-
-  # Verify ordinary sockets on this revision and run actual picks. A
-  # support appearing in a long list of suggestions is insufficient.
-  # Include critical priorities and an available summon as separate cases.
   def options(tree, gems, scaling, changed) do
     pool = skills(gems, scaling)
     skills = for {key, %{reason: :lead}} <- pool, {:skill, key} not in changed, into: MapSet.new(), do: key
-    summon = skills |> Enum.filter(&summons_minion?(gems[&1])) |> Enum.min(fn -> nil end)
-
-    supports =
-      for key <- skills,
-          ids <- groups(key, summon),
-          critical <- [true, false],
-          rows = Enum.map(ids, &%{"id" => &1, "set" => "all", "supports" => []}),
-          effects <- @contexts,
-          [picked | _] = link(tree, gems, rows, effects, critical),
-          support <- picked["supports"],
-          {:support, support} not in changed,
-          gem = gems[support],
-          SupportStats.provider?(support, gem, scaling[gem["id"]]["effects"]),
-          into: MapSet.new(),
-          do: support
-
-    {skills, supports, pool}
+    links = SupportSets.options(tree, gems, scaling, pool, changed)
+    {skills, links, pool}
   end
 
-  defp groups(key, summon) when summon in [nil, key], do: [[key]]
-  defp groups(key, summon), do: [[key], [key, summon]]
-
-  def link(tree, gems, rows, effects, critical, revision \\ nil, opts \\ []) do
-    preferred = opts[:prefer] || []
-    host = Enum.find_index(rows, &(&1["id"] == opts[:host])) || 0
-    hosts = if opts[:secondary], do: [0, 1], else: [0]
-    additional = opts[:additional] || %{}
-
-    hosts =
-      Enum.uniq([host | hosts] ++ for({row, i} <- Enum.with_index(rows), is_map_key(additional, row["id"]), do: i))
-
-    Enum.reduce(hosts, rows, fn at, current ->
-      prefer = if at == host, do: preferred, else: Map.get(additional, Enum.at(current, at)["id"], [])
-      pick(tree, gems, current, effects, critical, revision, at, prefer, opts[:exclude] || [])
-    end)
-  end
-
-  defp pick(tree, gems, rows, effects, critical, revision, at, prefer, exclude) do
-    # The catalogue's order is a recommendation, not a damage ranking.
-    # Validate the resulting combination, including family exclusions.
-    minions = Enum.any?(rows, &summons_minion?(gems[&1["id"]]))
-    host = Enum.at(rows, at)["id"]
-    links = Enum.uniq(prefer ++ (gems[host]["recommended"] || []))
-
-    Enum.reduce_while(links, rows, fn id, current ->
-      gem = gems[id]
-      proposed = update_in(current, [Access.at(at), "supports"], &(&1 ++ [id]))
-
-      cond do
-        length(Enum.at(current, at)["supports"]) >= 2 -> {:halt, current}
-        is_nil(gem) or gem["lineage"] or not is_nil(gem["spirit"]) -> {:cont, current}
-        Enum.any?(gem["families"], &(&1 in exclude)) -> {:cont, current}
-        not is_nil(revision) and not Release.socket?(revision, gem) -> {:cont, current}
-        not minions and "Minion Pact" in gem["families"] -> {:cont, current}
-        critical and "Controlled Destruction" in gem["families"] -> {:cont, current}
-        unsuitable?(gem, effects) -> {:cont, current}
-        legal?(tree, gems, proposed) -> {:cont, proposed}
-        true -> {:cont, current}
-      end
-    end)
-  end
-
-  defp summons_minion?(gem) do
+  def summons_minion?(gem) do
     Enum.any?(gem["parts"], fn %{"types" => types} ->
-      "Companion" in types or ("CreatesMinion" in types and "Offering" not in types)
+      "MinionsAreUndamagable" not in types and
+        ("Companion" in types or ("CreatesMinion" in types and "Offering" not in types))
     end)
   end
 
@@ -153,7 +88,6 @@ defmodule Yap.Calculations.Mechanics.Starters do
       end)
   end
 
-  # Fire hits can still shock with an explicit alternative source.
   defp shock_blocked?(effects) do
     Map.get(effects, :only_fire, 0) > 0 and effects[:three_dragons] != 1 and
       effects[:elemental_shock] != 1 and effects[:all_damage_can_shock] != true

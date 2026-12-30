@@ -42,7 +42,8 @@ defmodule Yap.Explore.SkillConditions do
 
     blocks =
       if parry?(rows) and not Evidence.grants_parry?(combat.items["off" <> set]) do
-        ["Retort needs a usable buckler or targe that grants Parry on this set."]
+        support = combat.gems["SupportGemRetort"]["name"]
+        ["#{support} needs a usable buckler or targe that grants Parry on this set."]
       else
         []
       end

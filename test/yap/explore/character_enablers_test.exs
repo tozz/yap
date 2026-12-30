@@ -2,7 +2,7 @@ defmodule Yap.Explore.CharacterEnablersTest do
   use Yap.DataCase, async: false
   alias Yap.Explore.CharacterPlan
   alias Yap.Calculations.Mechanics.Index
-  alias Yap.Explore.CharacterPlan.{Discovery, Draft, EquipmentPlans}
+  alias Yap.Explore.CharacterPlan.{Composition, Discovery, Draft, EquipmentPlans}
   import Yap.UsersFixtures
 
   setup do
@@ -40,6 +40,49 @@ defmodule Yap.Explore.CharacterEnablersTest do
       assert Enum.any?(choice.branches, &(&1.key == "23352" and not &1.verified))
       assert Enum.count(choice.encounter.results, &(&1.facts[:duration] == :infinite)) == 1
     end
+  end
+
+  test "lasting curses follow conversion and leave player choices alone", %{scope: s} do
+    d = start(s, "Witch3", "melee", [], [])
+    d = %{d | scenario: :boss, damage: "physical", pins: %{"18684" => true}}
+    assert {:ok, %{choices: [_ | _] = choices}} = CharacterPlan.plan(s, d)
+    assert Enum.any?(choices, &(&1.direction[:enabler] == "59"))
+
+    for c <- choices do
+      refute Enum.any?(c.plan["skills"], &(&1["id"] == "SkillGemVulnerability"))
+    end
+
+    explicit = %{d | skills: ~w(SkillGemRollingSlam SkillGemVulnerability)}
+    assert {:ok, %{choices: [first | _]}} = CharacterPlan.plan(s, explicit)
+    assert Enum.any?(first.plan["skills"], &(&1["id"] == "SkillGemVulnerability"))
+  end
+
+  test "a forced purchase is not a second benefit when its trigger is blocked", %{scope: s} do
+    for {branch, key, pin} <- [
+          {"Shadow1", "22050", "18684"},
+          {"Shadow1", "22050", "59451"},
+          {"Huntress3", "30233", "56349"}
+        ] do
+      d = start(s, branch, "caster", ["SkillGemFireball"], [])
+      request = %{d | pins: %{key => true, pin => true}, scenario: :boss, weapon: "wand"}
+      assert {:ok, %{choices: [first | _]}} = CharacterPlan.plan(s, request)
+      assert first.plan["allocated"][key]
+      assert Enum.any?(first.branches, &(&1.key == key and not &1.verified))
+    end
+  end
+
+  test "Martial Artist needs a Combo spender beside a usable Strike", %{scope: s} do
+    d = start(s, "Monk1", "melee", ["SkillGemTempestFlurry"], [])
+    d = %{d | weapon: "quarterstaff"}
+    assert {:ok, %{choices: [_ | _] = solo}} = CharacterPlan.plan(s, d)
+
+    for c <- solo do
+      refute Enum.any?(c.branches, &(&1.key in ["41751", "61586"] and &1.verified))
+    end
+
+    combo = %{d | skills: ["SkillGemTempestBell" | d.skills]}
+    assert {:ok, %{choices: [first | _]}} = CharacterPlan.plan(s, combo)
+    assert Enum.count(first.branches, &(&1.key in ["41751", "61586"] and &1.verified)) == 2
   end
 
   test "Lich alternatives require both a reviewed branch and eligible skills", %{scope: s} do
@@ -158,8 +201,12 @@ defmodule Yap.Explore.CharacterEnablersTest do
     assert c.budget.ascendancy == 8
     assert c.plan["allocated"]["19530"]
     assert c.plan["notes"] =~ "cannot inflict elemental ailments"
-    assert hd(c.plan["skills"])["supports"] == ~w(SupportGemDeadlyPoisonTwo SupportGemComorbidity)
-    assert List.last(c.plan["skills"])["supports"] != []
+    [main, trigger | _] = c.plan["skills"]
+    assert main["id"] == "SkillGemLightningArrow"
+    assert length(main["supports"]) == 5
+    assert ~w(SupportGemDeadlyPoisonTwo SupportGemComorbidity) -- main["supports"] == []
+    assert trigger["id"] == "SkillGemToxicDomain"
+    assert trigger["supports"] != []
     assert Enum.any?(c.encounter.results, &(&1.facts[:pair] == c.direction.pair))
     assert Enum.all?(c.branches, & &1.verified)
 
@@ -181,10 +228,12 @@ defmodule Yap.Explore.CharacterEnablersTest do
 
     c =
       fitted(s, d, fn c ->
-        length(c.plan["skills"]) == 1 and "unique:110" in EquipmentPlans.ids(c.direction)
+        c.direction.skills == d.skills and "unique:110" in EquipmentPlans.ids(c.direction)
       end)
 
     assert c.direction.equipment_plan.host == "SkillGemSkeletalSniper"
+    assert c.reservation.base == 0
+    assert c.reservation.unknown == ["Skeletal Sniper"]
   end
 
   test "an ambushing hit requires a real Stealth source and Pin uses the actual boots", %{scope: s} do
@@ -240,7 +289,9 @@ defmodule Yap.Explore.CharacterEnablersTest do
     d = %{d | ascendancy_points: 1}
 
     direct = fn draft, choice ->
-      Enum.sort(Enum.map(choice.plan["skills"], & &1["id"])) == Enum.sort(draft.skills) and
+      core = Enum.map(choice.plan["skills"], & &1["id"]) -- Composition.extra(choice.direction)
+
+      Enum.sort(core) == Enum.sort(draft.skills) and
         choice.equipment.drops == ["unique:97"]
     end
 

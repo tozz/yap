@@ -8,6 +8,7 @@ defmodule Yap.Explore.CharacterPlan.Candidates do
   route scores. Only the same loadout and priorities can share a score.
   """
   alias Yap.Calculations.Ascendancy.Notables
+  alias Yap.Calculations.Mechanics.SkillHit
   alias Yap.Calculations.SkillRole
   alias Yap.Explore.Availability
   alias Yap.Explore.CharacterPlan.{Discovery, Draft, EquipmentPlans, Partnerships, Style}
@@ -139,6 +140,28 @@ defmodule Yap.Explore.CharacterPlan.Candidates do
         skill.minimum <= d.level and "Attack" in skill.tags and "Hit" in skill.tags,
         fits.(skill) and coverage(sockets[key], rules) > baseline,
         do: key
+  end
+
+  # A sprinting swarm comes from the Ritual encounter. Choose a usable
+  # area attack for the campaign and for the gaps between sprints.
+  def area_opener(%{draft: d} = ctx) do
+    fixed = Availability.required_weapons(d.availability, ctx.picker)
+    effects = Draft.effects(ctx, Draft.objective(d))
+
+    for {id, %{area: true, reason: :lead, role: :damage, form: nil} = skill} <- Style.index(ctx),
+        skill.minimum <= min(12, d.level) and "Attack" in skill.tags,
+        Style.fits_weapon?(skill, d) and not Partnerships.dependent?(id),
+        fixed == [] or Enum.any?(skill.types, &(&1 in fixed)),
+        damage = SkillHit.damage(skill.hit, effects),
+        damage != [] do
+      natural = @affinities[d.class] in (ctx.gems[id]["groups"] || [])
+      {d.damage not in damage, not natural, "Physical" not in skill.tags, skill.minimum, id}
+    end
+    |> Enum.min(fn -> nil end)
+    |> case do
+      nil -> nil
+      {_, _, _, _, id} -> id
+    end
   end
 
   defp spell_preferences(ctx) do
@@ -289,7 +312,12 @@ defmodule Yap.Explore.CharacterPlan.Candidates do
     # A fallback can change the skills, goals and required items. Price
     # the actual direction even when it wasn't a separate proposal.
     by_direction = Map.new(entries, &{&1.direction, &1})
-    lookup = fn dir -> Map.get_lazy(by_direction, dir, fn -> entry(ctx, dir, map_size(by_direction), hints) end) end
+
+    lookup = fn dir ->
+      base = Yap.Explore.CharacterPlan.Composition.base(dir)
+      Map.get_lazy(by_direction, base, fn -> entry(ctx, base, map_size(by_direction), hints) end)
+    end
+
     {groups, lookup}
   end
 
@@ -355,9 +383,11 @@ defmodule Yap.Explore.CharacterPlan.Candidates do
     reasons = Enum.count(choice.branches, & &1.verified)
     full = choice.draft.ascendancy_points == choice.budget.ascendancy
     unsupported = length(choice.branches) - reasons
-    coverage = {unsupported, reasons == 0, not full, -reasons}
-    # A reliable setup without a compulsory drop is a useful baseline.
-    material = reasons > unsupported and choice.budget.ascendancy * 2 >= choice.draft.ascendancy_points
+    coverage = {not full, reasons == 0, unsupported, -reasons}
+    # Spending all eight points on a single useful notable and travel
+    # points is a weak fit. Respect shorter budgets and explicit goals.
+    minimum = min(2, div(choice.draft.ascendancy_points, 2))
+    material = full and reasons >= minimum and reasons > unsupported
     interest = {entry.interest, not material}
     rank = {choice.optional, interest, -evidence(choice.direction), coverage, not is_nil(choice.swap), entry.rank}
 
@@ -370,6 +400,15 @@ defmodule Yap.Explore.CharacterPlan.Candidates do
         interaction: interaction(choice.direction)
     }
     |> Map.put(:choice, choice)
+  end
+
+  # A passive detour that improves the weighted stats must still support
+  # the interactions for which the player chose this direction.
+  def preserves?(best, choice) do
+    choice.budget.ascendancy >= best.budget.ascendancy and
+      Enum.all?(best.branches, fn prior ->
+        not prior.verified or Enum.any?(choice.branches, &(&1.key == prior.key and &1.verified))
+      end)
   end
 
   # With comparable player priorities, show different ways to use the

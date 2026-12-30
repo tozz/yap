@@ -158,18 +158,36 @@ defmodule Yap.Calculations.MechanicsEvidenceTest do
     end
   end
 
+  test "a utility that changes socket kind is held for review", ctx do
+    {:ok, tree} = Yap.Trees.fetch(ctx.pin.tree)
+    {:ok, gear} = Yap.Gear.fetch(ctx.pin.gear)
+    key = "SkillGemTimeOfNeed"
+    previous = ctx.gems[key]["id"]
+    support = ctx.gems["SupportGemMartialTempoTwo"]
+    gems = Map.put(ctx.gems, key, %{support | "id" => previous})
+    scaling = Map.put(ctx.scaling, previous, ctx.scaling[support["id"]])
+    catalogue = Catalogue.scan(ctx.pin, tree, gems, gear, scaling)
+    assert %{status: :drift, capabilities: uses} = catalogue.records[{:support, key}]
+    refute :recommend in uses
+    assert :recommend in catalogue.records[{:support, "SupportGemTwofold"}].capabilities
+  end
+
   test "automatic support choices account for blocked ailments and mana on both exports" do
-    alias Yap.Calculations.Mechanics.Starters
+    alias Yap.Calculations.Mechanics.{Starters, SupportSets}
 
     for pin <- Catalogue.pins(), pin.version in ~w(1.0.0c 1.0.1) do
       {:ok, tree} = Yap.Trees.fetch(pin.tree)
       {:ok, %{"gems" => gems}} = Gems.fetch(pin.gems)
 
-      pick = fn key, effects ->
+      ctx = %{draft: %{gem_revision: pin.gems}, tree: tree, gems: gems}
+
+      at_tier = fn key, effects, tier ->
         row = %{"id" => key, "set" => "all", "supports" => []}
-        [picked] = Starters.link(tree, gems, [row], effects, false)
+        assert {:ok, [picked]} = SupportSets.fit(ctx, [row], %{effects: effects, tier: tier})
         picked["supports"]
       end
+
+      pick = &at_tier.(&1, &2, 5)
 
       for {skill, support} <- [
             {"SkillGemLunarAssault", "SupportGemDeepFreeze"},
@@ -208,11 +226,11 @@ defmodule Yap.Calculations.MechanicsEvidenceTest do
       refute Starters.unsuitable?(gems["SupportGemGouge"], %{only_fire: 1, fire_bleed: 1})
       refute Starters.unsuitable?(gems["SupportGemConduction"], %{only_fire: 1, three_dragons: 1})
       assert Starters.unsuitable?(gems["SupportGemCoursingCurrent"], %{no_elemental_ailments: 1})
-      assert "SupportGemDeepFreeze" in pick.("SkillGemLunarAssault", %{})
-      assert "SupportGemEternalFlame" in pick.("SkillGemPerfectStrike", %{})
-      assert "SupportGemIgnition" in pick.("SkillGemWyvernFlameBreath", %{})
+      assert "SupportGemDeepFreeze" in at_tier.("SkillGemLunarAssault", %{}, 2)
+      assert "SupportGemEternalFlame" in at_tier.("SkillGemPerfectStrike", %{}, 2)
+      assert "SupportGemIgnition" in at_tier.("SkillGemWyvernFlameBreath", %{}, 1)
       refute Starters.unsuitable?(gems["SupportGemWildfire"], %{})
-      assert "SupportGemInspiration" in pick.("SkillGemSpark", %{no_mana: 1})
+      assert "SupportGemInspiration" in at_tier.("SkillGemSpark", %{no_mana: 1}, 1)
       knowledge = Catalogue.load(pin).knowledge
       effects = Knowledge.effects(knowledge, {:support, "SupportGemInspiration"})
       assert Enum.any?(effects, &(&1.subject == :automatic_link and :recommend in &1.capabilities))

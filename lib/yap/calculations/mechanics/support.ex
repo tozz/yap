@@ -191,7 +191,7 @@ defmodule Yap.Calculations.Mechanics.Support do
 
   defp payment(links, modifiers) do
     base = max(0, 100 + sum(modifiers, :cost_percent)) / 100
-    factor = Enum.reduce(links, base, fn link, f -> f * (link["static"]["cost_multiplier"] || 100) / 100 end)
+    factor = Enum.reduce(links, base, fn link, f -> f * (SupportStats.cost_multiplier(link) || 100) / 100 end)
 
     %{
       factor: factor,

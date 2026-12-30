@@ -310,6 +310,39 @@ defmodule Yap.Calculations.CombatOffenceTest do
     refute unverified.right.accountable
   end
 
+  test "a full group keeps priced hits, uses the supported rank and pays costs once", ctx do
+    items = %{"main1" => ctx.dagger}
+    fixed = ~w(SupportGemHeft SupportGemBrutalityTwo)
+    full = fixed ++ ~w(SupportGemMartialTempoTwo SupportGemPhysicalMastery SupportGemInspirationTwo)
+    base = load(ctx.monk, "SkillGemWhirlingBlades", items, links: fixed) |> compare()
+    result = load(ctx.monk, "SkillGemWhirlingBlades", items, links: full) |> compare()
+    assert result.right.accountable
+    assert result.right.level == base.right.level + 1
+    assert result.right.output.direct > base.right.output.direct
+    assert result.right.output.detonated == base.right.output.detonated
+    assert {supported, " Mana"} = Integer.parse(result.right.cost)
+    assert {ordinary, " Mana"} = Integer.parse(base.right.cost)
+    assert supported < ordinary
+
+    partial = List.replace_at(full, -1, "SupportGemLongshotTwo")
+    mixed = load(ctx.monk, "SkillGemWhirlingBlades", items, links: partial) |> compare()
+    refute mixed.right.accountable
+    assert mixed.summary =~ "Partial"
+    assert mixed.right.output.direct == result.right.output.direct
+
+    venom = ~w(SupportGemDeadlyPoisonTwo SupportGemSwiftAfflictionTwo)
+    extra = ~w(SupportGemMartialTempoTwo SupportGemMagnifiedEffectTwo SupportGemChaosMastery)
+    manual = load(shadow([]), "SkillGemViperStrike", items, links: venom, rank: 20)
+    linked = load(shadow([]), "SkillGemViperStrike", items, links: venom ++ extra, rank: 19)
+    assert linked.viper_rank == 20
+    assert linked.report.viper.unverified == 0
+    assert linked.report.viper.hands == manual.report.viper.hands
+    assert compare(linked).right.output.ordinary == compare(manual).right.output.ordinary
+    blank = load(shadow([]), "SkillGemViperStrike", items, links: venom ++ extra, rank: nil)
+    assert blank.viper_rank == nil
+    refute blank.report.viper.status == :calculated
+  end
+
   test "Reaper's Touch multiplies boss hits before armour and poison exactly once", ctx do
     items = %{"main1" => ctx.dagger}
     base = load(shadow(~w(49159 43404)), "SkillGemViperStrike", items)

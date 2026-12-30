@@ -297,20 +297,29 @@ defmodule Yap.Calculations.Synergies.Triggers do
     end
   end
 
-  def charge(ctx, type) do
+  def charge_redirect(passives) do
+    ids = Enum.map(passives, fn {_, node} -> node.id end)
+
     cond do
-      passive?(ctx, "passive_keystone_conduit") ->
-        [{:blocked, "Conduit gives the Charge to nearby allies. You cannot spend it yourself."}]
-
-      passive?(ctx, "passive_keystone_resonance") ->
-        case type do
-          :power -> [{:blocked, "Resonance turns the Power Charge from Siphoning Strike into an Endurance Charge."}]
-          :frenzy -> [{:blocked, "Resonance turns the Frenzy Charge into a Power Charge."}]
-        end
-
-      true ->
-        []
+      "passive_keystone_conduit" in ids -> :conduit
+      "passive_keystone_resonance" in ids -> :resonance
+      true -> nil
     end
+  end
+
+  def charge(%{input: input}, type), do: charge(charge_redirect(input.passives), type)
+  def charge(nil, _), do: []
+
+  def charge(:conduit, _) do
+    [{:blocked, "Conduit gives the Charge to nearby allies. You cannot spend it yourself."}]
+  end
+
+  def charge(:resonance, :power) do
+    [{:blocked, "Resonance turns the Power Charge from Siphoning Strike into an Endurance Charge."}]
+  end
+
+  def charge(:resonance, :frenzy) do
+    [{:blocked, "Resonance turns the Frenzy Charge into a Power Charge."}]
   end
 
   defp projected?(ctx), do: ctx.skills["SkillGemIceNova"].stats["nova_skills_cast_at_target_location"] == 1
@@ -324,8 +333,6 @@ defmodule Yap.Calculations.Synergies.Triggers do
        do: [{:blocked, "Retreat removes the melee damage this use of #{skill.name} needs."}]
 
   defp payoff(_, _), do: []
-
-  defp passive?(ctx, id), do: Enum.any?(ctx.input.passives, fn {_, node} -> node.id == id end)
 
   # A burst, strike or nova can still hit after conversion. The source
   # of an ailment must separately supply the type that inflicts it.

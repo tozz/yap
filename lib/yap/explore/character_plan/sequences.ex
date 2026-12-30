@@ -102,10 +102,17 @@ defmodule Yap.Explore.CharacterPlan.Sequences do
   def options(draft, topic) do
     Recipes.list(topic, draft.scenario)
     |> Enum.reject(&(:kill in &1.checks and draft.scenario == :boss))
+    |> Enum.filter(&fits_sockets?(&1, draft.support_limit))
     |> Enum.filter(&matches?(topic, &1, draft.skills))
     |> Enum.sort_by(fn recipe ->
       -Enum.count(recipe.steps, &(&1.skill in draft.skills))
     end)
+  end
+
+  # Count required links per skill. Optional upgrades must never hide
+  # an otherwise usable rotation from the focus picker.
+  defp fits_sockets?(recipe, limit) do
+    Enum.all?(required_groups(recipe.steps), fn {_, ids} -> length(ids) <= limit end)
   end
 
   defp matches?(:companions, recipe, skills) do
@@ -573,13 +580,44 @@ defmodule Yap.Explore.CharacterPlan.Sequences do
 
     steps = Links.adapt(recipe.steps, ctx.effects)
 
-    case Links.preview(ctx.tree, ctx.gems, verified, snapshot, "1", steps) do
-      {:ok, result} -> {:ok, result.rows}
+    with [] <- charge_issues(recipe.checks, ctx.effects[:charge_redirect]),
+         {:ok, result} <- Links.preview(ctx.tree, ctx.gems, verified, snapshot, "1", steps) do
+      {:ok, result.rows}
+    else
+      [{:blocked, _} = issue] -> {:error, issue}
       {:error, reason} -> {:error, {:blocked, reason}}
     end
   end
 
   def link(_, _, rows), do: {:ok, rows}
+
+  # A fixed keystone redirects the charge on every weapon. Do not retry
+  # the same impossible sequence across every item and tree variant.
+  defp charge_issues(checks, redirect) do
+    cond do
+      :power in checks -> Triggers.charge(redirect, :power)
+      :spend_frenzy in checks or :parry in checks -> Triggers.charge(redirect, :frenzy)
+      true -> []
+    end
+  end
+
+  def required(ctx, dir) do
+    Map.merge(recipe_links(ctx, dir), dir[:sockets] || %{}, fn _, left, right -> Enum.uniq(left ++ right) end)
+  end
+
+  defp recipe_links(ctx, %{sequence: _} = dir) do
+    steps = recipe(dir, ctx.draft.scenario).steps |> Links.adapt(ctx.effects)
+    required_groups(steps)
+  end
+
+  defp recipe_links(_, _), do: %{}
+
+  defp required_groups(steps) do
+    Enum.reduce(steps, %{}, fn step, acc ->
+      links = Enum.map(step.links, &elem(&1, 0))
+      Map.update(acc, step.skill, links, &Enum.uniq(&1 ++ links))
+    end)
+  end
 
   def verify(ctx, %{direction: %{sequence: {topic, id}} = direction, skills: rows}, input, report, cost) do
     scenario = ctx.draft.scenario
@@ -607,8 +645,14 @@ defmodule Yap.Explore.CharacterPlan.Sequences do
 
     links =
       for {key, reason} <- step.links ++ step.suggestions,
-          key in row["supports"],
-          do: %{name: gems[key]["name"], reason: reason}
+          id <- row["supports"],
+          gem = gems[id],
+          id == key or (gem["families"] != [] and gem["families"] == gems[key]["families"]),
+          # A different tier can change both the bonus and the drawback.
+          explanation = if(id == key, do: reason, else: gem["description"]),
+          is_binary(explanation),
+          uniq: true,
+          do: %{name: gem["name"], reason: explanation}
 
     %{skill: step.skill, name: gems[step.skill]["name"], instruction: step.instruction, links: links}
   end

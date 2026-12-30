@@ -47,7 +47,11 @@ defmodule Yap.Explore.CharacterCandidatesTest do
       assert choice.plan["gear"]["main1"]["item"] =~ "/Bows/"
       assert choice.plan["gear"]["main2"]["item"] =~ "/Crossbows/"
 
-      assert [%{"id" => "SkillGemGasArrow", "set" => "1"}, %{"id" => "SkillGemExplosiveShot", "set" => "2"}] =
+      assert [
+               %{"id" => "SkillGemGasArrow", "set" => "1"},
+               %{"id" => "SkillGemExplosiveShot", "set" => "2"},
+               %{"id" => "SkillGemTimeOfNeed", "set" => "all"}
+             ] =
                choice.plan["skills"]
 
       assert {:ok, ctx} = Draft.load(scope, d)
@@ -126,7 +130,13 @@ defmodule Yap.Explore.CharacterCandidatesTest do
       assert {:ok, %{choices: [choice | _]}} = CharacterPlan.plan(scope, d)
       assert choice.swap
       rows = Map.new(choice.plan["skills"], &{&1["id"], &1["set"]})
-      assert rows == %{"SkillGemGasArrow" => "1", "SkillGemExplosiveShot" => "2", key => set}
+      expected = %{"SkillGemGasArrow" => "1", "SkillGemExplosiveShot" => "2", key => set}
+
+      if key == "SkillGemBlink" do
+        assert rows == expected
+      else
+        assert rows == Map.put(expected, "SkillGemTimeOfNeed", "all")
+      end
     end
   end
 
@@ -317,7 +327,8 @@ defmodule Yap.Explore.CharacterCandidatesTest do
     assert Map.new(c.plan["skills"], &{&1["id"], &1["set"]}) == %{
              "SkillGemOrbOfStorms" => "1",
              "SkillGemEmberFusillade" => "2",
-             "SkillGemRagingSpirits" => "2"
+             "SkillGemRagingSpirits" => "2",
+             "SkillGemTimeOfNeed" => "all"
            }
 
     refute opportunity?(c.encounter, :raging_spirits)
@@ -328,7 +339,12 @@ defmodule Yap.Explore.CharacterCandidatesTest do
     refute Enum.any?(first.snapshot["skills"], &(&1["id"] == "SkillGemRagingSpirits"))
     refute first.snapshot["notes"] =~ "Start with Raging Spirits"
     assert Links.active(first.snapshot["skills"], "2") != []
-    assert List.last(guide.stages).snapshot["skills"] == c.plan["skills"]
+    last = List.last(guide.stages)
+
+    assert Enum.map(last.snapshot["skills"], &Map.take(&1, ~w(id set))) ==
+             Enum.map(c.plan["skills"], &Map.take(&1, ~w(id set)))
+
+    assert Enum.all?(last.snapshot["skills"], &(length(&1["supports"]) <= last.links))
     assert {:ok, id} = CharacterPlan.save(scope, d, c, "A different trigger on each set")
     assert {:ok, ws} = Explore.open(scope, id)
     assert {:ok, ctx} = Draft.load(scope, d)
@@ -498,8 +514,10 @@ defmodule Yap.Explore.CharacterCandidatesTest do
     assert first.direction.pair.event == :grenade
     assert split = Enum.find(result.choices, & &1.swap)
     assert split.direction.pair == first.direction.pair
-    assert "SupportGemExpedite" in hd(split.plan["skills"])["supports"]
-    assert split.swap.proof.window_ms == 1_800
+    # The new picker preserves the manual detonation window instead
+    # of recommending Short Fuse on the setup skill.
+    refute "SupportGemExpedite" in hd(split.plan["skills"])["supports"]
+    assert split.swap.proof.window_ms == 3_000
     before = Enum.find(initial.choices, &(&1.plan["id"] == split.plan["id"]))
     assert before.plan["sets"] == split.plan["sets"]
 

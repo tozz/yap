@@ -139,7 +139,8 @@ defmodule Yap.Explore.Leveling.Notes do
         setup = if source, do: "Use #{gems[source["id"]]["name"]} to create a Whirlwind, then fire Twister through it."
 
         if SkillConditions.parry?([twister]) do
-          Enum.join(List.wrap(setup) ++ ["Parry before Twister hits to gain a Frenzy Charge with Retort."], " ")
+          support = gems["SupportGemRetort"]["name"]
+          Enum.join(List.wrap(setup) ++ ["Parry before Twister hits to gain a Frenzy Charge with #{support}."], " ")
         else
           setup
         end

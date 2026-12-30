@@ -51,16 +51,23 @@ defmodule Yap.Calculations.Combat.Damage do
 
   defp separate?(effect), do: Context.constant?(effect, "display_skill_hits_with_both_weapons_when_dual_wielding", 1)
 
-  defp weapon_links(%{links: links, checked: checked}) do
+  defp weapon_links(%{supports: supports, checked: checked}) do
     effects =
-      for effect <- links,
-          effect["id"] in ~w(SupportBrutalityPlayer SupportBrutalityPlayerTwo SupportHeftPlayer),
-          stats = Report.verified_support(effect),
-          do: Map.take(stats, [:extra_physical, :elemental, :max_phys])
+      for {id, [effect] = parts} <- supports,
+          stats = weapon_effect(id, effect, parts),
+          do: stats
 
-    if length(effects) == length(checked.links) do
-      Enum.reduce(effects, %{}, &Map.merge/2)
-    end
+    # One unknown modifier makes the estimate partial. It should not
+    # erase independently verified modifiers from the other sockets.
+    %{stats: Enum.reduce(effects, %{}, &Map.merge/2), complete: length(effects) == length(checked.links)}
+  end
+
+  defp weapon_effect(id, effect, _) when id in ~w(SupportBrutalityPlayer SupportBrutalityPlayerTwo SupportHeftPlayer) do
+    if stats = Report.verified_support(effect), do: Map.take(stats, [:extra_physical, :elemental, :max_phys])
+  end
+
+  defp weapon_effect(_, _, parts) do
+    if SupportStats.separate_from_hit?(parts), do: %{}
   end
 
   def prepare(attack, values) do
@@ -73,7 +80,7 @@ defmodule Yap.Calculations.Combat.Damage do
       hit: hit,
       reason: reason,
       model: model,
-      unsupported_links: model == :weapon and is_nil(weapon_links(attack.row)),
+      unsupported_links: model == :weapon and not weapon_links(attack.row).complete,
       contacts: contacts,
       ceiling: ceiling,
       viper: if(model == :viper, do: Map.put(poison, :hit_multiplier, hit_multiplier(attack.ctx, values))),
@@ -90,7 +97,7 @@ defmodule Yap.Calculations.Combat.Damage do
         # Both ordinary extraction and orbit hits use the gem's attack
         # multiplier. Never price an enhanced or modified blade by analogy.
         amount =
-          if weapon_links(row) do
+          if weapon_links(row).complete do
             {hit, _, _} = hit(%{attack | row: row, rank: row.rank}, Map.put(values, :hit_left, 0), nil)
             hit
           end
@@ -206,7 +213,7 @@ defmodule Yap.Calculations.Combat.Damage do
         unknown("Use an observed hit for this additional damage conversion.")
 
       true ->
-        links = weapon_links(row) || %{}
+        links = weapon_links(row).stats
 
         direct =
           Enum.sum_by(hands, fn hand ->

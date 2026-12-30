@@ -5,7 +5,7 @@ defmodule Yap.Explore.CharacterPlan.Draft do
   """
   alias Yap.{GameData, Gems, Trees}
   alias Yap.Calculations.{Equipment, Grants, Mechanics, Objective, Passives, Rules, Squire}
-  alias Yap.Calculations.Synergies.{Hit, Recipes}
+  alias Yap.Calculations.Synergies.{Hit, Recipes, Triggers}
   alias Yap.Explore.{Availability, Collection}
   alias Yap.Explore.CharacterPlan.Style
   alias Yap.Gear.Picker
@@ -32,6 +32,7 @@ defmodule Yap.Explore.CharacterPlan.Draft do
     :level,
     :campaign,
     :ascendancy_points,
+    support_limit: 5,
     availability: %Availability{},
     scenario: :packs,
     use_owned: false,
@@ -144,6 +145,9 @@ defmodule Yap.Explore.CharacterPlan.Draft do
       not (is_integer(d.level) and is_integer(d.campaign) and is_integer(d.ascendancy_points)) ->
         {:error, :allowance}
 
+      d.support_limit not in 1..5 ->
+        {:error, :support_limit}
+
       not is_boolean(d.use_owned) or d.availability.mode not in [:ssf, :trade] ->
         {:error, :invalid}
 
@@ -254,6 +258,7 @@ defmodule Yap.Explore.CharacterPlan.Draft do
         flag <- item.flags,
         into:
           Map.merge(totals, %{
+            charge_redirect: Triggers.charge_redirect(entries),
             storm_lord: Hit.storm_lord?(entries),
             all_damage_can_shock: Hit.all_damage_can_shock?(entries)
           }),
@@ -303,6 +308,7 @@ defmodule Yap.Explore.CharacterPlan.Draft do
            synergy: synergy,
            scenario: encounter,
            use_owned: owned == "true",
+           support_limit: number(fields, "support_limit", draft.support_limit),
            level: number(fields, "level", draft.level),
            campaign: number(fields, "campaign", draft.campaign),
            ascendancy_points: number(fields, "ascendancy_points", draft.ascendancy_points)

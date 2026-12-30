@@ -104,6 +104,24 @@ defmodule Yap.Calculations.AscendancyTest do
     end
   end
 
+  test "Lucid Dreaming requires the reviewed Flame provider and a choice that helps the active skill" do
+    for v <- Trees.versions() do
+      {:ok, tree} = Trees.fetch(v.revision)
+      {nodes, guidance, _, input} = sample(tree, "Monk", "Monk3", ["SkillGemSpark"])
+      assert nodes["50098"]
+      assert nodes["52395"] == "664"
+      assert Enum.any?(guidance, &(&1.key == "52395" and &1.reason =~ "Purple Flames"))
+
+      {fire, _, _, _} = sample(tree, "Monk", "Monk3", ["SkillGemFireball"], 8, pins: %{"18684" => true})
+      assert fire["52395"] == "56331"
+      {pinned, _, _, _} = sample(tree, "Monk", "Monk3", ["SkillGemSpark"], 8, pins: %{"52395" => "26283"})
+      assert pinned["52395"] == "26283"
+
+      bad = put_in(input.gear["passives"]["52395"]["stats"]["remnant_effect_+%"], 0)
+      assert Variants.reviewed(tree, bad.gear, "52395") == :drift
+    end
+  end
+
   test "a free grant can still be selected with no Spirit or Energy Shield" do
     for v <- Trees.versions() do
       {:ok, tree} = Trees.fetch(v.revision)

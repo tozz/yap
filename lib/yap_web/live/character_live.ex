@@ -452,6 +452,7 @@ defmodule YapWeb.CharacterLive do
         "level" => draft.level,
         "campaign" => draft.campaign,
         "ascendancy_points" => draft.ascendancy_points,
+        "support_limit" => draft.support_limit,
         "use_owned" => draft.use_owned
       },
       as: nil
@@ -542,6 +543,7 @@ defmodule YapWeb.CharacterLive do
       weapon_set: "1",
       active_encounter: nil,
       active_branches: [],
+      reservation: nil,
       targets: [],
       issues: [],
       inspected: nil,
@@ -804,7 +806,14 @@ defmodule YapWeb.CharacterLive do
   defp show_set(%{assigns: %{selected: choice}} = socket, set) do
     view = if set == "1", do: choice, else: choice.swap
     nodes = if socket.assigns.allocated, do: Options.allocated(context(socket), choice, set)
-    assign(socket, weapon_set: set, active_encounter: view.encounter, active_branches: view.branches, allocated: nodes)
+
+    assign(socket,
+      weapon_set: set,
+      active_encounter: view.encounter,
+      active_branches: view.branches,
+      reservation: Options.reservation(view.reservation),
+      allocated: nodes
+    )
   end
 
   defp project(socket, inspected, focus \\ nil) do

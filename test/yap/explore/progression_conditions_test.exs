@@ -129,7 +129,7 @@ defmodule Yap.Explore.ProgressionConditionsTest do
     assert late["notes"] =~ "Glory"
   end
 
-  test "the riposte path keeps a Parry source for Retort and checks for it on the active set", %{
+  test "the riposte path keeps a Parry source for Frenzied Riposte and checks it on the active set", %{
     scope: scope,
     tree: tree
   } do
@@ -140,12 +140,15 @@ defmodule Yap.Explore.ProgressionConditionsTest do
     assert {:ok, guide} = CharacterPlan.progression(scope, choice)
     {:ok, gear} = Gear.fetch(guide.gear_revision)
 
-    for %{snapshot: stage} <- guide.stages do
-      assert "SupportGemRetort" in hd(stage["skills"])["supports"]
+    for %{snapshot: stage, links: limit} <- guide.stages do
+      links = hd(stage["skills"])["supports"]
+      assert "SupportGemRetort" in links
+      assert "SupportGemLunarBombardment" in links == limit >= 2
       assert stage["gear"]["off1"]
       {:ok, shield} = Yap.Calculations.Equipment.describe(gear, stage["gear"]["off1"]["item"])
       assert Evidence.grants_parry?(shield)
       assert stage["notes"] =~ "Parry"
+      assert stage["notes"] =~ "Frenzied Riposte"
       assert stage["notes"] =~ "Whirling Slash"
     end
 
@@ -154,7 +157,7 @@ defmodule Yap.Explore.ProgressionConditionsTest do
     ws = equip(scope, ws, "main1", first["gear"]["main1"]["item"])
     assert {:ok, blocked} = Explore.transition(scope, ws, :current, :current, "1")
     assert blocked.status == :wait
-    assert Enum.any?(blocked.after.blockers, &String.contains?(&1, "Parry"))
+    assert Enum.any?(blocked.after.blockers, &(&1 =~ "Frenzied Riposte" and &1 =~ "Parry"))
     shield = first["gear"]["off1"]["item"]
     {:ok, ws} = Explore.change(scope, ws, {:spare, nil, item(shield), "off1", :current, "1"})
     assert {:ok, suggested} = Explore.transition(scope, ws, :current, :current, "1")

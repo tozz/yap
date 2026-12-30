@@ -21,11 +21,15 @@ The server uses the saved tree, gem and gear catalogues. It works back from the 
 | First Ascendancy | 36 | 6 | 2 | 2 | 3 |
 | Before the final gear | 68 | 16 | 4 | 3 | 4 |
 
-Lower destination levels and smaller allowances reduce these estimates. Empty, duplicate or unnecessary stages can disappear. Adjust the guide for actual quests, trials, sockets and drops. Earlier links can use a lower tier in the same family. The planner checks support combinations together, including when one support makes another legal. It skips lineage supports in interim stages.
+Lower destination levels and smaller allowances reduce these estimates. Empty, duplicate or unnecessary stages can disappear. Adjust the guide for actual quests, trials, sockets and drops.
+
+When planning a new character, each stage picks its own support group within the available tiers and your **Supports per skill** limit. A different combination can win when another socket opens or the build gains a new trigger. For example, the Twister parry route uses Frenzied Riposte to generate a charge at one socket and adds Lunar Bombardment at two. Earlier stages check which actions work without the final gear and Ascendancy. If a third companion has to wait for Sylvan’s Effigy, the planner picks supports again for the attack and the two available companions.
+
+When you generate stages from a saved build, the planner works from your chosen links. It can use a lower tier of the same family and checks combinations together, including when one support makes another legal. Both workflows skip Lineage supports in interim stages.
 
 Earlier gear priorities assume no unique drops or private rolls. The planner checks weapons and skill conditions per active set. Spirit totals can include variable costs, especially Tame Beast. Check actual reservation in game. Missing skills, excluded gear and over-budget destinations are flagged where relevant. A tree with no main skill may only produce a passive path.
 
-Check the play instructions before replacing an early attack. For example, a Combo skill may need a separate Strike, Retort needs a source of Parry, and Snap can target a Frostbolt on the same set. A skill that needs a corpse or stored fuel may keep an earlier opener. When the first support cannot work yet, YAP tries the other links you chose.
+Check the play instructions before replacing an early attack. For example, a Combo skill may need a separate Strike, Frenzied Riposte needs a source of Parry, and Snap can target a Frostbolt on the same set. A skill that needs a corpse or stored fuel may keep an earlier opener. When the first support cannot work yet, YAP tries the other links you chose.
 
 ## Four examples
 

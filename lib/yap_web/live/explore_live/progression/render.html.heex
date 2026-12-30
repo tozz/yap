@@ -117,6 +117,13 @@
           </p>
           <details>
             <summary>Planning assumptions</summary>
+            <p :if={@view.skills != []}>
+              <%= if @character do %>
+                Each stage chooses supports for the skills, equipment and sockets available at that level.
+              <% else %>
+                Stages reuse your current supports at available tiers. Lineage supports stay on the destination build.
+              <% end %>
+            </p>
             <p>
               {@view.point.campaign} campaign points · {@view.point.asc} Ascendancy points · Up to {count(
                 @view.point.links,

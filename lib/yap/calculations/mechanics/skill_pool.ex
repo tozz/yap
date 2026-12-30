@@ -5,7 +5,7 @@ defmodule Yap.Calculations.Mechanics.SkillPool do
   The same decision feeds discovery, the player's style filter and the audit.
   """
   alias Yap.Calculations.{Progression, SkillRole}
-  alias Yap.Calculations.Mechanics.{Checks, Conversion, Knowledge, Pairings}
+  alias Yap.Calculations.Mechanics.{Checks, Conversion, Knowledge, Pairings, SkillHit, UtilitySkills}
 
   # The editor links supports only. A payload spell, attack or curse
   # cannot be represented by placing it in a second independent row.
@@ -55,9 +55,11 @@ defmodule Yap.Calculations.Mechanics.SkillPool do
       %{
         style: style,
         role: role,
+        utility: UtilitySkills.read(key, gem, effects),
         reason: reason,
         actions: Pairings.actions(gem, effects, reason),
         area: area_attack?(style, skill, effects),
+        hit: SkillHit.read(effects),
         tags: types,
         conversion: Conversion.primary(main),
         spell: if("Spell" in types, do: SkillRole.spell_sources(main, :hit)),
