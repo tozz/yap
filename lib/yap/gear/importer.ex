@@ -101,7 +101,7 @@ defmodule Yap.Gear.Importer do
       passives: passives
     }
 
-    pending = Yap.Calculations.Profiles.pending(%{"uniques" => uniques, "bases" => bases, "patch" => snapshot.patch})
+    pending = Yap.Calculations.Mechanics.Validation.changed_profiles(snapshot, bases, uniques)
 
     if pending != [] do
       Logger.warning("Gear #{snapshot.revision} needs calculation review for #{Enum.join(pending, ", ")}")

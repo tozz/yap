@@ -16,7 +16,9 @@ This is a web application written in Elixir using the Phoenix web framework.
 
 ### Explore validation
 
-Use the [four featured mechanics](docs/explore-mechanics.md) as the standing character planning benchmark. Run `mix test test/yap/explore/featured_builds_test.exs` for changes to mechanical rules or generation. Start with only class and Ascendancy, then compare the results for packs and a lone boss. Record any unlock, equipment, resource or timing assumptions separately. The guide authors' choices are comparison points. Never feed their paths, priorities, gear or sockets to the generator as templates. Keep the Monk and other specific examples as regression tests. Expand the benchmark deliberately once the current comparisons are convincing.
+Keep the [four featured mechanics and the independent Titan discovery](docs/explore-mechanics.md) as the standing character planning benchmark. Run `mix test test/yap/explore/featured_builds_test.exs` for changes to mechanical rules or generation. Start with only class and Ascendancy, then compare the results for packs and a lone boss. Record any unlock, equipment, resource or timing assumptions separately. The guide authors' choices are comparison points. Never feed their paths, priorities, gear or sockets to the generator as templates. Verify the Titan interaction also breaks when its support is missing. Keep the Monk and other specific examples as regression tests.
+
+Run `mix test test/yap/calculations/mechanics_validation_test.exs` and inspect `mix yap.mechanics.coverage --queue` when changing the readers or release checks. Keep calculation and discovery eligibility tied to reviewed evidence. A successful interaction check during sync only verifies prerequisites. It cannot replace generating and reopening the full builds.
 
 ### Elixir conditionals
 

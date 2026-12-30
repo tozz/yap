@@ -72,11 +72,11 @@ defmodule Yap.Calculations.Mechanics.Sources do
     end
   end
 
-  defp skills(%{gear: %{"patch" => patch}, scaling_revision: revision}) when patch in ["1.0.0", "1.0.1"] do
-    case Gems.fetch(revision) do
+  defp skills(%{gear: %{"patch" => patch}, scaling_revision: revision} = input) do
+    case Yap.Calculations.Character.supported?(input) && Gems.fetch(revision) do
       {:ok, %{"gems" => gems, "patch" => ^patch}} ->
         picked = Map.take(gems, Map.keys(@skills))
-        scaling = Scaling.fetch(revision, Enum.map(picked, fn {_, gem} -> gem["id"] end))
+        scaling = Scaling.reviewed(revision, Enum.map(picked, fn {_, gem} -> gem["id"] end))
 
         reviewed =
           for {key, gem} <- picked,

@@ -33,7 +33,7 @@ defmodule Yap.Calculations.Priorities do
           blockers = Rules.blockers(values)
 
           gains =
-            if Travel.flexible?(request, key, candidate[key]) do
+            if not Map.get(entry, :withheld, false) and Travel.flexible?(request, key, candidate[key]) do
               %{travel: 1}
             else
               Map.take(values, @attributes)

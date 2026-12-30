@@ -142,7 +142,7 @@ defmodule Yap.Calculations.Interactions.Curses do
     with %{"id" => id} <- ctx.gems[@focus_key],
          {:ok, tree} <- Trees.fetch(ctx.input.tree_revision),
          true <- Skills.valid?(tree, ctx.gems, %{"skills" => rows, "allocated" => ctx.input.passives}),
-         [effect] <- Scaling.fetch(ctx.input.scaling_revision, [id])[id]["effects"],
+         [effect] <- Scaling.reviewed(ctx.input.scaling_revision, [id])[id]["effects"],
          %{curse_delay_percent: -50} <- Parameters.read(effect),
          120 <- effect["static"]["cost_multiplier"] do
       "Focused Curse fits this row. It would leave #{seconds(delay / 2)} s delay with a 120% cost multiplier."

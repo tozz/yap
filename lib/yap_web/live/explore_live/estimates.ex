@@ -150,7 +150,7 @@ defmodule YapWeb.ExploreLive.Estimates do
   def reason(:off), do: "Enter the damage ranges on your off-hand dagger."
 
   def reason(:unverified),
-    do: "Weapon or item effects are unverified. Use a dagger base with verified requirements for this estimate."
+    do: "Check unverified passive and item effects. This estimate needs a usable dagger with verified requirements."
 
   def reason(:blocked), do: "This setup prevents poison damage."
   def reason(:scaling), do: "This skill version has no verified damage values."
@@ -344,7 +344,7 @@ defmodule YapWeb.ExploreLive.Estimates do
 
   defp starting_reason(_, :weapon), do: "No usable dagger in this set."
   defp starting_reason(_, :blocked), do: "Poison damage was blocked."
-  defp starting_reason(_, :unverified), do: "The active weapon effects were unverified."
+  defp starting_reason(_, :unverified), do: "Some passive or item effects were unverified."
   defp starting_reason(_, :skill), do: "Viper Strike was unavailable in this set."
   defp starting_reason(_, :main), do: "Missing main-hand damage ranges."
   defp starting_reason(_, :off), do: "Missing off-hand damage ranges."

@@ -8,7 +8,7 @@ defmodule Yap.Calculations.Mechanics.Facts do
   A socket, an item grant and an Ascendancy grant are different providers.
   Keep the owner of the effect separate from the character equipping it.
   """
-  alias Yap.Calculations.Mechanics.{Checks, Conversion, Passive, Support, Values}
+  alias Yap.Calculations.Mechanics.{Checks, Conversion, Passive, Slams, Support, Values}
   alias Yap.Calculations.Rules
   alias Yap.Calculations.Synergies.Evidence
   alias Yap.Calculations.SkillRole
@@ -24,6 +24,7 @@ defmodule Yap.Calculations.Mechanics.Facts do
     :operation,
     category: :interaction,
     capabilities: [:recognize],
+    input_keys: [],
     triggers: [],
     damage: %{},
     costs: %{},
@@ -249,8 +250,21 @@ defmodule Yap.Calculations.Mechanics.Facts do
     end
   end
 
+  defp rule("SkillGemShockwaveTotem" = key, gem, _, effects, scaling) do
+    with true <- Evidence.matches?(key, gem, scaling),
+         timing when is_list(timing) <- Slams.receiver(effects) do
+      {outputs, opts} = @socket_rules[key]
+      {outputs, [input_keys: Evidence.primary_inputs(key)] ++ opts ++ timing}
+    else
+      _ -> nil
+    end
+  end
+
   defp rule(key, gem, _, _, scaling) when is_map_key(@socket_rules, key) do
-    if Evidence.matches?(key, gem, scaling), do: @socket_rules[key]
+    if Evidence.matches?(key, gem, scaling) do
+      {outputs, opts} = @socket_rules[key]
+      {outputs, [input_keys: Evidence.primary_inputs(key)] ++ opts}
+    end
   end
 
   defp rule(key, _, %{"id" => id} = main, effects, _) when is_map_key(@curse_rules, key) do
@@ -260,7 +274,7 @@ defmodule Yap.Calculations.Mechanics.Facts do
          true <- Checks.support?(main, parts),
          true <- :faster_curse in outputs or Checks.curse_hit?(main, parts, :packs) do
       outputs = if :faster_curse in outputs, do: outputs, else: outputs ++ [:spell_hit, :chaos_damage]
-      {outputs, [requires: [:self_cast_curse]] ++ opts}
+      {outputs, [requires: [:self_cast_curse], input_keys: Checks.trigger_inputs(id)] ++ opts}
     else
       _ -> nil
     end
@@ -297,9 +311,12 @@ defmodule Yap.Calculations.Mechanics.Facts do
   end
 
   defp rule("SupportGemConceal", %{"allowed" => ["GrantsStealth"]}, %{"id" => "SupportConcealPlayer"} = effect, _, _) do
+    stat = "support_enter_shadow_gain_darkness_on_entering_stealth"
+
     if effect["support_gem"]["allowed_types"] == ["GrantsStealth"] and
-         Values.constant?(effect, "support_enter_shadow_gain_darkness_on_entering_stealth", 10) do
-      {[:darkness_on_stealth], [requires: [:grants_stealth], conditions: [:enter_stealth], modifies: %{darkness: 10}]}
+         Values.constant?(effect, stat, 10) do
+      {[:darkness_on_stealth],
+       [requires: [:grants_stealth], conditions: [:enter_stealth], modifies: %{darkness: 10}, input_keys: [stat]]}
     end
   end
 
@@ -310,21 +327,25 @@ defmodule Yap.Calculations.Mechanics.Facts do
          _,
          _
        ) do
-    if effect["support_gem"]["allowed_types"] == ["CanGainGlory"] and
-         Values.constant?(effect, "gain_X_glory_when_an_enemy_is_killed", 1) do
-      {[:glory_on_kill], [requires: [:can_gain_glory], conditions: [:kill], modifies: %{glory_per_kill: 1}]}
+    stat = "gain_X_glory_when_an_enemy_is_killed"
+
+    if effect["support_gem"]["allowed_types"] == ["CanGainGlory"] and Values.constant?(effect, stat, 1) do
+      {[:glory_on_kill],
+       [requires: [:can_gain_glory], conditions: [:kill], modifies: %{glory_per_kill: 1}, input_keys: [stat]]}
     end
   end
 
   defp rule("SkillGemArchmage", _, %{"id" => "ArchmagePlayer"} = effect, _, _) do
-    if effect["static"]["reservations"]["spirit"] == 100 and
-         Values.constant?(
-           effect,
-           "archmage_all_damage_%_to_gain_as_lightning_to_grant_to_non_channelling_spells_per_100_max_mana",
-           4
-         ) do
+    stat = "archmage_all_damage_%_to_gain_as_lightning_to_grant_to_non_channelling_spells_per_100_max_mana"
+
+    if effect["static"]["reservations"]["spirit"] == 100 and Values.constant?(effect, stat, 4) do
       {[:extra_lightning],
-       [requires: [:non_channelled_spell], conditions: [:mana_cost], modifies: %{lightning_per_100_mana: 4}]}
+       [
+         requires: [:non_channelled_spell],
+         conditions: [:mana_cost],
+         modifies: %{lightning_per_100_mana: 4},
+         input_keys: [stat]
+       ]}
     end
   end
 
@@ -368,6 +389,9 @@ defmodule Yap.Calculations.Mechanics.Facts do
   }
 
   @passives %{
+    "42275" =>
+      {"AscendancyWarrior1Notable1", "your_slam_aftershock_chance_%", {:surpassing_chance, 35}, [:aftershock_chance],
+       [requires: [:self_slam], conditions: [:chance]]},
     "8791" =>
       {"duelist_minions11", "companions_gain_your_strength", {:companion_strength, 1}, [:companion_strength],
        [requires: [:ally_attack], owner: :squire, conditions: [:player_strength]]},
@@ -449,7 +473,7 @@ defmodule Yap.Calculations.Mechanics.Facts do
   # The Ascendancy planner also looks up these named permissions by
   # socket. Another valid passive cannot serve as the old explanation.
   @expected_roles %{"22050" => :lethal, "39887" => :tame}
-  def passive(key, entry, kind, scaling, patch) do
+  def passive(key, entry, kind, scaling, gear) do
     with %{source: %{"id" => id} = source, id: id, name: name} <- entry do
       cond do
         key in @grant_keys ->
@@ -459,7 +483,7 @@ defmodule Yap.Calculations.Mechanics.Facts do
                  scaling[gem],
                true <- Checks.provider?(gem, scaling[gem]["effects"]),
                true <- effect != "SquireCompanionPlayer" or Checks.squire?(scaling[gem]["effects"]),
-               {outputs, opts} <- grant(effect, main, source["stats"], patch) do
+               {outputs, opts} <- grant(effect, main, source["stats"], gear["patch"]) do
             fact({kind, key}, name, effect, outputs, [origin: gem] ++ opts)
           else
             _ -> nil
@@ -469,11 +493,11 @@ defmodule Yap.Calculations.Mechanics.Facts do
           {expected, stat, {field, value}, outputs, opts} = rule
 
           if id == expected and source["stats"][stat] == value and additional_stats?(key, source["stats"], entry[:text]) do
-            fact({kind, key}, name, id, outputs, [modifies: %{field => value}] ++ opts)
+            fact({kind, key}, name, id, outputs, [modifies: %{field => value}, input_keys: [stat]] ++ opts)
           end
 
         Passive.candidate?(id) ->
-          modifiers = Rules.contributions(Map.put_new(entry, :choice, nil), %{gear: %{"patch" => patch}})
+          modifiers = Rules.contributions(Map.put_new(entry, :choice, nil), %{gear: gear})
 
           with role when not is_nil(role) <- Passive.role(entry, modifiers),
                true <- Map.get(@expected_roles, key, role) == role do
@@ -490,6 +514,9 @@ defmodule Yap.Calculations.Mechanics.Facts do
       _ -> nil
     end
   end
+
+  defp additional_stats?("42275", _, text),
+    do: text == ["35% [Surpassing] chance for [Slam] Skills you use yourself to cause an [Aftershock]"]
 
   defp additional_stats?("27667", stats, _),
     do: stats["ascendancy_whispers_of_the_flesh_cursed_enemies_have_at_least_life_reserved_%"] == 15
@@ -516,9 +543,12 @@ defmodule Yap.Calculations.Mechanics.Facts do
   end
 
   defp grant("RitualSacrificePlayer", effect, stats, _) do
+    payment = "head_hunt_%_life_to_remove_on_self_stab"
+
     if stats["head_hunt_without_a_corpse"] == 1 and
-         Values.constant?(effect, "head_hunt_%_life_to_remove_on_self_stab", 20) do
-      {[:ritual_sacrifice], [conditions: [:rare_corpse_or_life_cost], modifies: %{life_percent: 20}]}
+         Values.constant?(effect, payment, 20) do
+      {[:ritual_sacrifice],
+       [conditions: [:rare_corpse_or_life_cost], modifies: %{life_percent: 20}, input_keys: [payment]]}
     end
   end
 
@@ -582,6 +612,13 @@ defmodule Yap.Calculations.Mechanics.Facts do
           conditions: [:maintain_link]
         )
 
+      :additional_slam_aftershock in flags ->
+        fact(source, name, item["game_id"], [:additional_slam_aftershock],
+          requires: [:self_slam],
+          conditions: [:equipped],
+          modifies: %{additional_aftershocks: 1}
+        )
+
       :all_hit_damage in flags and :no_elemental_ailments in flags ->
         fact(source, name, item["game_id"], [:all_damage_poison],
           requires: [:poison_eligible],
@@ -612,8 +649,8 @@ defmodule Yap.Calculations.Mechanics.Facts do
         scales = primary
 
         with %{"id" => "SirensScalesPlayer"} <- scales,
-             low when is_integer(low) and low < 0 <- Values.value(scales, "skill_physical_damage_taken_+", 1),
-             cost when is_integer(cost) and cost > 0 <- Values.value(scales, "skill_mana_degeneration_per_minute", 1) do
+             low when is_integer(low) and low < 0 <- Values.ranked(scales, :physical_damage_taken, 1),
+             cost when is_integer(cost) and cost > 0 <- Values.ranked(scales, :mana_drain_per_minute, 1) do
           fact(source, name, "SirensScalesPlayer", [:physical_reduction],
             origin: origin,
             conditions: [:sustained_mana]

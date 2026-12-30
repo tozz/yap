@@ -78,8 +78,8 @@ defmodule Yap.Calculations.Mechanics.Parameters do
   end
 
   defp valid_rank?("SirensScalesPlayer", main, rank) do
-    match?(n when is_integer(n) and n < 0, Values.value(main, "skill_physical_damage_taken_+", rank)) and
-      positive?(Values.value(main, "skill_mana_degeneration_per_minute", rank))
+    match?(n when is_integer(n) and n < 0, Values.ranked(main, :physical_damage_taken, rank)) and
+      positive?(Values.ranked(main, :mana_drain_per_minute, rank))
   end
 
   defp valid_rank?(id, main, rank) when id in @curses do
@@ -89,10 +89,13 @@ defmodule Yap.Calculations.Mechanics.Parameters do
   defp valid_rank?(_, main, rank), do: positive?(Values.single_cost(main, rank))
   defp positive?(n), do: is_integer(n) and n > 0
 
-  def read(effect, patch \\ nil)
+  def read(effect, patch \\ nil) do
+    {values, _} = read_with_inputs(effect, patch)
+    values
+  end
 
-  def read(%{"id" => "QueensProcessionReservationPlayer"} = main, patch) when patch in ["1.0.0", "1.0.1"] do
-    more = if patch == "1.0.1", do: 300, else: 100
+  def read_with_inputs(%{"id" => "QueensProcessionReservationPlayer"} = main, "1." <> _ = patch) do
+    more = if patch == "1.0.0", do: 100, else: 300
 
     match_fields(main,
       interval_ms: {"base_cooldown_modifiable_repeat_interval_ms", 300},
@@ -100,18 +103,18 @@ defmodule Yap.Calculations.Mechanics.Parameters do
     )
   end
 
-  def read(%{"id" => id} = main, _) when id in @curses do
+  def read_with_inputs(%{"id" => id} = main, _) when id in @curses do
     match_fields(main, base_delay_ms: {"curse_delay_duration_ms", 1500})
   end
 
-  def read(%{"id" => id} = main, _) when is_map_key(@fields, id), do: match_fields(main, @fields[id])
-  def read(_, _), do: nil
+  def read_with_inputs(%{"id" => id} = main, _) when is_map_key(@fields, id), do: match_fields(main, @fields[id])
+  def read_with_inputs(_, _), do: {nil, []}
 
   defp match_fields(main, fields) do
-    Enum.reduce_while(fields, %{}, fn {field, {id, expected}}, acc ->
+    Enum.reduce_while(fields, {%{}, []}, fn {field, {id, expected}}, {values, keys} ->
       case Values.value(main, id) do
-        ^expected -> {:cont, Map.put(acc, field, expected)}
-        _ -> {:halt, nil}
+        ^expected -> {:cont, {Map.put(values, field, expected), [id | keys]}}
+        _ -> {:halt, {nil, []}}
       end
     end)
   end

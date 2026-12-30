@@ -50,6 +50,235 @@ defmodule Yap.Calculations.InteractionsTest do
     prepare(skills, %{"main1" => item(dagger())}, keys)
   end
 
+  test "a usable projectile cannot establish Toxic Pustule when Toxic Domain itself needs review" do
+    slots = %{"main1" => item("base:Metadata/Items/Weapons/OneHandWeapons/OneHandSpears/FourSpear1")}
+    rows = [row("SkillGemToxicDomain", ["SupportGemCorrosion"]), row("SkillGemLightningSpear")]
+    input = prepare(rows, slots)
+    {:ok, %{"gems" => gems}} = Gems.fetch(input.scaling_revision)
+
+    gates = fn input ->
+      input
+      |> Interactions.Context.build(Calculations.evaluate(input), rows, gems, scenario: :boss)
+      |> Yap.Explore.SkillConditions.check(rows)
+    end
+
+    assert %{blocks: [], instructions: [_]} = gates.(input)
+    [link] = hd(input.skills).supports
+    missing = %{input | scaling: Map.delete(input.scaling, link), unresolved: [{:skill, link}]}
+    assert %{blocks: [_], instructions: []} = gates.(missing)
+  end
+
+  test "a missing link suspends only its host, even if an unlinked skill could work" do
+    for {skill, support, event} <- [
+          {"SkillGemSpark", "SupportGemInspiration", "SkillGemSpark"},
+          {"SkillGemDespair", "SupportGemFocusedCurse", "SkillGemDespair"},
+          {"SkillGemViperStrike", "SupportGemBrutalityThree", :poison}
+        ] do
+      slots = %{"main1" => measured_dagger(physical: {25, 30})}
+      input = prepare([row(skill, [support]), row("SkillGemFireball")], slots)
+      [link] = hd(input.skills).supports
+      input = %{input | scaling: Map.delete(input.scaling, link), unresolved: [{:skill, link}]}
+      report = Calculations.evaluate(input)
+      assert link in report.coverage.missing
+      assert [%{name: "Fireball"}] = Yap.Calculations.SkillRole.planned(input, report.totals, false).skills
+      if event == :poison, do: assert(report.viper.status == :scaling)
+
+      projection = run(input, :boss)
+      assert facts(projection, event).status == :unavailable
+      assert facts(projection, "SkillGemFireball").paid > 0
+    end
+  end
+
+  test "a longer surface must still be triggerable by a usable totem" do
+    mace = "base:Metadata/Items/Weapons/TwoHandWeapons/TwoHandMaces/FourTwoHandMace1"
+    setup = %{"main1" => item(mace)}
+
+    with_surface = fn extra, keys ->
+      attack = row("SkillGemSuperchargedSlam", ["SupportGemJaggedGroundTwo" | extra])
+      input = prepare([attack, row("SkillGemShockwaveTotem")], setup, keys)
+      facts(run(input, :boss), :ground_eruption)
+    end
+
+    for {extra, keys} <- [{["SupportGemDomainTwo"], []}, {[], ["37523"]}, {[], ["45202"]}] do
+      assert with_surface.(extra, keys).status == :unavailable
+    end
+
+    assert %{patch_ms: 6000, opportunity: true} = with_surface.(["SupportGemDomain"], [])
+    assert %{patch_ms: 7600, opportunity: true} = with_surface.(["SupportGemDomain"], ["17330"])
+    attack = row("SkillGemSuperchargedSlam", ["SupportGemJaggedGroundTwo"])
+    brutal = row("SkillGemShockwaveTotem", ["SupportGemBrutalityThree"])
+    combat = run(prepare([attack, brutal], setup, ["18684"]), :boss)
+    result = Enum.find(combat.results, &(&1.key == :ground_eruption))
+    assert result.facts.opportunity
+    assert Enum.any?(result.lines, &String.contains?(&1, "Avatar of Fire"))
+  end
+
+  test "a totem needs fresh ground from the player's linked slam and a payable channel" do
+    mace = "base:Metadata/Items/Weapons/TwoHandWeapons/TwoHandMaces/FourTwoHandMace1"
+    setup = %{"main1" => item(mace)}
+    attack = row("SkillGemSuperchargedSlam", ["SupportGemJaggedGroundTwo"])
+    totem = row("SkillGemShockwaveTotem")
+    input = prepare([attack, totem], setup)
+    combat = run(input, :boss)
+    projection = facts(combat, :ground_eruption)
+    assert projection.opportunity
+    assert projection.auto_release_after_max_ms == 1000
+    assert projection.patch_ms == 4000
+    assert projection.totem_ms == 12_000
+    assert projection.delay_ms == 250
+    data = input.scaling[hd(input.skills).id]
+    cost = Yap.Calculations.Mechanics.Values.single_cost(hd(data["effects"]), projection.rank, "ManaPerMinute")
+    assert_in_delta projection.payment.channel.mana, cost * 1.2 / 60, 0.0001
+    placement = input.scaling[List.last(input.skills).id]
+
+    assert projection.payment.placement.mana ==
+             Yap.Calculations.Mechanics.Values.single_cost(hd(placement["effects"]), projection.placement_rank)
+
+    efficient = prepare([attack, totem], setup, ["15435"])
+    covered = facts(run(efficient, :boss, %{"mana" => "82"}), :ground_eruption)
+    assert covered.paid and covered.opportunity
+    assert covered.payment.placement == projection.payment.placement
+    assert_in_delta covered.payment.channel.mana, projection.payment.channel.mana / 1.25, 0.0001
+    refute facts(run(efficient, :boss, %{"mana" => "81"}), :ground_eruption).paid
+
+    both = prepare([attack, totem], setup, ~w(15435 61263))
+    combined = facts(run(both, :boss), :ground_eruption)
+    assert_in_delta combined.payment.channel.mana, projection.payment.channel.mana / 1.3, 0.0001
+    assert combined.payment.placement == projection.payment.placement
+
+    life = row("SkillGemSuperchargedSlam", ~w(SupportGemJaggedGroundTwo SupportGemLifetap))
+    payment = facts(run(prepare([life, totem], setup, ["15435"]), :boss), :ground_eruption).payment
+    assert payment.channel.mana == 0
+    assert_in_delta payment.channel.life, projection.payment.channel.mana, 0.0001
+
+    for params <- [
+          %{"mana" => "1"},
+          %{"channel_ms" => "999"},
+          %{"ground_hit_ms" => "4000"},
+          %{"totem_age_ms" => "8750", "ground_hit_ms" => "1000"}
+        ] do
+      refute facts(run(input, :boss, params), :ground_eruption).opportunity
+    end
+
+    assert facts(run(input, :boss, %{"ground_hit_ms" => "3999"}), :ground_eruption).opportunity
+    assert facts(run(input, :boss, %{"totem_age_ms" => "8749"}), :ground_eruption).opportunity
+    longer = prepare([attack, row("SkillGemShockwaveTotem", ["SupportGemEscalatingTotems"])], setup)
+
+    assert %{totem_ms: 15_600, hit_ms: 15_599, opportunity: true} =
+             facts(run(longer, :boss, %{"totem_age_ms" => "12349"}), :ground_eruption)
+
+    refute facts(run(longer, :boss, %{"totem_age_ms" => "12350"}), :ground_eruption).opportunity
+    combined = prepare([attack, row("SkillGemShockwaveTotem", ["SupportGemEscalatingTotems"])], setup, ~w(17330 31112))
+    assert %{totem_ms: 16_800, patch_ms: 5600} = facts(run(combined), :ground_eruption)
+    assert facts(run(prepare([attack, totem], %{"main1" => item(dagger())})), :ground_eruption).status == :unavailable
+
+    assert %{scenario: :opening, window: 0} = opening = run(input, :opening)
+    refute facts(opening, :ground_eruption).opportunity
+    refute Enum.any?(opening.fields, &(&1.key in [:patch_delay_ms, :channel_ms, :ground_hit_ms]))
+
+    for check <- [
+          run(prepare([%{attack | "supports" => []}, totem], setup)),
+          run(prepare([attack], setup)),
+          run(prepare([totem], setup))
+        ] do
+      refute check && Enum.any?(check.results, &(&1.key == :ground_eruption))
+    end
+  end
+
+  test "an extra Aftershock needs a player slam and cannot replace Tectonic Ground" do
+    attack = row("SkillGemSuperchargedSlam")
+    totem = row("SkillGemShockwaveTotem")
+    setup = %{"main1" => item("unique:197")}
+    combat = run(prepare([attack, totem], setup), :boss)
+    refute combat && Enum.any?(combat.results, &(&1.key == :ground_eruption))
+
+    for {skill, eligible} <- [
+          {"SkillGemRollingSlam", true},
+          {"SkillGemSunder", false},
+          {"SkillGemPerfectStrike", false},
+          {"SkillGemShockwaveTotem", false}
+        ] do
+      input = prepare([row(skill)], setup, ~w(13715 59372 56842 59540))
+      {:ok, tree} = Trees.fetch(input.tree_revision)
+      input = %{input | class: "Warrior", ascendancy: "Warrior1", attributes: tree.classes["Warrior"]["base"]}
+      reasons = Yap.Calculations.Ascendancy.Effects.allocated(tree, input, :boss)
+      assert Enum.find(reasons, &(&1.key == "59540")).verified == eligible
+    end
+  end
+
+  test "a Titan needs a hit that can actually Heavy Stun before choosing Crushing Impacts" do
+    mace = %{"main1" => item("unique:197")}
+    slam = row("SkillGemRollingSlam")
+    brink = row("SkillGemSuperchargedSlam", ["SupportGemBrink"])
+    pure = row("SkillGemSuperchargedSlam", ["SupportGemBrutalityThree"])
+
+    for {rows, keys, can_stun} <- [
+          {[brink], [], false},
+          {[row("SkillGemRollingSlam", ["SupportGemBrinkTwo"])], [], false},
+          {[row("SkillGemRollingSlam", ["SupportGemPin"])], [], false},
+          {[pure, row("SkillGemShockwaveTotem")], ["18684"], false},
+          {[brink, slam], [], true},
+          {[pure], [], true}
+        ] do
+      input = prepare(rows, mace, ~w(13715 59372 56842 59540) ++ keys)
+      {:ok, tree} = Trees.fetch(input.tree_revision)
+      input = %{input | class: "Warrior", ascendancy: "Warrior1", attributes: tree.classes["Warrior"]["base"]}
+      reasons = Yap.Calculations.Ascendancy.Effects.allocated(tree, input, :boss)
+      assert Enum.find(reasons, &(&1.key == "59372")).verified == can_stun
+      assert Enum.find(reasons, &(&1.key == "59540")).verified
+    end
+  end
+
+  defp withhold(input, key) do
+    {:ok, tree} = Trees.fetch(input.tree_revision)
+    holds = MapSet.new([{key, tree.nodes[key]["skill"]}])
+
+    review = %{
+      passives: holds,
+      items: MapSet.new(),
+      approved: true,
+      patch: input.gear["patch"],
+      gear: input.gear_revision
+    }
+
+    gear = Map.put(input.gear, :review, review)
+    {nodes, missing} = Passives.resolve(tree, gear, tree.classes["Shadow"], "Shadow1", %{key => true})
+    %{input | gear: gear, passives: nodes, unresolved: missing}
+  end
+
+  test "a held keystone cannot restore calculated poison or a working encounter" do
+    key = "18684"
+    slots = %{"main1" => measured_dagger(physical: {25, 30})}
+    input = prepare([row("SkillGemViperStrike")], slots, [key])
+    assert Calculations.evaluate(input).viper.status == :blocked
+    input = withhold(input, key)
+    report = Calculations.evaluate(input)
+    assert report.viper.status == :unverified
+    assert report.poison.status == :provisional
+    assert facts(run(input, :boss), :poison).status == :unavailable
+  end
+
+  test "a held Blood Magic cannot turn into a verified Mana payment" do
+    input = prepare([row("SkillGemSpark")], %{}, ["51749"])
+    assert facts(run(input), "SkillGemSpark").cost.mana == 0
+    pending = withhold(input, "51749")
+    assert facts(run(pending), "SkillGemSpark").status == :unavailable
+    assert Calculations.evaluate(pending).ratings.status.life == :partial
+  end
+
+  test "a held reservation or activation rule cannot turn into a working Titan setup" do
+    mace = "base:Metadata/Items/Weapons/TwoHandWeapons/TwoHandMaces/FourTwoHandMace1"
+    attack = row("SkillGemSuperchargedSlam", ["SupportGemJaggedGroundTwo"])
+    input = prepare([attack, row("SkillGemShockwaveTotem")], %{"main1" => item(mace)})
+
+    for key <- ~w(45202 37523) do
+      pending = withhold(input, key)
+      assert pending.passives[key].withheld
+      result = run(pending, :boss)
+      assert facts(result, :ground_eruption).status == :unavailable
+    end
+  end
+
   test "an empty opening, charging into a cap, real spends and no on-kill recovery against a boss" do
     input = physical(~w(63282 19530 20445 10414))
     opening = run(input, :opening, %{"kills" => "10", "critical" => "1", "prey" => "4"})
@@ -889,7 +1118,7 @@ defmodule Yap.Calculations.InteractionsTest do
                altered.passives["52006"],
                :ascendancy,
                altered.scaling,
-               altered.gear["patch"]
+               altered.gear
              )
     end
   end

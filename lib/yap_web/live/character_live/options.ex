@@ -105,7 +105,7 @@ defmodule YapWeb.CharacterLive.Options do
       skill.minimum > draft.level -> 4
       not Style.fits_weapon?(skill, draft) -> 3
       draft.form && skill.form && draft.form != skill.form -> 3
-      draft.style in [nil, "hybrid", skill.style] -> 1
+      draft.style in [nil, "hybrid"] or Style.accepts?(draft.style, skill) -> 1
       true -> 2
     end
   end

@@ -94,7 +94,7 @@ defmodule Yap.Calculations.Chains do
     # Mirage's grant and separate socket are verified on the equipped set.
     ids = Enum.map(pool, fn {_, gem} -> gem["id"] end)
     lookup = if kind == :mirage, do: ids, else: [provider(kind) | ids]
-    scaling = Scaling.fetch(revision, lookup)
+    scaling = Scaling.reviewed(revision, lookup)
 
     proof =
       case kind do

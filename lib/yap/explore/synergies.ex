@@ -39,11 +39,12 @@ defmodule Yap.Explore.Synergies do
       with true <- List.keymember?(Recipes.scenarios(), scenario, 0),
            true <- set in Explore.sets(ws, at),
            {:ok, tree} <- Trees.fetch(ws.plan["revision"]),
-           revision = ws.plan["gem_revision"] || Gems.latest()[Gems.patch(tree.version)],
+           {:ok, initial} <- Calculations.prepare_saved(ws, at, set),
+           revision =
+             initial.gem_revision || get_in(initial.gear, [:review, :checked_grants]) || initial.scaling_revision,
            {:ok, %{"gems" => gems, "patch" => patch}} <- Gems.fetch(revision),
            true <- patch == Gems.patch(tree.version),
            snapshot = Explore.snapshot(ws, at),
-           {:ok, initial} <- Calculations.prepare_saved(ws, at, set),
            topic = if(is_nil(topic), do: Recipes.default(snapshot["skills"] || [], set, ws.plan["class"]), else: topic),
            [_ | _] = recipes <- Recipes.list(topic, scenario) do
         original = Routing.project(ws.plan, %{at: at, tree: snapshot}, :copy)

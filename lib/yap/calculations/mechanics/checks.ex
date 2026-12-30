@@ -265,6 +265,21 @@ defmodule Yap.Calculations.Mechanics.Checks do
 
   def triggered_by(id), do: @triggers[id]
 
+  @trigger_inputs %{
+    "ViciousHexSupportPlayer" => [{"trigger_doom_blast_when_target_is_killed", 1}],
+    "SupportImpendingDoomTwoPlayer" => [{"trigger_doom_blast_when_curse_is_removed", 1}],
+    "SupportDoedresUndoingPlayer" => [{"curse_apply_as_curse_zone", 1}, {"spawn_doedre_toads_on_cursed_ground", 1}],
+    "ChaosFrogExplosionPlayer" => [{"triggered_by_chaos_frog_explosion_chance_%", 100}]
+  }
+
+  def trigger_inputs(id), do: for({key, _} <- Map.get(@trigger_inputs, id, []), do: key)
+
+  defp trigger?(%{"id" => id} = effect) when is_map_key(@trigger_inputs, id) do
+    Enum.all?(@trigger_inputs[id], fn {key, amount} -> constant?(effect, key, amount) end)
+  end
+
+  defp trigger?(_), do: false
+
   # A non-damaging host can trigger a real hit. Verify the granted spell
   # on that support, separately from the curse's own damage and cast type.
   def curse_hit?(support, parts, scenario, mode \\ :any)
@@ -324,21 +339,20 @@ defmodule Yap.Calculations.Mechanics.Checks do
   def support?(effect, parts), do: support_types?(effect) and curse_support?(effect, parts)
 
   defp curse_support?(%{"id" => "ViciousHexSupportPlayer"} = effect, parts) do
-    constant?(effect, "trigger_doom_blast_when_target_is_killed", 1) and
+    trigger?(effect) and
       Values.fixed_cooldown?(parts["DoomBlastPlayer"], 150)
   end
 
   defp curse_support?(%{"id" => "SupportImpendingDoomTwoPlayer"} = effect, parts) do
-    constant?(effect, "trigger_doom_blast_when_curse_is_removed", 1) and
+    trigger?(effect) and
       not is_nil(Parameters.read(effect)) and
       constant?(parts["DoomBlastPlayerTwo"], "skill_triggered_manually_by_other_skill", 1)
   end
 
   defp curse_support?(%{"id" => "SupportDoedresUndoingPlayer"} = effect, parts) do
-    constant?(effect, "curse_apply_as_curse_zone", 1) and
+    trigger?(effect) and
       not is_nil(Parameters.read(effect)) and
-      constant?(effect, "spawn_doedre_toads_on_cursed_ground", 1) and
-      constant?(parts["ChaosFrogExplosionPlayer"], "triggered_by_chaos_frog_explosion_chance_%", 100)
+      trigger?(parts["ChaosFrogExplosionPlayer"])
   end
 
   defp curse_support?(%{"id" => "SupportFocusedCursePlayer"} = effect, _) do
@@ -374,7 +388,7 @@ defmodule Yap.Calculations.Mechanics.Checks do
       constant?(effect, "link_skills_can_target_minions", 1)
   end
 
-  def procession?(effect, patch) when patch in ["1.0.0", "1.0.1"] do
+  def procession?(effect, "1." <> _ = patch) do
     match?(%{interval_ms: _}, Parameters.read(effect, patch)) and
       constant?(effect, "cooldown_recovery_modifiers_also_apply_to_repeat_interval", 1) and
       constant?(effect, "self_hits_apply_heavy_stun", 1) and

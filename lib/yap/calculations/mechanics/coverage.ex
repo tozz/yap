@@ -5,7 +5,8 @@ defmodule Yap.Calculations.Mechanics.Coverage do
   Incomplete releases remain pending. A review failure cannot roll back
   an import, hide an older snapshot, or prevent an artwork retry.
   """
-  alias Yap.Calculations.Mechanics.{Catalogue, Knowledge, Uses}
+  alias Yap.Calculations.Mechanics.{Catalogue, Fingerprint, Inventory, Knowledge, Uses}
+  alias Yap.Calculations.Rules
   require Logger
 
   def before_sync do
@@ -60,7 +61,8 @@ defmodule Yap.Calculations.Mechanics.Coverage do
     overview = run.(pin, previous)
     log = summary(overview)
 
-    if overview.regressions == [] and overview.drift == [] and not overview.validation_required do
+    if overview.regressions == [] and overview.drift == [] and not overview.validation_required and
+         get_in(overview, [:validation, :status]) != :partial and missing_checks(overview) == [] do
       Logger.info(log)
     else
       Logger.warning(log)
@@ -176,17 +178,27 @@ defmodule Yap.Calculations.Mechanics.Coverage do
 
     report = %{
       validation_required: validation,
+      checks: Map.get(current, :checks, %{}),
+      validation: current[:validation] || %{rules: Rules.version(), status: status(current, validation)},
       pin: current.pin,
       previous: if(comparison, do: prior.pin),
       pending: current.pending,
       counts: counts,
+      inputs: Map.new(groups, fn {kind, rows} -> {kind, Inventory.counts(rows)} end),
       capabilities: capabilities,
       changes: changes,
       drift: drift,
       regressions: regressions
     }
 
-    report = if opts[:gaps], do: Map.put(report, :gaps, gaps(rows)), else: report
+    report = if opts[:gaps], do: Map.put(report, :gaps, gaps(rows, :unmapped)), else: report
+
+    report =
+      if opts[:queue] do
+        Map.merge(report, %{queue: Inventory.queue(rows), families: gaps(rows, :all)})
+      else
+        report
+      end
 
     if opts[:details] do
       details = for {id, row} <- Enum.sort(rows), do: details(row, current[:knowledge], id)
@@ -196,17 +208,24 @@ defmodule Yap.Calculations.Mechanics.Coverage do
     end
   end
 
-  defp public(row), do: Map.take(row, [:kind, :key, :name, :status, :capabilities])
+  defp status(%{pending: [_ | _]}, _), do: :pending
+  defp status(_, true), do: :unverified
+  defp status(_, _), do: :bundled
+
+  defp public(row), do: Map.take(row, [:kind, :key, :name, :status, :capabilities, :validation])
 
   # No scaling, expressions, thresholds or private game IDs from an
   # effect are sent to the report. Source keys are public identifiers.
   defp details(row, knowledge, id) do
+    facts = if knowledge, do: Knowledge.effects(knowledge, id), else: []
+    parts = part_numbers(facts, &provider_identity/1)
+
     effects =
-      for effect <- if(knowledge, do: Knowledge.effects(knowledge, id), else: []), uniq: true do
-        Map.put(meaning(effect), :capabilities, effect.capabilities)
+      for effect <- facts do
+        Map.merge(meaning(effect), %{part: parts[provider_identity(effect)], capabilities: effect.capabilities})
       end
 
-    Map.put(public(row), :effects, Enum.sort(effects))
+    public(row) |> Map.put(:effects, Enum.sort(effects)) |> Map.put(:inputs, row[:inputs])
   end
 
   # Use the same public description for the comparison and its details.
@@ -228,10 +247,10 @@ defmodule Yap.Calculations.Mechanics.Coverage do
 
   # Server-only diagnostic. Count each source once per unrecognized
   # primary stat. The same stat in a support has a different scope.
-  defp gaps(rows) do
+  defp gaps(rows, scope) do
     families =
-      for {_, %{status: :unmapped} = row} <- rows,
-          stat <- Enum.uniq(row[:gaps] || []),
+      for {_, row} <- rows,
+          stat <- Enum.uniq(pending_stats(row, scope)),
           reduce: %{} do
         acc -> Map.update(acc, {row.kind, stat}, [row], &[row | &1])
       end
@@ -242,6 +261,13 @@ defmodule Yap.Calculations.Mechanics.Coverage do
     end
     |> Enum.sort_by(&{-&1.count, &1.kind, &1.stat})
   end
+
+  defp pending_stats(%{status: :unmapped} = row, :unmapped), do: row[:gaps] || []
+
+  defp pending_stats(%{kind: kind} = row, :all) when kind in [:ascendancy, :override, :passive, :skill, :support],
+    do: row[:untraced] || []
+
+  defp pending_stats(_, _), do: []
 
   defp by_identity(%{records: rows} = snapshot) do
     # Never collapse two catalogue entries if a future export reuses
@@ -282,6 +308,7 @@ defmodule Yap.Calculations.Mechanics.Coverage do
 
     Map.merge(Map.take(row, [:kind, :key, :name]), %{
       change: what,
+      action: action(old, new),
       before: from,
       after: to,
       lost: lost,
@@ -289,24 +316,50 @@ defmodule Yap.Calculations.Mechanics.Coverage do
     })
   end
 
+  defp action(:absent, _), do: :added
+  defp action(_, :absent), do: :removed
+  defp action(_, %{validation: state}) when state in [:review, :dependency, :added], do: state
+  defp action(old, new), do: Fingerprint.delta(old, new)
+
   # Keep a multiset. Two combat checks on the same socket must not hide
   # each other's removal. A grant's private identity disambiguates two
   # otherwise identical grants, and stays out of the public description.
   defp uses(facts) do
-    for f <- facts, description = meaning(f), use <- f.capabilities, do: {description, use, grant_identity(f)}
+    for f <- facts, description = meaning(f), use <- f.capabilities, do: {description, use, provider_identity(f)}
   end
 
-  defp grant_identity(%{category: :grant} = f), do: {f.origin, f.effect}
-  defp grant_identity(_), do: nil
+  defp provider_identity(%{origin: origin, effect: effect}) when is_binary(origin), do: {origin, effect}
+  defp provider_identity(_), do: nil
+
+  defp part_numbers(rows, identity) do
+    rows |> Enum.map(identity) |> Enum.uniq() |> Enum.sort() |> Enum.with_index(1) |> Map.new()
+  end
+
+  defp missing_checks(report) do
+    for {name, checks} <- Enum.sort(report[:checks] || %{}),
+        {scenario, :missing} <- Enum.sort(checks),
+        do: "#{name}/#{scenario}"
+  end
 
   defp lost_effects(:absent, _), do: []
   defp lost_effects(old, :absent), do: lost_effects(old, %{uses: []})
   defp lost_effects(%{uses: same}, %{uses: same}), do: []
 
   defp lost_effects(old, new) do
+    parts = part_numbers(old.uses, &elem(&1, 2))
+
     (old.uses -- new.uses)
-    |> Enum.group_by(&elem(&1, 0), &elem(&1, 1))
-    |> Enum.map(fn {description, lost} -> Map.put(description, :lost, lost) end)
+    |> Enum.group_by(&{elem(&1, 0), elem(&1, 2)}, &elem(&1, 1))
+    |> Enum.flat_map(fn {{description, provider}, lost} ->
+      # Identical implicit and explicit lines on one item remain two
+      # separate observations even when both lose the same capability.
+      counts = Enum.frequencies(lost)
+
+      for i <- 1..Enum.max(Map.values(counts)) do
+        removed = for role <- Uses.all(), Map.get(counts, role, 0) >= i, do: role
+        Map.merge(description, %{part: parts[provider], lost: removed})
+      end
+    end)
     |> Enum.sort()
   end
 
@@ -337,16 +390,41 @@ defmodule Yap.Calculations.Mechanics.Coverage do
           "since #{other.version} · #{changes[:added] || 0} added, #{changes[:changed] || 0} changed, #{changes[:removed] || 0} removed"
       end
 
-    flagged = (report.regressions ++ report.drift) |> Enum.uniq_by(&{&1.kind, &1.key})
+    held = get_in(report, [:validation, :held]) || []
+    removed = get_in(report, [:validation, :removed]) || []
+    flagged = Enum.uniq_by(report.regressions ++ report.drift ++ held ++ removed, &{&1.kind, &1.key})
     samples = flagged |> Enum.take(6) |> Enum.map_join(", ", & &1.key)
 
     review =
       cond do
         report.validation_required -> "new patch requires validation"
+        flagged == [] and missing_checks(report) != [] -> "incomplete interactions"
         flagged == [] -> "no failed rules"
         true -> "#{length(flagged)} to review (#{samples})"
       end
 
-    "Mechanics #{report.pin.version} · #{total} sources · #{counts} · #{delta} · #{review}"
+    validation =
+      case report[:validation] do
+        %{status: state, held: held, removed: removed, rules: rules} ->
+          " · rules #{rules} · #{state} · #{length(held)} held · #{length(removed)} removed from reference"
+
+        _ ->
+          ""
+      end
+
+    checks =
+      case missing_checks(report) do
+        [] ->
+          if report[:checks] in [nil, %{}] do
+            ""
+          else
+            " · #{map_size(report.checks)} interaction checks connected in both encounters"
+          end
+
+        missing ->
+          " · missing interactions #{Enum.join(missing, ", ")}"
+      end
+
+    "Mechanics #{report.pin.version} · #{total} sources · #{counts} · #{delta} · #{review}" <> validation <> checks
   end
 end

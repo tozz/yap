@@ -20,7 +20,8 @@ defmodule Yap.Calculations.Interactions.Darkness do
 
   def dagger_roll(ctx) do
     ranges =
-      for {_, %{type: "Dagger", unique: false} = item} <- ctx.items,
+      for {_, %{type: "Dagger", unique: false, id: "base:" <> key} = item} <- ctx.items,
+          Yap.Calculations.Mechanics.Release.dagger?(ctx.input.gear, key),
           range <- dagger_bonus(ctx.input.gear, item.implicits),
           do: range
 
@@ -43,8 +44,7 @@ defmodule Yap.Calculations.Interactions.Darkness do
     cost = get_in(grim, ["static", "reservations", "spirit"])
     usable = cost == 60 and reserved?(ctx, "GrimBargainPlayer")
     regen = "skill_buff_grants_base_darkness_regeneration_per_minute_if_have_crit_recently"
-    effect = "skill_buff_grants_skills_count_as_consuming_darkness_amount_+%"
-    more = if usable, do: value(grim, effect, ctx.skills["GrimBargainPlayer"].rank)
+    more = if usable, do: Values.ranked(grim, :darkness_consumed_percent, ctx.skills["GrimBargainPlayer"].rank)
     implicit = Map.get(values, :dagger_darkness) || get_in(dagger_roll(ctx), [:default]) || 0
 
     %{

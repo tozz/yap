@@ -78,7 +78,7 @@ defmodule Yap.Explore.CharacterPlan.Chains do
         pool
       else
         index = Style.index(ctx)
-        Enum.filter(pool, &(index[&1.key] && index[&1.key].style == d.style))
+        Enum.filter(pool, &Style.accepts?(d.style, index[&1.key]))
       end
 
     required = Enum.filter(pool, &(&1.key in attacks))

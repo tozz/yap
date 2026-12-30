@@ -316,6 +316,7 @@ defmodule Yap.Calculations.Mechanics.Modifiers do
   def scope(:reapply), do: {:necrotic_poison_chance, :add, :ordinary_poison_expiry}
   def scope(:lethal), do: {:ordinary_poison, :prevent, :ordinary_poison_present}
   def scope(:extra_poison), do: {:poison_limit, :add, :always}
+  def scope(:additional_slam_aftershock), do: {:aftershock, :add, :self_slam}
   def scope(:double_poison), do: {:poison_limit, :double, :always}
   def scope(:final_poison_duration), do: {:poison_duration, :multiply, :always}
   def scope(:unique_beast), do: {:unique_beast, :permission, :tame_beast}

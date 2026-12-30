@@ -14,7 +14,7 @@ defmodule Yap.Calculations.SkillRole do
 
   def classify(gems, revision, keys) do
     ids = for key <- keys, id = gems[key]["id"], do: id
-    rows = Scaling.fetch(revision, ids)
+    rows = Scaling.reviewed(revision, ids)
 
     Map.new(keys, fn key ->
       gem = gems[key]
@@ -43,7 +43,17 @@ defmodule Yap.Calculations.SkillRole do
   # A non-damaging manual buff can have a separate triggered follow-up.
   # Keep the payload for traps and ammunition, where it is the attack.
   defp setup?(effects) do
-    manual = Enum.filter(effects, &(&1["active_skill"]["is_manually_casted"] == true))
+    # Toxic Pustule, for example, carries the manual flag of its parent
+    # buff. It cannot provide the projectile hit that starts the trigger.
+    manual =
+      for effect <- effects,
+          effect["active_skill"]["is_manually_casted"] == true,
+          not Yap.Calculations.Mechanics.Values.constant?(
+            effect,
+            "secondary_skill_triggered_by_primary_skill_of_gem",
+            1
+          ),
+          do: effect
 
     not Enum.any?(manual, &damaging?/1) and
       Enum.any?(manual, fn effect ->
@@ -113,11 +123,16 @@ defmodule Yap.Calculations.SkillRole do
     end
   end
 
+  def links_present?(input, row) do
+    Enum.all?(row.supports, &match?([%{"is_support" => true} | _], input.scaling[&1]["effects"]))
+  end
+
   # A support can gate the use of a skill while the player still
   # reserves Spirit for it. Keep those two decisions separate.
   def planned(input, totals, open_hands) do
     eligible =
       for row <- input.skills,
+          links_present?(input, row),
           [%{"active_skill" => active} | _] <- [input.scaling[row.id]["effects"]],
           types = active["types"] || [],
           types != [],
@@ -143,18 +158,30 @@ defmodule Yap.Calculations.SkillRole do
   # Choosing a main damage skill and testing an event are different.
   # A travelling Strike can spend Valour. A triggered Herald cannot
   # establish an independent source of attack hits.
-  def player_hits(input, totals) do
+  def player_hits(input, totals, purpose \\ :hit) do
     items = input.equipment.items
     main = items["main" <> input.weapon_set]
 
     for skill <- input.skills,
+        links_present?(input, skill),
         [primary | _] = effects <- [input.scaling[skill.id]["effects"]],
         types = primary["active_skill"]["types"] || [],
         is_nil(first_use(skill.id, types)),
         stats = Checks.linked_skill(input, skill).stats,
         direct?(stats),
+        usable_hit?(purpose, stats, totals),
         independent_attack?(effects, main, totals) or spell_hit?(skill.id, effects, stats, totals),
         do: types
+  end
+
+  defp usable_hit?(:hit, _, _), do: true
+
+  # Brink can build up Stun for another skill but cannot finish it.
+  # Aftershocks still require only that the player used the slam.
+  defp usable_hit?(:heavy_stun, stats, totals) do
+    stats["cannot_cause_stun_but_allow_stun_buildup"] != 1 and
+      stats["support_pin_buildup_pin_instead_of_stun"] != 1 and
+      (Map.get(totals, :only_fire, 0) <= 0 or elemental?(stats, totals))
   end
 
   # Leech and critical strikes need a damage range on a hit that survives

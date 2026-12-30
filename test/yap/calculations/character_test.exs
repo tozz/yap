@@ -427,7 +427,9 @@ defmodule Yap.Calculations.CharacterTest do
             "main1" => measured_dagger(cold: {40, 40}, lightning: {80, 80}),
             "ring1" => item("unique:165"),
             "ring2" => item("unique:168")
-          }, level: 100)
+          },
+          level: 100
+        )
 
       assert [%{stab: %{by_type: %{"cold" => 48.0, "lightning" => 24.0}}}] = swapped.viper.hands
       competing = report(plan, Map.put(equipped, "ring2", item("unique:168")), level: 100)

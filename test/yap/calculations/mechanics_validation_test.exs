@@ -1,0 +1,836 @@
+defmodule Yap.Calculations.MechanicsValidationTest do
+  use Yap.DataCase, async: false
+
+  alias Yap.{Calculations, Explore, Gear, Gems, Repo, Trees}
+  alias Yap.Builds.Plan
+  alias Yap.Calculations.{Character, Grants, Objective, Passives, Rules}
+  alias Yap.Calculations.Mechanics.{Catalogue, Coverage, Index, Knowledge, Release, Validation}
+  alias Yap.Explore.CharacterPlan
+  alias Yap.Explore.CharacterPlan.{Directions, Discovery, Draft}
+  alias Yap.Gems.Scaling
+  import Yap.ExploreFixtures, only: [item: 1, item: 2, ring: 0, workspace: 2]
+  import Yap.UsersFixtures
+
+  defp sample do
+    pin = Enum.find(Catalogue.pins(), &(&1.version == "1.0.1"))
+    {:ok, tree} = Trees.fetch(pin.tree)
+    {:ok, gear} = Gear.fetch(pin.gear)
+    {:ok, %{"gems" => gems}} = Gems.fetch(pin.gems)
+    {pin, tree, gems, gear, Scaling.snapshot(pin.gems)}
+  end
+
+  defp candidate({pin, tree, gems, gear, scaling}, patch \\ "1.0.2") do
+    pin = %{
+      pin
+      | tree: String.duplicate("d3", 20),
+        gems: String.duplicate("b3", 20),
+        grants: String.duplicate("b3", 20),
+        gear: String.duplicate("c3", 32),
+        version: patch,
+        patch: patch
+    }
+
+    tree = %{tree | revision: pin.tree, version: pin.version}
+
+    gear =
+      Map.merge(gear, %{
+        "patch" => pin.patch,
+        "version" => pin.version,
+        "repoe_revision" => pin.gems,
+        "revision" => pin.gear
+      })
+
+    {pin, tree, gems, gear, scaling}
+  end
+
+  defp build({p, t, g, i, s}), do: Catalogue.scan(p, t, g, i, s)
+
+  test "a verified stat is credited only to the part and provider that consumed it" do
+    base = build(sample())
+
+    assert base.records[{:skill, "SkillGemArchmage"}].untraced == []
+    assert base.records[{:skill, "SkillGemGrimBargain"}].untraced == []
+
+    assert Enum.any?(Knowledge.effects(base.knowledge, {:skill, "SkillGemToxicDomain"}), fn effect ->
+             effect.subject == :toxic_pustule and effect.triggers == [:projectile_attack_hit] and
+               :inside_toxic_bloom in effect.conditions and effect.capabilities == [:recognize]
+           end)
+
+    for key <- ~w(ImpendingDoom ImpendingDoomTwo DoedresUndoing FeedingFrenzy MeatShield) do
+      assert base.records[{:support, "SupportGem" <> key}].untraced == [], key
+    end
+
+    assert base.records[{:support, "SupportGemPin"}].untraced == ["support_pin_spell_pinned_art_variation"]
+
+    assert base.records[{:internal, "Metadata/Items/Gems/SkillGemSirensScales"}].untraced == [
+             "skill_cold_damage_taken_+"
+           ]
+
+    refute "head_hunt_%_life_to_remove_on_self_stab" in base.records[
+             {:internal, "Metadata/Items/Gem/SkillGemAscendancyRitualSacrifice"}
+           ].untraced
+
+    refute "base_skill_effect_duration" in base.records[{:skill, "SkillGemDespair"}].untraced
+    refute "curse_delay_duration_ms" in base.records[{:skill, "SkillGemDespair"}].untraced
+
+    for id <- ~w(26383 16204 23416 56162 59540 59372) do
+      assert base.records[{:ascendancy, id}].untraced == [], id
+    end
+
+    assert base.records[{:ascendancy, "62523"}].untraced == ["enemies_in_presence_have_exposure"]
+
+    assert base.records[{:ascendancy, "27667"}].untraced ==
+             ["ascendancy_whispers_of_the_flesh_cursed_enemies_have_at_least_life_reserved_%"]
+  end
+
+  test "similar item lines and spectral timers retain their actual scope" do
+    base = build(sample())
+
+    for key <- ~w(unique:55 unique:18 unique:135) do
+      refute Enum.any?(Knowledge.effects(base.knowledge, {:unique, key}), &(&1.subject == :energy_shield))
+      assert base.records[{:unique, key}].inputs.pending.item_line > 0
+    end
+
+    assert Enum.any?(Knowledge.effects(base.knowledge, {:unique, "unique:148"}), &(&1.subject == :energy_shield))
+
+    for {key, delay} <- [{"SpectralVolley", 3000}, {"SpectralTwinshot", 350}, {"SpectralStaggershot", 2000}] do
+      facts = Knowledge.effects(base.knowledge, {:support, "SupportGem" <> key})
+
+      assert %{modifies: %{inactivity_ms: ^delay}, capabilities: [:recognize]} =
+               Enum.find(facts, &(&1.subject == :inactivity_ms and :no_new_spectral_projectile in &1.conditions))
+    end
+  end
+
+  test "lost effects preserve distinct part numbers without exposing their private IDs" do
+    base = build(sample())
+    id = {:skill, "SkillGemPerforate"}
+    removed = %{base | records: Map.delete(base.records, id)}
+    assert [%{key: "SkillGemPerforate", lost_effects: lost}] = Coverage.compare(removed, base).regressions
+    areas = Enum.filter(lost, &(&1[:subject] == :area_damage))
+    assert length(areas) == 6
+    assert Enum.uniq_by(areas, & &1.part) == areas
+    assert Enum.all?(areas, &(&1.lost == [:recognize]))
+    refute Jason.encode!(lost) =~ "PerforatePlayer"
+
+    removed = %{base | records: Map.delete(base.records, {:unique, "unique:151"})}
+    assert [%{key: "unique:151", lost_effects: lines}] = Coverage.compare(removed, base).regressions
+    assert length(lines) == 2
+    assert Enum.all?(lines, &(&1.lost == [:recognize] and &1.part == 1))
+  end
+
+  test "all stat observations stay scoped and partial records remain in the queue" do
+    {p, tree, gems, gear, scaling} = sample()
+    base = Catalogue.scan(p, tree, gems, gear, scaling)
+    report = Coverage.compare(base, nil, queue: true, details: true)
+    assert report.inputs.passive.partial > 0
+    assert report.inputs.support.partial > 0
+    assert report.inputs.unique.pending.ambiguous_grant > 0
+
+    for key <- Yap.Calculations.Mechanics.Support.keys() do
+      assert base.records[{:support, key}].untraced == [], key
+      refute Enum.any?(report.queue, &(&1.kind == :support and &1.key == key)), key
+    end
+
+    for row <- report.records do
+      assert length(row.effects) == length(Knowledge.effects(base.knowledge, {row.kind, row.key}))
+      assert Enum.all?(row.effects, &is_integer(&1.part))
+    end
+
+    assert Enum.any?(report.families, &(&1.kind == :skill and &1.count > 1))
+    assert Enum.all?(report.families, &(&1.kind != :internal))
+
+    for {_, count} <- report.inputs do
+      assert count.total == count.traced + Enum.sum(Map.values(count.pending))
+    end
+
+    for {kind, key, trigger} <- [
+          {:unique, "unique:100", :distance_travelled},
+          {:unique, "unique:212", :kill},
+          {:unique, "unique:210", :spell_cast}
+        ] do
+      facts = Knowledge.effects(base.knowledge, {kind, key})
+      assert %{triggers: [^trigger], capabilities: [:recognize]} = Enum.find(facts, &(&1.category == :trigger))
+    end
+
+    assert Enum.any?(report.queue, &(&1.key == "unique:212" and &1.partial and &1.pending[:ambiguous_grant] == 1))
+
+    assert [%{effect: "UniqueEarthboundTriggeredSparkPlayer", requires: [:shocked_enemy]}] =
+             Enum.filter(Knowledge.effects(base.knowledge, {:unique, "unique:212"}), &(&1.category == :trigger))
+
+    refute Enum.any?(Knowledge.effects(base.knowledge, {:skill, "SkillGemSpark"}), &(:kill in &1.triggers))
+
+    assert Enum.any?(
+             Knowledge.effects(base.knowledge, {:support, "SupportGemToxicResidue"}),
+             &(&1.subject == :poison_coating and &1.triggers == [:projectile_crossing])
+           )
+
+    rage = for {id, facts} <- base.knowledge.effects, f <- facts, f.subject == :rage and elem(id, 0) == :passive, do: f
+    assert Enum.any?(rage, &(&1.triggers == [:enemy_hit_received]))
+    assert Enum.any?(rage, &(&1.triggers == [:melee_hit]))
+    for f <- rage, do: assert(f.capabilities == [:recognize])
+
+    altered =
+      put_in(
+        scaling,
+        ["Metadata/Items/Gems/SkillGemCorpsewadeCorpseCloud"],
+        scaling["Metadata/Items/Gems/SkillGemCorpseCloud"]
+      )
+
+    scan = Catalogue.scan(p, tree, gems, gear, altered)
+    assert scan.records[{:unique, "unique:100"}].status == :drift
+    assert Knowledge.effects(scan.knowledge, {:unique, "unique:100"}) == []
+  end
+
+  test "checking incoming gear can flag a changed item before gems arrive without authorizing the release" do
+    {pin, _, _, gear, _} = candidate(sample())
+    snapshot = %{patch: pin.patch, revision: pin.gear}
+    assert Validation.changed_profiles(snapshot, gear["bases"], gear["uniques"]) == []
+    uniques = Map.delete(gear["uniques"], "510")
+    assert Validation.changed_profiles(snapshot, gear["bases"], uniques) == ["The Hallowed Monarch"]
+    refute Character.supported?(%{gear: gear})
+    refute Character.supported?(%{gear: %{"patch" => "1.0.1"}})
+    refute Index.compile({pin.tree, pin.gems, pin.gear}, "1.0.1", %{}, %{}, [], %{}).knowledge.approved
+    refute Release.reviewed_gems?(pin.gems, pin.patch)
+  end
+
+  test "a hidden passive cannot satisfy another class's discovery check" do
+    {pin, tree, gems, gear, scaling} = candidate(sample())
+    replacement = Map.merge(tree.nodes["58170"], %{"skill" => 88_001, "id" => "ReplacedAlly"})
+    tree = put_in(tree.classes["Duelist"]["overrides"]["8791"], replacement)
+    snapshot = Catalogue.scan(pin, tree, gems, gear, scaling)
+    assert snapshot.records[{:override, "Duelist/8791"}].capabilities == []
+    assert snapshot.checks.squire == %{packs: :missing, boss: :missing}
+    assert snapshot.checks.titan == %{packs: :connected, boss: :connected}
+    missing = %{tree | classes: Map.delete(tree.classes, "Warrior")}
+
+    assert Yap.Calculations.Mechanics.Checkpoints.run(missing, snapshot.knowledge).titan ==
+             %{packs: :missing, boss: :missing}
+  end
+
+  test "withholding a private requirement also withholds the link that uses it" do
+    {pin, tree, gems, gear, scaling} = candidate(sample())
+    parry = "Metadata/Items/Gem/SkillGemParry"
+    scaling = put_in(scaling, [parry, "effects", Access.at(0), "active_skill", "description"], "After a kill")
+    result = Catalogue.scan(pin, tree, gems, gear, scaling)
+    assert result.records[{:internal, parry}].validation == :review
+    assert result.records[{:support, "SupportGemRetort"}].capabilities == []
+    assert gems["SupportGemRetort"]["id"] in result.review.skills
+    assert Knowledge.effects(result.knowledge, {:support, "SupportGemRetort"}) == []
+  end
+
+  test "a changed dagger with no implicit still needs review" do
+    {pin, tree, gems, gear, scaling} = candidate(sample())
+    key = "Metadata/Items/Weapons/OneHandWeapons/Daggers/FourDagger3"
+    assert (gear["bases"][key]["implicits"] || []) == []
+    gear = put_in(gear["bases"][key]["requirements"]["dexterity"], 999)
+    result = Catalogue.scan(pin, tree, gems, gear, scaling)
+    assert key in result.review.daggers
+    report = Coverage.compare(result, nil, queue: true)
+    assert Enum.any?(report.queue, &(&1.kind == :dagger and &1.key == key and &1.pending != %{}))
+  end
+
+  test "a fresh patch is checked without a release-name exception and retains the actual revisions" do
+    data = sample()
+    original = build(data)
+
+    for version <- ~w(1.0.1 1.0.2 1.1.0) do
+      {pin, _, _, _, _} = next = candidate(data, version)
+      fresh = build(next)
+      assert fresh.validation.held == []
+      assert fresh.validation.status == :validated
+      assert fresh.validation.rules == Rules.version()
+      assert map_size(fresh.checks) == 5
+      for {_, checks} <- fresh.checks, do: assert(checks == %{packs: :connected, boss: :connected})
+      assert fresh.knowledge.patch == version
+      assert fresh.knowledge.revision == {pin.tree, pin.gems, pin.gear}
+      assert fresh.knowledge.effects == original.knowledge.effects
+      assert Coverage.compare(fresh, original).changes == []
+    end
+  end
+
+  test "rechecks signed amounts and payment ranks but refuses a changed condition, unit, trigger, or linked grant" do
+    data = sample()
+    prior = build(data)
+    {pin, tree, gems, gear, scaling} = candidate(data)
+    gear = put_in(gear["passives"]["58170"]["stats"]["spell_damage_+%"], 14)
+    tree = put_in(tree.nodes["58170"]["stats"], ["14% increased [Spell] Damage"])
+    # A branch preference verified against a particular amount is a second
+    # consumer. Its failed check wins over a reusable numerical formula.
+    gear = put_in(gear["passives"]["42596"]["stats"]["base_poison_effect_+%"], 13)
+    tree = put_in(tree.nodes["42596"]["stats"], ["13% increased [BuffMagnitude|Magnitude] of [Poison] you inflict"])
+    tree = put_in(tree.nodes["37876"]["stats"], ["10% increased [Spell] Damage while on Low Mana"])
+    spark = gems["SkillGemSpark"]["id"]
+    scaling = put_in(scaling, [spark, "effects", Access.at(0), "per_level", "1", "costs", "Mana"], 7)
+    link = "Metadata/Items/Gem/SkillGemHolyflameLink"
+
+    scaling =
+      put_in(scaling, [link, "effects", Access.at(0), "active_skill", "description"], "Affects the player instead")
+
+    scaling =
+      put_in(scaling, [gems["SkillGemFireball"]["id"], "effects", Access.at(0), "per_level", "1", "costs"], %{
+        "Life" => 5
+      })
+
+    gems = put_in(gems["SkillGemShroud"]["description"], "Only applies after a kill")
+    result = Catalogue.scan(pin, tree, gems, gear, scaling)
+    report = Coverage.compare(result, prior)
+    assert report.validation.status == :partial
+    assert report.checks.assassin == %{packs: :missing, boss: :missing}
+    assert report.checks.squire == %{packs: :missing, boss: :missing}
+    assert report.checks.titan == %{packs: :connected, boss: :connected}
+    assert {:ok, decision} = Map.fetch(result.records, {:passive, "58170"})
+    assert decision.validation == :recalculate
+    assert Enum.any?(Knowledge.effects(result.knowledge, {:passive, "58170"}), &(&1.modifies[:spell_damage] == 14))
+    assert result.records[{:skill, "SkillGemSpark"}].validation == :recalculate
+    assert result.records[{:ascendancy, "42596"}].validation == :review
+    assert Enum.any?(Knowledge.effects(result.knowledge, {:skill, "SkillGemSpark"}, 1), &(&1.costs[:mana] == 7))
+
+    for id <- [
+          {:ascendancy, "42596"},
+          {:skill, "SkillGemShroud"},
+          {:skill, "SkillGemFireball"},
+          {:internal, link},
+          {:unique, "unique:510"},
+          {:passive, "37876"}
+        ] do
+      assert result.records[id].status in [:unverified, :drift]
+      assert Knowledge.effects(result.knowledge, id) == []
+      assert result.records[id].capabilities == []
+    end
+
+    refute Enum.any?(report.changes, &(&1.key == "SkillGemEclipse"))
+    refute report.validation_required
+    assert Coverage.summary(report) =~ "held"
+    assert result.records[{:skill, "SkillGemEclipse"}].status == :indexed
+    assert result.review.approved
+    gear = Map.put(gear, :review, result.review)
+    held = Passives.effect("37876", tree.nodes["37876"], gear)
+    assert held.source == nil
+    assert Rules.contributions_with_coverage(held, %{gear: gear}) == {%{}, true}
+    assert :unreviewed == Yap.Calculations.Profiles.fetch(gear["uniques"]["510"], gear)
+  end
+
+  test "another unchanged release cannot restore a hold, including a changed choice, implicit or ground support" do
+    data = sample()
+    base = build(data)
+    {pin, tree, gems, gear, scaling} = candidate(data)
+    wisdom = tree.choices["wisdom"]["key"]
+    tree = put_in(tree.choices["wisdom"]["effects"]["damage"], "Only with a bow")
+    mod = "DaggerImplicitMaximumDarkness1"
+    gear = put_in(gear, ["mods", mod, "stats", Access.at(0), "max"], 12)
+    gear = update_in(gear["uniques"], &Map.delete(&1, "333"))
+    bridge = "SupportGemJaggedGroundTwo"
+    gems = put_in(gems[bridge]["description"], "Creates patches on kill")
+    previous = Catalogue.scan(pin, tree, gems, gear, scaling)
+    assert previous.validation.status == :partial
+    assert [%{key: "unique:333"}] = previous.validation.removed
+    assert previous.checks.titan == %{packs: :missing, boss: :missing}
+    for {name, checks} <- previous.checks, name != :titan, do: assert(checks == base.checks[name])
+    assert previous.records[{:support, bridge}].validation == :review
+    assert previous.records[{:ascendancy, wisdom}].validation == :review
+    reviewed = Map.put(gear, :review, previous.review)
+
+    {entries, _} =
+      Passives.resolve(tree, reviewed, tree.classes["Ranger"], "Ranger3", %{wisdom => true, "21746" => "efficiency"})
+
+    assert entries[wisdom].withheld
+    assert entries["21746"].choice.source == nil
+    assert MapSet.size(previous.review.daggers) == 2
+
+    for {id, %{"item_class" => "Dagger"} = dagger} <- gear["bases"] do
+      assert Release.dagger?(reviewed, id) == mod not in dagger["implicits"]
+    end
+
+    next = candidate({pin, tree, gems, gear, scaling}, "1.0.3") |> build()
+    report = Coverage.compare(next, previous)
+    assert report.changes == []
+    assert report.validation.held == previous.validation.held
+    assert report.validation.removed == previous.validation.removed
+    refute Coverage.summary(report) =~ "no failed rules"
+    assert Knowledge.effects(next.knowledge, {:support, bridge}) == []
+  end
+
+  test "erasing a stat line cannot reactivate a private bonus or changed grant choices" do
+    {pin, tree, gems, gear, scaling} = candidate(sample())
+    tree = put_in(tree.nodes["58170"]["stats"], [])
+    tree = put_in(tree.nodes["21746"]["stats"], [])
+    gear = put_in(gear["passives"]["21746"]["stats"], %{})
+    tree = put_in(tree.nodes["33979"]["stats"], ["A new way to use Charges"])
+
+    tree =
+      put_in(
+        tree.choices["options"]["11312"],
+        Enum.map(tree.choices["options"]["11312"], &Map.put(&1, "stats", ["Only after a kill"]))
+      )
+
+    result = Catalogue.scan(pin, tree, gems, gear, scaling)
+    gear = Map.put(gear, :review, result.review)
+    {entries, _} = Passives.resolve(tree, gear, tree.classes["Shadow"], "Shadow1", %{"58170" => true})
+    assert Rules.contributions(entries["58170"], %{gear: gear}) == %{}
+    {travel, _} = Passives.resolve(tree, gear, tree.classes["Shadow"], "Shadow1", %{"21746" => "str"})
+    assert travel["21746"].withheld and is_nil(travel["21746"].choice)
+    ctx = %{tree: tree, gear: gear, draft: %{class: "Shadow", ascendancy: "Shadow1"}}
+    refute Enum.any?(Grants.variants(ctx, []), &(&1.key == "11312"))
+    assert result.records[{:ascendancy, "11312"}].validation == :review
+    {entries, _} = Passives.resolve(tree, gear, tree.classes["Shadow"], "Shadow1", %{"33979" => true})
+    assert entries["33979"].withheld
+    assert Yap.Calculations.Synergies.Triggers.charge(%{input: %{passives: entries}}, :power) == []
+  end
+
+  test "a changed prerequisite blocks its dependent even if the second passive stayed the same" do
+    {pin, tree, gems, gear, scaling} = candidate(sample())
+    tree = put_in(tree.nodes["62523"]["stats"], ["Requires a bow"])
+    result = Catalogue.scan(pin, tree, gems, gear, scaling)
+    assert result.records[{:ascendancy, "62523"}].validation == :review
+    assert result.records[{:ascendancy, "28745"}].validation == :dependency
+    assert Knowledge.effects(result.knowledge, {:ascendancy, "28745"}) == []
+  end
+
+  test "a malformed stage description suspends one path and preserves the other checks" do
+    {pin, tree, gems, gear, scaling} = candidate(sample())
+    attack = "SkillGemSuperchargedSlam"
+
+    scaling =
+      put_in(scaling, [gems[attack]["id"], "effects", Access.at(0), "stat_sets", Access.at(0), "static", "stat_text"], [
+        "unsupported"
+      ])
+
+    result = Catalogue.scan(pin, tree, gems, gear, scaling)
+    assert result.records[{:skill, attack}].validation == :review
+    assert result.checks.titan == %{packs: :missing, boss: :missing}
+    for {name, checks} <- result.checks, name != :titan, do: assert(checks == %{packs: :connected, boss: :connected})
+  end
+
+  test "the review queue accounts for distinct grant parts, unpriced choices, known lines and primary conversions" do
+    result = build(sample())
+
+    for key <- ["18158", "60287"] do
+      assert result.records[{:ascendancy, key}].inputs.pending.choice == 3
+    end
+
+    assert result.records[{:unique, "unique:471"}].inputs == %{total: 6, traced: 2, pending: %{item_line: 4}}
+
+    for {key, type} <- [{"SkillGemLightningArrow", "lightning"}, {"SkillGemIceShot", "cold"}] do
+      assert Enum.count(
+               result.records[{:skill, key}].untraced,
+               &(&1 == "active_skill_base_physical_damage_%_to_convert_to_" <> type)
+             ) == 1
+    end
+
+    assert result.records[{:skill, "SkillGemColdSnap"}].inputs.pending[:skill_part] == nil
+  end
+
+  test "a hidden glossary change and a suspended Parry item cannot carry their previous claims" do
+    {pin, tree, gems, gear, scaling} = candidate(sample())
+    tree = put_in(tree.nodes["58170"]["stats"], ["10% increased [Minion|Spell] Damage"])
+    gear = update_in(gear["uniques"]["323"]["effects"], &["Cannot use Parry" | &1])
+    result = Catalogue.scan(pin, tree, gems, gear, scaling)
+    held = Map.put(gear, :review, result.review)
+    assert {:ok, desc} = Yap.Calculations.Equipment.describe(held, "unique:323")
+    refute Yap.Calculations.Synergies.Evidence.grants_parry?(desc)
+    assert result.records[{:passive, "58170"}].validation == :review
+  end
+
+  test "a trigger needs the specific rule on its granted effect" do
+    {pin, tree, gems, gear, scaling} = sample()
+
+    targets = [
+      {"100", "Metadata/Items/Gems/SkillGemCorpsewadeCorpseCloud", "trigger_on_X_units_travelled"},
+      {"212", "Metadata/Items/Gem/SkillGemUniqueEarthboundTriggeredSpark",
+       "triggered_on_killing_shocked_enemy_%_with_enemy_location_as_origin"},
+      {"210", "Metadata/Items/Gem/SkillGemUniqueDuskVigilTriggeredBlazingCluster", "triggered_on_spell_cast_%"}
+    ]
+
+    base = Catalogue.scan(pin, tree, gems, gear, scaling)
+
+    for {_, origin, stat} <- targets do
+      # Only the primary grant is bound. A repeated stat on a secondary
+      # part still needs its own review.
+      occurrences =
+        for part <- scaling[origin]["effects"],
+            set <- part["stat_sets"],
+            %{"id" => ^stat} <- set["static"]["stats"] || [],
+            do: stat
+
+      pending = base.records[{:internal, origin}].untraced
+      assert Enum.count(pending, &(&1 == stat)) == length(occurrences) - 1
+    end
+
+    scaling =
+      Enum.reduce(targets, scaling, fn {_, origin, stat}, data ->
+        update_in(data, [origin, "effects", Access.at(0), "stat_sets", Access.all(), "static", "stats"], fn stats ->
+          Enum.reject(stats, &(&1["id"] == stat))
+        end)
+      end)
+
+    result = Catalogue.scan(pin, tree, gems, gear, scaling)
+
+    for {key, _, _} <- targets do
+      id = {:unique, "unique:" <> key}
+      assert result.records[id].status == :drift
+      assert Knowledge.effects(result.knowledge, id) == []
+    end
+  end
+
+  test "while either catalogue is still arriving a new character can use the previous pair" do
+    {pin, tree, _, gear, _} = sample()
+    scope = user_scope_fixture()
+    empty = Yap.ExploreFixtures.workspace(scope, Plan.new(tree, "Huntress", false))
+    newer_id = String.duplicate("ab", 20)
+    staged_gear = String.duplicate("ac", 32)
+    repoe = String.duplicate("ae", 20)
+    later = ~U[2030-06-01 01:00:00Z]
+    original = Repo.get!(Gems.Snapshot, pin.gems)
+    picker = original.catalogue |> :zlib.gunzip() |> JSON.decode!() |> Map.put("revision", newer_id)
+    Repo.insert!(%{original | revision: newer_id, published_at: later, catalogue: encode(picker)}, log: false)
+
+    on_exit(fn ->
+      :persistent_term.erase({Gems, newer_id})
+      :persistent_term.erase({Gear, staged_gear})
+      :persistent_term.erase({Gear.Picker, staged_gear})
+    end)
+
+    assert Gems.latest()[pin.patch] == newer_id
+    assert {:ok, [_ | _] = rows} = Yap.Explore.synergies(scope, empty, :current, "1", :twister, :packs)
+    assert Enum.all?(rows, &(&1.revision == pin.gems))
+    assert {:ok, first} = Draft.open(scope, "Shadow", tree.revision)
+    assert {first.gem_revision, first.gear_revision} == {pin.gems, pin.gear}
+    old = Repo.get!(Gear.Snapshot, pin.gear)
+    equipment = Map.merge(gear, %{"revision" => staged_gear, "repoe_revision" => repoe})
+
+    Repo.insert!(
+      %{old | revision: staged_gear, repoe_revision: repoe, published_at: later, catalogue: encode(equipment)},
+      log: false
+    )
+
+    assert Gear.latest()[pin.patch] == staged_gear
+    assert {:ok, second} = Draft.open(scope, "Shadow", tree.revision)
+    assert {second.gem_revision, second.gear_revision} == {pin.gems, pin.gear}
+    plan = %{"id" => Ecto.UUID.generate(), "version" => tree.version, "gem_revision" => pin.gems}
+    assert Yap.Explore.Collection.revision_for(scope, Ecto.UUID.generate(), plan) == pin.gear
+    assert {:ok, _} = Draft.load(scope, second)
+  end
+
+  @link "Metadata/Items/Gem/SkillGemHolyflameLink"
+
+  defp same_patch do
+    {base, tree, _, _, _} = data = sample()
+    {pin, _, gems, gear, scaling} = candidate(data, base.patch)
+    pin = %{pin | tree: base.tree}
+    install_pair(pin, gems, gear, ~U[2030-06-01 01:00:00Z])
+
+    on_exit(fn ->
+      :persistent_term.erase({Release, Rules.version(), base.patch, base.tree, pin.gems, base.gear})
+      :persistent_term.erase({Release, Rules.version(), base.patch, base.tree, base.gems, pin.gear})
+    end)
+
+    {base, pin, tree, scaling}
+  end
+
+  defp with_gear(tree, revision) do
+    Plan.new(tree, "Sorceress", false)
+    |> Map.merge(%{"gear_revision" => revision, "gear" => %{"ring1" => %{"item" => ring(), "stats" => []}}})
+  end
+
+  defp changed_link(scaling) do
+    put_in(scaling, [@link, "effects", Access.at(0), "active_skill", "description"], "Affects the player instead")
+  end
+
+  test "a first visit waits for complete scaling before selecting a new gear and gem pair" do
+    {base, pin, tree, scaling} = same_patch()
+    scope = user_scope_fixture()
+    assert hd(Gear.pairs(base.patch)) == {pin.gear, pin.gems}
+    assert workspace(scope, Plan.new(tree, "Sorceress", false)).revision == base.gear
+    Scaling.install!(pin.gems, scaling)
+    assert workspace(scope, Plan.new(tree, "Sorceress", false)).revision == pin.gear
+  end
+
+  test "independently pinned gear and sockets retain both reviews on a cold server in either order" do
+    {base, pin, tree, scaling} = same_patch()
+    scope = user_scope_fixture()
+
+    older = with_gear(tree, base.gear)
+    skills = [%{"id" => "SkillGemSpark", "set" => "all", "supports" => []}]
+    newer_gems = workspace(scope, Map.merge(older, %{"gem_revision" => pin.gems, "skills" => skills}))
+    assert {:error, :invalid} = Calculations.prepare_saved(newer_gems, :current, "1")
+    Scaling.install!(pin.gems, changed_link(scaling))
+
+    newer_gear =
+      workspace(scope, Map.merge(with_gear(tree, pin.gear), %{"gem_revision" => base.gems, "skills" => skills}))
+
+    for ws <- [newer_gems, newer_gear] do
+      forget_pair(pin)
+      assert {:ok, input} = Calculations.prepare_saved(ws, :current, "1")
+      assert input.gear_revision == ws.revision
+      assert input.scaling_revision == ws.plan["gem_revision"]
+      assert Release.bound?(input.gear, base.tree, input.scaling_revision)
+      assert [%{id: spark}] = input.skills
+      assert input.scaling[spark]
+      assert {:ok, swap} = Calculations.with_equipment(input, %{level: 100, items: %{"helmet" => item("unique:510")}})
+      refute swap.equipment.items["helmet"].reviewed
+      refute swap.scaling[@link]
+    end
+
+    # A mixed pair cannot change decisions for either original catalogue.
+    rolls = %{"all" => 10, "elemental_resistances" => 11}
+    action = {:save, nil, item("unique:510", rolls), "helmet", :current, "1"}
+    assert {:ok, saved} = Explore.change(scope, newer_gems, action)
+    instance = saved.slots["helmet"]
+    assert {:ok, input} = Calculations.prepare_saved(saved, :current, "1")
+    assert input.equipment.items["helmet"].values == %{}
+    assert {:ok, updated} = Explore.change(scope, saved, {:level, 95})
+    assert {:ok, reopened} = Explore.open(scope, updated.plan["id"])
+    assert %{"rolls" => %{}, measured: ^rolls, excluded: ^rolls} = reopened.items[instance]
+    original_ws = workspace(scope, Map.put(older, "id", Ecto.UUID.generate()))
+    assert original_ws.items[instance]["rolls"] == rolls
+    refute Map.has_key?(original_ws.items[instance], :measured)
+
+    assert {:ok, original} = Release.fetch(tree, base.gear, base.gems)
+    assert {:ok, latest} = Release.fetch(tree, pin.gear, pin.gems)
+    assert Release.item?(original, original["uniques"]["510"])
+    refute Release.item?(latest, latest["uniques"]["510"])
+  end
+
+  test "equivalent gear uses the same checked grant for direct and hypothetical equipment" do
+    {_, pin, tree, scaling} = same_patch()
+    Scaling.install!(pin.gems, Map.take(scaling, [@link]))
+    gear = %{level: 100, items: %{"helmet" => item("unique:510")}}
+    plan = with_gear(tree, pin.gear)
+    assert {:ok, direct} = Calculations.prepare(plan, pin.gear, equipment: gear)
+    assert direct.scaling[@link]
+    assert {:ok, empty} = Calculations.prepare(plan, pin.gear)
+    assert {:ok, swap} = Calculations.with_equipment(empty, gear)
+    assert swap.scaling[@link] == direct.scaling[@link]
+  end
+
+  test "withholding a unique preserves its saved measurements without applying invalid fields" do
+    {_, pin, tree, scaling} = same_patch()
+    scope = user_scope_fixture()
+    ws = workspace(scope, with_gear(tree, pin.gear))
+    rolls = %{"all" => 10, "elemental_resistances" => 11}
+    assert {:ok, saved} = Explore.change(scope, ws, {:save, nil, item("unique:510", rolls), "helmet", :current, "1"})
+    Scaling.install!(pin.gems, changed_link(scaling))
+    assert {:ok, checked} = Release.fetch(tree, pin.gear, pin.gems)
+    refute Release.item?(checked, checked["uniques"]["510"])
+    assert {:ok, reopened} = Explore.open(scope, saved.plan["id"])
+    id = reopened.slots["helmet"]
+    assert %{"rolls" => %{}, measured: ^rolls, excluded: ^rolls} = reopened.items[id]
+    assert {:ok, input} = Calculations.prepare_saved(reopened, :current, "1")
+    assert input.equipment.items["helmet"].values == %{}
+    assert {:ok, updated} = Explore.change(scope, reopened, {:level, 95})
+    assert updated.items[id].measured == rolls
+  end
+
+  test "a compatible refresh can change packaging without changing a build's pinned sockets" do
+    {pin, tree, _, gear, _} = sample()
+
+    later =
+      Map.merge(gear, %{
+        "version" => "1.0.1.3",
+        "revision" => String.duplicate("af", 32),
+        "repoe_revision" => String.duplicate("ba", 20)
+      })
+
+    assert {:ok, reviewed} = Release.bind(tree, later, pin.gems)
+    assert Release.bound?(reviewed, pin.tree, pin.gems)
+    assert :error = Release.bind(tree, later, later["repoe_revision"])
+    assert :error = Release.bind(tree, put_in(later["passives"]["58170"]["stats"]["spell_damage_+%"], 80), pin.gems)
+  end
+
+  test "a broken foundation, a split revision or an unrecognized major release cannot enable the rules" do
+    data = sample()
+    {pin, tree, gems, gear, scaling} = candidate(data)
+
+    for {p, t, g, i, s} <- [
+          {%{pin | grants: pin.tree}, tree, gems, gear, scaling},
+          {pin, %{tree | version: "1.0.1"}, gems, gear, scaling},
+          {pin, put_in(tree.limits["level"], 800), gems, gear, scaling},
+          candidate(data, "2.0.1")
+        ] do
+      assert %{validation_required: true, knowledge: %{effects: effects}} = Catalogue.scan(p, t, g, i, s)
+      assert effects == %{}
+    end
+  end
+
+  defp changed_allocation do
+    {base, _, _, _, _} = data = sample()
+    {p, t, g, i, s} = candidate(data)
+    graph = Trees.asset(base.tree, :graph) |> :zlib.gunzip() |> JSON.decode!()
+    graph = Map.merge(graph, %{"revision" => p.tree, "version" => p.version, "choices" => t.choices})
+    graph = put_in(graph["nodes"]["50042"]["stats"], ["A different weapon set rule"])
+    graph = put_in(graph["choices"]["entwined"]["radius"], 126_000)
+    graph = put_in(graph["nodes"]["34463"]["grantedPassivePoints"], 15)
+    graph = put_in(graph["nodes"]["21984"]["isFree"], true)
+    graph = update_in(graph["nodes"]["51618"], &Map.delete(&1, "unlockConstraint"))
+    graph = put_in(graph["nodes"]["5571"]["stats"], ["Walk the Paths Not Taken only at level 100"])
+    at = ~U[2030-07-26 01:00:00Z]
+    install_tree(p, graph, at)
+    install_pair(p, g, i, at)
+    Scaling.install!(p.gems, s)
+    {:ok, tree} = Trees.fetch(p.tree)
+    {:ok, checked} = Release.fetch(tree, p.gear, p.gems)
+    for key <- ~w(32905 50042 34463), do: refute(Release.passive?(checked, key, tree.nodes[key]["skill"]))
+    {tree, user_scope_fixture()}
+  end
+
+  test "empty sockets becoming free and removed restrictions cannot silently enable shorter routes" do
+    {tree, scope} = changed_allocation()
+    ws = workspace(scope, Plan.new(tree, "Shadow", false))
+
+    for key <- ["21984", "51618"] do
+      goal = %Objective{ascendancy: "Shadow1", pins: %{key => true}}
+      assert {:error, :incompatible} = Explore.Routing.search(ws, :current, goal, :routes)
+    end
+
+    druid = workspace(scope, Plan.new(tree, "Druid", false))
+    goal = %Objective{ascendancy: "Druid1", pins: %{"5571" => true}}
+    assert {:error, :incompatible} = Explore.Routing.search(druid, :current, goal, :routes)
+  end
+
+  test "a held radius cannot shorten a route even without weights or an item to fit" do
+    {tree, scope} = changed_allocation()
+    ws = workspace(scope, Plan.new(tree, "Druid", false))
+    goal = %Objective{ascendancy: "Druid1", pins: %{"32905" => true, "49547" => true, "21748" => true}}
+    assert {:error, :incompatible} = Explore.Routing.search(ws, :current, goal, :routes)
+
+    assert {:ok, %{routes: [_ | _]}} =
+             Explore.Routing.search(ws, :current, %{goal | pins: Map.delete(goal.pins, "32905")}, :routes)
+  end
+
+  test "a changed point grant and a changed third set cannot enable calculations" do
+    {tree, scope} = changed_allocation()
+    build = Plan.new(tree, "Duelist", false)
+    plan = Map.merge(build, %{"allocated" => %{"34463" => true}, "ascendancy" => "Duelist1"})
+    assert {:error, :invalid} = Calculations.prepare_saved(workspace(scope, plan), :current, "1")
+
+    sets = %{"1" => %{"8478" => true}, "3" => %{"59915" => true, "32805" => true}}
+
+    plan =
+      Map.merge(plan, %{
+        "id" => Ecto.UUID.generate(),
+        "sets" => sets,
+        "allocated" => %{"34463" => true, "50042" => true}
+      })
+
+    ws = workspace(scope, plan)
+    assert {:error, :invalid} = Calculations.prepare_saved(ws, :current, "3")
+    assert Explore.sets(ws, :current) == ~w(1 2)
+  end
+
+  test "synchronization publishes a validated pin to actual character calculations and withholds changed providers" do
+    {p, t, g, i, s} = candidate(sample())
+    base = Enum.find(Catalogue.pins(), &(&1.version == "1.0.1"))
+    g = put_in(g["SkillGemShroud"]["description"], "Only after a kill")
+    g = put_in(g["SupportGemAcceleration"]["description"], "Only after a kill")
+    at = ~U[2026-12-29 12:00:00Z]
+    graph = Trees.asset(base.tree, :graph) |> :zlib.gunzip() |> JSON.decode!()
+    graph = Map.merge(graph, %{"revision" => p.tree, "version" => p.version, "choices" => t.choices})
+
+    install_tree(p, graph, at)
+    install_pair(p, g, i, at)
+
+    assert :error = Release.fetch(t, p.gear, p.gems)
+    Scaling.install!(p.gems, s)
+
+    assert {:ok, _} = Coverage.after_sync([base])
+    assert {:ok, tree} = Trees.fetch(p.tree)
+    assert {:ok, gear} = Release.fetch(tree, p.gear, p.gems)
+    assert Character.supported?(%{gear: gear})
+    refute Character.supported?(%{gear: Map.put(gear, "patch", "1.0.3")})
+    assert Map.has_key?(Scaling.fetch(p.gems, [g["SkillGemShroud"]["id"]]), g["SkillGemShroud"]["id"])
+    assert Scaling.reviewed(p.gems, [g["SkillGemShroud"]["id"]]) == %{}
+    draft = Plan.new(tree, "Shadow", false)
+    assert {:ok, input} = Calculations.prepare(draft, p.gear, equipment: %{level: 90, items: %{}})
+    assert %{ratings: ratings, revisions: %{tree: revision}} = Calculations.evaluate(input)
+    assert revision == p.tree and is_map(ratings)
+    scope = user_scope_fixture()
+    assert {:ok, start} = Draft.open(scope, "Shadow", p.tree)
+    assert {:ok, ctx} = Draft.load(scope, %{start | ascendancy: "Shadow1"})
+    idx = Index.load(ctx)
+    assert idx.facts[{:skill, "SkillGemShroud"}] == nil
+    assert idx.facts[{:skill, "SkillGemEclipse"}]
+    assert Index.load(put_in(ctx.gear.review.tree, base.tree)).facts == %{}
+    assert Index.load(put_in(ctx.gear.review.gems, base.gems)).facts == %{}
+    assert Index.load(%{ctx | gear: Map.delete(gear, :review)}).facts == %{}
+    refute Enum.any?(Discovery.suggestions(Map.put(ctx, :grants, [])), &("SkillGemShroud" in &1.skills))
+    assert {:ok, caster} = Draft.open(scope, "Sorceress", p.tree)
+    assert {:ok, caster} = Draft.load(scope, %{caster | ascendancy: "Sorceress1"})
+    caster = Map.merge(caster, %{grants: [], owned: %{}, sources: %{passives: %{}, items: %{}}})
+    assert spark = Enum.find(Directions.candidates(caster), &(&1.skills == ["SkillGemSpark"]))
+    assert {:ok, setup} = Directions.setup(caster, spark)
+    assert [%{"supports" => links}] = setup.skills
+    refute "SupportGemAcceleration" in links
+    assert "SupportGemArcaneSurge" in links
+    :persistent_term.erase({Release, Rules.version(), p.patch, p.tree, p.gems, p.gear})
+    :persistent_term.erase({Release, :skills, Rules.version(), p.gems})
+    assert {:ok, rebound} = Release.fetch(tree, p.gear, p.gems)
+    assert rebound.review == gear.review
+    assert Scaling.reviewed(p.gems, [g["SkillGemShroud"]["id"]]) == %{}
+
+    # A hold on another build must not disable an unrelated, safe direction.
+    assert {:ok, warrior} = Draft.open(scope, "Warrior", p.tree)
+    warrior = %{warrior | ascendancy: "Warrior1", scenario: :boss}
+    assert {:ok, result} = CharacterPlan.generate(scope, warrior)
+
+    assert option =
+             Enum.find(result.choices, fn c ->
+               c.encounter && Enum.any?(c.encounter.results, &(&1.key == :ground_eruption and &1.facts.opportunity))
+             end)
+
+    assert {:ok, id} = CharacterPlan.save(scope, option.draft, option, "Titan after a refresh")
+    assert {:ok, saved} = Yap.Explore.open(scope, id)
+    assert {saved.plan["revision"], saved.plan["gem_revision"], saved.revision} == {p.tree, p.gems, p.gear}
+  end
+
+  defp install_tree(p, graph, at) do
+    Repo.insert!(%Trees.Snapshot{
+      revision: p.tree,
+      version: p.version,
+      published_at: at,
+      graph: encode(graph),
+      skills: <<1>>
+    })
+
+    on_exit(fn -> :persistent_term.erase({Trees, :planner, 3, p.tree}) end)
+  end
+
+  defp install_pair(p, g, i, at) do
+    Repo.insert!(%Gems.Snapshot{
+      revision: p.gems,
+      version: p.version,
+      patch: p.patch,
+      published_at: at,
+      catalogue: encode(%{"revision" => p.gems, "gems" => g, "patch" => p.patch})
+    })
+
+    Repo.insert!(%Gear.Snapshot{
+      revision: p.gear,
+      version: p.version,
+      patch: p.patch,
+      repoe_revision: p.gems,
+      pob_revision: p.supplement,
+      pob_published_at: at,
+      published_at: at,
+      format: 1,
+      image_sources: encode(%{}),
+      catalogue: encode(i)
+    })
+
+    on_exit(fn ->
+      forget_pair(p)
+      :persistent_term.erase({Gear, p.gear})
+      :persistent_term.erase({Gear.Picker, p.gear})
+      :persistent_term.erase({Yap.Explore.CharacterPlan.Style, Rules.version(), p.gems})
+      :persistent_term.erase({Gems, p.gems})
+      :persistent_term.erase({Scaling, :descriptions, p.gems})
+    end)
+  end
+
+  defp forget_pair(p) do
+    :persistent_term.erase({Release, Rules.version(), p.patch, p.tree, p.gems, p.gear})
+    :persistent_term.erase({Release, :skills, Rules.version(), p.gems})
+    :persistent_term.erase({Release, :items, Rules.version(), p.gear})
+  end
+
+  defp encode(data), do: data |> JSON.encode!() |> :zlib.gzip()
+end

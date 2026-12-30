@@ -49,6 +49,12 @@ defmodule Yap.Calculations.Mechanics.Conversion do
     for %{"id" => @prefix <> _ = key} <- Values.primary(main)["static"]["stats"] || [], do: key
   end
 
+  def inputs(%Facts{category: :conversion, damage: %{conversion: %{scope: :primary_hit, to: type}}}) do
+    [@prefix <> Atom.to_string(type)]
+  end
+
+  def inputs(_), do: []
+
   def primary(%{"active_skill" => %{"types" => types}} = main) when is_list(types) do
     with true <- "Attack" in types and "Hit" in types and "Triggered" not in types,
          [key] <- fields(main),

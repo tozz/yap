@@ -7,6 +7,7 @@ defmodule Yap.Explore do
   alias Yap.{Builds, Calculations, Gems, Repo, Trees}
   alias Yap.Builds.{Build, Plan}
   alias Yap.Calculations.{Equipment, Interactions}
+  alias Yap.Calculations.Mechanics.Release
 
   alias Yap.Explore.{
     Availability,
@@ -73,7 +74,7 @@ defmodule Yap.Explore do
       plan: Plan.without_notes(plan),
       goals: goals,
       availability: Availability.restore(picker, goals.data["availability"]),
-      items: collection.items,
+      items: Collection.items_for_plan(collection, plan),
       uses: Enum.frequencies(uses),
       slots: loadout["slots"] || %{},
       level: loadout["level"] || 100,
@@ -92,7 +93,14 @@ defmodule Yap.Explore do
   def sets(workspace, at) do
     with %{} = state <- snapshot(workspace, at),
          {:ok, tree} <- Trees.fetch(workspace.plan["revision"]) do
-      if Map.has_key?(state["allocated"], tree.choices["manifold"]), do: ~w(1 2 3), else: ~w(1 2)
+      with key <- tree.choices["manifold"],
+           true <- Map.has_key?(state["allocated"], key),
+           {:ok, gear} <- Release.fetch(tree, workspace.revision, workspace.plan["gem_revision"]),
+           true <- Release.passive?(gear, key, tree.nodes[key]["skill"]) do
+        ~w(1 2 3)
+      else
+        _ -> ~w(1 2)
+      end
     else
       _ -> []
     end

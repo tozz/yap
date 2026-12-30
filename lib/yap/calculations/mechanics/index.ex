@@ -5,13 +5,11 @@ defmodule Yap.Calculations.Mechanics.Index do
   never a promise of ownership, valid sockets, a budget or a combat score.
   """
   alias Yap.Calculations.{Objective, Passives, Profiles}
-  alias Yap.Calculations.Mechanics.{Facts, Knowledge, Passive, Support}
+  alias Yap.Calculations.Mechanics.{Facts, Knowledge, Passive, Release, Slams, Support}
   alias Yap.{GameData, Gems}
   alias Yap.Gems.Scaling
 
   defstruct [:revision, :patch, :knowledge, facts: %{}, providers: %{}, changed: []]
-
-  defdelegate reviewed?(patch), to: Knowledge
 
   def load(%{tree: tree, gear: gear, draft: d, gems: gems} = ctx) do
     patch = GameData.patch(tree.version)
@@ -20,17 +18,18 @@ defmodule Yap.Calculations.Mechanics.Index do
 
     with true <- d.version == tree.version and d.revision == tree.revision,
          true <- d.gear_revision == gear["revision"] and gear["patch"] == patch,
+         true <- Release.bound?(gear, tree.revision, gem_revision),
          true <- is_map_key(tree.classes, d.class),
          {:ok, %{"revision" => ^gem_revision, "patch" => ^patch, "gems" => ^gems}} <- Gems.fetch(gem_revision) do
       entries = passives(ctx)
       uniques = profiles(gear)
 
-      keys = Facts.gem_keys() ++ Facts.spell_keys(ctx.gems) ++ Support.keys()
+      keys = Facts.gem_keys() ++ Facts.spell_keys(ctx.gems) ++ Slams.keys(ctx.gems) ++ Support.keys()
       ids = for key <- keys, id = ctx.gems[key]["id"], do: id
 
       grants = Enum.flat_map(uniques, & &1.grants) ++ Passives.granted_skills(entries)
-      scaling = Scaling.fetch(d.gem_revision, Enum.uniq(ids ++ grants))
-      compile(revision, patch, ctx.gems, entries, uniques, scaling)
+      scaling = Scaling.reviewed(d.gem_revision, Enum.uniq(ids ++ grants))
+      compile(revision, patch, ctx.gems, entries, uniques, scaling, gear)
     else
       _ -> %__MODULE__{revision: revision}
     end
@@ -39,22 +38,24 @@ defmodule Yap.Calculations.Mechanics.Index do
   defp passives(%{tree: tree, gear: gear, draft: d}) do
     character = tree.classes[d.class]
     branch = Objective.branch(character, d.ascendancy)
+    nodes = Map.new(passive_keys(tree, character, branch), &{&1, true})
+    {entries, _} = Passives.resolve(tree, gear, character, d.ascendancy, nodes)
+    entries
+  end
+
+  @doc false
+  def passive_keys(tree, character, branch) do
     pool = branch["base"] || branch["id"]
 
     keys = MapSet.new(Facts.passive_keys())
     overrides = Map.merge(character["overrides"], branch["overrides"] || %{})
 
-    nodes =
-      for {key, node} <- tree.nodes,
-          key in keys or Passive.candidate?((overrides[key] || node)["id"]),
-          node["ascendancyId"] in [nil, pool],
-          Facts.grant_socket?(key, node),
-          Objective.available?(tree, key, pool, d.ascendancy),
-          into: %{},
-          do: {key, true}
-
-    {entries, _} = Passives.resolve(tree, gear, character, d.ascendancy, nodes)
-    entries
+    for {key, node} <- tree.nodes,
+        key in keys or Passive.candidate?((overrides[key] || node)["id"]),
+        node["ascendancyId"] in [nil, pool],
+        Facts.grant_socket?(key, node),
+        Objective.available?(tree, key, pool, branch["id"]),
+        do: key
   end
 
   @doc false
@@ -81,8 +82,8 @@ defmodule Yap.Calculations.Mechanics.Index do
   end
 
   @doc false
-  def compile(revision, patch, gems, entries, uniques, scaling) do
-    knowledge = Knowledge.compile(revision, patch, gems, entries, uniques, scaling)
+  def compile(revision, patch, gems, entries, uniques, scaling, gear \\ nil) do
+    knowledge = Knowledge.compile(revision, patch, gems, entries, uniques, scaling, gear)
     graph = new(Knowledge.interactions(knowledge))
     %{graph | revision: revision, patch: patch, knowledge: knowledge, changed: knowledge.changed}
   end
@@ -135,13 +136,16 @@ defmodule Yap.Calculations.Mechanics.Index do
   The caller supplies no skill names, recipe IDs, or desired effects.
   """
   def connections(index, kind, opts \\ []) do
+    for path <- chains(index, opts), Enum.any?(path, &match?(%{source: {^kind, _}}, &1)), do: path
+  end
+
+  @doc "All multi-provider paths, before asking whether an Ascendancy can improve them."
+  def chains(index, opts \\ []) do
     index.providers
     |> Map.keys()
     |> Enum.sort()
     |> Enum.flat_map(&paths(index, &1, opts))
-    |> Enum.filter(fn steps ->
-      length(steps) > 1 and Enum.any?(steps, &match?(%{source: {^kind, _}}, &1))
-    end)
+    |> Enum.filter(&(length(&1) > 1))
     |> Enum.uniq_by(fn steps -> Enum.map(steps, & &1.source) end)
   end
 

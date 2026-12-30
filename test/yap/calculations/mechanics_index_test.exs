@@ -18,6 +18,66 @@ defmodule Yap.Calculations.MechanicsIndexTest do
     for steps <- Index.paths(index, goal, opts), do: Enum.map(steps, & &1.name)
   end
 
+  test "a support bridges a staged player hit and a proxy with no recipe or suggested links" do
+    for version <- ~w(1.0.0c 1.0.1) do
+      ctx = context("Warrior", "Warrior1", version)
+      host = "SkillGemSuperchargedSlam"
+      bridge = "SupportGemJaggedGroundTwo"
+      totem = "SkillGemShockwaveTotem"
+      gems = Map.take(ctx.gems, [host, bridge, totem])
+      refute bridge in gems[host]["recommended"]
+      refute host in Facts.gem_keys()
+      refute bridge in Facts.gem_keys()
+      scaling = Gems.Scaling.fetch(ctx.draft.gem_revision, Enum.map(gems, fn {_, gem} -> gem["id"] end))
+
+      read = fn picker, data ->
+        Index.compile(nil, ctx.gear["patch"], picker, %{}, [], data)
+      end
+
+      index = read.(gems, scaling)
+      assert [[a, b, c]] = Index.paths(index, :ground_eruption)
+      assert [{:skill, host}, {:support, bridge}, {:skill, totem}] == Enum.map([a, b, c], & &1.source)
+      assert a.produces == [:self_slam, :aftershock]
+      assert b.triggers == [:aftershock]
+      assert c.owner == :totem and c.triggers == [:totem_slam]
+      for step <- [a, b, c], do: assert(Index.paths(index, :ground_eruption, excluded: [step.source]) == [])
+      assert Index.paths(index, :ground_eruption, blocked: [:aftershock]) == []
+      assert Index.paths(index, :ground_eruption, blocked: [:jagged_ground]) == []
+
+      # Use the same evidence under new public keys. This isolates the
+      # reader from the patch gate, which holds newly shipped identities.
+      {picker, inputs} =
+        for {old, new} <- [{host, "SkillGemTest"}, {bridge, "SupportGemTest"}], reduce: {gems, scaling} do
+          {picker, inputs} ->
+            {gem, picker} = Map.pop!(picker, old)
+            id = "Metadata/Items/Gems/" <> new
+            {Map.put(picker, new, Map.put(gem, "id", id)), Map.put(inputs, id, inputs[gem["id"]])}
+        end
+
+      assert [[%{source: {:skill, "SkillGemTest"}}, %{source: {:support, "SupportGemTest"}}, _]] =
+               Index.paths(read.(picker, inputs), :ground_eruption)
+
+      cutoff =
+        update_in(
+          scaling,
+          [gems[host]["id"], "effects", Access.at(0), "stat_sets", Access.at(0), "static", "stat_text"],
+          fn lines ->
+            Map.new(lines, fn {key, value} -> {key, String.replace(value, "ends 1 second", "ends 9 seconds")} end)
+          end
+        )
+
+      for changed <- [
+            cutoff,
+            put_in(scaling, [gems[host]["id"], "effects", Access.at(0), "stat_sets", Access.at(1), "label"], ["Impact"]),
+            put_in(scaling, [gems[host]["id"], "effects", Access.at(0), "active_skill", "is_manually_casted"], false),
+            put_in(scaling, [gems[bridge]["id"], "effects", Access.at(0), "support_gem", "excluded_types"], []),
+            put_in(scaling, [gems[totem]["id"], "effects", Access.at(1), "active_skill", "is_manually_casted"], true)
+          ] do
+        assert Index.paths(read.(gems, changed), :ground_eruption) == []
+      end
+    end
+  end
+
   test "discover from the two individual records alone with no recipes or pairing hints" do
     for version <- ~w(1.0.0c 1.0.1) do
       ctx = context("Druid", "Druid2", version)

@@ -207,7 +207,7 @@ The [Viper Strike calculation](lib/yap/calculations/viper.ex) separates the [ini
 
 These are non-critical, pre-mitigation estimates from the entered weapon, pinned skill data and reviewed effects. Coverage includes Deadly Poison I and II, Swift Affliction I and II, Escalating Poison, Heft, Brutality I and II, and the Pure Brutality restriction. The report flags other supports. It excludes gem quality and requirements, added damage on other items, hit frequency, sustained DPS, reservation costs and crafting.
 
-The [reviewed profiles](lib/yap/calculations/profiles.ex) match exact game identities, bases and effects for specific patches. Sync logs changed profiles and leaves them unverified. Run `Yap.Calculations.Profiles.pending(catalogue)` on any stored revision to see what requires review. Keep earlier contracts when reviewing a new revision. Unreviewed item text never becomes executable rules.
+The [reviewed profiles](lib/yap/calculations/profiles.ex) match exact game identities, bases and effects. Sync logs changes and [validates the installed data](docs/explore-mechanics.md#reviewing-an-export). Run `mix yap.mechanics.coverage --json --details` to see which sources are held for review. Keep earlier contracts when reviewing a new revision. Unreviewed item text never becomes executable rules.
 
 ### Improve the selected build
 
@@ -235,7 +235,9 @@ To try the [Poison Assassin example](test/yap/explore/upgrades_test.exs), equip 
 
 ### Plan a character
 
-Explore can [discover connected mechanics](docs/explore-mechanics.md) from the installed game data. For example, try **Witch → Blood Mage → Spellcasting** with no required skills or items. Compare curse activation and the conditions for the two triggers in **Combat check**. Run `mix yap.mechanics.coverage` to see which effects Explore can recognize, calculate, recommend or check in combat. Use `--gaps` for repeated unknown stats and `--json --details` for individual sources and changes since the preceding export. See [the server’s coverage definitions](docs/explore-mechanics.md#what-each-effect-can-do).
+Explore can [discover connected mechanics](docs/explore-mechanics.md) from the installed game data. For example, try **Witch → Blood Mage → Spellcasting** with no required skills or items. Compare curse activation and the conditions for the two triggers in **Combat check**. Or try **Warrior → Titan → Area attacks** and [compare two mace setups that let a totem use fresh Jagged Ground](docs/explore-interactions.md#titan-and-jagged-ground).
+
+Run `mix yap.mechanics.coverage` to see which effects Explore can recognize, calculate, recommend or check in combat. Use `--queue` for outstanding work including partially covered sources, `--gaps` for common unknown stats on unmapped sources and `--json --details` for individual effects and changes since the preceding export. See [the server’s coverage definitions](docs/explore-mechanics.md#what-each-effect-can-do).
 
 Sign in and choose **My builds → Plan a character**, or select a class and tree version in the class picker. Choose an Ascendancy and play style. Pick a weapon and form or let YAP choose. Refine the search with a preferred damage type, encounter, required skills, passives or priorities. Compare set I trees, links and Gear targets. Save a direction as a new private build, with or without suggested milestones.
 

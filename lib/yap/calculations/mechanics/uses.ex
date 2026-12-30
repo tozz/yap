@@ -27,7 +27,8 @@ defmodule Yap.Calculations.Mechanics.Uses do
     suppress_regeneration: :self_cast_curse,
     extra_knives: :extra_knives,
     linked_fire: :linked_fire,
-    illusion: :illusion
+    illusion: :illusion,
+    ground_eruption: :ground_eruption
   }
 
   def direction(path) do
@@ -35,8 +36,14 @@ defmodule Yap.Calculations.Mechanics.Uses do
 
     if Enum.all?(path, &(:recommend in &1.capabilities)) do
       case Enum.find_value(finish.produces, &@endpoints[&1]) do
-        :extra_knives -> if Enum.any?(path, &(:eclipse in &1.produces)), do: :extra_knives
-        role -> role
+        :extra_knives ->
+          if Enum.any?(path, &(:eclipse in &1.produces)), do: :extra_knives
+
+        :ground_eruption ->
+          if Enum.any?(path, &(:aftershock in &1.requires)), do: :ground_eruption
+
+        role ->
+          role
       end
     end
   end
@@ -44,7 +51,7 @@ defmodule Yap.Calculations.Mechanics.Uses do
   @planning ~w(self_cast_curse sanguimancy curse_zone witchtoad doom_blast faster_curse instant_curse
     darkness_gain attack_from_stealth eclipse darkness_on_stealth glory_on_kill pin_buildup
     ally_attack companion_strength sprint_self_hit
-    predators_mark mark_activation active_volcano extra_eruption jagged_ground ground_eruption
+    predators_mark mark_activation active_volcano extra_eruption jagged_ground self_slam aftershock_chance additional_slam_aftershock
     travelling_frostbolt remote_nova chaos_debuff totem_projectile
     lightning_rod rod_burst whirlwind empowered_twister poison_hit ordinary_poison_stacks
     necrotic_conversion necrotic_spread stronger_poison all_damage_poison single_poison
@@ -54,10 +61,12 @@ defmodule Yap.Calculations.Mechanics.Uses do
     instant_curse darkness_gain attack_from_stealth eclipse darkness_on_stealth glory_on_kill
     extra_knives ally_attack linked_fire companion_strength sprint_self_hit illusion
     physical_reduction mana_pickup mana_defence poison_hit ordinary_poison_stacks stronger_poison
-    all_damage_poison single_poison)a
+    all_damage_poison single_poison aftershock ground_eruption additional_slam_aftershock)a
 
   def interaction(%{produces: events, conditions: conditions}) do
-    encounter = Enum.any?(events, &(&1 in @encounter))
+    encounter =
+      Enum.any?(events, &(&1 in @encounter)) or
+        (:linked_to_slam in conditions and :jagged_ground in events)
 
     plan =
       Enum.any?(events, &(&1 in @planning)) and not (:doom_blast in events and :kill in conditions) and

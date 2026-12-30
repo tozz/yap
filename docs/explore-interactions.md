@@ -10,6 +10,14 @@ Open **Combat check** on a generated direction or under **Explore → Equipment*
 
 Use **Adjust assumptions** to change one thing at a time. Values such as attack rate, maximum Mana and pickup delay are examples you can replace with observations. When you switch encounters, YAP remembers your inputs for this setup. Only the fields shown in each encounter affect its results. **Reset assumptions** clears the inputs for all three encounters. If you edit equipment or the build in another tab, reload Explore or generate a fresh direction before comparing again. Saving a direction retains its Gear targets. Only owned copies are equipped in the private workspace.
 
+## Titan and Jagged Ground
+
+1. Plan **Warrior → Titan → Area attacks** or **Melee** with the remaining preferences blank. Find the direction that places Shockwave Totem, then channels Supercharged Slam with Tectonic Ground. The support belongs on the player's attack. The totem needs a patch to use.
+2. In **Combat check**, adjust the totem’s age when channelling starts, channel time, wait for the first patch and time until a totem slam lands on it. The default wait adds the exported release animation to the Aftershock delay. Replace that estimate if you observe a different interval. The check assumes a stored stage, a living totem and a target inside the patch.
+3. Delay the hit until the patch expires or start with an older totem. Either can close the opportunity. Compare the placement and linked channel costs with your starting pools. The check uses full pools and no recovery. It counts at most one possible eruption. Earthbreaker can add an Aftershock by chance. The check relies only on the staged release.
+4. Compare the ordinary mace with **Hrimnor’s Hymn**. The unique adds one Aftershock to a slam you use yourself. It does not change the totem or guarantee a second hit. Exclude it, or use solo self-found without owning it, and the ordinary setup remains available.
+5. Mountain Splitter applies on every third eligible slam and excludes slams that create fissures. Crushing Impacts needs a hit that can Heavy Stun. Linking Brink or Pin to the only attack removes that justification. Another eligible hit can restore it.
+
 ## Physical and poison Assassin
 
 1. Plan **Shadow → Assassin → Whirling Blades**. Compare **From Stealth** with **Charge Eclipse**. [Shroud and other Stealth sources](https://poe2db.tw/us/Stealth) allow an ambush. The knife count is a ceiling. Positioning determines how many actually hit.

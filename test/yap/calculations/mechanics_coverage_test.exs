@@ -10,6 +10,21 @@ defmodule Yap.Calculations.MechanicsCoverageTest do
     previous = Catalogue.load(pin("1.0.0c"))
     assert current.pending == []
     assert previous.pending == []
+
+    for snapshot <- [previous, current] do
+      assert [
+               %{
+                 subject: :life_recoup,
+                 triggers: [:hit_damage_taken],
+                 conditions: [:hit_damage_taken],
+                 timing: %{duration_ms: 8_000},
+                 modifies: %{life_recoup: 4},
+                 capabilities: [:recognize]
+               }
+             ] =
+               snapshot.knowledge.effects[{:passive, "23822"}]
+    end
+
     assert current.records[{:override, "Druid/12462"}].status == :numeric
     assert current.records[{:unique, "unique:97"}].status == :indexed
     assert current.records[{:ascendancy, "38813"}].status == :indexed
@@ -20,6 +35,8 @@ defmodule Yap.Calculations.MechanicsCoverageTest do
     assert report.drift == []
     # Potent Incantation lost its cast speed penalty. The new, conditional
     # low-mana bonus is recognized but cannot be priced on every cast.
+    {cost, traps} = Enum.split_with(report.regressions, &(&1.key == "19125"))
+
     assert [
              %{
                key: "19125",
@@ -29,7 +46,24 @@ defmodule Yap.Calculations.MechanicsCoverageTest do
                lost_effects: [%{category: :modifier, subject: :cast_speed, lost: [:recognize, :calculate]}]
              }
            ] =
-             report.regressions
+             cost
+
+    {changed, traps} = Enum.split_with(traps, &(&1.kind == :skill))
+    # The cone was replaced by projectiles. Their 4s duration and freeze
+    # restriction belong to the new part, not the original explosion.
+    assert [%{key: "SkillGemConcussiveTrap", lost: [], lost_effects: lost}] = changed
+    assert Enum.any?(lost, &(&1[:subject] == :duration_ms))
+    assert Enum.any?(lost, &(&1[:prevents] == [:freeze]))
+    current_part = Enum.find(report.records, &(&1.key == "SkillGemConcussiveTrap"))
+    assert Enum.any?(current_part.effects, &(&1[:subject] == :projectiles))
+    assert Enum.map(traps, & &1.key) == ~w(33964 64295)
+
+    for trap <- traps do
+      assert [%{subject: :cooldown_recovery, conditions: [:throw_trap], lost: [:recognize]}] = trap.lost_effects
+
+      assert [%{subject: :detonation_time, conditions: [:traps]}] =
+               Enum.find(report.records, &(&1.kind == :passive and &1.key == trap.key)).effects
+    end
 
     socket = Enum.find(report.records, &(&1.kind == :passive and &1.key == "19125"))
 
@@ -613,7 +647,13 @@ defmodule Yap.Calculations.MechanicsCoverageTest do
              Enum.find(report.regressions, &(&1.key == "SkillGemEscapeShot"))
 
     row = Enum.find(report.records, &(&1.key == "SkillGemEscapeShot"))
-    assert [%{conversion: conversion}] = row.effects
+    assert [%{conversion: conversion}] = Enum.filter(row.effects, &Map.has_key?(&1, :conversion))
+
+    for other <- row.effects, not Map.has_key?(other, :conversion) do
+      assert other.category == :observation
+      assert other.capabilities == [:recognize]
+    end
+
     assert conversion == %{from: :physical, to: :fire, scope: :primary_hit}
 
     for lost <- report.regressions do

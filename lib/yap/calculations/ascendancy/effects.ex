@@ -7,7 +7,7 @@ defmodule Yap.Calculations.Ascendancy.Effects do
   alias Yap.Calculations.{Grants, Passives, Report, Requirements, Rules, SkillRole}
   alias Yap.Calculations.Ascendancy.Notables
   alias Yap.Calculations.Interactions.Context
-  alias Yap.Calculations.Mechanics.{Facts, Index, Knowledge}
+  alias Yap.Calculations.Mechanics.{Facts, Knowledge}
   alias Yap.Gear.Equipment
   alias Yap.Calculations.Synergies.{Checks, Hit}
   alias Yap.Gems.Scaling
@@ -17,7 +17,7 @@ defmodule Yap.Calculations.Ascendancy.Effects do
     character = tree.classes[request.class]
     {fixed, _} = Passives.resolve(tree, input.gear, character, asc, required)
     {totals, _, _} = Rules.passives(%{input | passives: fixed})
-    grants = Scaling.fetch(input.scaling_revision, Passives.granted_skills(entries))
+    grants = Scaling.for_build(input.gear, input.scaling_revision, Passives.granted_skills(entries))
     input = put_in(input.equipment.level, request.goal.level || input.equipment.level)
     input = %{input | ascendancy: asc}
     # Empty hands leave the intended weapon open. A selected item that
@@ -29,7 +29,7 @@ defmodule Yap.Calculations.Ascendancy.Effects do
     for {key, rank, stat, reason} <- Notables.reasons(asc, use),
         is_integer(rank) and rank > 0,
         source = entries[key] && entries[key].source,
-        evidenced?(key, entries[key], stat, entries, grants, input.gear["patch"]),
+        evidenced?(key, entries[key], stat, entries, grants, input.gear),
         usable?(source, grants, input, totals),
         into: %{} do
       {key, %{key: key, rank: rank, name: entries[key].name, reason: reason}}
@@ -55,8 +55,8 @@ defmodule Yap.Calculations.Ascendancy.Effects do
         |> Grants.display_name(entry.name)
 
       reason =
-        if Index.reviewed?(input.gear["patch"]) and prerequisites?(key, input.passives) do
-          detail(key, reasons, entry, input.scaling, input.gear["patch"])
+        if Yap.Calculations.Character.supported?(input) and prerequisites?(key, input.passives) do
+          detail(key, reasons, entry, input.scaling, input.gear)
         end
 
       guidance = reason || if(grant && name, do: "Grants #{name}. Check its conditions before use.")
@@ -65,18 +65,20 @@ defmodule Yap.Calculations.Ascendancy.Effects do
   end
 
   @doc "Check the data behind a recommendation without assuming a play style."
-  def evidenced?(key, entry, proof, entries, scaling, patch) do
-    prerequisites?(key, entries) and verified?(entry, proof, scaling, patch)
+  def evidenced?(key, entry, proof, entries, scaling, gear) do
+    prerequisites?(key, entries) and verified?(entry, proof, scaling, gear)
   end
 
-  defp prerequisites?("28745", entries) do
-    mechanic?("62523", entries["62523"], %{}, nil)
+  # Both the planner and release validation must check the same providers.
+  def prerequisites("28745"), do: ["62523"]
+  def prerequisites(_), do: []
+
+  defp prerequisites?(key, entries) do
+    Enum.all?(prerequisites(key), &mechanic?(&1, entries[&1], %{}, nil))
   end
 
-  defp prerequisites?(_, _), do: true
-
-  defp detail(key, _, entry, scaling, patch) when key in ["22050", "8415", "52006", "30233", "38813"] do
-    if mechanic?(key, entry, scaling, patch) do
+  defp detail(key, _, entry, scaling, gear) when key in ["22050", "8415", "52006", "30233", "38813"] do
+    if mechanic?(key, entry, scaling, gear) do
       case key do
         "22050" ->
           "An ordinary poison must expire before another can apply. It can return as Necrotic Poison."
@@ -96,21 +98,21 @@ defmodule Yap.Calculations.Ascendancy.Effects do
     end
   end
 
-  defp detail(key, reasons, entry, scaling, patch) do
+  defp detail(key, reasons, entry, scaling, gear) do
     case List.keyfind(reasons, key, 0) do
       {_, rank, stat, reason} when is_integer(rank) and rank > 0 ->
-        if verified?(entry, stat, scaling, patch), do: reason
+        if verified?(entry, stat, scaling, gear), do: reason
 
       _ ->
         nil
     end
   end
 
-  defp mechanic?(key, entry, scaling, patch) do
-    not is_nil(Facts.passive(key, entry, :ascendancy, scaling, patch))
+  defp mechanic?(key, entry, scaling, gear) do
+    not is_nil(Facts.passive(key, entry, :ascendancy, scaling, gear))
   end
 
-  defp verified?(entry, {:mechanic, key}, grants, patch), do: mechanic?(key, entry, grants, patch)
+  defp verified?(entry, {:mechanic, key}, grants, gear), do: mechanic?(key, entry, grants, gear)
 
   defp verified?(entry, {:grant, effect}, grants, _) do
     origin = entry.source["granted_skill"]
@@ -125,6 +127,9 @@ defmodule Yap.Calculations.Ascendancy.Effects do
         false
     end
   end
+
+  defp verified?(entry, stats, _, _) when is_map(stats),
+    do: Enum.all?(stats, fn {stat, value} -> entry.source["stats"][stat] == value end)
 
   defp verified?(entry, {stat, value}, _, _), do: entry.source["stats"][stat] == value
 
@@ -176,6 +181,7 @@ defmodule Yap.Calculations.Ascendancy.Effects do
       projectile: has?(attacks, "Projectile") or has?(attacks, "CrossbowAmmoSkill"),
       melee: has?(attacks, "Melee"),
       slam: has?(attacks, "Slam"),
+      non_fissure_slam: Enum.any?(attacks, &("Slam" in &1 and "CreatesFissure" not in &1)),
       spell: has?(player, "Spell"),
       spell_hit:
         has?(hits, "Spell") or (input.ascendancy == "Witch2" and SkillRole.curse_hit?(input, totals, scenario)),
@@ -203,6 +209,7 @@ defmodule Yap.Calculations.Ascendancy.Effects do
       es: Map.get(totals, :no_shield, 0) <= 0 and Map.get(totals, :shield_to_mana, 0) <= 0,
       resistances: Map.get(totals, :no_elemental_resistances, 0) <= 0,
       immobilise: Map.get(totals, :no_immobilise, 0) <= 0,
+      heavy_stun: input.ascendancy == "Warrior1" and SkillRole.player_hits(input, totals, :heavy_stun) != [],
       kills: scenario == :packs,
       boss: scenario == :boss,
       ambush:
@@ -212,10 +219,10 @@ defmodule Yap.Calculations.Ascendancy.Effects do
       poison: poison and Map.get(totals, :no_damage_over_time, 0) <= 0 and Map.get(totals, :only_fire, 0) <= 0,
       companion: Enum.any?(ids, &(&1 in ~w(SkillGemTameBeast SkillGemWolfPack SkillGemRhoaMount))),
       tame: "SkillGemTameBeast" in ids,
-      procession: mechanic?("38813", fixed["38813"], grants, input.gear["patch"]),
+      procession: mechanic?("38813", fixed["38813"], grants, input.gear),
       dreamer: Map.has_key?(fixed, "34817") and attack and Map.get(totals, :only_fire, 0) <= 0,
       dodge: not has?(player, "DodgeReplacement"),
-      sanguimancy: mechanic?("8415", fixed["8415"], grants, input.gear["patch"]),
+      sanguimancy: mechanic?("8415", fixed["8415"], grants, input.gear),
       glory: has?(player, "CanGainGlory") or Map.has_key?(fixed, "7040")
     }
   end

@@ -5,7 +5,7 @@ defmodule Yap.Explore.CharacterPlan.Directions do
   use gem tags and editable weights without claiming a damage estimate.
   """
   alias Yap.Calculations.{Equipment, Grants, Mechanics, Objective, Progression, SkillRole}
-  alias Yap.Calculations.Mechanics.Starters
+  alias Yap.Calculations.Mechanics.{Release, Starters}
   alias Yap.Calculations.Synergies.{Combinations, Evidence, Recipes}
   alias Yap.Explore.CharacterPlan.{Chains, Discovery, Draft, Granted, Sequences, Style}
   alias Yap.Gems.Scaling
@@ -67,7 +67,7 @@ defmodule Yap.Explore.CharacterPlan.Directions do
             key = "SkillGem" <> suffix,
             key not in known,
             skill = index[key],
-            skill.style == d.style and skill.minimum <= d.level,
+            Style.accepts?(d.style, skill) and skill.minimum <= d.level,
             is_nil(Yap.Explore.SkillConditions.condition(ctx.gems[key])),
             Style.fits_weapon?(skill, d),
             is_nil(d.form) or d.form == skill.form or d.style == "caster",
@@ -578,7 +578,7 @@ defmodule Yap.Explore.CharacterPlan.Directions do
   defp converted?(ctx, id, asc) do
     with %{fire_spell_chaos: n} = pins when n > 0 <- Draft.pin_effects(ctx, %{ascendancy: asc, pins: ctx.draft.pins}),
          %{"id" => key} <- ctx.gems[id] do
-      scaling = Scaling.fetch(ctx.draft.gem_revision, [key])
+      scaling = Scaling.reviewed(ctx.draft.gem_revision, [key])
       SkillRole.elemental_spell(scaling, key, pins) == :converted
     else
       _ -> false
@@ -642,7 +642,8 @@ defmodule Yap.Explore.CharacterPlan.Directions do
          {:ok, goal} <- constrain(goal, direction, additional, ctx),
          :ok <- Objective.validate(tree, d.class, %{"allocated" => %{}}, goal),
          :ok <- compatible(direction.mechanic, skills, gems, sources),
-         {:ok, rows} <- linked(Map.put(ctx, :effects, effects), skills, direction) do
+         {:ok, rows} <- linked(Map.put(ctx, :effects, effects), skills, direction),
+         true <- checked_rows?(rows, gems, d.gem_revision) or {:error, :skill_data} do
       items = MapSet.new(roles, &sources.items[&1].key) |> then(&Enum.into(Discovery.items(direction), &1))
 
       {:ok,
@@ -756,6 +757,12 @@ defmodule Yap.Explore.CharacterPlan.Directions do
 
   defp compatible(_, _, _, _), do: :ok
 
+  defp checked_rows?(rows, gems, revision) do
+    Enum.all?(rows, fn row ->
+      Enum.all?([row["id"] | row["supports"]], &Release.socket?(revision, gems[&1]))
+    end)
+  end
+
   defp linked(_, [], %{grant: _}), do: {:ok, []}
 
   defp linked(%{tree: tree, gems: gems} = ctx, [first | _] = ids, direction) do
@@ -798,7 +805,7 @@ defmodule Yap.Explore.CharacterPlan.Directions do
             ctx.draft.ascendancy == "Sorceress1" or
               Enum.any?([:critical_damage, :critical_unique], &(Map.get(ctx.draft.weights, &1, 0) > 0))
 
-          Starters.link(tree, gems, rows, ctx.effects, critical)
+          Starters.link(tree, gems, rows, ctx.effects, critical, ctx.draft.gem_revision)
       end
 
     if Starters.legal?(tree, gems, linked) do

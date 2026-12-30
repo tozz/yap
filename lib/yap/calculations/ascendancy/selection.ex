@@ -23,7 +23,7 @@ defmodule Yap.Calculations.Ascendancy.Selection do
     "Mercenary1" => ~w(46522 4245 54892 762 29162),
     "Mercenary2" => ~w(43131 40719 25172 32559 20830),
     "Mercenary3" => ~w(1442 3084 18146),
-    "Warrior1" => ~w(35453 38014 13715 51690 29323),
+    "Warrior1" => ~w(35453 38014 13715 56842 51690 29323),
     "Warrior2" => ~w(39365 48682 38769 18585),
     "Warrior3" => ~w(14960 63401 47236),
     "Sorceress1" => ~w(64789 65413),
@@ -56,7 +56,7 @@ defmodule Yap.Calculations.Ascendancy.Selection do
   # preferences into required pins. The keep and refund paths can have
   # different restrictions, for example Resolute Technique.
   def plan(tree, request, input, scenario, entries) do
-    if supported?(request) and Yap.Calculations.Mechanics.Index.reviewed?(input.gear["patch"]) do
+    if supported?(request) and Yap.Calculations.Character.supported?(input) do
       connectors =
         for key <- @connectors[request.goal.ascendancy],
             entry = entries[key],
@@ -124,9 +124,28 @@ defmodule Yap.Calculations.Ascendancy.Selection do
   end
 
   defp rank(choices, nodes) do
-    score = Enum.sum_by(choices, fn {key, benefit} -> if is_map_key(nodes, key), do: benefit.rank, else: 0 end)
-    {-score, map_size(nodes), Enum.sort(Map.keys(nodes))}
+    {-score(choices, nodes), map_size(nodes), Enum.sort(Map.keys(nodes))}
   end
+
+  defp score(choices, nodes) do
+    Enum.sum_by(choices, fn {key, benefit} -> if is_map_key(nodes, key), do: benefit.rank, else: 0 end)
+  end
+
+  # A temporary Strength purchase can help fit an early weapon. When the
+  # completed trees fit equally well, keep the same branch preferences
+  # used during generation before breaking ties with ordinary stats.
+  def prefer_branches(ranked, %{purpose: :character, selection: selection, target: nil}) do
+    Enum.sort_by(
+      ranked,
+      fn route ->
+        nodes = route.tree["allocated"]
+        score(choices(selection, nodes), nodes)
+      end,
+      :desc
+    )
+  end
+
+  def prefer_branches(ranked, _), do: ranked
 
   def explain(%{selection: selection}, nodes) do
     selection

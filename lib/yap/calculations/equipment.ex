@@ -6,6 +6,7 @@ defmodule Yap.Calculations.Equipment do
   """
 
   alias Yap.Calculations.WeaponDamage
+  alias Yap.Calculations.Mechanics.Release
   alias Yap.Gear.Picker
 
   @shared ~w(helmet body gloves boots amulet ring1 ring2 belt)
@@ -105,6 +106,7 @@ defmodule Yap.Calculations.Equipment do
 
       item ->
         base = gear["bases"][item["base"]]
+        gear = Release.for_items(gear)
         {bonuses, flags, outside, reviewed} = unique_rules(item, gear)
 
         {:ok,
@@ -118,7 +120,7 @@ defmodule Yap.Calculations.Equipment do
            requirements: unique_requirements(base, item, flags),
            bonuses: bonuses,
            grants: if(reviewed, do: Yap.Calculations.Profiles.grants(item), else: []),
-           effects: item["effects"] || [],
+           effects: if(Release.item?(gear, item), do: item["effects"] || [], else: []),
            outside: outside,
            flags: flags,
            cold_dagger: Yap.Calculations.Profiles.cold_dagger?(item, gear),
@@ -181,13 +183,13 @@ defmodule Yap.Calculations.Equipment do
 
   @doc """
   Interpret stored measurements against the currently reviewed item
-  profile. A newly verified unique can have stricter bounds and grouped
-  values. Keep all other measurements out of calculations and available
+  profile. A new review can introduce or withdraw grouped values and
+  change their bounds. Keep other measurements out of calculations and available
   to the owner until they actually edit this item.
   """
   def measured(gear, %{"item" => "unique:" <> _ = id, "rolls" => rolls} = item)
       when is_map(rolls) and map_size(rolls) > 0 do
-    with {:ok, %{reviewed: true} = profile} <- describe(gear, id),
+    with {:ok, profile} <- describe(gear, id),
          :error <- values(fields(profile), rolls) do
       limits = Map.new(fields(profile), fn {stat, _, range} -> {Atom.to_string(stat), range} end)
 

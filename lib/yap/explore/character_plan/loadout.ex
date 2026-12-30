@@ -241,6 +241,9 @@ defmodule Yap.Explore.CharacterPlan.Loadout do
       Enum.any?(report.skills, &(&1.weapon not in [:matched, :unrestricted])) ->
         {:error, :weapon}
 
+      Yap.Calculations.Passives.withheld?(input.passives) ->
+        {:error, :incompatible}
+
       report.coverage.missing != [] ->
         {:error, :skill_data}
 

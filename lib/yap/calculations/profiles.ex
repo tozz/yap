@@ -6,7 +6,19 @@ defmodule Yap.Calculations.Profiles do
   can still supply an interaction through a separately checked source.
   """
 
+  alias Yap.Calculations.Mechanics.Release
+  import Yap.Calculations.Mechanics.Release, only: [checked: 1]
+
   @profiles %{
+    "Hrimnor's Hymn" =>
+      {"FourUniqueTwoHandMace2", "Weapons/TwoHandWeapons/TwoHandMaces/FourTwoHandMace2",
+       [
+         {"Causes (20-40)% increased Stun Buildup", :outside},
+         {"(80-120)% increased Physical Damage", :outside},
+         {"+(10-15) to Strength", {:str, "Strength", 10..15}},
+         {"Gain (10-20) Life per enemy killed", :outside},
+         {"Slam Skills you use yourself cause an additional Aftershock", :additional_slam_aftershock}
+       ]},
     "The Flame of Hope" =>
       {"FourUniqueBow15", "Weapons/TwoHandWeapons/Bows/FourBow10",
        [
@@ -116,6 +128,7 @@ defmodule Yap.Calculations.Profiles do
   }
 
   @requirements %{
+    "Hrimnor's Hymn" => {nil, 4, 11, 0, 0},
     "The Flame of Hope" => {nil, 50, 0, 89, 0},
     "Gloomform" => {nil, 11, 0, 13, 13},
     "The Hallowed Monarch" => {nil, 54, 42, 0, 42},
@@ -139,10 +152,11 @@ defmodule Yap.Calculations.Profiles do
           "base" => "Metadata/Items/" <> base,
           "effects" => effects
         } = item,
-        %{"patch" => patch, "bases" => bases}
+        %{"bases" => bases} = gear
       )
-      when patch in ["1.0.0", "1.0.1"] and is_list(effects) do
-    with {^visual, ^base, rules} <- @profiles[id],
+      when checked(gear) and is_list(effects) do
+    with true <- Release.item?(gear, item),
+         {^visual, ^base, rules} <- @profiles[id],
          %{"level" => lvl, "strength" => str, "dexterity" => dex, "intelligence" => int} <-
            bases[item["base"]]["requirements"],
          true <- @requirements[id] == {item["required_level"], lvl, str, dex, int},
@@ -273,11 +287,12 @@ defmodule Yap.Calculations.Profiles do
           "visual_id" => visual,
           "base" => "Metadata/Items/" <> base,
           "effects" => effects
-        },
-        %{"patch" => patch}
+        } = item,
+        gear
       )
-      when patch in ["1.0.0", "1.0.1"] and is_list(effects) do
-    with {^visual, ^base, required, flag} <- @restrictions[id],
+      when checked(gear) and is_list(effects) do
+    with true <- Release.item?(gear, item),
+         {^visual, ^base, required, flag} <- @restrictions[id],
          lines = List.wrap(required),
          true <- Enum.all?(lines, &(&1 in effects)) do
       {flag, effects -- lines}
@@ -291,6 +306,9 @@ defmodule Yap.Calculations.Profiles do
   # This is evidence for damage types only. It cannot verify the other
   # modifiers or prove that the weapon is usable in a particular hand.
   @cold_dagger "Winter's Bite"
+  @cold_lines ["No Physical Damage", "Adds (8-10) to (15-18) Cold Damage"]
+  def cold_lines, do: @cold_lines
+
   def cold_dagger?(
         %{
           "game_id" => @cold_dagger,
@@ -298,11 +316,11 @@ defmodule Yap.Calculations.Profiles do
           "status" => "matched",
           "base" => "Metadata/Items/Weapons/OneHandWeapons/Daggers/FourDagger1",
           "effects" => effects
-        },
-        %{"patch" => patch}
+        } = item,
+        gear
       )
-      when patch in ["1.0.0", "1.0.1"] and is_list(effects) do
-    "No Physical Damage" in effects and "Adds (8-10) to (15-18) Cold Damage" in effects
+      when checked(gear) and is_list(effects) do
+    Release.item?(gear, item) and @cold_lines -- effects == []
   end
 
   def cold_dagger?(_, _), do: false

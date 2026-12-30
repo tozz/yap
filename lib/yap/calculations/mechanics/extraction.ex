@@ -123,7 +123,7 @@ defmodule Yap.Calculations.Mechanics.Extraction do
 
   defp wisdom({:ascendancy, key} = source, node, %{"ascendancyId" => "Ranger3"}, 1, input) do
     with %{"key" => ^key, "effects" => options} when is_map(options) <- input.tree.choices["wisdom"],
-         %{} = bonuses <- Rules.wisdom_options(options, input.gear["patch"]) do
+         %{} = bonuses <- Rules.wisdom_options(options, input.gear) do
       %Facts{
         source: source,
         name: node.name,

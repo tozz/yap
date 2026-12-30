@@ -281,6 +281,11 @@ defmodule Yap.Calculations.Mechanics.Values do
   def damage_multiplier(_, _), do: nil
 
   @ranked %{
+    "GrimBargainPlayer" => [darkness_consumed_percent: "skill_buff_grants_skills_count_as_consuming_darkness_amount_+%"],
+    "SirensScalesPlayer" => [
+      physical_damage_taken: "skill_physical_damage_taken_+",
+      mana_drain_per_minute: "skill_mana_degeneration_per_minute"
+    ],
     "EclipsePlayer" => [darkness_drain_per_minute: "eclipse_base_darkness_drain_per_minute"],
     "SquireCompanionPlayer" => [base_attributes: "additional_all_attributes"],
     "HolyflameLinkPlayer" => [minion_damage_taken_percent: "flame_link_minions_take_damage_+%_final"],
@@ -308,7 +313,29 @@ defmodule Yap.Calculations.Mechanics.Values do
           into: %{},
           do: {rank, values}
 
-    Map.put(base, :ranks, ranks)
+    # Only credit a stat whose value reached a profile. Two endpoints
+    # present in the data do not by themselves prove a valid range.
+    rows = [base | Map.values(ranks)]
+
+    amounts =
+      for {field, key} <- Map.get(@ranked, main["id"], []),
+          Enum.any?(rows, &is_number(&1.modifies[field])),
+          do: key
+
+    endpoints =
+      for {kind, {low, high}} <- @ranges ++ @special_ranges,
+          kind in ranges,
+          Enum.any?(rows, &is_tuple(&1.ranges[kind])),
+          key <- [low, high],
+          do: key
+
+    duration_keys =
+      case durations do
+        [key] -> if Enum.any?(rows, &is_number(&1.timing[:duration_ms])), do: [key], else: []
+        _ -> []
+      end
+
+    Map.merge(base, %{ranks: ranks, input_keys: amounts ++ endpoints ++ duration_keys})
   end
 
   defp parameters(main, rank, {durations, ranges}) do

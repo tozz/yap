@@ -4,7 +4,7 @@ defmodule Yap.Calculations.Report do
   life, crafting validity or unconditional uptime is inferred from this report.
   """
   alias Yap.Calculations.Mechanics.{Conversion, Support, Values}
-  alias Yap.Calculations.{Character, Requirements, Rules, Viper}
+  alias Yap.Calculations.{Character, Passives, Requirements, Rules, SkillRole, Viper}
 
   def toxicity_effect, do: "Overwhelming Toxicity doubles your poison limit. Poisons have 50% less duration."
 
@@ -46,7 +46,7 @@ defmodule Yap.Calculations.Report do
     gaps = item_gaps(active, provisional, item_limits)
     limits = restrictions(reliable, totals)
 
-    poison = poison_status(limits)
+    poison = poison_status(limits, input)
     metrics = metrics(totals, effects, gaps, limits)
     ratings = Character.estimates(input, assessment, gaps)
     viper = viper_estimate(skills, input.weapon_set, active, verified, totals, reliable, poison)
@@ -56,6 +56,12 @@ defmodule Yap.Calculations.Report do
 
     %{
       rules: Rules.version(),
+      revisions: %{
+        tree: Map.get(input, :tree_revision),
+        gear: Map.get(input, :gear_revision),
+        gems: Map.get(input, :gem_revision),
+        scaling: Map.get(input, :scaling_revision)
+      },
       ratings: ratings,
       viper: viper,
       set: input.weapon_set,
@@ -147,7 +153,7 @@ defmodule Yap.Calculations.Report do
 
       row ->
         details = skill(row, input, items, totals, items)
-        Viper.prepare(details, items, input.weapon_set, :available)
+        Viper.prepare(details, items, input.weapon_set, passive_status(input))
     end
   end
 
@@ -158,7 +164,7 @@ defmodule Yap.Calculations.Report do
     verified = Map.drop(active, assessment.provisional)
     totals = spirit(assessment.totals)
     reliable = assessment.verified_totals
-    status = reliable |> restrictions(totals) |> poison_status()
+    status = reliable |> restrictions(totals) |> poison_status(input)
 
     skills =
       for row <- input.skills, Viper.skill?(row), do: skill(row, input, active, totals, verified)
@@ -166,12 +172,18 @@ defmodule Yap.Calculations.Report do
     viper_estimate(skills, input.weapon_set, active, verified, totals, reliable, status)
   end
 
-  defp poison_status(limits) do
+  defp poison_status(limits, input) do
     cond do
       is_map_key(limits.blocked, :poison) -> :blocked
       is_map_key(limits.possible, :poison) -> :provisional
-      true -> :available
+      true -> passive_status(input)
     end
+  end
+
+  # A changed passive can remove a damage type or prevent poison.
+  # Ignoring its positive bonuses alone would allow an impossible hit.
+  defp passive_status(input) do
+    if Passives.withheld?(input.passives), do: :provisional, else: :available
   end
 
   defp viper_estimate(skills, set, active, verified, totals, reliable, status) do
@@ -449,7 +461,11 @@ defmodule Yap.Calculations.Report do
   defp skill(row, input, active, totals, verified) do
     {effects, primary, weapon, restrictions} = check_weapon(row, input, active, totals, verified)
     supports = Enum.flat_map(row.supports, fn key -> input.scaling[key]["effects"] || [] end)
-    viper = primary["id"] == "ViperStrikePlayer" and input.gear["patch"] in ["1.0.0", "1.0.1"]
+    # A withheld link can carry a damage restriction. Do not construct
+    # parts for the skill as though that link had been unsocketed.
+    viper =
+      primary["id"] == "ViperStrikePlayer" and Character.supported?(input) and SkillRole.links_present?(input, row)
+
     no_chaos = prevents_chaos?(supports)
 
     parts =

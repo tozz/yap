@@ -34,6 +34,26 @@ defmodule Yap.MechanicsCoverageTaskTest do
     assert Logger.get_process_level(self()) == level
   end
 
+  test "the review queue reconciles with the summary and includes the independent discovery check" do
+    output = capture_io(fn -> Coverage.run(~w(--version 1.0.1 --json --queue)) end)
+    report = JSON.decode!(output)
+    refute Map.has_key?(report, "records")
+    assert report["validation"]["status"] == "bundled"
+    assert Enum.sort(Map.keys(report["checks"])) == ~w(assassin blood_mage ritualist squire titan)
+    for {_, checks} <- report["checks"], do: assert(checks == %{"boss" => "connected", "packs" => "connected"})
+
+    pending = Enum.group_by(report["queue"], & &1["kind"])
+
+    for {kind, counts} <- report["inputs"] do
+      rows = Map.get(pending, kind, [])
+      assert counts["partial"] == Enum.count(rows, & &1["partial"])
+      assert counts["total"] - counts["traced"] == Enum.sum_by(rows, &Enum.sum(Map.values(&1["pending"])))
+    end
+
+    assert Enum.any?(report["families"], &(&1["kind"] == "skill" and &1["count"] > 1))
+    refute Enum.any?(report["families"], &(&1["kind"] == "internal"))
+  end
+
   test "details name effects and their conditions while gaps expose only stat identifiers and representative sources" do
     output = capture_io(fn -> Coverage.run(["--version", "1.0.1", "--json", "--details", "--gaps"]) end)
     report = JSON.decode!(output)

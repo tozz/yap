@@ -3,7 +3,7 @@ defmodule Yap.Explore.CharacterPlan.Draft do
   Private, unsaved constraints for one new character. Hold revision keys,
   never a whole catalogue or a copy of the account inventory in a LiveView.
   """
-  alias Yap.{GameData, Gear, Gems, Trees}
+  alias Yap.{GameData, Gems, Trees}
   alias Yap.Calculations.{Equipment, Grants, Mechanics, Objective, Passives, Rules, Squire}
   alias Yap.Calculations.Synergies.{Hit, Recipes}
   alias Yap.Explore.{Availability, Collection}
@@ -49,8 +49,7 @@ defmodule Yap.Explore.CharacterPlan.Draft do
     with {:ok, tree} <- Trees.fetch(revision),
          true <- is_map_key(tree.classes, class),
          patch = GameData.patch(tree.version),
-         gear when is_binary(gear) <- Gear.latest()[patch],
-         gems when is_binary(gems) <- Gems.latest()[patch],
+         {gear, gems} <- Mechanics.Release.available_pair(tree),
          {:ok, _} <- Picker.fetch(tree.version, gear),
          {:ok, %{"patch" => ^patch}} <- Gems.fetch(gems) do
       {:ok,
@@ -77,7 +76,7 @@ defmodule Yap.Explore.CharacterPlan.Draft do
          true <- tree.version == draft.version,
          patch = GameData.patch(tree.version),
          {:ok, %{"patch" => ^patch, "gems" => gems}} <- Gems.fetch(draft.gem_revision),
-         {:ok, gear} <- Gear.fetch(draft.gear_revision),
+         {:ok, gear} <- Yap.Calculations.Mechanics.Release.fetch(tree, draft.gear_revision, draft.gem_revision),
          {:ok, picker} <- Picker.fetch(tree.version, draft.gear_revision) do
       {:ok, %{draft: draft, tree: tree, picker: picker, gear: gear, gems: gems}}
     else

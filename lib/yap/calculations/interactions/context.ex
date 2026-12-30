@@ -4,7 +4,7 @@ defmodule Yap.Calculations.Interactions.Context do
   on this set may supply events. Socket-count effects have a separate input.
   """
 
-  alias Yap.Calculations.{Grants, Progression, Requirements, Rules, SkillRole, Squire}
+  alias Yap.Calculations.{Grants, Passives, Progression, Requirements, Rules, SkillRole, Squire}
   alias Yap.Calculations.Mechanics.{CombatStats, Knowledge, SupportStats, Values}
   alias Yap.Calculations.Mechanics.Checks, as: Evidence
   alias Yap.Calculations.Synergies.{Checks, Links}
@@ -16,6 +16,7 @@ defmodule Yap.Calculations.Interactions.Context do
       Requirements.assess(input, report.requirements.passives)
 
     items = Map.drop(active, uncertain)
+    held_passive = Passives.withheld?(input.passives)
 
     sockets =
       for row <- rows, id <- [row["id"] | row["supports"]], gem = gems[id], do: gem
@@ -29,7 +30,9 @@ defmodule Yap.Calculations.Interactions.Context do
         minimum = row.minimum
         checked = Checks.linked_skill(input, row, checked)
 
-        providers = for key <- row.supports, [_ | _] = parts <- [input.scaling[key]["effects"]], do: parts
+        providers =
+          for key <- row.supports, [%{"is_support" => true} | _] = parts <- [input.scaling[key]["effects"]], do: parts
+
         links = Enum.map(providers, &hd/1)
 
         # Only the support itself can supply a related trigger. A gem
@@ -38,6 +41,8 @@ defmodule Yap.Calculations.Interactions.Context do
 
         reason =
           cond do
+            length(providers) != length(row.supports) -> "A linked support needs review."
+            held_passive -> "An allocated passive needs review. Verify skill costs and activation on this patch."
             is_integer(minimum) and minimum > level -> "Requires level #{minimum}."
             checked.weapon not in [:unrestricted, :matched] -> "Check the equipped weapon on this set."
             true -> SkillRole.prerequisite(checked.stats)
@@ -169,7 +174,14 @@ defmodule Yap.Calculations.Interactions.Context do
   def multiplier(row, stat), do: max(0, 100 + support(row, stat)) / 100
 
   def duration(ctx, row, type) do
-    increased = max(0, 100 + stat(ctx, :skill_duration) + stat(ctx, type))
+    added =
+      case type do
+        :totem_duration -> support(row, :totem_duration)
+        :jagged_ground_duration -> support(row, :ground_duration)
+        _ -> 0
+      end
+
+    increased = max(0, 100 + stat(ctx, :skill_duration) + stat(ctx, type) + added)
 
     increased / 100 *
       multiplier(row, :longer) *

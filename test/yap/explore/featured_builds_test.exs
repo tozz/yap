@@ -1,6 +1,7 @@
 defmodule Yap.Explore.FeaturedBuildsTest do
   @moduledoc """
-  Four independent checks of the featured mechanics, frozen 29 December 2026.
+  Four featured mechanics, frozen 29 December 2026, plus a discovery
+  challenge outside the reference set.
   Give the generator only a class and Ascendancy. Inspect whole, legal
   directions after generation. No guide path, equipment list or gem row
   is supplied to the planner. Access checks are a separate experiment.
@@ -69,6 +70,51 @@ defmodule Yap.Explore.FeaturedBuildsTest do
 
   for scenario <- [:packs, :boss] do
     @scenario scenario
+
+    test "Titan discovers a supported attack that feeds a totem against #{scenario}", %{scope: scope} do
+      for tree <- versions() do
+        result = generate(scope, tree, "Warrior", "Warrior1", @scenario)
+        c = Enum.find(result.choices, &event(&1, :ground_eruption))
+        assert c, inspect({Enum.map(result.choices, & &1.direction.title), result.issues})
+
+        assert %{opportunity: true, paid: true, host: host, link: link, totem: totem} =
+                 facts =
+                 event(c, :ground_eruption).facts
+
+        assert host == "SkillGemSuperchargedSlam"
+        assert link == "SupportGemJaggedGroundTwo"
+        assert totem == "SkillGemShockwaveTotem"
+        assert link in row(c, host)["supports"]
+        refute link in row(c, totem)["supports"]
+        assert c.plan["allocated"]["42275"]
+        assert c.plan["allocated"]["3762"]
+        assert c.plan["allocated"]["59540"]
+        assert facts.additional_aftershocks == 0
+        data = knowledge(scope, c)
+        player = interaction(data, {:skill, host}, facts.rank)
+        terrain = interaction(data, {:support, link}, 1)
+        proxy = interaction(data, {:skill, totem}, facts.placement_rank)
+        assert player.owner == :player and proxy.owner == :totem
+        assert terrain.requires == [:aftershock] and :aftershock in player.produces
+        assert terrain.produces == proxy.consumes
+        assert terrain.timing.duration_ms == 4000
+        assert facts.delay_ms == player.timing.aftershock_delay_ms
+        assert terrain.costs.cost_multiplier_percent == 120
+        assert player.costs.mana_per_minute > 0 and proxy.costs.mana > 0
+        assert facts.payment.placement.mana > 0 and facts.payment.channel.mana > 0
+        assert facts.hit_ms < facts.totem_ms
+        assert facts.patch_ms > 1000
+        playable(scope, c)
+
+        assert bonus = Enum.find(result.choices, &(&1.equipment.ids["main1"] == "unique:197"))
+        assert bonus.direction.skills == c.direction.skills
+        assert bonus.equipment.drops == ["unique:197"]
+        assert bonus.budget.ascendancy == 8
+        assert %{opportunity: true, additional_aftershocks: 1} = event(bonus, :ground_eruption).facts
+        knowledge(scope, bonus)
+        playable(scope, bonus)
+      end
+    end
 
     test "Blood Mage finds a self-cast curse with both a ground and a removal trigger against #{scenario}", %{
       scope: scope

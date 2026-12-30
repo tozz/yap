@@ -32,15 +32,34 @@ defmodule Yap.Explore.CharacterPlan.Discovery do
       opts = [scenario: d.scenario, excluded: excluded, blocked: Index.prevented(index, required ++ pins)]
 
       index
-      |> Index.connections(:ascendancy, opts)
+      |> Index.chains(opts)
+      |> Enum.flat_map(&with_branch(index, &1, opts))
       |> Enum.flat_map(&direction(ctx, index, &1, opts))
       |> Enum.filter(&(is_nil(focus) or focus.key in &1.discovery.pins))
       |> Enum.sort_by(&rank(ctx, &1))
-      |> Enum.uniq_by(& &1.discovery.effect)
+      |> Enum.uniq_by(&{&1.discovery.effect, &1.discovery.items})
     end
   end
 
   def suggestions(_), do: []
+
+  # A branch can improve an already functional chain. Keep such a bonus
+  # distinct from the events required to start it. A chance to trigger
+  # cannot substitute for a reliable provider on the equipped skill.
+  defp with_branch(index, path, opts) do
+    cond do
+      Enum.any?(path, &match?(%{source: {:ascendancy, _}}, &1)) ->
+        [path]
+
+      is_nil(Uses.direction(path)) ->
+        []
+
+      true ->
+        for %{source: {:ascendancy, _}, requires: [_ | _]} = bonus <- Index.extensions(index, path, opts),
+            :recommend in bonus.capabilities,
+            do: List.insert_at(path, -2, bonus)
+    end
+  end
 
   # A point of overlap between effects is a reason to compare them,
   # never a DPS estimate. Prefer an actual condition-independent provider
@@ -51,11 +70,13 @@ defmodule Yap.Explore.CharacterPlan.Discovery do
     tags = Enum.flat_map(dir.skills, &ctx.gems[&1]["tags"])
 
     shared = for key <- dir.links, tag <- ctx.gems[key]["tags"], tag in tags, do: tag
-    {-required, -length(shared), -length(dir.discovery.sources), dir.discovery.sources}
+    optional = if dir.discovery.effect == :ground_eruption, do: length(dir.discovery.items), else: 0
+    {-required, optional, -length(shared), -length(dir.discovery.sources), dir.discovery.sources}
   end
 
   defp direction(ctx, index, path, opts) do
     case Uses.direction(path) do
+      :ground_eruption -> ground(ctx, index, path, opts)
       :self_cast_curse -> curse(ctx, index, path, opts)
       :extra_knives -> attack(ctx, index, path, opts)
       role when role in [:linked_fire, :illusion] -> granted(ctx, index, path, List.last(path), opts)
@@ -64,6 +85,41 @@ defmodule Yap.Explore.CharacterPlan.Discovery do
   end
 
   defp produces?(steps, event), do: Enum.any?(steps, &(event in &1.produces))
+
+  defp ground(ctx, index, path, opts) do
+    # Compare an optional weapon separately. A second Aftershock is
+    # not a reason to discard the original weapon, or count two hits.
+    extras =
+      for %{source: {:unique, _}} = item <- extensions(ctx, index, path, opts),
+          :additional_slam_aftershock in item.produces,
+          do: item
+
+    required = Enum.filter(extras, &(elem(&1.source, 1) in ctx.draft.availability.required))
+    options = if required == [], do: [nil | extras], else: required
+
+    for %{source: {:skill, _}, owner: :player} = host <- path,
+        :aftershock in host.produces,
+        %{source: {:support, _}} = link <- path,
+        :aftershock in link.requires,
+        %{source: {:ascendancy, _}} = bonus <- path,
+        :aftershock_chance in bonus.produces,
+        %{source: {:skill, _}, owner: :totem} = receiver <- [List.last(path)],
+        weapon <- options do
+      title = Enum.map_join([host, link, receiver] ++ List.wrap(weapon), " · ", & &1.name)
+
+      notes = [
+        "Place #{receiver.name} near the target. Channel #{host.name} for at least one stage and release in the totem’s reach.",
+        "Link #{link.name} to #{host.name}. Its Aftershocks leave Jagged Ground. The totem must slam the patch before it expires.",
+        "#{bonus.name} can add an Aftershock to your own slam. The plan works without that roll.",
+        if weapon do
+          "#{weapon.name} adds one Aftershock to your own slam. Compare this low-level mace with your weapon before switching. More hits and higher damage are not guaranteed."
+        end
+      ]
+
+      weights = %{melee_damage: 8, area_of_effect: 6, totem_damage: 6, life_percent: 6, armour_percent: 4}
+      socketed(ctx, :ground_eruption, host, path ++ List.wrap(weapon), title, weights, notes)
+    end
+  end
 
   defp extensions(ctx, index, path, opts) do
     index
@@ -283,9 +339,8 @@ defmodule Yap.Explore.CharacterPlan.Discovery do
       skills = for "unique:" <> key <- spec.items, id <- Profiles.grants(ctx.gear["uniques"][key]), do: id
       attack = if squire, do: [ctx.gems[squire.attack]["id"]], else: []
       needed = Enum.uniq(attack ++ skills ++ Enum.map(grants, & &1.id))
-      rows = Scaling.fetch(sockets, needed)
 
-      if map_size(rows) == length(needed) and rows == Scaling.fetch(equipment, needed) do
+      if map_size(Scaling.matching(equipment, sockets, needed)) == length(needed) do
         :ok
       else
         {:error, :skill_data}
@@ -318,6 +373,7 @@ defmodule Yap.Explore.CharacterPlan.Discovery do
             :self_cast_curse -> dir.skills
             :linked_fire -> [:squire, :holyflame]
             :illusion -> [:illusion, :swarm]
+            :ground_eruption -> [:ground_eruption]
           end
 
         case Enum.find(results, &(&1.key in keys and &1.facts[:status] == :unavailable)) do
@@ -334,6 +390,17 @@ defmodule Yap.Explore.CharacterPlan.Discovery do
 
   defp check(spec, dir, events, flags, report, input) do
     case spec.effect do
+      :ground_eruption ->
+        with %{opportunity: true, host: host, link: link, totem: totem} = event <- events[:ground_eruption],
+             true <- dir.skills == [host, totem] and dir.links == [link],
+             true <- :additional_slam_aftershock not in spec.outputs or event.additional_aftershocks == 1,
+             true <- Enum.all?(spec.items, &(&1 == input.equipment.items["main" <> input.weapon_set][:id])),
+             true <- Enum.all?(spec.pins, &is_map(input.passives[&1][:source])) do
+          :ok
+        else
+          _ -> {:error, :source}
+        end
+
       :self_cast_curse ->
         row = events[List.first(dir.skills)]
 

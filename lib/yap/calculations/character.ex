@@ -5,10 +5,10 @@ defmodule Yap.Calculations.Character do
   Conversions use the original base and the destination's modifiers.
   """
 
-  alias Yap.Calculations.{Requirements, Rules}
+  alias Yap.Calculations.{Passives, Requirements, Rules}
   alias Yap.Gear.Equipment
 
-  def supported?(%{gear: %{"patch" => patch}}), do: patch in ["1.0.0", "1.0.1"]
+  def supported?(%{gear: gear}), do: Yap.Calculations.Mechanics.Release.checked?(gear)
 
   @keys [:life, :armour, :evasion, :shield]
 
@@ -56,13 +56,14 @@ defmodule Yap.Calculations.Character do
         end
 
       inputs = inputs(stats, values.life_sources.fixed)
+      held_passive = Passives.withheld?(Map.get(input, :passives, %{}))
 
       status =
         for key <- @keys, into: %{} do
           state =
             cond do
               confirmed[key] != values[key] -> :provisional
-              Enum.any?(inputs[key], &MapSet.member?(missing, &1)) -> :partial
+              held_passive or Enum.any?(inputs[key], &MapSet.member?(missing, &1)) -> :partial
               true -> :known
             end
 

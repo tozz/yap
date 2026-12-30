@@ -60,7 +60,41 @@ defmodule Yap.Explore.SkillConditions do
       end
 
     instructions = if snap, do: ["Cast Snap on a Frostbolt to create a larger cold blast."], else: []
+
+    {blocks, instructions} =
+      if Enum.any?(rows, &(&1["id"] == "SkillGemToxicDomain")) do
+        case toxic_trigger(combat) do
+          {:ok, attack} ->
+            {blocks,
+             [
+               "Use #{attack} to hit while standing in Toxic Bloom to trigger Toxic Pustule. Check the increased skill costs."
+               | instructions
+             ]}
+
+          {:error, reason} ->
+            {[reason | blocks], instructions}
+        end
+      else
+        {blocks, instructions}
+      end
+
     %{blocks: blocks, warnings: warnings, instructions: instructions, combo: combo, strike: strike}
+  end
+
+  defp toxic_trigger(combat) do
+    with %{effects: [domain, %{"id" => "ToxicDomainPustulePlayer"} = pustule]} = skill <-
+           combat.skills["ToxicDomainPlayer"],
+         :ok <- Validation.skill(combat, skill),
+         true <- Context.constant?(domain, "toxic_domain_pustule_chance_%", 100),
+         true <- Context.constant?(pustule, "secondary_skill_triggered_by_primary_skill_of_gem", 1) do
+      case usable_attack(combat, &Evidence.projectile_attack?(&1.effects, :any)) do
+        nil -> {:error, "Toxic Domain needs a separate projectile attack on this set to trigger Toxic Pustule."}
+        attack -> {:ok, attack}
+      end
+    else
+      {:error, reason} -> {:error, "Toxic Domain · " <> reason}
+      _ -> {:error, "Check the Toxic Pustule trigger on this version."}
+    end
   end
 
   defp frostbolt?(%{skills: %{"FrostboltPlayer" => skill}} = combat),
@@ -69,10 +103,16 @@ defmodule Yap.Explore.SkillConditions do
   defp frostbolt?(_), do: false
 
   defp usable_strike(combat) do
+    usable_attack(combat, &strike?(combat.gems[&1.key]))
+  end
+
+  defp usable_attack(combat, accepts?) do
     main = combat.items["main" <> combat.input.weapon_set]
 
     Enum.find_value(Context.ordered_skills(combat), fn skill ->
-      if strike?(combat.gems[skill.key]) and SkillRole.independent_attack?(skill.effects, main, combat.totals) and
+      if accepts?.(skill) and is_nil(condition(combat.gems[skill.key])) and
+           SkillRole.independent_attack?(skill.effects, main, combat.totals) and
+           skill.checked.stats["base_deal_no_damage"] != 1 and skill.checked.stats["supported_skill_is_triggered"] != 1 and
            Validation.skill(combat, skill) == :ok and is_nil(Validation.hit_blocker(combat, skill)) do
         skill.name
       end

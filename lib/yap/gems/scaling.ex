@@ -208,6 +208,20 @@ defmodule Yap.Gems.Scaling do
     end
   end
 
+  @doc "Calculation data only. Withhold providers whose mechanical evidence has changed."
+  def reviewed(revision, ids), do: fetch(revision, Yap.Calculations.Mechanics.Release.allowed(revision, ids))
+
+  def for_build(%{review: %{checked_grants: verified}}, revision, ids) when verified != revision,
+    do: matching(revision, verified, ids)
+
+  def for_build(_, revision, ids), do: reviewed(revision, ids)
+
+  @doc "During a split refresh only trust exact copies of individually reviewed grants."
+  def matching(revision, verified, ids) do
+    expected = reviewed(verified, ids)
+    for {id, row} <- fetch(revision, Map.keys(expected)), expected[id] == row, into: %{}, do: {id, row}
+  end
+
   def fetch(_, []), do: %{}
 
   def fetch(revision, ids) do

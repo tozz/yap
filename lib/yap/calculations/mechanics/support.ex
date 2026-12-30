@@ -117,6 +117,15 @@ defmodule Yap.Calculations.Mechanics.Support do
 
   def keys, do: @keys
 
+  # A verified support matches the entire primary set, including checked
+  # zero values that do not produce a separate modifier.
+  def inputs(%{category: :support, effect: id}) when is_map_key(@rules, id) do
+    {_, _, _, fields} = @rules[id]
+    Map.keys(fields)
+  end
+
+  def inputs(_), do: []
+
   def poison_modifiers(%{hit: hit, more: more}), do: %{hit_damage_percent: hit, poison_effect_percent: more}
   def poison_modifiers(%{extra: extra, duration: duration}), do: %{extra_stacks: extra, duration_percent: duration}
 

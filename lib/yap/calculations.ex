@@ -10,7 +10,8 @@ defmodule Yap.Calculations do
   alias Yap.Builds.{Plan, Skills}
   alias Yap.Calculations.{Equipment, Passives, Progression, Report}
   alias Yap.Gems.Scaling
-  alias Yap.{GameData, Gear, Trees}
+  alias Yap.{GameData, Trees}
+  alias Yap.Calculations.Mechanics.Release
 
   @derive {Inspect, only: [:tree_revision, :gear_revision, :gem_revision, :milestone, :weapon_set]}
   defstruct [
@@ -69,7 +70,7 @@ defmodule Yap.Calculations do
     with {:ok, tree} <- Trees.fetch(input.tree_revision),
          {:ok, equipped} <- Equipment.resolve(input.gear, tree.version, input.weapon_set, items) do
       needed = equipment_grants(equipped) -- Map.keys(input.scaling)
-      names = Scaling.fetch(input.scaling_revision, needed)
+      names = Scaling.for_build(input.gear, input.scaling_revision, needed)
       {:ok, %{input | equipment: equipped, scaling: Map.merge(input.scaling, names)}}
     end
   end
@@ -87,7 +88,8 @@ defmodule Yap.Calculations do
          true <- is_nil(validated["gear_revision"]) or validated["gear_revision"] == gear_revision,
          {:ok, state} <- state(validated, milestone),
          true <- available?(tree, state, weapon),
-         {:ok, gear} <- Gear.fetch(gear_revision),
+         {:ok, gear} <- Release.fetch(tree, gear_revision, validated["gem_revision"]),
+         true <- Release.allocation?(gear, state),
          true <- gear["patch"] == GameData.patch(tree.version),
          {:ok, equipment} <- Equipment.resolve(gear, tree.version, weapon, Keyword.get(opts, :equipment)),
          {:ok, gems} <- Skills.catalogue(tree, validated) do
@@ -104,7 +106,10 @@ defmodule Yap.Calculations do
       # providers belong to this character's active skill data.
       active = Enum.uniq(ids ++ equipment_grants(equipment))
       candidates = Keyword.get(opts, :candidate_grants, [])
-      scaling = Scaling.fetch(scaling_revision, Enum.uniq(active ++ candidates)) |> Map.take(active)
+      wanted = Enum.uniq(active ++ candidates)
+
+      rows = Scaling.for_build(gear, scaling_revision, wanted)
+      scaling = Map.take(rows, active)
       unknown = for id <- ids, not Map.has_key?(scaling, id), do: {:skill, id}
 
       {:ok,

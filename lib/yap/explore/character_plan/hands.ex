@@ -12,7 +12,7 @@ defmodule Yap.Explore.CharacterPlan.Hands do
 
   def prepare(ctx, setup) do
     ids = Enum.map(setup.skills, &ctx.gems[&1["id"]]["id"])
-    scaling = Scaling.fetch(ctx.draft.gem_revision, ids)
+    scaling = Scaling.reviewed(ctx.draft.gem_revision, ids)
 
     # Match the manually cast effect used in Report. A secondary effect
     # supplied by a support cannot establish compatibility for its host.
@@ -181,6 +181,7 @@ defmodule Yap.Explore.CharacterPlan.Hands do
   defp darkness_base(gear, entries) do
     options =
       for {_, "base:" <> key = id, level} <- entries,
+          Yap.Calculations.Mechanics.Release.dagger?(gear, key),
           {low, _} <- Darkness.dagger_bonus(gear, gear["bases"][key]["implicits"] || []) do
         {-low, level, id}
       end

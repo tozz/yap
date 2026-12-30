@@ -5,7 +5,7 @@ defmodule Yap.Calculations.Grants do
   an extra gem in the player's sockets.
   """
   alias Yap.Calculations.{Objective, Passives}
-  alias Yap.Calculations.Mechanics.Knowledge
+  alias Yap.Calculations.Mechanics.{Knowledge, Release}
   alias Yap.Gems.Scaling
 
   def options(%{tree: tree, gear: gear, draft: d}) do
@@ -18,7 +18,7 @@ defmodule Yap.Calculations.Grants do
           is_binary(entry.source["granted_skill"]),
           do: {branch, key, entry.name, entry.source["granted_skill"]}
 
-    scaling = Scaling.fetch(d.gem_revision, Enum.uniq(Enum.map(candidates, &elem(&1, 3))))
+    scaling = Scaling.reviewed(d.gem_revision, Enum.uniq(Enum.map(candidates, &elem(&1, 3))))
 
     for {branch, key, provider, id} <- candidates,
         grant = Knowledge.grant(id, scaling[id]) do
@@ -50,7 +50,7 @@ defmodule Yap.Calculations.Grants do
   # Some variants have a description in the tree and no independent
   # scaling record. They can pin their real parent, never a gem or a
   # calculated target. Into the Shadows already has a direct grant.
-  def variants(%{tree: tree, draft: d}, direct) do
+  def variants(%{tree: tree, draft: d, gear: gear}, direct) do
     character = tree.classes[d.class]
     providers = MapSet.new(direct, &{&1.branch, &1.key})
 
@@ -61,10 +61,11 @@ defmodule Yap.Calculations.Grants do
         tree.nodes[key]["ascendancyId"] == pool,
         not MapSet.member?(providers, {branch["id"], key}),
         Objective.available?(tree, key, pool, branch["id"]),
+        node = branch["overrides"][key] || character["overrides"][key] || tree.nodes[key],
+        Release.passive?(gear, key, node["skill"]),
         choice <- choices,
+        available_choice?(choice, tree, branch, character, gear),
         {name, skill} <- choice["grants"] || %{} do
-      node = branch["overrides"][key] || character["overrides"][key] || tree.nodes[key]
-
       %{
         key: key,
         branch: branch["id"],
@@ -76,6 +77,13 @@ defmodule Yap.Calculations.Grants do
       }
     end
   end
+
+  defp available_choice?(%{"child" => true, "key" => key}, tree, branch, character, gear) do
+    node = branch["overrides"][key] || character["overrides"][key] || tree.nodes[key]
+    not is_nil(node) and Release.passive?(gear, key, node["skill"])
+  end
+
+  defp available_choice?(_, _, _, _, _), do: true
 
   # Djinn commands share a format string in scaling. The resolved
   # passive supplies the individual name shown on the tree.

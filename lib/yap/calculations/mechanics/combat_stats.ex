@@ -42,9 +42,14 @@ defmodule Yap.Calculations.Mechanics.CombatStats do
     cost_efficiency: {"base_skill_cost_efficiency_+%", :increase, :skill_cost},
     attack_cost_efficiency: {"base_attack_skill_cost_efficiency_+%", :increase, :attacks},
     mana_cost_efficiency: {"base_mana_cost_efficiency_+%", :increase, :mana_cost},
+    channel_mana_efficiency: {"base_mana_cost_efficiency_+%_of_channelling_skills", :increase, :channelling_skill},
     mana_cost_reduction: {"base_mana_cost_-%", :reduce, :mana_cost},
     life_cost: {"base_life_cost_+%", :increase, :life_cost},
     skill_duration: {"skill_effect_duration_+%", :increase, :always},
+    jagged_ground_duration: {"jagged_ground_duration_+%", :increase, :jagged_ground},
+    totem_duration: {"totem_duration_+%", :increase, :totem},
+    directed_totem: {"totem_only_uses_skill_when_owner_attacks", :require, :attack_projectile},
+    ancestral_bond: {"keystone_ancestral_bond", :require, :totem_reservation},
     curse_duration: {"base_curse_duration_+%", :increase, :curse},
     curse_delay: {"curse_delay_+%", :increase, :curse},
     hex_master: {"keystone_hex_master", :double, :curse_delay},
@@ -84,7 +89,7 @@ defmodule Yap.Calculations.Mechanics.CombatStats do
     valour: [valour_per_two_seconds: 4, valour_per_ten_glory: 4]
   }
   @flags for {field, {_, operation, _}} <- @fields,
-             operation in [:permission, :double, :transfer, :set] or field == :base_life_per_mana,
+             operation in [:permission, :double, :transfer, :set, :require] or field == :base_life_per_mana,
              do: field
 
   @caps [:physical_reduction_cap, :evade_cap]

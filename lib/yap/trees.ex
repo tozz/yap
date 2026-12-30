@@ -65,9 +65,12 @@ defmodule Yap.Trees do
   def snapshot(revision) do
     case asset(revision, :graph) do
       nil -> :error
-      graph -> {:ok, graph |> :zlib.gunzip() |> JSON.decode!() |> index()}
+      graph -> {:ok, decode!(graph)}
     end
   end
+
+  @doc false
+  def decode!(graph), do: graph |> :zlib.gunzip() |> JSON.decode!() |> index()
 
   defp index(%{"nodes" => nodes, "classes" => classes, "schema" => 2} = graph) do
     %{

@@ -37,6 +37,87 @@ defmodule Yap.Explore.CharacterStyleTest do
     result.choices
   end
 
+  test "Area attacks can discover a Titan slam, and a triggered follow-up cannot lead a build", %{scope: scope} do
+    for v <- versions() do
+      d = start(scope, "Warrior1", "area", "", v.revision)
+      {:ok, ctx} = Draft.load(scope, d)
+      index = Style.index(ctx)
+      refute index["SkillGemToxicDomain"].style
+      assert index["SkillGemSuperchargedSlam"].style == "melee"
+      assert Style.matches?(ctx, %{skills: ~w(SkillGemSuperchargedSlam SkillGemShockwaveTotem), branch: "Warrior1"})
+      refute Style.matches?(ctx, %{skills: ~w(SkillGemWhirlingBlades SkillGemSuperchargedSlam), branch: "Warrior1"})
+      refute Style.matches?(ctx, %{skills: ~w(SkillGemShockwaveTotem), branch: "Warrior1"})
+      refute Style.matches?(ctx, %{skills: ~w(SkillGemToxicDomain), branch: "Warrior1"})
+
+      choices = plan(scope, d)
+      refute Enum.any?(choices, &("SkillGemToxicDomain" in &1.direction.skills))
+      assert c = Enum.find(choices, &(&1.direction.skills == ~w(SkillGemSuperchargedSlam SkillGemShockwaveTotem)))
+      assert c.budget.ascendancy == 8
+      assert c.plan["allocated"]["42275"]
+      assert c.plan["allocated"]["3762"]
+      assert c.plan["allocated"]["59540"]
+      assert Enum.any?(c.branches, &(&1.key == "59540" and &1.verified))
+      assert c.equipment.drops == []
+      assert Enum.any?(c.encounter.results, &(&1.key == :ground_eruption and &1.facts.opportunity))
+      assert bonus = Enum.find(choices, &(&1.equipment.ids["main1"] == "unique:197"))
+      assert bonus.direction.skills == c.direction.skills
+      assert bonus.plan["gear"]["main1"]["item"] == "unique:197"
+      assert bonus.plan["notes"] =~ "Hrimnor's Hymn"
+      assert bonus.equipment.drops == ["unique:197"]
+      assert Enum.any?(bonus.encounter.results, &(&1.key == :ground_eruption and &1.facts.additional_aftershocks == 1))
+      assert {:ok, id} = CharacterPlan.save(scope, d, bonus, "Optional aftershock")
+      assert Builds.load(scope, id)["gear"] == bonus.plan["gear"]
+    end
+  end
+
+  test "requested Toxic Domain needs an independent projectile hit on the same set", %{scope: scope} do
+    d = start(scope, "Warrior1", "area", "spear")
+    choices = plan(scope, %{d | skills: ["SkillGemToxicDomain"]})
+
+    for c <- choices do
+      assert Enum.any?(
+               c.plan["skills"],
+               &(&1["id"] in ~w(SkillGemLightningSpear SkillGemExplosiveSpear SkillGemTwister))
+             )
+
+      assert c.plan["notes"] =~ "Toxic Pustule"
+    end
+
+    wrong = %{d | skills: ["SkillGemToxicDomain", "SkillGemRake"]}
+    assert {:ok, %{choices: [], issues: issues}} = CharacterPlan.plan(scope, wrong)
+
+    assert Enum.any?(issues, fn
+             %{reason: {:blocked, message}} -> String.contains?(message, "projectile attack")
+             _ -> false
+           end)
+  end
+
+  test "an optional Aftershock weapon respects exclusions and solo self-found availability", %{scope: scope} do
+    d = start(scope, "Warrior1", "area", "mace")
+
+    for action <- [{:exclude, "unique:197"}, {:mode, :ssf}] do
+      {:ok, draft} = Draft.change(scope, d, {:rule, action})
+      choices = plan(scope, draft)
+      assert Enum.any?(choices, &(&1.direction.skills == ~w(SkillGemSuperchargedSlam SkillGemShockwaveTotem)))
+      refute Enum.any?(choices, &(&1.equipment.ids["main1"] == "unique:197"))
+    end
+  end
+
+  test "area is an additional property of appropriate weapons and forms", %{scope: scope} do
+    for {weapon, lead} <- [
+          {"mace", "RollingSlam"},
+          {"quarterstaff", "IceStrike"},
+          {"crossbow", "PermafrostBolts"},
+          {"spear", "Twister"},
+          {"talisman", "FuriousSlam"}
+        ] do
+      d = start(scope, "Warrior1", "area", weapon)
+      {:ok, ctx} = Draft.load(scope, d)
+      assert Style.matches?(ctx, %{skills: ["SkillGem" <> lead], branch: d.ascendancy})
+      assert Style.fits_weapon?(Style.index(ctx)["SkillGem" <> lead], d)
+    end
+  end
+
   test "a player must choose the Ascendancy and how to fight, and the server owns all dependent menus", %{scope: scope} do
     {:ok, d} = Draft.open(scope, "Druid")
     assert {:error, :ascendancy} = CharacterPlan.plan(scope, d)

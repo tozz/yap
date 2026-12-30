@@ -8,7 +8,8 @@ defmodule Yap.Calculations.Rules do
   alias Yap.Calculations.Mechanics.{Modifiers, Passive}
   alias Yap.Calculations.PassiveText
 
-  @version 10
+  import Yap.Calculations.Mechanics.Release, only: [checked: 1]
+  @version 12
   # A converted stat cannot be counted towards its original goal. We
   # retain its source in the report without pricing the conversion.
   @poison_damage ~w(poison opening duration slowed_duration faster extra_poison double_poison poison_chance opening_chance final_poison_duration reapply)a
@@ -182,7 +183,7 @@ defmodule Yap.Calculations.Rules do
     "efficiency" => {"5% increased Cost [Efficiency]", %{cost_efficiency: 5}}
   }
 
-  def wisdom_options(options, patch) when patch in ["1.0.0", "1.0.1"] do
+  def wisdom_options(options, gear) when checked(gear) do
     if options == Map.new(@wisdom, fn {key, {text, _}} -> {key, text} end) do
       Map.new(@wisdom, fn {key, {_, bonus}} -> {key, bonus} end)
     end
@@ -190,20 +191,20 @@ defmodule Yap.Calculations.Rules do
 
   def wisdom_options(_, _), do: nil
 
+  defp read(%{withheld: true}, _), do: {%{}, true}
+
   defp read(%{source: %{attribute: key, amount: amount}}, _) do
     {Map.fetch!(%{"str" => %{str: amount}, "dex" => %{dex: amount}, "int" => %{int: amount}}, key), false}
   end
 
-  defp read(%{id: key, source: %{wisdom: effect}}, %{class: "Ranger", gear: %{"patch" => patch}})
-       when patch in ["1.0.0", "1.0.1"] do
+  defp read(%{id: key, source: %{wisdom: effect}}, %{class: "Ranger", gear: gear}) when checked(gear) do
     case @wisdom[key] do
       {^effect, bonus} -> {bonus, false}
       _ -> {%{}, true}
     end
   end
 
-  defp read(%{source: %{"stats" => raw} = source} = entry, %{gear: %{"patch" => patch}})
-       when patch in ["1.0.0", "1.0.1"] do
+  defp read(%{source: %{"stats" => raw} = source} = entry, %{gear: gear}) when checked(gear) do
     # Embrace the Night also grants Nightguard. Only the Spirit restriction
     # is covered by this calculation.
     incomplete =
@@ -231,9 +232,9 @@ defmodule Yap.Calculations.Rules do
 
   defp read(%{source: nil, text: text, attributes: attributes} = entry, %{
          class: class,
-         gear: %{"patch" => patch}
+         gear: gear
        })
-       when patch in ["1.0.0", "1.0.1"] do
+       when checked(gear) do
     bonuses = PassiveText.class_bonuses(class, entry)
     # Keep the existing coverage guarantee for the fully reviewed single
     # attack line. Other replacements establish individual bonuses only.

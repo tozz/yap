@@ -7,6 +7,7 @@ defmodule Yap.Explore.Leveling.Sockets do
   alias Yap.Builds.Skills
   alias Yap.Calculations.{Progression, SkillRole}
   alias Yap.Calculations.Chains.Orbit
+  alias Yap.Calculations.Mechanics.Release
   alias Yap.Calculations.Synergies.Links
   alias Yap.Explore.SkillConditions
   alias Yap.Gems.Scaling
@@ -33,9 +34,15 @@ defmodule Yap.Explore.Leveling.Sockets do
 
     ready =
       for row <- rows,
+          Release.socket?(ctx.draft.gem_revision, ctx.gems[row["id"]]),
           rank = Progression.required(ctx.gems[row["id"]]),
           rank <= stage.level do
-        links = for id <- row["supports"], link = support(ctx.gems, id, stage.tier), do: link
+        links =
+          for id <- row["supports"],
+              link = support(ctx.gems, id, stage.tier),
+              Release.socket?(ctx.draft.gem_revision, ctx.gems[link]),
+              do: link
+
         %{row | "supports" => links}
       end
 
@@ -82,7 +89,7 @@ defmodule Yap.Explore.Leveling.Sockets do
               opener(ctx, Enum.find(active, hd(active), damage), stage.level)
           end
 
-        if key && not Enum.any?(other, &(&1["id"] == key)) do
+        if Release.socket?(ctx.draft.gem_revision, ctx.gems[key]) and not Enum.any?(other, &(&1["id"] == key)) do
           Links.assign(skills, key, ctx.gems, set, "3" in sets)
         else
           skills
@@ -107,7 +114,7 @@ defmodule Yap.Explore.Leveling.Sockets do
   defp opener(ctx, %{"id" => key}, level) do
     gem = ctx.gems[key]
     id = gem["id"]
-    scaling = Scaling.fetch(ctx.draft.gem_revision, List.wrap(id))
+    scaling = Scaling.reviewed(ctx.draft.gem_revision, List.wrap(id))
 
     types =
       for effect <- scaling[id]["effects"] || [],

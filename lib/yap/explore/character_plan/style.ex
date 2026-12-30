@@ -34,7 +34,7 @@ defmodule Yap.Explore.CharacterPlan.Style do
   @families %{
     "melee" => ~w(dagger sword mace quarterstaff spear talisman),
     "ranged" => ~w(bow crossbow spear dagger talisman mace),
-    "area" => ~w(dagger sword talisman spear bow crossbow),
+    "area" => ~w(dagger sword mace quarterstaff talisman spear bow crossbow),
     "caster" => ~w(wand staff sceptre dagger talisman),
     "summons" => ~w(sceptre wand staff spear bow sword),
     "totems" => ~w(mace crossbow spear quarterstaff wand staff),
@@ -59,7 +59,6 @@ defmodule Yap.Explore.CharacterPlan.Style do
   end
 
   def forms("talisman", "ranged"), do: [{"Wyvern", "wyvern"}]
-  def forms("talisman", "area"), do: [{"Wyvern", "wyvern"}]
   def forms("talisman", "caster"), do: [{"Wyvern", "wyvern"}, {"Bear", "bear"}]
   def forms("talisman", _), do: @forms
   def forms(_, _), do: []
@@ -126,27 +125,34 @@ defmodule Yap.Explore.CharacterPlan.Style do
   # Only keep the small, versioned search index. Raw scaling tables never
   # enter a LiveView or an account draft.
   def index(%{draft: d, gems: gems}) do
-    key = {__MODULE__, d.gem_revision}
+    key = {__MODULE__, Yap.Calculations.Rules.version(), d.gem_revision}
 
     case :persistent_term.get(key, nil) do
       nil ->
-        active = Enum.filter(gems, fn {_, gem} -> gem["kind"] in ["skill", "spirit"] end)
-        rows = Scaling.fetch(d.gem_revision, Enum.map(active, fn {_, g} -> g["id"] end))
+        active =
+          for {id, gem} <- gems,
+              gem["kind"] in ["skill", "spirit"],
+              Yap.Calculations.Mechanics.Release.socket?(d.gem_revision, gem),
+              do: {id, gem}
+
+        rows = Scaling.reviewed(d.gem_revision, Enum.map(active, fn {_, g} -> g["id"] end))
 
         index =
           for {id, g} <- active, effects = rows[g["id"]]["effects"], into: %{} do
             skill = primary(effects)
+            style = role(g, effects)
 
             {id,
              %{
-               style: role(g, effects),
+               style: style,
+               area: area_attack?(style, skill, effects),
                types: skill["weapon_restrictions"] || [],
                form: shape(g),
                minimum: Progression.required(g)
              }}
           end
 
-        if map_size(index) == length(active), do: :persistent_term.put(key, index)
+        if active != [] and map_size(index) == length(active), do: :persistent_term.put(key, index)
         index
 
       index ->
@@ -201,6 +207,25 @@ defmodule Yap.Explore.CharacterPlan.Style do
     end
   end
 
+  # Keep the original delivery method for hybrid and ranged searches.
+  # Ammunition exposes the area on its payload, not the loading action.
+  defp area_attack?(style, %{"is_manually_casted" => true, "types" => types}, effects)
+       when style in ~w(melee ranged area) do
+    "Attack" in types and
+      ("Area" in types or
+         ("CrossbowAmmoSkill" in types and
+            Enum.any?(effects, fn part ->
+              payload = part["active_skill"]["types"] || []
+              Enum.all?(~w(CrossbowSkill Attack Area), &(&1 in payload))
+            end)))
+  end
+
+  defp area_attack?(_, _, _), do: false
+
+  def accepts?("area", %{area: area}), do: area
+  def accepts?(style, %{style: style}), do: true
+  def accepts?(_, _), do: false
+
   def matches?(%{draft: %{style: nil}}, _), do: true
 
   def matches?(ctx, dir) do
@@ -215,6 +240,12 @@ defmodule Yap.Explore.CharacterPlan.Style do
     d.ascendancy == dir.branch and
       (is_nil(d.form) or forms == [d.form]) and
       case d.style do
+        "area" ->
+          case Enum.find(skills, &(&1 && &1.style)) do
+            nil -> lead == "area"
+            first -> lead in ~w(melee ranged area) and accepts?("area", first)
+          end
+
         "hybrid" ->
           length(roles) > 1 or dir[:grant] != nil or dir[:chain] != nil or
             dir[:sequence] in [{:charged_slash, :ready}, {:cross_slash, :predator}]

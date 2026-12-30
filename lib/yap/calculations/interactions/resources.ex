@@ -139,6 +139,17 @@ defmodule Yap.Calculations.Interactions.Resources do
     rounded(split(ctx, row, base, 0, :attack))
   end
 
+  # Placement is a skill payment. A channel pays the linked attack's
+  # rate over time. Do not truncate it to an integer before integrating.
+  def place_and_channel(ctx, placement, upfront, attack, rate, ms) do
+    with %{} = placement_cost <- rounded(split(ctx, placement, upfront, 0, :skill)),
+         %{} = per_minute <- split(ctx, attack, rate, 0, :attack) do
+      channel = Map.new(per_minute, fn {pool, cost} -> {pool, cost * ms / 60_000} end)
+      total = Map.merge(placement_cost, channel, fn _, n, m -> n + m end)
+      %{placement: placement_cost, channel: channel, total: total}
+    end
+  end
+
   defp rounded({:error, _} = error), do: error
   defp rounded(cost), do: Map.new(cost, fn {k, value} -> {k, floor(value + 1.0e-8)} end)
 
@@ -155,8 +166,14 @@ defmodule Yap.Calculations.Interactions.Resources do
   # resource-specific modifiers. A continuous Link pays per minute.
   defp split(ctx, row, base, extra, kind \\ :spell, life_cost \\ 0) do
     case Support.payment(row.links) do
-      {:error, _} = error -> error
-      payment -> amounts(ctx, payment, base, extra, kind, life_cost)
+      {:error, _} = error ->
+        error
+
+      payment ->
+        types = row[:main]["active_skill"]["types"] || []
+        channel = if "Channel" in types, do: stat(ctx, :channel_mana_efficiency), else: 0
+        payment = %{payment | mana_efficiency: payment.mana_efficiency + channel}
+        amounts(ctx, payment, base, extra, kind, life_cost)
     end
   end
 

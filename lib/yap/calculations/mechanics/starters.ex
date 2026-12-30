@@ -5,7 +5,7 @@ defmodule Yap.Calculations.Mechanics.Starters do
   how to evaluate its damage or what to equip alongside it.
   """
   alias Yap.Builds.Skills
-  alias Yap.Calculations.Mechanics.{Checks, SupportStats}
+  alias Yap.Calculations.Mechanics.{Checks, Release, SupportStats}
   alias Yap.Calculations.SkillRole
 
   # Use stable gem and Ascendancy identities. Availability and compatibility
@@ -31,7 +31,7 @@ defmodule Yap.Calculations.Mechanics.Starters do
   # These are starting attacks and spells, not skill packages. The pinned
   # catalogue, role, level, weapon and full build validation still apply.
   @starters %{
-    "area" => ~w(BladeConduit BladeVortex WyvernFlameBreath ToxicDomain),
+    "area" => ~w(BladeConduit BladeVortex WyvernFlameBreath),
     "melee" => ~w(LunarAssault FuriousSlam WingBlast BearFuryOfTheMountain WolfCrossSlash
       ChargedSlash BloodiedBlade Perforate RollingSlam PerfectStrike IceStrike TempestFlurry FallingThunder
       WhirlingSlash FangsOfFrost Rake ViperStrike ShadowAssault),
@@ -55,6 +55,9 @@ defmodule Yap.Calculations.Mechanics.Starters do
   }
 
   def starts(class), do: Map.get(@starts, class, [])
+  # Area overlaps both delivery methods. The live part and weapon
+  # checks decide which of these attacks actually have an area.
+  def starters("area"), do: @starters["area"] ++ @starters["melee"] ++ @starters["ranged"]
   def starters(style), do: Map.get(@starters, style, [])
   def alternative(id), do: Map.get(@physical_alternatives, id, id)
 
@@ -146,7 +149,7 @@ defmodule Yap.Calculations.Mechanics.Starters do
   defp groups(key, summon) when summon in [nil, key], do: [[key]]
   defp groups(key, summon), do: [[key], [key, summon]]
 
-  def link(tree, gems, [%{"id" => first} | _] = rows, effects, critical) do
+  def link(tree, gems, [%{"id" => first} | _] = rows, effects, critical, revision \\ nil) do
     # The catalogue's order is a recommendation, not a damage ranking.
     # Validate the resulting combination, including family exclusions.
     minions = Enum.any?(rows, &summons_minion?(gems[&1["id"]]))
@@ -158,6 +161,7 @@ defmodule Yap.Calculations.Mechanics.Starters do
       cond do
         length(hd(current)["supports"]) == 2 -> {:halt, current}
         is_nil(gem) or gem["lineage"] or not is_nil(gem["spirit"]) -> {:cont, current}
+        not is_nil(revision) and not Release.socket?(revision, gem) -> {:cont, current}
         not minions and "Minion Pact" in gem["families"] -> {:cont, current}
         critical and "Controlled Destruction" in gem["families"] -> {:cont, current}
         unsuitable?(gem, effects) -> {:cont, current}

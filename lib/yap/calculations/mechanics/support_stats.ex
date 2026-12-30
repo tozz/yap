@@ -29,6 +29,9 @@ defmodule Yap.Calculations.Mechanics.SupportStats do
            cooldown_speed: {"base_cooldown_speed_+%", :increase, :cooldown},
            recovery_final: {"base_cooldown_speed_+%_final", :multiply, :cooldown},
            added_projectiles: {"number_of_additional_projectiles", :add, :projectiles},
+           totem_duration: {"totem_duration_+%", :increase, :totem},
+           ground_duration: {"ground_effect_duration_+%", :increase, :ground_effect},
+           persistent_ground: {"ground_effects_cannot_trigger", :prevent, :ground_trigger},
            longer: {"support_more_duration_skill_effect_duration_+%_final", :multiply, :skill_duration},
            shorter: {"support_reduced_duration_skill_effect_duration_+%_final", :multiply, :skill_duration},
            limit_duration: {"support_limit_skill_effect_duration_+%_final", :multiply, :skill_duration},
@@ -49,6 +52,10 @@ defmodule Yap.Calculations.Mechanics.SupportStats do
   def pool_loss?(link), do: Enum.any?(Values.primary(link)["static"]["stats"] || [], &(&1["id"] == @loss))
 
   def key(field), do: elem(Map.fetch!(@stats, field), 0)
+
+  def inputs(%Facts{category: :support_stat, subject: :pool_loss}), do: [@loss]
+  def inputs(%Facts{category: :support_stat, subject: field}) when is_map_key(@stats, field), do: [key(field)]
+  def inputs(_), do: []
 
   def levels(links) do
     extra =
@@ -99,7 +106,7 @@ defmodule Yap.Calculations.Mechanics.SupportStats do
       fields =
         for {stat, n} <- stats,
             {field, op, condition} <- [@by_id[stat]],
-            n != 0 and (op not in [:double, :transfer] or n == 1) do
+            n != 0 and (op not in [:double, :transfer, :prevent] or n == 1) do
           %{
             base
             | subject: field,

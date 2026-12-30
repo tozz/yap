@@ -45,7 +45,7 @@ defmodule Yap.Calculations.Squire do
 
     with {_, _, weapon, _, minimum} <- List.keyfind(@attacks, key, 0),
          %{"id" => id} <- gem,
-         data = Scaling.fetch(d.gem_revision, [grant.id, id]),
+         data = Scaling.reviewed(d.gem_revision, [grant.id, id]),
          true <- Checks.squire?(data[grant.id]["effects"]),
          [summon | _] = data[grant.id]["effects"],
          rule = Parameters.read(summon),

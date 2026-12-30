@@ -32,7 +32,8 @@ defmodule Yap.Calculations.Passives do
     wisdom = tree.choices["wisdom"]
 
     effects =
-      if ascendancy == "Ranger3" and wisdom != nil and is_map_key(allocated, wisdom["key"]) do
+      if ascendancy == "Ranger3" and wisdom != nil and is_map_key(allocated, wisdom["key"]) and
+           Yap.Calculations.Mechanics.Release.passive?(gear, wisdom["key"], tree.nodes[wisdom["key"]]["skill"]) do
         wisdom["effects"]
       end
 
@@ -49,7 +50,8 @@ defmodule Yap.Calculations.Passives do
             choice(option, value, tree, gear, overrides)
           end
 
-        {key, Map.put(effect(key, node, gear), :choice, chosen)}
+        entry = effect(key, node, gear)
+        {key, Map.put(entry, :choice, if(entry[:withheld], do: nil, else: chosen))}
       end
 
     unresolved =
@@ -66,6 +68,10 @@ defmodule Yap.Calculations.Passives do
         is_binary(id),
         uniq: true,
         do: id
+  end
+
+  def withheld?(entries) do
+    Enum.any?(entries, fn {_, entry} -> entry[:withheld] == true or entry[:choice][:withheld] == true end)
   end
 
   defp travel(key, _) when key in ~w(str dex int) do
@@ -108,6 +114,12 @@ defmodule Yap.Calculations.Passives do
           into: %{},
           do: {key, amount}
 
-    %{id: id, hash: hash, name: node["name"], text: text, source: source, attributes: attributes}
+    if Yap.Calculations.Mechanics.Release.passive?(gear, key, hash) do
+      %{id: id, hash: hash, name: node["name"], text: text, source: source, attributes: attributes}
+    else
+      # Some interaction checks also recognize a keystone by ID alone.
+      # The stable socket still locates the unresolved passive for the UI.
+      %{id: nil, hash: hash, name: node["name"], text: [], source: nil, attributes: %{}, withheld: true}
+    end
   end
 end

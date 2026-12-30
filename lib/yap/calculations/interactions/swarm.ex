@@ -39,8 +39,8 @@ defmodule Yap.Calculations.Interactions.Swarm do
     effect = source(ctx, @scales)
 
     with false <- has?(ctx, :no_mana),
-         n when is_integer(n) and n < 0 <- value(effect, "skill_physical_damage_taken_+", rank),
-         cost when is_integer(cost) and cost > 0 <- value(effect, "skill_mana_degeneration_per_minute", rank) do
+         n when is_integer(n) and n < 0 <- Values.ranked(effect, :physical_damage_taken, rank),
+         cost when is_integer(cost) and cost > 0 <- Values.ranked(effect, :mana_drain_per_minute, rank) do
       %{flat: abs(n), drain: cost * time / 60}
     else
       _ -> nil

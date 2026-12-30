@@ -3,7 +3,8 @@ defmodule Yap.Explore.Routing do
   Turn route constraints into distinct, checked proposals. A proposal only
   belongs to the build revision and equipment version that produced it.
   """
-  alias Yap.{Calculations, Explore, Gear, Trees}
+  alias Yap.{Calculations, Explore, Trees}
+  alias Yap.Calculations.Mechanics.Release
   alias Yap.Builds.Plan
   alias Yap.Explore.{Availability, CombatGoal, CombatLinks, CombatSearch, Trial}
   alias Yap.Calculations.Ascendancy.Selection
@@ -226,7 +227,7 @@ defmodule Yap.Explore.Routing do
 
   defp choose_branches(ws, at, tree, request, set, scenario) do
     with true <- Selection.supported?(request),
-         {:ok, gear} <- Gear.fetch(ws.revision),
+         {:ok, gear} <- Release.fetch(tree, ws.revision, ws.plan["gem_revision"]),
          entries = Selection.entries(tree, request, gear),
          ids = Passives.granted_skills(entries),
          {:ok, input} <- Calculations.prepare_saved(ws, at, set, ids) do
@@ -252,13 +253,16 @@ defmodule Yap.Explore.Routing do
   defp profile(_, _, _, %{target: nil, goal: %{weights: weights}}, _, _) when map_size(weights) == 0, do: {:ok, nil}
 
   defp profile(ws, at, tree, request, purpose, set) do
-    with {:ok, gear} <- Gear.fetch(ws.revision),
+    with {:ok, gear} <- Release.fetch(tree, ws.revision, ws.plan["gem_revision"]),
          {:ok, target} <- target(ws, at, tree, request) do
       # Ordinary shared routes can use either set. A new character is a
       # Set I build. An empty Set II cannot unblock its weapon's penalties.
       selected = if purpose != :routes or target != nil, do: set || "1"
       profile = Priorities.prepare(tree, gear, request, selected, target)
       {:ok, Branches.prepare(tree, request, profile)}
+    else
+      :error -> {:error, :incompatible}
+      error -> error
     end
   end
 
@@ -287,7 +291,7 @@ defmodule Yap.Explore.Routing do
     if needs == [] do
       {routes, []}
     else
-      {:ok, gear} = Gear.fetch(ws.revision)
+      {:ok, gear} = Release.fetch(tree, ws.revision, ws.plan["gem_revision"])
       profile = Branches.prepare(tree, request, Priorities.prepare(tree, gear, request))
       recheck = &recheck(ws, request, &1, &2)
 
@@ -593,6 +597,7 @@ defmodule Yap.Explore.Routing do
           Enum.any?(Priorities.totals(profile, route), fn {_, value} -> value > 0 end)
       end)
       |> rank(profile)
+      |> Selection.prefer_branches(request)
 
     case ranked do
       [] ->

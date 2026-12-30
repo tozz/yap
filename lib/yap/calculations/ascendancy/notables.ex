@@ -125,8 +125,11 @@ defmodule Yap.Calculations.Ascendancy.Notables do
        "Slams you use yourself can cause an Aftershock."},
       {"3762", 37, ~w(slam)a, {"ancestral_slam_every_other_slam", 1},
        "Every second slam you use yourself gains Ancestral Boost."},
-      {"59372", 29, ~w(hit immobilise)a, {"crushing_blow", 1},
+      {"59372", 29, ~w(heavy_stun immobilise)a,
+       %{"crushing_blow" => 1, "titan_damage_+%_final_against_heavy_stunned_enemies" => 25},
        "Crushing Blows help Heavy Stun enemies. Damage increases while they are stunned."},
+      {"59540", 32, [:non_fissure_slam], {"num_cascade_aftershocks_every_third_slam", 3},
+       "Every third slam you use that creates no fissures adds three Aftershocks ahead and to the sides. Extra hits on the same enemy are not guaranteed."},
       {"12000", 27, ~w(active life)a, {"titan_maximum_life_+%_final", 15}, "Gain 15% more maximum life."},
       {"24807", 22, ~w(active)a, {"ascendancy_titan_damage_reduction_rating_from_body_armour_+%_final", 50},
        "Increase armour from your body armour. Check that the equipped piece supplies armour."}

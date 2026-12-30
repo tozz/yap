@@ -15,6 +15,24 @@ defmodule Yap.Gear do
     Map.new(latest_snapshots(), &{&1.patch, &1.revision})
   end
 
+  @doc "Newest first. Do not mix the heads of two independently refreshed catalogues."
+  def pairs(patch) do
+    Repo.all(
+      from gear in Snapshot,
+        join: gems in Yap.Gems.Snapshot,
+        on: gems.revision == gear.repoe_revision and gems.patch == gear.patch,
+        where: gear.patch == ^patch and not is_nil(gear.pob_revision),
+        order_by: [
+          desc: gear.published_at,
+          desc: gear.repoe_revision,
+          desc_nulls_last: gear.pob_published_at,
+          desc: gear.pob_revision,
+          desc: gear.format
+        ],
+        select: {gear.revision, gems.revision}
+    )
+  end
+
   @doc false
   def latest_snapshots do
     Repo.all(

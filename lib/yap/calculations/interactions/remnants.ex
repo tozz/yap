@@ -221,7 +221,7 @@ defmodule Yap.Calculations.Interactions.Remnants do
   # Both effects exist in scaling but have no selectable source in these
   # exports. A player can explore them in isolation, never grant them.
   defp hypothetical(%{ward: true} = ctx, values) do
-    data = Scaling.fetch(ctx.input.scaling_revision, [@ward, @explosion])
+    data = Scaling.reviewed(ctx.input.scaling_revision, [@ward, @explosion])
 
     with [%{"id" => "MetaRemnantsOfKalguurPlayer"} = ward | _] <- data[@ward]["effects"],
          [

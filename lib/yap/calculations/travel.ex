@@ -31,7 +31,9 @@ defmodule Yap.Calculations.Travel do
     # A seed can already have been fitted. Start with the player's
     # preferences again, since later bonuses can free up travel choices.
     sockets =
-      for {key, value} <- nodes, flexible?(request, key, value) do
+      for {key, value} <- nodes,
+          flexible?(request, key, value),
+          not Enum.any?(inputs, &get_in(&1.passives, [key, :withheld])) do
         old = request.state["allocated"][key]
         {not is_nil(old), key, @attributes[old || Objective.travel(request.goal)]}
       end

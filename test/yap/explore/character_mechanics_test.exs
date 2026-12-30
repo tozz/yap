@@ -22,7 +22,8 @@ defmodule Yap.Explore.CharacterMechanicsTest do
         {"Shadow1", "ranged", :extra_knives},
         {"Duelist2", "summons", :linked_fire},
         {"Witch2", "caster", :self_cast_curse},
-        {"Huntress3", "area", :illusion}
+        {"Huntress3", "area", :illusion},
+        {"Warrior1", "melee", :ground_eruption}
       ] do
     @branch branch
     @style style

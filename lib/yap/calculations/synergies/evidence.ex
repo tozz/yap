@@ -207,6 +207,13 @@ defmodule Yap.Calculations.Synergies.Evidence do
   @shared_supports ~w(SupportGemSwiftAffliction SupportGemDeadlyPoisonTwo SupportGemComorbidity)
   def keys, do: Map.keys(@checks) ++ @shared_supports
 
+  # Call only after a match. Secondary stat sets and granted spells
+  # cannot be attributed to the primary part of a socket.
+  def primary_inputs(key) do
+    {_, _, checks} = Map.fetch!(@checks, key)
+    for {stat, _} <- checks, do: stat
+  end
+
   @parry "Metadata/Items/Gem/SkillGemParry"
   @shields ~w(Buckler Targe)
 
@@ -249,16 +256,18 @@ defmodule Yap.Calculations.Synergies.Evidence do
 
   def grants_parry?(_), do: false
 
-  def verified(gems, revision, keys) do
-    case Yap.Gems.fetch(revision) do
-      {:ok, %{"patch" => patch}} when patch in ["1.0.0", "1.0.1"] ->
-        ids = for key <- Enum.uniq(keys), id = gems[key]["id"], do: id
-        ids = if "SupportGemRetort" in keys, do: [@parry | ids], else: ids
-        scaling = Scaling.fetch(revision, ids)
-        MapSet.new(Enum.filter(keys, &matches?(&1, gems[&1], scaling)))
+  def dependencies("SupportGemRetort"), do: [@parry]
+  def dependencies(_), do: []
 
-      _ ->
-        MapSet.new()
+  def verified(gems, revision, keys) do
+    with {:ok, %{"patch" => patch}} <- Yap.Gems.fetch(revision),
+         true <- Yap.Calculations.Mechanics.Release.reviewed_gems?(revision, patch) do
+      ids = for key <- Enum.uniq(keys), id = gems[key]["id"], do: id
+      ids = Enum.flat_map(Enum.uniq(keys), &dependencies/1) ++ ids
+      scaling = Scaling.reviewed(revision, ids)
+      MapSet.new(Enum.filter(keys, &matches?(&1, gems[&1], scaling)))
+    else
+      _ -> MapSet.new()
     end
   end
 

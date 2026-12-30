@@ -6,7 +6,7 @@ The four comparisons come from the [Mobalytics featured builds](https://mobalyti
 
 ## Reproduce the comparison
 
-Run `mix test test/yap/explore/featured_builds_test.exs` with the bundled game data. For lower-level checks, run `mix test test/yap/calculations/mechanics_index_test.exs test/yap/calculations/mechanics_knowledge_test.exs test/yap/calculations/mechanics_coverage_test.exs test/yap/calculations/mechanics_evidence_test.exs test/yap/explore/character_mechanics_test.exs`.
+Run `mix test test/yap/explore/featured_builds_test.exs` with the bundled game data. This generates the four comparisons and a fifth, independent Titan case. For lower-level checks, run `mix test test/yap/calculations/mechanics*_test.exs test/yap/calculations/interactions_test.exs test/yap/explore/character_mechanics_test.exs`.
 
 The index tests check the runtime effects of all 27 Ascendancies against the full inventory on each export, including class and Ascendancy substitutions. They also compare discovery with combat for every selectable spell across 64 combinations of damage restrictions and conversions on each export. This checks consistency between the two systems. Some combinations cannot be equipped together, and agreement alone does not establish in-game damage.
 
@@ -28,11 +28,31 @@ These are the initial results on 1.0.1. The 30-second examples use the planner�
 
 All four qualifying directions used eight Ascendancy points in both encounters on both exports. The Ritualist result requires the explicit unlock. Saving a direction records item targets. It never gives the account an item. Exclude Windscream to test the slower curse activation, or exclude Gloomform to remove the sprint interaction.
 
+## Independent discovery benchmark
+
+The fifth case starts with **Warrior → Titan**. It tests whether Explore can assemble three complementary roles when the Ascendancy improves an interaction that already works. The guide comparisons supply none of the skills, equipment or priorities. The [role checks](../lib/yap/calculations/mechanics/slams.ex) read the attack and its support separately. The [index](../lib/yap/calculations/mechanics/index.ex) finds a path from the player's Aftershock to a support that leaves ground to a totem that consumes it.
+
+On both exports, against packs and a lone boss, the generated player linked **Tectonic Ground** to **Supercharged Slam**. **Shockwave Totem** occupied its own socket. The planner spent all eight Ascendancy points, reaching Earthbreaker, Ancestral Empowerment, Crushing Impacts and Mountain Splitter. It could pay for placement and a staged release and found time for one possible eruption. [Change the assumptions](explore-interactions.md#titan-and-jagged-ground) to see the timing and resource limits. A stage, contact with the patch and a living totem are assumptions. The result gives no credit for random extra Aftershocks or repeated hits.
+
+The same search also found **Hrimnor’s Hymn**. The weapon adds an Aftershock to the player's own slam. The second direction preserves the ordinary mace option for comparison. The weapon's level, damage rolls and contact with a target matter before treating it as an upgrade. Neither direction works without the ground-producing link. The test saves and reopens both.
+
+The player-facing **Area attacks** choice includes qualifying melee attacks and ranged payloads. An area effect on a triggered follow-up alone cannot establish the opening attack. For example, Toxic Domain needs a separate projectile hit. The planner compares reviewed Ascendancy branches after equipment fit, before ordinary passive weights. A missing prerequisite can still leave Ascendancy points unspent.
+
+Automatic searches [refine the first four directions that fit](../lib/yap/explore/character_plan/search.ex). More refinement time alone cannot find an item or branch that never entered those directions. On 1.0.1, the Titan example exposes three distinct gaps.
+
+- **Hulking Form** increases the effect of small passives by 50%. Comparing its four-point path with Mountain Splitter requires recalculating eligible small passives, including rounding and any changes to equipment requirements. The planner currently leaves it unpriced.
+- **Caged Mammoth** gives Slam Aftershocks a 10–20% chance to create Jagged Ground. YAP recognizes that chance. It cannot yet estimate how often a fresh patch will be available for the totem. Removing Tectonic Ground must still break the benchmark’s reliable link.
+- **Tidebreaker** grants Anchor Drop on a Heavy Stun against a rare or unique enemy. The export includes a two-second cooldown and a 1.5-second fall time. A recommendation needs a verified connection between the weapon and the trigger, a qualifying stun and a target still in range when the hit lands.
+
+The [index tests](../test/yap/calculations/mechanics_index_test.exs) change the identifiers of the attack and support, remove each provider in turn and block each intermediate event. The [combat checks](../test/yap/calculations/interactions_test.exs) also test wrong weapons, links, short channels, unaffordable payments and expiry. This is a regression test for combining reviewed roles. The solver still needs a way to fit and evaluate each new kind of interaction.
+
 ## What each effect can do
 
 [Knowledge](../lib/yap/calculations/mechanics/knowledge.ex) keeps the tree, gem scaling and gear revisions together. A [fact](../lib/yap/calculations/mechanics/facts.ex) describes one effect of one provider. Its owner is the recipient. The active source, trigger, required or consumed events, outputs, blockers, conditions, amounts, damage types, costs and timing stay separate. Missing fields are unknown. A grant on an Ascendancy, a socket and an item can have similar names and different rules.
 
 The planner loads the relevant providers for the selected class and branch. The [full inventory](../lib/yap/calculations/mechanics/catalogue.ex) also checks the remaining sockets, class overrides, internal grants, dagger bases and unique items offline. Only checked interactions enter the event search. An internal grant needs the exact provider, a travel choice needs an allocation and an item roll needs a measured value.
+
+[Socket effects](../lib/yap/calculations/mechanics/socket_effects.ex) keep restrictions, triggers, timing, area and other observations on their own skill parts. [Item effects](../lib/yap/calculations/mechanics/item_effects.ex) distinguish possible rolls from measured values and check the exact item, granted part and trigger. Earthbound can trigger its own Spark from killing a Shocked enemy. A player casting Spark does not inherit that trigger. Ambiguous grants stay in the review queue. These observations cannot earn a score on their own.
 
 Each effect lists its [supported uses](../lib/yap/calculations/mechanics/uses.ex). A source has a use when at least one of its effects has that use. The columns overlap.
 
@@ -85,11 +105,26 @@ mix yap.mechanics.coverage
 mix yap.mechanics.coverage --version 1.0.0c
 mix yap.mechanics.coverage --json --details
 mix yap.mechanics.coverage --gaps
+mix yap.mechanics.coverage --queue
+mix yap.mechanics.coverage --json --details --queue
 ```
+
+### What runs automatically
+
+1. [Validation](../lib/yap/calculations/mechanics/validation.ex) checks the exact tree, gems, scaling, equipment and supplement. The server checks compatible 1.x exports against the bundled 1.0.1 reference, using 1.0.0c for its own patch family. The reference stays fixed even if the same unreviewed change appears in several releases. A new major version or a change to class base attributes or point limits requires a separate review.
+2. The readers run again on the incoming records. Unchanged evidence can keep its existing uses. [Numeric changes](../lib/yap/calculations/mechanics/fingerprint.ex) can qualify for recalculation only in narrow cases, such as a single signed passive amount that agrees with its wording or a positive rank cost in the same pool. Changes to a condition, trigger, recipient, unit, rank set or link need review. Additions and affected dependencies are held. Removed providers are listed separately.
+3. [Five interaction checks](../lib/yap/calculations/mechanics/checkpoints.ex) look for the surviving prerequisites against packs and a lone boss. They test graph connectivity. The separate character benchmark also fits gear and sockets, spends points, checks combat and reopens the saved results. It runs in the test suite, outside the sync job.
+4. The server keeps a [decision for each set of revisions](../lib/yap/calculations/mechanics/release.ex) and rules version. A partial release can use unaffected rules. Held data remains visible in raw exports for editing and inspection. On a cold start an older complete set of revisions can be checked again on demand.
+5. When gems and gear arrive separately, a fresh draft uses the latest complete compatible pair. Existing builds keep their selected revisions. When a build combines two reviewed revisions within one patch, YAP rechecks grants against its actual sockets and keeps restrictions from the equipment review. Excluded measurements remain in the stash. A staggered gear refresh can still use unchanged equipment with the bundled tree. A socketless comparison across revisions requires identical private grant rows.
+6. Point costs, extra points, radius connections, weapon set access and both sides of branch unlocks are checked against the reference. A changed rule can invalidate a route even if the socket has no visible stat. Recheck the affected path before accepting a new rule.
+
+Run `mix test test/yap/calculations/mechanics_validation_test.exs` to exercise synthetic same-patch replacements, future patches, incomplete releases, missing sources and automatic rechecks. Inspect `validation.held`, `validation.removed`, `drift` and `checks` in the JSON report. Reproduce the affected interaction before widening a rule. The release decision uses the fixed reference. The following change report answers a separate question about what changed since the preceding export.
 
 The standalone report compares the requested tree and its latest compatible catalogues with the preceding complete installed tree. If a previous catalogue is damaged or incomplete, the comparison falls back to the nearest earlier readable, complete export. JSON includes revisions and changed source identities. Use `--json --details` to see each effect’s owner, conditions, inputs, outputs, blockers, conversion endpoints and capabilities. The comparison tracks changes to point conversions, third weapon set access, allocation radius and branch unlocks. A replacement grant counts as a lost effect even when the new skill has the same uses. A regression lists lost capabilities on the whole source under `lost` and on individual effects under `lost_effects`. For example, a socket that loses its recharge bonus can still have a combat check for Armour. Raw scaling, account information and builds stay out of the report.
 
 Use `--gaps` to see the 20 most common repeated stat IDs on unmapped nodes and primary supports. Each group counts distinct sources in one category. Add `--json` for the whole list and example keys. These IDs help prioritize the next review. A repeated ID still needs a verified meaning before use.
+
+Use `--queue` for repeated outstanding inputs across both unmapped and partially covered sources. The JSON adds individual entries under `queue` and repeated stat IDs under `families`. The [inventory](../lib/yap/calculations/mechanics/inventory.ex) counts a stat once per set across ranks, plus skill parts, passive inputs, item lines and dagger implicits. Missing or held sources keep a review entry even when their data is absent. A traced input means a reader could identify that input. It says nothing about whether a particular build benefits from it.
 
 | Status | Meaning |
 | --- | --- |
@@ -101,27 +136,29 @@ Use `--gaps` to see the 20 most common repeated stat IDs on unmapped nodes and p
 | Unmapped | The report found no matching rule in the checked layers. |
 | Missing | An expected record, private effect or matching base is absent. |
 | Drift | Evidence for an existing rule changed. Recheck the relevant effect before trusting it. |
-| Unverified | This patch needs validation. Source changes can still be compared independently. |
+| Unverified | This source or patch needs validation. Source changes can still be compared independently. |
 
 A moved unique retains its identity through its game and visual identifiers. Missing expected sources appear in the review list separately from installed totals. Count the groups separately. Internal grants include effects that cannot be socketed. Class overrides replace existing sockets. The base item check covers daggers because their implicit modifiers can change when Eclipse activates. The totals are an inventory of sources and cannot be added up into a percentage of game mechanics simulated.
 
 ## Coverage on 1.0.1
 
-The comparison with 1.0.0c found 33 added sources, 147 changes and one removal. All reviewed data checks passed. One effect lost coverage. Potent Incantation (19125) traded its 5% Cast Speed penalty for 25% increased Mana Cost Efficiency while on Low Mana. It still has a calculated Spell Damage bonus. The conditional efficiency bonus is recognized and carries no price. The report flags the lost cast speed calculation even though the passive remains numeric.
+The comparison with 1.0.0c found 33 added sources, 147 changes and one removal. The readers reported no drift on the bundled data. Four sources lost an effect. Potent Incantation (19125) traded a Cast Speed penalty for conditional Mana Cost Efficiency. Two trap nodes (33964 and 64295) changed from Cooldown Recovery to reduced detonation time. Concussive Trap replaced a fire effect. These losses appear even when the source still has other uses.
 
 | Source | Recognize | Calculate | Recommend | Combat | Unmapped | Missing | Total |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| Active and Spirit skills | 127 | 27 | 85 | 27 | 164 | 0 | 291 |
-| Support gems | 154 | 62 | 112 | 64 | 424 | 0 | 578 |
-| Ascendancy nodes | 323 | 202 | 218 | 49 | 158 | 0 | 481 |
-| Passive nodes | 2,649 | 2,230 | 2,043 | 265 | 1,788 | 0 | 4,437 |
+| Active and Spirit skills | 282 | 29 | 85 | 29 | 9 | 0 | 291 |
+| Support gems | 287 | 66 | 112 | 68 | 291 | 0 | 578 |
+| Ascendancy nodes | 348 | 203 | 219 | 50 | 133 | 0 | 481 |
+| Passive nodes | 3,206 | 2,238 | 2,043 | 273 | 1,231 | 0 | 4,437 |
 | Class overrides | 179 | 176 | 177 | 0 | 57 | 0 | 236 |
-| Unique items | 41 | 41 | 7 | 7 | 420 | 57 | 518 |
+| Unique items | 340 | 42 | 8 | 8 | 121 | 57 | 518 |
 | Dagger bases | 2 | 2 | 0 | 2 | 24 | 0 | 26 |
-| Internal grants | 73 | 13 | 0 | 13 | 552 | 0 | 625 |
-| **All sources** | **3,548** | **2,753** | **2,642** | **427** | **3,587** | **57** | **7,192** |
+| Internal grants | 76 | 13 | 0 | 13 | 549 | 0 | 625 |
+| **All sources** | **4,720** | **2,769** | **2,644** | **443** | **2,415** | **57** | **7,192** |
 
-The earlier inventory had 2,637 unmapped passive sockets. [Extraction](../lib/yap/calculations/mechanics/extraction.ex) now identifies a further 849. These comprise 305 attribute choices, 405 observations and 139 sources used by encounter checks. The 20 most common previously unmapped non-travel stat identifiers touched 448 distinct sockets. All 448 now have an identified effect. Of these, 70 contribute to an encounter check and 378 have observations only. [Recurring](../lib/yap/calculations/mechanics/recurring.ex) checks the signed amount against the displayed line as well as the structured stat ID. These observations carry no automatic score.
+Compared with the previous readers on the same export, YAP recognizes at least one effect on 1,172 additional sources. Most of the gain comes from observations. The input review traces 9,074 of 26,305 inputs and still finds outstanding work on 1,636 sources with at least one identified effect.
+
+The number of unmapped passive sockets dropped from 1,788 to 1,231. [Extraction](../lib/yap/calculations/mechanics/extraction.ex) separates the bonuses on each socket. [Recurring](../lib/yap/calculations/mechanics/recurring.ex) checks the signed amount against the displayed line as well as the structured stat ID. These observations carry no automatic score.
 
 The 57 missing unique items have no verified base match in this export. The importer found multiple possible matches for 39 and no match for 18. The planner leaves them unresolved.
 

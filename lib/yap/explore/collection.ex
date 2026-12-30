@@ -6,8 +6,9 @@ defmodule Yap.Explore.Collection do
   """
   use Ecto.Schema
   import Ecto.Query
-  alias Yap.{GameData, Gear, Repo}
+  alias Yap.{GameData, Gear, Repo, Trees}
   alias Yap.Calculations.Equipment
+  alias Yap.Calculations.Mechanics.Release
   alias Yap.Gear.Snapshot
   alias Yap.Users.Scope
   alias Yap.Stash.Season
@@ -104,7 +105,21 @@ defmodule Yap.Explore.Collection do
   end
 
   def revision_for(scope, stash_id, plan) do
-    plan["gear_revision"] || previous(scope, stash_id, plan) || Gear.latest()[GameData.patch(plan["version"])]
+    plan["gear_revision"] || previous(scope, stash_id, plan) || compatible_revision(plan)
+  end
+
+  # A build may have sockets before it has any equipment. Prefer their
+  # corresponding catalogue on first use, including after a same-patch refresh.
+  defp compatible_revision(plan) do
+    patch = GameData.patch(plan["version"])
+    revision = plan["revision"] || Enum.find(Trees.versions(), &(&1.version == plan["version"]))[:revision]
+
+    with {:ok, tree} <- Trees.fetch(revision),
+         {revision, _} <- Release.available_pair(tree, plan["gem_revision"]) do
+      revision
+    else
+      _ -> Gear.latest()[patch]
+    end
   end
 
   defp fetch(scope, stash, revision, opts) do
@@ -128,6 +143,22 @@ defmodule Yap.Explore.Collection do
       _ -> collection
     end
   end
+
+  # A build can pin newer sockets than the shared stash. A changed
+  # granted skill can then invalidate grouped rolls for that build alone.
+  def items_for_plan(collection, %{"gem_revision" => gems, "revision" => tree_id})
+      when is_binary(gems) and map_size(collection.items) > 0 do
+    with {:ok, gear} <- Gear.fetch(collection.gear_revision),
+         true <- gems != gear["repoe_revision"],
+         {:ok, tree} <- Trees.fetch(tree_id),
+         {:ok, checked} <- Release.bind(tree, gear, gems) do
+      Map.new(stored_items(collection.items), fn {id, item} -> {id, Equipment.measured(checked, item)} end)
+    else
+      _ -> collection.items
+    end
+  end
+
+  def items_for_plan(collection, _), do: collection.items
 
   # Present the same copy number in the private picker and in both sides
   # of a trial, even after the equipped instance changes. Ignore guide items.

@@ -6,10 +6,10 @@ defmodule Yap.Calculations.Interactions do
   """
 
   alias Yap.Calculations.Character
-  alias Yap.Calculations.Interactions.{Assassin, Context, Curses, Knight, Payoffs, Remnants, Resources, Swarm}
+  alias Yap.Calculations.Interactions.{Assassin, Context, Curses, Ground, Knight, Payoffs, Remnants, Resources, Swarm}
 
   @scenarios [opening: "First action", packs: "Packs", boss: "Boss without adds"]
-  @modules [Payoffs, Assassin, Knight, Remnants, Curses, Resources, Swarm]
+  @modules [Payoffs, Assassin, Knight, Remnants, Curses, Resources, Swarm, Ground]
 
   def scenarios, do: @scenarios
 
@@ -27,6 +27,7 @@ defmodule Yap.Calculations.Interactions do
 
   defp run(ctx, params) do
     ctx = Remnants.consider(ctx, params)
+    ctx = Map.put(ctx, :ground, Ground.find(ctx))
     modules = Enum.filter(@modules, & &1.applies?(ctx))
 
     if modules != [] do

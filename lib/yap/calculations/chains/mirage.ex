@@ -94,7 +94,7 @@ defmodule Yap.Calculations.Chains.Mirage do
     with %{type: type} when type in ~w(Bow Spear Crossbow) <- hand do
       candidates = Chains.discover(:mirage, ctx.gems, ctx.input.scaling_revision, ctx.level, [], [type])
       ids = for c <- candidates, do: ctx.gems[c.key]["id"]
-      skills = Scaling.fetch(ctx.input.scaling_revision, ids)
+      skills = Scaling.reviewed(ctx.input.scaling_revision, ids)
 
       Enum.find(candidates, fn attack ->
         id = ctx.gems[attack.key]["id"]

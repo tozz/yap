@@ -10,17 +10,24 @@ defmodule Yap.Calculations.Mechanics.Catalogue do
   alias Yap.Calculations.Interactions.Darkness
 
   alias Yap.Calculations.Mechanics.{
+    Checkpoints,
     Checks,
     Conversion,
     Encounters,
     Extraction,
     Facts,
+    Fingerprint,
     Index,
+    Inventory,
+    ItemEffects,
     Knowledge,
     Passive,
+    Release,
+    SocketEffects,
     Starters,
     Support,
     SupportStats,
+    Validation,
     Values
   }
 
@@ -73,7 +80,7 @@ defmodule Yap.Calculations.Mechanics.Catalogue do
       scaling = Scaling.snapshot(pin.gems)
 
       if map_size(scaling) == pin.scaling and Enum.all?(gems, fn {_, gem} -> Map.has_key?(scaling, gem["id"]) end) do
-        scan(pin, tree, gems, gear, scaling)
+        scan(pin, tree, gems, gear, scaling) |> Release.publish()
       else
         incomplete(pin, [:scaling])
       end
@@ -87,10 +94,36 @@ defmodule Yap.Calculations.Mechanics.Catalogue do
 
   @doc false
   def scan(pin, tree, gems, gear, scaling) do
+    candidate = Validation.candidate?(pin, tree, gear, gems, scaling)
+    scan(pin, tree, gems, gear, scaling, candidate)
+  end
+
+  @doc false
+  def recheck_grants(pin, tree, gear) do
+    with true <- pin.grants != pin.gems and pin.tree == tree.revision and gear["revision"] == pin.gear,
+         true <- Release.bound?(gear, pin.tree, pin.grants) and Release.reviewed_gems?(pin.gems, pin.patch),
+         {:ok, %{"gems" => gems}} <- Gems.fetch(pin.gems),
+         scaling = Scaling.snapshot(pin.gems),
+         %{review: review} <- scan(pin, tree, gems, gear, scaling, true) do
+      # Retain holds from the equipment release even when an older
+      # socket revision happens to have the original grant.
+      original = Map.get(gear, :review, %{})
+
+      {:ok,
+       Enum.reduce([:items, :passives, :daggers, :allocation], review, fn key, acc ->
+         Map.update!(acc, key, &MapSet.union(&1, Map.get(original, key, MapSet.new())))
+       end)}
+    else
+      _ -> :error
+    end
+  end
+
+  defp scan(pin, tree, gems, gear, scaling, candidate) do
+    gear = if candidate, do: Validation.stage(gear, pin), else: gear
     entries = for {key, node} <- tree.nodes, into: %{}, do: {key, Passives.effect(key, node, gear)}
     profiles = Index.profiles(gear)
     revisions = {pin.tree, pin.gems, pin.gear}
-    graph = Index.compile(revisions, pin.patch, gems, entries, profiles, scaling)
+    graph = Index.compile(revisions, pin.patch, gems, entries, profiles, scaling, gear)
     known = MapSet.new(graph.changed)
     fixtures = MapSet.new(Evidence.keys())
     sequences = Recipes.suggested_keys()
@@ -112,6 +145,7 @@ defmodule Yap.Calculations.Mechanics.Catalogue do
         encounter = if id not in known, do: Encounters.socket(id, gem, private["effects"])
         effects = Knowledge.effects(graph.knowledge, id) ++ linked ++ List.wrap(encounter)
         conversion = if id not in known, do: Conversion.socket(key, gem, private["effects"])
+        fields = SocketEffects.extract(id, gem, private, effects ++ List.wrap(conversion))
 
         status =
           cond do
@@ -124,7 +158,7 @@ defmodule Yap.Calculations.Mechanics.Catalogue do
             Map.has_key?(graph.facts, id) -> :indexed
             key in fixtures or key in attacks or key in starters or key in suggestions or effects != [] -> :reviewed
             conversion && :calculate in conversion.capabilities -> :reviewed
-            conversion -> :recognized
+            conversion || fields.effects != [] -> :recognized
             true -> :unmapped
           end
 
@@ -143,27 +177,36 @@ defmodule Yap.Calculations.Mechanics.Catalogue do
               status in [:reviewed, :indexed],
               do: Extraction.socket(id, gem, private["effects"], role)
 
-        effects = socket_roles ++ effects
+        effects = socket_roles ++ effects ++ fields.effects
 
         gaps = if status == :unmapped and type == :support, do: support_stats(private), else: []
+
+        metadata = Map.drop(gem, ~w(icon groups))
+        dependencies = Map.take(scaling, Evidence.dependencies(key))
+        data = if dependencies == %{}, do: {metadata, private}, else: {metadata, private, dependencies}
 
         entry(
           id,
           gem["name"],
           status,
-          {Map.drop(gem, ~w(icon groups)), private},
+          data,
           effects ++ List.wrap(conversion),
           gaps
         )
+        |> binding({:skill, gem["id"]})
+        |> Inventory.socket(fields, private)
       end
 
     # Class and Ascendancy substitutions can keep the same socket while
     # changing both the numeric source and the actual granted skill.
     rules = ascendancies(tree, entries, gear, scaling)
     review = %{tree: tree, gear: gear, scaling: scaling, graph: graph, known: known, rules: rules}
+    structural = Validation.structural_keys(tree, if(candidate, do: pin.patch))
 
     base =
-      for {key, node} <- tree.nodes, node["stats"] != [] or node["isNotable"] == true or key in Facts.passive_keys() do
+      for {key, node} <- tree.nodes,
+          provider?(key, node, entries[key]) or tree.choices["options"][key] not in [nil, []] or
+            (key in structural and allocatable?(tree, key, node)) do
         kind = if node["ascendancyId"], do: :ascendancy, else: :passive
         passive({kind, key}, entries[key], node, review)
       end
@@ -181,6 +224,8 @@ defmodule Yap.Calculations.Mechanics.Catalogue do
         )
       end
 
+    names = ItemEffects.names(scaling)
+
     items =
       for {key, item} <- gear["uniques"] do
         provider = "unique:" <> key
@@ -188,9 +233,12 @@ defmodule Yap.Calculations.Mechanics.Catalogue do
         base = gear["bases"][item["base"]]
         grants = Profiles.grants(item)
         {activated, grant_drift} = item_effects(id, item["name"], grants, scaling)
+        extra = ItemEffects.inspect_lines(id, item, gear, scaling, names, activated)
+        origins = for %{origin: origin} when is_binary(origin) <- extra.effects, do: origin
 
         data =
-          {Map.drop(item, ~w(art inventory_height inventory_width)), base["requirements"], Map.take(scaling, grants)}
+          {Map.drop(item, ~w(art inventory_height inventory_width)), base["requirements"],
+           Map.take(scaling, grants ++ origins)}
 
         status =
           cond do
@@ -203,7 +251,7 @@ defmodule Yap.Calculations.Mechanics.Catalogue do
             Enum.any?(grants, &is_nil(scaling[&1])) ->
               :missing
 
-            id in known or grant_drift ->
+            id in known or grant_drift or extra.drift ->
               :drift
 
             Map.has_key?(graph.facts, id) ->
@@ -212,18 +260,23 @@ defmodule Yap.Calculations.Mechanics.Catalogue do
             provider in reviewed or Profiles.cold_dagger?(item, gear) or not is_nil(Profiles.restriction(item, gear)) ->
               :reviewed
 
+            extra.effects != [] ->
+              :recognized
+
             true ->
               :unmapped
           end
 
         effects =
           Knowledge.effects(graph.knowledge, id) ++
-            Extraction.unique(id, item, gear) ++ activated
+            Extraction.unique(id, item, gear) ++ activated ++ extra.effects
 
         {id, row} = entry(id, item["name"], status, data, effects)
         # Unique inventory numbers are reused. The game word and visual
         # identify the variant across releases, just as in the gear picker.
         {id, Map.put(row, :identity, {item["game_id"], item["visual_id"]})}
+        |> binding({:item, {item["game_id"], item["visual_id"]}})
+        |> Inventory.attach(length(item["effects"] || []), extra.pending)
       end
 
     # The private catalogue also contains unsupported and provisional
@@ -255,7 +308,12 @@ defmodule Yap.Calculations.Mechanics.Catalogue do
             true -> :unmapped
           end
 
-        entry(source, Scaling.skill_name(data) || Path.basename(id), status, data, effects)
+        name = Scaling.skill_name(data) || Path.basename(id)
+        fields = SocketEffects.internal(source, name, data, effects)
+
+        entry(source, name, status, data, effects ++ fields.effects)
+        |> binding({:skill, id})
+        |> Inventory.socket(fields, data)
       end
 
     # The Assassin search reads maximum Darkness from the base's
@@ -265,9 +323,11 @@ defmodule Yap.Calculations.Mechanics.Catalogue do
         implicits = dagger["implicits"] || []
         bonus = Darkness.dagger_bonus(gear, implicits)
         status = if bonus == [], do: :unmapped, else: :reviewed
-        data = {dagger["requirements"], implicits, bonus}
+        data = {dagger["requirements"], implicits, bonus, Map.take(gear["mods"] || %{}, implicits)}
         effects = Extraction.dagger({:dagger, id}, dagger["name"], bonus)
+
         entry({:dagger, id}, dagger["name"], status, data, effects)
+        |> Inventory.attach(length(implicits), List.duplicate(:implicit, max(0, length(implicits) - length(bonus))))
       end
 
     records = Map.new(sockets ++ base ++ overrides ++ items ++ grants ++ daggers)
@@ -301,22 +361,56 @@ defmodule Yap.Calculations.Mechanics.Catalogue do
           encounter_grants ++ gone ++ missing_roles ++ Map.keys(graph.facts) ++ graph.changed ++ Map.keys(rules)
       )
 
-    if Index.reviewed?(pin.patch) do
-      missing =
-        for {kind, key} = id <- expected,
-            not is_map_key(records, id),
-            do: %{kind: kind, key: key, name: key, status: :missing}
+    missing =
+      for {kind, key} = id <- expected,
+          not is_map_key(records, id),
+          do: %{kind: kind, key: key, name: key, status: :missing}
 
-      effects = for {id, row} <- records, row.effects != [], into: %{}, do: {id, row.effects}
-      knowledge = %{graph.knowledge | effects: effects}
-      %{pin: pin, pending: [], records: summaries(records), knowledge: knowledge, expected: expected, missing: missing}
+    effects = for {id, row} <- records, row.effects != [], into: %{}, do: {id, row.effects}
+    knowledge = %{graph.knowledge | effects: effects}
+
+    scan = %{
+      pin: pin,
+      pending: [],
+      records: summaries(records),
+      knowledge: knowledge,
+      expected: expected,
+      missing: missing
+    }
+
+    result =
+      cond do
+        candidate -> Validation.verify(scan, tree, structural)
+        Release.bundled?(pin) -> scan
+        true -> Validation.unverified(scan)
+      end
+
+    if result[:validation_required] do
+      result
     else
-      # Keep the raw comparison meaningful while all effects await a
-      # deliberate review of the new patch.
-      records = Map.new(records, fn {id, r} -> {id, %{r | status: :unverified, effects: [], gaps: []}} end)
-      %{pin: pin, pending: [], records: summaries(records), knowledge: graph.knowledge, validation_required: true}
+      Map.put(result, :checks, Checkpoints.run(tree, result.knowledge))
     end
   end
+
+  # A passive can lose its visible line before the corresponding private
+  # export changes. Keep that socket in the comparison to withhold its bonus.
+  defp provider?(key, node, entry) do
+    node["stats"] != [] or node["isNotable"] == true or entry.attributes != %{} or
+      node["isGenericAttribute"] == true or
+      map_size(entry.source["stats"] || %{}) > 0 or is_binary(entry.source["granted_skill"]) or
+      key in Facts.passive_keys()
+  end
+
+  # A socket may change the point budget without a stat line. Decorative
+  # masteries and quest markers cannot be purchased in either pool.
+  defp allocatable?(tree, key, node) do
+    pool = node["ascendancyId"]
+
+    is_map_key(tree.choices["owners"], key) or Allocation.eligible?(tree, key, pool, :shared) or
+      Allocation.eligible?(tree, key, pool, :set)
+  end
+
+  defp binding({id, row}, target), do: {id, %{row | binding: target}}
 
   defp item_effects(id, name, origins, scaling) do
     activations = Extraction.item_grants(id, name, origins, scaling)
@@ -367,11 +461,19 @@ defmodule Yap.Calculations.Mechanics.Catalogue do
         branch != nil and branch["base"] == base and is_nil(override) == is_nil(base) and
           socket["ascendancyId"] == (base || owner) and
           (not match?({:grant, _}, proof) or socket["isNotable"] == true) and
-          Effects.evidenced?(key, entry, proof, entries, scaling, gear["patch"])
+          Effects.evidenced?(key, entry, proof, entries, scaling, gear)
 
-      {id, if(valid, do: {:reviewed, needs}, else: :drift)}
+      if valid do
+        {id, {:reviewed, needs, notable_keys(proof)}}
+      else
+        {id, :drift}
+      end
     end
   end
+
+  defp notable_keys({stat, _}) when is_binary(stat), do: [stat]
+  defp notable_keys(stats) when is_map(stats), do: Map.keys(stats)
+  defp notable_keys(_), do: []
 
   @allocation ~w(ascendancyId classStartIndex isAscendancyStart isBlighted isNotable isFree isKeystone isGenericAttribute
     isMastery isJewelSocket isMultipleChoice isMultipleChoiceOption isMultipleChoiceVariant
@@ -394,7 +496,7 @@ defmodule Yap.Calculations.Mechanics.Catalogue do
 
     graph_effects =
       if replacement do
-        case Facts.passive(key, node, :override, scaling, gear["patch"]) do
+        case Facts.passive(key, node, :override, scaling, gear) do
           nil -> []
           effect -> Knowledge.describe(%{effect | source: id}, scaling, gear["patch"])
         end
@@ -411,7 +513,7 @@ defmodule Yap.Calculations.Mechanics.Catalogue do
 
     notables =
       case rules[id] do
-        {:reviewed, needs} -> [Extraction.notable(id, node, needs)]
+        {:reviewed, needs, inputs} -> [%{Extraction.notable(id, node, needs) | input_keys: inputs}]
         _ -> []
       end
 
@@ -500,7 +602,13 @@ defmodule Yap.Calculations.Mechanics.Catalogue do
           :unmapped
       end
 
-    entry(id, node.name, status, data, effects, extracted.gaps)
+    # A grant's skill stats belong to the skill's own inventory.
+    used = for %{origin: nil, input_keys: keys} <- effects, stat <- keys, do: stat
+    gaps = extracted.gaps -- used
+
+    entry(id, node.name, status, data, effects, gaps)
+    |> binding({:node, {key, node.hash}})
+    |> Inventory.passive(node, gaps, choices.options || [])
   end
 
   # These source-specific rules change the build even when the node's
@@ -572,7 +680,19 @@ defmodule Yap.Calculations.Mechanics.Catalogue do
 
   defp entry({kind, key} = id, name, status, data, effects, gaps \\ []) do
     effects = if status in [:missing, :drift], do: [], else: effects
-    digest = :crypto.hash(:sha256, :erlang.term_to_binary(data, [:deterministic]))
-    {id, %{kind: kind, key: key, name: name, status: status, digest: digest, effects: effects, gaps: gaps}}
+    signature = Fingerprint.signature(id, data, effects)
+
+    {id,
+     %{
+       kind: kind,
+       key: key,
+       name: name,
+       status: status,
+       digest: Fingerprint.digest(data),
+       signature: signature,
+       binding: nil,
+       effects: effects,
+       gaps: gaps
+     }}
   end
 end

@@ -8,7 +8,10 @@ defmodule Mix.Tasks.Yap.Mechanics.Coverage do
   Use --version 1.0.0c to inspect a particular tree and its latest matching
   catalogues. Use --json to list changes, or --json --details to list every
   source and the capabilities of its effects. Add --gaps to group repeated
-  unrecognized stat IDs on unmapped passives and primary supports. The
+  unrecognized stat IDs on unmapped passives and primary supports.
+  Add --queue to include unattributed inputs even on partially checked
+  sources and group repeated untraced stat IDs across those sources.
+  Use --json --queue for the complete review list. The
   report never includes raw scaling, account data or builds.
   """
   @requirements ["app.start"]
@@ -16,7 +19,9 @@ defmodule Mix.Tasks.Yap.Mechanics.Coverage do
   @impl true
   def run(args) do
     {opts, []} =
-      OptionParser.parse!(args, strict: [version: :string, json: :boolean, details: :boolean, gaps: :boolean])
+      OptionParser.parse!(args,
+        strict: [version: :string, json: :boolean, details: :boolean, gaps: :boolean, queue: :boolean]
+      )
 
     if opts[:json] do
       json(opts)
@@ -59,11 +64,29 @@ defmodule Mix.Tasks.Yap.Mechanics.Coverage do
       coverage = Enum.map_join(Uses.all(), ", ", &"#{&1} #{report.capabilities[kind][&1]}")
       Mix.shell().info("  #{kind} · #{line}")
       Mix.shell().info("    #{coverage}")
+      inputs = report.inputs[kind]
+
+      Mix.shell().info(
+        "    inputs traced #{inputs.traced}/#{inputs.total} · #{inputs.partial} partially traced sources"
+      )
     end
 
     if report.pending == [] do
+      for held <- Enum.take(Map.get(report.validation, :held, []), 12) do
+        Mix.shell().info("  Held · #{held.kind} · #{held.name} (#{held.key}) · #{held.validation}")
+      end
+
       Mix.shell().info("Each capability counts a source once. An effect can have several capabilities.")
       Mix.shell().info("Use --json --details for individual effects or --gaps for repeated unrecognized stats.")
+
+      for family <- Enum.take(Map.get(report, :families, []), 12) do
+        Mix.shell().info("  Untraced · #{family.kind} · #{family.stat} · #{family.count} sources")
+      end
+
+      for row <- Enum.take(Map.get(report, :queue, []), 20) do
+        issues = Enum.map_join(Enum.sort(row.pending), ", ", fn {reason, n} -> "#{reason} #{n}" end)
+        Mix.shell().info("  #{row.kind} · #{row.name} (#{row.key}) · #{issues}")
+      end
 
       for change <- Enum.take(report.regressions, 10), effect <- change.lost_effects do
         name = effect[:subject] || List.first(effect[:produces] || []) || effect.category

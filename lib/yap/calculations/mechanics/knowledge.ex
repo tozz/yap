@@ -6,12 +6,21 @@ defmodule Yap.Calculations.Mechanics.Knowledge do
   Only interactions are allowed into the dependency search. A grant is
   addressed by its provider, never by somebody else's matching effect ID.
   """
-  alias Yap.Calculations.Mechanics.{Checks, Conversion, Facts, Parameters, Passive, Support, Uses, Values}
+  alias Yap.Calculations.Mechanics.{
+    Checks,
+    Conversion,
+    Facts,
+    Parameters,
+    Passive,
+    Release,
+    Slams,
+    Support,
+    Uses,
+    Values
+  }
 
   @enforce_keys [:revision, :patch]
-  defstruct [:revision, :patch, effects: %{}, changed: []]
-
-  def reviewed?(patch), do: patch in ["1.0.0", "1.0.1"]
+  defstruct [:revision, :patch, effects: %{}, changed: [], approved: false]
 
   def effects(%__MODULE__{effects: effects}, source), do: Map.get(effects, source, [])
   def effects(knowledge, source, rank), do: Enum.map(effects(knowledge, source), &Facts.at_rank(&1, rank))
@@ -27,8 +36,8 @@ defmodule Yap.Calculations.Mechanics.Knowledge do
     for use <- Uses.all(), Enum.any?(effects, &(use in &1.capabilities)), do: use
   end
 
-  def extend(knowledge, effects) do
-    if reviewed?(knowledge.patch) do
+  defp extend(knowledge, effects) do
+    if knowledge.approved do
       groups = Enum.group_by(effects, & &1.source)
       %{knowledge | effects: Map.merge(knowledge.effects, groups, fn _, existing, extra -> existing ++ extra end)}
     else
@@ -51,7 +60,14 @@ defmodule Yap.Calculations.Mechanics.Knowledge do
 
   def valid?(data), do: Values.valid?(data) and Parameters.ranks?(data)
 
-  def compile(revision, patch, gems, entries, uniques, scaling) do
+  def compile(revision, patch, gems, entries, uniques, scaling, gear \\ nil) do
+    approved =
+      case gear do
+        nil -> Release.reference?(patch, revision)
+        %{"patch" => ^patch} -> Release.checked?(gear)
+        _ -> false
+      end
+
     # A damaged private record must not break the rest of character
     # discovery, even when the broken rank is on an unrelated skill.
     invalid =
@@ -77,7 +93,7 @@ defmodule Yap.Calculations.Mechanics.Knowledge do
     passives =
       for {key, entry} <- entries, key in keys or Passive.candidate?(entry.id) do
         kind = if String.starts_with?(entry.id || "", "Ascendancy"), do: :ascendancy, else: :passive
-        {{kind, key}, Facts.passive(key, entry, kind, scaling, patch)}
+        {{kind, key}, Facts.passive(key, entry, kind, scaling, gear)}
       end
 
     items =
@@ -88,19 +104,26 @@ defmodule Yap.Calculations.Mechanics.Knowledge do
     supports =
       for key <- Support.keys(), do: {{:support, key}, Support.socket(key, gems[key], scaling)}
 
-    known = reviewed?(patch)
     records = sockets ++ passives ++ items
-    changed = for {id, f} <- records ++ supports, not known or is_nil(f), into: MapSet.new(changed_gems), do: id
+    changed = for {id, f} <- records ++ supports, not approved or is_nil(f), into: MapSet.new(changed_gems), do: id
 
     casts =
       for key <- Facts.spell_keys(gems),
-          known,
+          approved,
           {:skill, key} not in changed,
           cast <- Facts.casts(key, gems[key], scaling),
           do: cast
 
-    interactions = for {id, %Facts{} = f} <- records, known, id not in changed, do: f
-    graph = Enum.flat_map(casts ++ interactions, &describe(&1, scaling, patch))
+    slams =
+      for key <- Slams.keys(gems),
+          approved,
+          gem = gems[key],
+          fact = Slams.socket(key, gem, scaling[gem["id"]]),
+          fact.source not in changed,
+          do: fact
+
+    interactions = for {id, %Facts{} = f} <- records, approved, id not in changed, do: f
+    graph = Enum.flat_map(casts ++ interactions ++ slams, &describe(&1, scaling, patch))
 
     # Checking payment for an unassisted cast is a different claim
     # from simulating that spell's damage.
@@ -131,12 +154,12 @@ defmodule Yap.Calculations.Mechanics.Knowledge do
 
     links =
       for {{:support, key} = id, %{} = support} <- supports,
-          known,
+          approved,
           id not in changed,
           effect <- support_effects(key, support, gems[key], scaling),
           do: effect
 
-    %__MODULE__{revision: revision, patch: patch, changed: Enum.sort(changed)}
+    %__MODULE__{revision: revision, patch: patch, changed: Enum.sort(changed), approved: approved}
     |> extend(graph ++ links ++ payments)
   end
 
@@ -159,9 +182,9 @@ defmodule Yap.Calculations.Mechanics.Knowledge do
   def describe(%Facts{} = f, scaling, patch) do
     parts = scaling[f.origin]["effects"] || []
     main = Enum.find(parts, &(&1["id"] == f.effect))
-    parameters = Parameters.read(main, patch) || %{}
-    modifies = Map.merge(f.modifies, parameters)
-    triggers = triggers(f.effect)
+    {parameters, inputs} = Parameters.read_with_inputs(main, patch)
+    modifies = Map.merge(f.modifies, parameters || %{})
+    triggers = Enum.uniq(f.triggers ++ triggers(f.effect))
 
     timing =
       Map.take(modifies, [
@@ -178,8 +201,9 @@ defmodule Yap.Calculations.Mechanics.Knowledge do
     fact = %{
       f
       | modifies: modifies,
+        input_keys: f.input_keys ++ inputs,
         triggers: triggers,
-        timing: timing,
+        timing: Map.merge(timing, f.timing),
         damage: damage(f, main),
         capabilities: Uses.interaction(f),
         costs: Map.take(modifies, [:glory_required])
@@ -198,6 +222,7 @@ defmodule Yap.Calculations.Mechanics.Knowledge do
           name: f.name,
           origin: f.origin,
           effect: triggered,
+          input_keys: Checks.trigger_inputs(triggered),
           category: :trigger,
           owner: f.owner,
           conditions: f.conditions,
@@ -222,6 +247,7 @@ defmodule Yap.Calculations.Mechanics.Knowledge do
     %{
       f
       | modifies: Map.merge(p.modifies, f.modifies),
+        input_keys: f.input_keys ++ p.input_keys,
         costs: Map.merge(p.costs, f.costs),
         timing: Map.merge(p.timing, f.timing),
         damage: damage,
