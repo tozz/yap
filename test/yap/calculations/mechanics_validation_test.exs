@@ -41,6 +41,43 @@ defmodule Yap.Calculations.MechanicsValidationTest do
 
   defp build({p, t, g, i, s}), do: Catalogue.scan(p, t, g, i, s)
 
+  test "the quarterstaff rotation needs the same secondary hits for release and replay" do
+    {pin, tree, gems, gear, scaling} = candidate(sample())
+
+    edits = [
+      {"SkillGemTempestFlurry", 1, "supplementary_stat_container_attack_speed_+%_final"},
+      {"SkillGemSiphoningStrike", 1, "active_skill_base_physical_damage_%_to_convert_to_lightning"},
+      {"SkillGemFallingThunder", 1, "is_area_damage"}
+    ]
+
+    changed =
+      Enum.reduce(edits, scaling, fn {key, index, field}, acc ->
+        effects = Knowledge.effects(baseline().knowledge, {:skill, key})
+        assert Enum.any?(effects, &(&1.category == :encounter and :combat in &1.capabilities)), key
+
+        pending = baseline().records[{:skill, key}].untraced
+        refute "active_skill_base_physical_damage_%_to_convert_to_lightning" in pending
+        refute "supplementary_stat_container_attack_speed_+%_final" in pending
+        refute "lightning_strike_damage_+%_final_when_charged" in pending
+        refute "lightning_strike_damage_+%_final_per_power_charge" in pending
+        if key == "SkillGemFallingThunder", do: assert("always_pierce" in pending)
+
+        if key != "SkillGemSiphoningStrike" do
+          assert Enum.any?(effects, &(&1.category == :conversion and :calculate in &1.capabilities))
+        end
+
+        path = [gems[key]["id"], "effects", Access.at(0), "stat_sets", Access.at(index), "static", "stats"]
+        update_in(acc, path, &Enum.reject(&1, fn stat -> stat["id"] == field end))
+      end)
+
+    records = build({pin, tree, gems, gear, changed}).records
+
+    for {key, _, _} <- edits do
+      assert records[{:skill, key}].status == :drift
+      assert records[{:skill, key}].capabilities == []
+    end
+  end
+
   test "a changed Lich curse rule cannot drive a recommendation or extend combat duration" do
     {pin, tree, gems, gear, scaling} = candidate(sample())
     id = {:ascendancy, "59"}
@@ -292,6 +329,142 @@ defmodule Yap.Calculations.MechanicsValidationTest do
     assert Knowledge.effects(result.knowledge, {:support, "SupportGemRetort"}) == []
   end
 
+  test "a new main-hand damage range cannot inherit companion evidence from an unchanged item description" do
+    {pin, tree, gems, gear, scaling} = candidate(sample())
+    base = gear["uniques"]["335"]["base"]
+    gear = update_in(gear["bases"][base]["properties"]["physical_damage_max"], &(&1 + 1))
+    result = Catalogue.scan(pin, tree, gems, gear, scaling)
+    assert Enum.any?(result.validation.held, &(&1.key == "unique:335"))
+    assert Knowledge.effects(result.knowledge, {:unique, "unique:335"}) == []
+    assert Knowledge.effects(result.knowledge, {:unique, "unique:77"}) != []
+    assert result.checks.companions == %{packs: :connected, boss: :connected}
+    reviewed = Map.put(gear, :review, result.review)
+    refute Calculations.CompanionDamage.project(reviewed, "base:" <> base, 60)
+    assert Calculations.CompanionDamage.project(reviewed, "base:" <> gear["uniques"]["334"]["base"], 60)
+
+    assert Enum.any?(
+             Knowledge.effects(result.knowledge, {:unique, "unique:334"}),
+             &match?(%{damage: %{ranges: %{"physical" => _}}}, &1)
+           )
+  end
+
+  test "a changed weapon implicit suspends both the base and the unique derived from it" do
+    {pin, tree, gems, gear, scaling} = candidate(sample())
+    base = gear["uniques"]["194"]["base"]
+    [mod] = gear["bases"][base]["implicits"]
+    changed = update_in(gear, ["mods", mod, "stats", Access.at(0), "max"], &(&1 + 1))
+    result = Catalogue.scan(pin, tree, gems, changed, scaling)
+    reviewed = Map.put(changed, :review, result.review)
+    assert base in result.review.weapons
+    refute Calculations.CompanionDamage.project(reviewed, "unique:194", 60)
+    refute Release.item?(reviewed, changed["uniques"]["194"])
+    assert Knowledge.effects(result.knowledge, {:unique, "unique:194"}) == []
+    assert Calculations.CompanionDamage.project(reviewed, "unique:335", 60)
+
+    on_exit(fn -> forget_pair(pin) end)
+    Release.publish(result)
+    cached = Release.for_items(changed)
+    refute Release.weapon?(cached, base)
+    refute Release.weapon?(cached, "unique:194")
+    assert Release.weapon?(cached, "unique:335")
+    assert {:ok, item} = Calculations.Equipment.describe(cached, "base:" <> base)
+    refute Calculations.Requirements.verifiable?(item)
+    assert {:ok, item} = Calculations.Equipment.describe(changed, "base:" <> base)
+    refute Calculations.Requirements.verifiable?(item)
+    assert {:ok, allowed} = Calculations.Equipment.describe(changed, "base:" <> gear["uniques"]["335"]["base"])
+    assert Calculations.Requirements.verifiable?(allowed)
+  end
+
+  test "optional passives priced by replay advertise recommendation evidence" do
+    snapshot = baseline()
+
+    for key <- ~w(4536 9444 26863 31888) do
+      assert :recommend in snapshot.records[{:passive, key}].capabilities
+    end
+  end
+
+  test "an owned weapon cannot escape review by losing its martial tag" do
+    {pin, tree, gems, gear, scaling} = candidate(sample())
+    base = gear["uniques"]["335"]["base"]
+    untagged = update_in(gear["bases"][base]["tags"], &List.delete(&1, "weapon"))
+    changed = put_in(untagged["bases"]["new_weapon"], untagged["bases"][base])
+    result = Catalogue.scan(pin, tree, gems, changed, scaling)
+    reviewed = Map.put(changed, :review, result.review)
+
+    for key <- [base, "new_weapon"] do
+      assert key in result.review.weapons
+      refute Calculations.Mechanics.Release.weapon?(reviewed, key)
+    end
+  end
+
+  test "an item granting a held or removed Giant's Blood cannot independently authorize the pairing" do
+    {pin, tree, gems, gear, scaling} = candidate(sample())
+    on_exit(fn -> forget_pair(pin) end)
+
+    for changed <- [
+          put_in(tree.nodes["32349"]["stats"], ["You cannot wield two-handed weapons."]),
+          update_in(tree.nodes, &Map.delete(&1, "32349"))
+        ] do
+      result = Catalogue.scan(pin, changed, gems, gear, scaling)
+      assert result.checks.companions == %{packs: :missing, boss: :missing}
+      assert result.records[{:unique, "unique:77"}].validation == :dependency
+      assert Knowledge.effects(result.knowledge, {:unique, "unique:77"}) == []
+      Release.publish(result)
+      assert Release.item?(Release.for_items(gear), gear["uniques"]["77"])
+      refute Release.item?(Map.put(gear, :review, result.review), gear["uniques"]["77"])
+      assert {:ok, item} = Calculations.Equipment.describe(Map.put(gear, :review, result.review), "unique:77")
+      refute :giants_blood in item.flags
+      refute :ignore_main_strength in item.flags
+    end
+  end
+
+  test "a held Ascendancy prerequisite cannot leave the transfer enabled" do
+    {pin, tree, gems, gear, scaling} = candidate(sample())
+    changed = put_in(tree.nodes["62743"]["stats"], ["A different grant"])
+    result = Catalogue.scan(pin, changed, gems, gear, scaling)
+    assert result.records[{:ascendancy, "765"}].validation == :dependency
+    assert result.checks.companions == %{packs: :missing, boss: :missing}
+  end
+
+  test "Marks and Armour Breaker keep their own activation conditions" do
+    for {key, condition} <- [{"SkillGemSnipersMark", :marked_target}, {"SkillGemArmourBreaker", :hit}] do
+      effects = Knowledge.effects(baseline().knowledge, {:skill, key})
+      assert fact = Enum.find(effects, &(&1.subject == :utility))
+      assert condition in fact.conditions
+      refute :curse_delay in fact.conditions
+    end
+  end
+
+  test "a held glove permission breaks the combined companion check even with Giant's Blood on the tree" do
+    {pin, tree, gems, gear, scaling} = candidate(sample())
+    gear = put_in(gear["uniques"]["77"]["effects"], [])
+    result = Catalogue.scan(pin, tree, gems, gear, scaling)
+    assert Knowledge.effects(result.knowledge, {:unique, "unique:77"}) == []
+    assert Knowledge.effects(result.knowledge, {:passive, "32349"}) != []
+    assert result.checks.companions == %{packs: :missing, boss: :missing}
+
+    for {name, checks} <- result.checks,
+        name != :companions,
+        do: assert(checks == %{packs: :connected, boss: :connected})
+  end
+
+  test "changes to weapon timing hold the dagger record and queue ordinary weapons exactly once" do
+    {pin, tree, gems, gear, scaling} = candidate(sample())
+    dagger = "Metadata/Items/Weapons/OneHandWeapons/Daggers/FourDagger10"
+    staff = "Metadata/Items/Weapons/TwoHandWeapons/Staves/FourQuarterstaff1"
+
+    changed =
+      Enum.reduce([dagger, staff], gear, fn id, data ->
+        update_in(data["bases"][id]["properties"]["attack_time"], &(&1 + 1))
+      end)
+
+    result = Catalogue.scan(pin, tree, gems, changed, scaling)
+    review = Coverage.compare(result, nil, queue: true)
+    assert Enum.count(review.queue, &(&1.kind == :weapon and &1.key == staff and &1.pending == %{unverified: 1})) == 1
+    assert result.records[{:dagger, dagger}].capabilities == []
+    assert [%{kind: :dagger, pending: %{unverified: _}}] = Enum.filter(review.queue, &(&1.key == dagger))
+  end
+
   test "a changed dagger with no implicit still needs review" do
     {pin, tree, gems, gear, scaling} = candidate(sample())
     key = "Metadata/Items/Weapons/OneHandWeapons/Daggers/FourDagger3"
@@ -299,6 +472,7 @@ defmodule Yap.Calculations.MechanicsValidationTest do
     gear = put_in(gear["bases"][key]["requirements"]["dexterity"], 999)
     result = Catalogue.scan(pin, tree, gems, gear, scaling)
     assert key in result.review.daggers
+    refute Calculations.CompanionDamage.project(Map.put(gear, :review, result.review), "base:" <> key, 60)
     report = Coverage.compare(result, nil, queue: true)
     assert Enum.any?(report.queue, &(&1.kind == :dagger and &1.key == key and &1.pending != %{}))
   end
@@ -313,7 +487,7 @@ defmodule Yap.Calculations.MechanicsValidationTest do
       assert fresh.validation.held == []
       assert fresh.validation.status == :validated
       assert fresh.validation.rules == Rules.version()
-      assert map_size(fresh.checks) == 5
+      assert map_size(fresh.checks) == 6
       for {_, checks} <- fresh.checks, do: assert(checks == %{packs: :connected, boss: :connected})
       assert fresh.knowledge.patch == version
       assert fresh.knowledge.revision == {pin.tree, pin.gems, pin.gear}

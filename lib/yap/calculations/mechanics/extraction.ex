@@ -27,7 +27,8 @@ defmodule Yap.Calculations.Mechanics.Extraction do
       Enum.reduce(stats, {[], [], false}, fn {key, amount}, {effects, missing, drift} ->
         cond do
           CombatStats.known?(key) and is_integer(amount) ->
-            {[CombatStats.effect(id, node, key, amount) | effects], missing, drift}
+            optional = is_nil(socket["ascendancyId"]) and Branches.optional?(input.tree, input.key)
+            {[CombatStats.effect(id, node, key, amount, optional) | effects], missing, drift}
 
           Recurring.known?(key) ->
             case Recurring.effect(id, node, key, amount) do
@@ -276,10 +277,23 @@ defmodule Yap.Calculations.Mechanics.Extraction do
       category: if(squire?, do: :squire_attack, else: :socket),
       operation: :suggest,
       subject: role,
-      conditions: socket_conditions(role, gem),
+      conditions: socket_conditions(role, gem, main),
       capabilities: [:recognize, :recommend]
     }
   end
+
+  defp socket_conditions(:utility, _, %{"id" => "ArmourBreakerPlayer"}),
+    do: [:legal_socket, :manual_cast, :weapon_requirements, :hit]
+
+  defp socket_conditions(:utility, gem, %{"active_skill" => %{"types" => types}}) do
+    if "Mark" in types do
+      [:legal_socket, :manual_cast, :marked_target]
+    else
+      socket_conditions(:utility, gem)
+    end
+  end
+
+  defp socket_conditions(role, gem, _), do: socket_conditions(role, gem)
 
   defp socket_conditions(:squire_attack, _), do: [:own_weapon, :own_socket]
   defp socket_conditions(:starter, _), do: [:legal_socket, :compatible_style, :weapon_requirements]

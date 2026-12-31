@@ -41,13 +41,13 @@ defmodule Yap.Explore.Trial do
   # When moving a sceptre, promote a compatible interim in its old hand.
   # A second sceptre must stay an alternative. Keep unrelated targets
   # intact and disclose any pairing the copied guide would still need.
-  def check_guide(trial, state, picker, report) do
+  def check_guide(trial, %{state: state, picker: picker} = ctx, report) do
     hands = ["main" <> report.set, "off" <> report.set]
     slots = omit(state["gear"] || %{}, trial.omit)
     target = trial.equip && slots[trial.equip.slot]
     trial = %{trial | target: target, move_from: move_from(trial.equip, slots, hands)}
     planned = place(slots, trial)
-    warning = guide_pairing(planned, picker, report)
+    warning = guide_pairing(planned, ctx, report)
 
     with %{slot: other, interim: :promote} <- trial.move_from,
          true <- not is_nil(warning) and is_nil(target["interim"]),
@@ -69,7 +69,7 @@ defmodule Yap.Explore.Trial do
     end
   end
 
-  def guide_pairing(slots, picker, report) do
+  def guide_pairing(slots, %{picker: picker, gear: gear}, report) do
     hands = ["main" <> report.set, "off" <> report.set]
 
     weapons =
@@ -77,7 +77,16 @@ defmodule Yap.Explore.Trial do
         {hand, %{type: target.class, tags: [], unique: String.starts_with?(target.summary.id, "unique:")}}
       end
 
-    Requirements.hand_conflict(weapons, report.set, report.totals)
+    # Check the guide independently of private equipment. As with the
+    # hands, only the promoted target can grant a pairing permission.
+    gloves =
+      case Equipment.describe(gear, slots["gloves"]["item"]) do
+        {:ok, item} -> Map.put(item, :slot, "gloves")
+        :error -> nil
+      end
+
+    effects = Requirements.potential_effects(%{"gloves" => gloves}, report.requirements.passives)
+    Requirements.hand_conflict(weapons, report.set, effects)
   end
 
   # Control the comparison by removing the tested unique from this set.

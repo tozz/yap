@@ -186,7 +186,13 @@
       <section class="limits">
         <h3>What’s included</h3>
         <p :if={Enum.any?(@sides, & &1.skill)}>
-          Damage assumes connected non-critical hits on one enemy. Attack timing includes speed modifiers. A dash means no estimate or no applicable effect.
+          Damage assumes connected non-critical hits on one enemy.
+          <%= if Enum.any?(@sides, & &1.weapon_interval) do %>
+            For Falling Thunder, enter the weapon’s base interval. YAP applies skill and character speed separately.
+          <% else %>
+            Enter the time per attack after speed modifiers.
+          <% end %>
+          A dash means no estimate or no applicable effect.
         </p>
         <p>
           The maximum hit starts with full resources. Repeated hits all land. Evasion is shown separately for a nearby attack. No block, deflection or flasks.

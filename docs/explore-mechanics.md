@@ -6,7 +6,7 @@ The four comparisons come from the [Mobalytics featured builds](https://mobalyti
 
 ## Reproduce the comparison
 
-Run `mix test test/yap/explore/featured_builds_test.exs` with the bundled game data. This generates the four comparisons and a fifth, independent Titan case. For lower-level checks, run `mix test test/yap/calculations/mechanics*_test.exs test/yap/calculations/interactions_test.exs test/yap/explore/character_mechanics_test.exs`.
+Run `mix test test/yap/explore/featured_builds_test.exs` with the bundled game data. This generates the four comparisons and two independent cases for Titan and Spirit Walker. For lower-level checks, run `mix test test/yap/calculations/mechanics*_test.exs test/yap/calculations/interactions_test.exs test/yap/explore/character_mechanics_test.exs`.
 
 The index tests check the runtime effects of all 27 Ascendancies against the full inventory on each export, including class and Ascendancy substitutions. They also compare discovery with combat for every selectable spell across 64 combinations of damage restrictions and conversions on each export. This checks consistency between the two systems. Some combinations cannot be equipped together, and agreement alone does not establish in-game damage.
 
@@ -34,7 +34,7 @@ Open **Combat check** on a proposed character. The 30-second result uses the pro
 
 The [server replay](../lib/yap/calculations/fight.ex) runs the same sockets, equipment and tree against packs and a lone boss. It repeats each run with a harder condition displayed beside the result. The opening curse, when recommended, costs time and resources once. It grants no assumed damage bonus. The [clock](../lib/yap/calculations/fight/clock.ex) deducts upfront costs when the action starts and charges ongoing costs over time. It records contact at completion. Stored uses recharge in series. A channel starts recharging at release. The wait totals include time spent waiting for a charge or recovery at the end of the window, even if the next action cannot finish. Recovery continues during casts, channels, link upkeep and weapon swaps. The player must have at least one Life left after costs. Incoming hits, leech and healing pickups are excluded. Survival and kills require separate checks.
 
-The defaults use a 500 ms action, 1,000 Mana, 20 Mana recovered per second before modifiers, no Life regeneration and the build's estimated Life. The Spirit allowance is an editable assumption shared by all simultaneous reservations. A weapon change takes 500 ms by default. Allow for both swaps in a repeating sequence, use the smaller pools and slower recovery common to both sets, and check that the effect persists across the swap. Include projectile travel and reloads in the action time. A delayed impact must still arrive before the patch, totem, fuse or wall expires.
+The defaults use 500 ms per action, 1,000 Mana, 20 Mana recovered per second before modifiers, no Life regeneration and the build's estimated Life. The Spirit allowance is an editable assumption shared by all simultaneous reservations. A weapon change takes 500 ms by default. Allow for both swaps in a repeating sequence, use the smaller pools and slower recovery common to both sets, and check that the effect persists across the swap. Include projectile travel and reloads in the action time. A delayed impact must still arrive before the patch, totem, fuse or wall expires.
 
 These examples use the first matching direction in the level 90 boss search on 1.0.1. The outcomes count opportunities. A totem still needs to connect, and a Witchtoad still needs to land.
 
@@ -50,11 +50,37 @@ If Siren’s Scales runs out of Mana, the Ritualist continues sprinting. Later s
 
 Version comparisons use the original search assumptions. Only versions with the same interaction, actors, priorities, availability and Ascendancy coverage can trade places on this evidence. First favour versions that still work under the harder conditions. Compare measured damage or the same kind of opportunity within that group. A better passive score must preserve performance in both encounters. An extra Doom Blast cannot cost Witchtoad spawns. A longer link must retain the Fire per ally hit and the player’s attacks. Missing damage, uncertain reservations and sequences with only a payment check cannot decide a winner.
 
-For a supported attack with measured weapon ranges, compare the first three seconds and the average over thirty seconds. Generated Viper Strike previews estimate gem rank from character level and include verified support bonuses. Saving a preview leaves the player's measured gem rank unset. The action time covers Blazing Vortex placement and shooting separately. The preview assumes rank 1, a distance of 2 m and one copy per interception. Check your bow’s actual rank in Combat. Dreamer's Wrath uses the exported 600 ms cast time. Use the detailed combat comparison to enter Blade Vortex channel costs. The generator withholds incomplete damage totals.
+For a supported attack with measured weapon ranges, compare the first three seconds and the average over thirty seconds. Generated Viper Strike previews estimate gem rank from character level and include verified support bonuses. Saving a preview leaves the player's measured gem rank unset. For supported bow and dagger attacks the default is 500 ms before character speed bonuses. If a speed roll is missing, the preview can still show timing and costs. Enter the measured time after speed modifiers to compare damage. An opening curse uses its own cast time. Blazing Vortex takes 600 ms to place by default, independently of the time per shot. The preview assumes rank 1, a distance of 2 m and one copy per interception. Check your bow’s actual rank in Combat. Dreamer's Wrath uses the exported 600 ms cast time. Use the detailed combat comparison to enter Blade Vortex channel costs. The generator withholds incomplete damage totals.
 
 For interactions with verified actions but unknown trigger timing, the replay shows which manual actions the player can afford. For example, with Raging Spirits and Fireball it accounts for the reservation and Fireball casts. It makes no prediction about how many minions hit the enemy.
 
-## Independent discovery benchmark
+### Comparing passive branches
+
+Start with Warrior → Titan, Melee, level 90. Leave the other preferences blank for discovery. To repeat the comparison quickly, focus on Falling Thunder and compare the Power Charge and uncharged versions separately. Under **Combat resources**, vary available Mana and recovery. Both are player estimates held fixed across the tree comparisons. The recovery input includes regeneration from the player's expected gear and passives, before Mind over Matter.
+
+The background search prices damage after conversion and existing increases. It also looks for whole branches that can buy another attack through speed or cheaper payments. These prices only select candidates. Refit travel attributes and equipment, check the same spend, skills, player priorities and defences, then replay each complete candidate against packs and a lone boss under both conditions. A distant cluster must justify its connectors at the requested level. **Compare passive paths** shows the exchanged points, the travel among them, the opening three seconds and the full 30-second average. A gain in sustained damage may cost opening damage. The search is bounded and cannot prove a global optimum.
+
+The [Falling Thunder replay](../lib/yap/calculations/combat/thunder.ex) uses the equipped quarterstaff's displayed damage or, for an unowned catalogue target, its unmodified base including fixed Lightning damage. It pays for four consecutive uses of Tempest Flurry, including the triple strike and the final strike. Assume the final hit Shocks for eight seconds if its damage types allow Shock. Siphoning Strike must hit the same enemy while Shock is live for its shockwave and Power Charge. A charge can follow the player into the next pack. Its base duration is 15 seconds. The harder case assumes no Shock.
+
+Falling Thunder counts one charged projectile or the uncharged cone. Quarterstaff speed and two-handed damage apply across the sequence. One with the Storm increases the number of charges counted for damage. Well of Power recovers Mana on an actual spend. Missing the setup payment after taking a hit also loses that recovery. The estimate excludes overlapping projectiles, critical hits, Rage, distance bonuses, random charge effects and enemy mitigation. An opening curse costs time and resources. Its damage benefit is excluded.
+
+Here is a controlled comparison on a level 90 Hulking Form Titan in 1.0.1. Keep the same skill links, 1,000 Mana and a plain Reaching Quarterstaff (34–70 physical, 741 ms). Exchange the last eight points on the northern arm, including the connectors. Refit travel attributes for each branch. The results are average player damage per second over 30 seconds against fresh pack targets, with the Shock assumption above.
+
+| Eight points spent on | 20 Mana/s | 150 Mana/s | Life from known sources |
+| --- | ---: | ---: | ---: |
+| Five Lightning damage passives and travel | 1,518 | 4,522 | 1,462 |
+| Conservative Casting and cost efficiency | 2,040 | 4,137 | 1,484 |
+| Mass Hysteria and attack speed | 1,407 | 6,255 | 1,440 |
+
+At 20 Mana/s the efficiency branch pays for three charged slams instead of two. At 150 Mana/s all three paths run without a recovery delay. The speed path then delivers ten charged slams, but gives up 22 Life compared with the Lightning branch. The automatic search protects measured defences, so a damage gain alone cannot justify that swap.
+
+Two fresh five-minute searches each compared 830 combinations and then refined their own starting trees. Both leading charged versions used 113 passive points and eight Ascendancy points. At 20 Mana/s the planner found Conservative Casting and cut recovery waits from 24.0 to 8.6 seconds. Average damage rose from 787 to 2,338 per second, while opening damage fell from 8,972 to 5,240. At 150 Mana/s it kept Mass Hysteria, eliminated recovery waits and raised the average from 5,373 to 5,860 per second. These examples compare complete trees. Which branches the search reaches within five minutes can vary.
+
+For **Improve my build**, equip a measured quarterstaff, select Falling Thunder in Combat, enter the weapon interval before character and skill speed, choose **Limit spending**, then save the combat goal. The attack comparison can try repeating uncharged slams as well as running the full rotation. It excludes the opening curse. A missing owned range, unknown speed roll or unsupported damage link withholds the damage ranking. Changing the quarterstaff requires a new measurement.
+
+## Independent discovery benchmarks
+
+### Aftershocks and Jagged Ground
 
 The fifth case starts with **Warrior → Titan**. It tests whether Explore can assemble three complementary roles when the Ascendancy improves an interaction that already works. The guide comparisons supply none of the skills, equipment or priorities. The [role checks](../lib/yap/calculations/mechanics/slams.ex) read the attack and its support separately. The [index](../lib/yap/calculations/mechanics/index.ex) finds a path from the player's Aftershock to a support that leaves ground to a totem that consumes it.
 
@@ -77,6 +103,28 @@ The [action reader](../lib/yap/calculations/mechanics/pairings.ex) describes wha
 An infused Flame Wall needs three actions. Let Orb of Storms expire, collect the Infusion and cast Flame Wall, then fire a projectile through it. The check reads the wall’s duration and added Lightning range at the fitted rank. Remove the projectile and the planner drops this interaction. A cast can require more Mana or Life than the player can spend. Costs include the shot when using a crossbow, even if loading the ammunition is free. These checks allow recovery between actions and do not guarantee that the whole sequence fits the available time.
 
 The [index tests](../test/yap/calculations/mechanics_index_test.exs) change the identifiers of the attack and support, remove each provider in turn and block each intermediate event. The [combat checks](../test/yap/calculations/interactions_test.exs) also test wrong weapons, links, short channels, unaffordable payments and expiry. This is a regression test for combining reviewed roles. The solver still needs a way to fit and evaluate each new kind of interaction.
+
+### Main-hand damage for companions
+
+The sixth case starts with **Huntress → Spirit Walker**. Compare the result with [imortilize’s Zoo Companion Huntress](https://mobalytics.gg/poe-2/builds/zoo-companion-huntress-imortilize). The generator receives no guide items, skills or paths. It joins permissions, weapons and effects from the current revision. First it fits the items and skills, then it verifies the actual companion types and Ascendancy branches. The final tree has to make the equipment usable in the active set.
+
+In both encounters on both exports, the planner found **The Mórrigan’s Balance**, **Sylvan’s Effigy**, **Treefingers** and **The Hammer of Faith**. All eight Ascendancy points have a use. A minimum-roll Hammer without quality turns a 104–156 Giant Maul into a 416–624 weapon. At 60% transfer that adds **249.6–374.4 physical damage** to a companion attack with 100% effectiveness. The average is 312. The [range calculation](../lib/yap/calculations/companion_damage.ex) keeps the weapon's local modifiers separate from the player's bonuses. An owned weapon uses only its displayed ranges, including any elemental damage. A missing measurement stays unknown.
+
+The level 90 searches on 1.0.1 kept two ways to get the same 312 average. Treefingers freed points for other goals and the build reached 1,113 Life from known sources. Taking Giant’s Blood on the tree required 324 Strength to wield the Hammer, which brought the build to 1,423 Life. The second version also frees the glove slot. Both versions need a separate Spirit check.
+
+| Change | What to check |
+| --- | --- |
+| Exclude Treefingers | Giant’s Blood on the tree allows the pairing. The Hammer now needs 324 Strength. With the gloves the main hand needs zero and the gloves still need 16. Both paths halve the Life gained from Strength. |
+| Exclude the Hammer | Tidebreaker gives a lower projected average of 111.6. A player can also choose a compatible one-handed weapon and keep the off hand. |
+| Exclude the Effigy | Use two different types with Trusted Kinship. With no required off hand a two-handed weapon can use both hands. The Effigy’s conditional Mark bonus disappears. |
+| Empty self-found stash | A plain Giant Maul can contribute 62.4–93.6 physical. Unowned uniques stay out of the playable equipment. |
+| Change weapon sets | Recheck the hands, prerequisites and displayed ranges on the new set. Shared gloves can grant the permission in both sets. Weapon damage stays on its own set. |
+
+Armour Breaker can lower enemy Armour for physical hits. Sylvan’s Effigy increases damage against targets you Mark by 50–100% depending on its roll. Neither effect enters the flat range. The planner makes no assumption about Mark uptime, enemy mitigation, attack frequency or the beast’s damage effectiveness. Capturing the beast and reserving enough Spirit for every type are still required. The result gives added damage per attack, with no total companion DPS estimate.
+
+The combat check repeats the player’s attack. Tame Beast represents a capture. Known base reservations are listed before efficiency, and the captured beast’s reservation remains unknown. If verified sources such as an owned sceptre supply more Spirit than the planning allowance, the check starts at that amount. A swap uses the lower amount across the sets. Set your actual total in **Adjust assumptions → Available Spirit**. When choosing between copies of Sylvan’s Effigy, the planner checks Spirit from the rest of the equipment first. If several copies cover the known cost and the setup includes a Mark, the stronger Mark roll takes priority.
+
+Run `mix test test/yap/calculations/companion_damage_test.exs test/yap/explore/companion_arms_test.exs` for the item and attribute checks. The patch check needs the paired permission and a reviewed two-handed weapon. A different working weapon can keep that check connected when a specific item changes.
 
 ## How directions compete
 
@@ -112,7 +160,7 @@ When priorities are comparable, different ways to use the same skills take prece
 
 ### Skill and support checks
 
-Run `mix test test/yap/explore/character_composition_test.exs` for the targeted checks. The Monk case uses a fresh melee Acolyte of Chayula on each export. It tests packs and a lone boss, with no chosen skill or passive. It checks which notables have an active use, verifies the granted steps and reopens every leading direction. The four featured builds and Titan remain the independent checks above.
+Run `mix test test/yap/explore/character_composition_test.exs` for the targeted checks. The Monk case uses a fresh melee Acolyte of Chayula on each export. It tests packs and a lone boss, with no chosen skill or passive. It checks which notables have an active use, verifies the granted steps and reopens every leading direction. The four featured builds, Titan and Spirit Walker remain the independent checks above.
 
 [Composition](../lib/yap/explore/character_plan/composition.ex) keeps the required actions and can add a compatible Ascendancy grant, a curse, a defensive reservation and a complementary buff. The grant must have a usable action on the right set. For example, an attack can supply Decay for Dreamer’s Wrath even when the attack has its own sequence. A Mirage needs a compatible payload. The planner tries a smaller set of optional skills if an addition breaks a requirement. Requested skills and mandatory links stay fixed.
 
@@ -270,7 +318,7 @@ mix yap.mechanics.coverage --json --details --queue
 
 1. [Validation](../lib/yap/calculations/mechanics/validation.ex) checks the exact tree, gems, scaling, equipment and supplement. The server checks compatible 1.x exports against the bundled 1.0.1 reference, using 1.0.0c for its own patch family. The reference stays fixed even if the same unreviewed change appears in several releases. A new major version or a change to class base attributes or point limits requires a separate review.
 2. The readers run again on the incoming records. Unchanged evidence can keep its existing uses. [Numeric changes](../lib/yap/calculations/mechanics/fingerprint.ex) can qualify for recalculation only in narrow cases, such as a single signed passive amount that agrees with its wording or a positive rank cost in the same pool. Changes to a condition, trigger, recipient, unit, rank set or link need review. Additions and affected dependencies are held. Removed providers are listed separately.
-3. [Five interaction checks](../lib/yap/calculations/mechanics/checkpoints.ex) look for the surviving prerequisites against packs and a lone boss. They test graph connectivity. The separate character benchmark also fits gear and sockets, spends points, checks combat and reopens the saved results. It runs in the test suite, outside the sync job.
+3. [Six interaction checks](../lib/yap/calculations/mechanics/checkpoints.ex) look for the surviving prerequisites against packs and a lone boss. They test graph connectivity. The separate character benchmark also fits gear and sockets, spends points, checks combat and reopens the saved results. It runs in the test suite, outside the sync job.
 4. The server keeps a [decision for each set of revisions](../lib/yap/calculations/mechanics/release.ex) and rules version. A partial release can use unaffected rules. Held data remains visible in raw exports for editing and inspection. On a cold start an older complete set of revisions can be checked again on demand.
 5. When gems and gear arrive separately, a fresh draft uses the latest complete compatible pair. Existing builds keep their selected revisions. When a build combines two reviewed revisions within one patch, YAP rechecks grants against its actual sockets and keeps restrictions from the equipment review. Excluded measurements remain in the stash. A staggered gear refresh can still use unchanged equipment with the bundled tree. A socketless comparison across revisions requires identical private grant rows.
 6. Point costs, extra points, radius connections, weapon set access and both sides of branch unlocks are checked against the reference. A changed rule can invalidate a route even if the socket has no visible stat. Recheck the affected path before accepting a new rule.
@@ -295,7 +343,7 @@ Use `--queue` for repeated outstanding inputs across both unmapped and partially
 | Drift | Evidence for an existing rule changed. Recheck the relevant effect before trusting it. |
 | Unverified | This source or patch needs validation. Source changes can still be compared independently. |
 
-A moved unique retains its identity through its game and visual identifiers. Missing expected sources appear in the review list separately from installed totals. Count the groups separately. Internal grants include effects that cannot be socketed. Class overrides replace existing sockets. The base item check covers daggers because their implicit modifiers can change when Eclipse activates. The totals are an inventory of sources and cannot be added up into a percentage of game mechanics simulated.
+A moved unique retains its identity through its game and visual identifiers. Missing expected sources appear in the review list separately from installed totals. Count the groups separately. Internal grants include effects that cannot be socketed. Class overrides replace existing sockets. The inventory includes dagger bases because their implicit modifiers can change when Eclipse activates. The patch review also compares the requirements, tags, properties and implicit modifiers of weapon bases before allowing damage projections. A change holds the affected uniques and puts the base in the review queue once, under its dagger record or as a separate weapon. A change to Giant’s Blood suspends the glove permission too. The totals are an inventory of sources and cannot be added up into a percentage of game mechanics simulated.
 
 ## Coverage on 1.0.1
 
@@ -303,21 +351,21 @@ The comparison with 1.0.0c found 33 added sources, 147 changes and one removal. 
 
 | Source | Recognize | Calculate | Recommend | Combat | Unmapped | Missing | Total |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| Active and Spirit skills | 283 | 29 | 190 | 162 | 8 | 0 | 291 |
+| Active and Spirit skills | 283 | 32 | 194 | 162 | 8 | 0 | 291 |
 | Support gems | 289 | 74 | 118 | 76 | 289 | 0 | 578 |
-| Ascendancy nodes | 405 | 206 | 332 | 53 | 76 | 0 | 481 |
-| Passive nodes | 3,209 | 2,249 | 2,043 | 284 | 1,228 | 0 | 4,437 |
+| Ascendancy nodes | 405 | 207 | 332 | 53 | 76 | 0 | 481 |
+| Passive nodes | 3,225 | 2,288 | 2,095 | 326 | 1,212 | 0 | 4,437 |
 | Class overrides | 184 | 176 | 182 | 0 | 52 | 0 | 236 |
-| Unique items | 344 | 44 | 31 | 10 | 117 | 57 | 518 |
+| Unique items | 345 | 47 | 34 | 10 | 116 | 57 | 518 |
 | Dagger bases | 2 | 2 | 0 | 2 | 24 | 0 | 26 |
 | Internal grants | 77 | 15 | 0 | 15 | 548 | 0 | 625 |
-| **All sources** | **4,793** | **2,795** | **2,896** | **602** | **2,342** | **57** | **7,192** |
+| **All sources** | **4,810** | **2,841** | **2,955** | **644** | **2,325** | **57** | **7,192** |
 
-The input review traces 9,185 of 26,305 inputs and still finds outstanding work on 1,630 sources with at least one identified effect. Of the 190 skills with at least one recommendation role, 159 can lead a build independently. On this export, 285 uniques need more modifier checks, 122 have unbound grants, 22 have ambiguous grants and one lacks a planning rule. Another 57 have unresolved bases.
+The input review traces 9,218 of 26,305 inputs and still finds outstanding work on 1,632 sources with at least one identified effect. Of the 194 skills with at least one recommendation role, 159 can lead a build independently. On this export, 282 uniques need more modifier checks, 122 have unbound grants, 22 have ambiguous grants and one lacks a planning rule. Another 57 have unresolved bases.
 
 The previous selector counted 163 supports as recommendable on this same export. The current count of 118 reflects stricter effect checks and the groups that won the catalogue trials. It counts distinct gems across the export. A single skill can use more supports even when this count falls. The manual Skills editor still accepts legal links outside the automatic suggestions.
 
-The number of unmapped passive sockets dropped from 1,788 to 1,228. [Extraction](../lib/yap/calculations/mechanics/extraction.ex) separates the bonuses on each socket. [Recurring](../lib/yap/calculations/mechanics/recurring.ex) checks the signed amount against the displayed line as well as the structured stat ID. These observations carry no automatic score.
+The number of unmapped passive sockets dropped from 1,788 to 1,212. [Extraction](../lib/yap/calculations/mechanics/extraction.ex) separates the bonuses on each socket. [Recurring](../lib/yap/calculations/mechanics/recurring.ex) checks the signed amount against the displayed line as well as the structured stat ID. These observations carry no automatic score.
 
 The 57 missing unique items have no verified base match in this export. The importer found multiple possible matches for 39 and no match for 18. The planner leaves them unresolved.
 

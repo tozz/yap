@@ -53,7 +53,7 @@ defmodule Yap.Calculations.Mechanics.Release do
 
     :persistent_term.put(
       {__MODULE__, :items, Rules.version(), pin.gear},
-      Map.take(review, [:patch, :gear, :approved, :items])
+      catalogue_review(review)
     )
 
     :persistent_term.put(identity(pin), review)
@@ -168,8 +168,8 @@ defmodule Yap.Calculations.Mechanics.Release do
       nil ->
         with %{revision: tree_id} <- Enum.find(Trees.versions(), &(GameData.patch(&1.version) == gear["patch"])),
              {:ok, tree} <- Trees.fetch(tree_id),
-             {:ok, bound} <- bind(tree, gear, nil) do
-          bound
+             {:ok, %{review: review}} <- bind(tree, gear, nil) do
+          Map.put(gear, :review, catalogue_review(review))
         else
           _ -> gear
         end
@@ -180,6 +180,12 @@ defmodule Yap.Calculations.Mechanics.Release do
   end
 
   def for_items(gear), do: gear
+
+  defp catalogue_review(review) do
+    review
+    |> Map.take([:patch, :gear, :approved, :items, :weapons, :daggers])
+    |> Map.put(:items, Map.get(review, :catalogue_items, review.items))
+  end
 
   # An older complete revision can be opened on a cold server, even when
   # automatic refresh is disabled. Never cache an incomplete comparison.
@@ -231,4 +237,18 @@ defmodule Yap.Calculations.Mechanics.Release do
 
   def dagger?(%{review: %{daggers: held}}, id), do: not MapSet.member?(held, id)
   def dagger?(_, _), do: true
+
+  def weapon?(gear, "unique:" <> id) do
+    with %{"base" => base} = item when is_binary(base) <- gear["uniques"][id] do
+      checked?(gear) and item?(gear, item) and not held_base?(gear, base)
+    else
+      _ -> false
+    end
+  end
+
+  def weapon?(gear, "base:" <> key), do: checked?(gear) and not held_base?(gear, key)
+  def weapon?(gear, key), do: checked?(gear) and not held_base?(gear, key)
+
+  def held_base?(gear, key),
+    do: not dagger?(gear, key) or MapSet.member?(get_in(gear, [:review, :weapons]) || MapSet.new(), key)
 end

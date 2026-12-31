@@ -5,6 +5,7 @@ defmodule Yap.Calculations.Combat.Attack do
   """
   alias Yap.Calculations.{Chains, Grants, Mechanics, SkillRole}
   alias Yap.Calculations.Chains.{Mirage, Orbit, Validation}
+  alias Yap.Calculations.Combat.Thunder
   alias Yap.Calculations.Interactions.{Context, Resources, Timing}
 
   # Retain an unsupported proposal in the selector. A different attack
@@ -58,10 +59,13 @@ defmodule Yap.Calculations.Combat.Attack do
         end)
       end
 
+    thunder = if is_nil(chain), do: Thunder.check(ctx, row)
+
     mode =
       cond do
         is_nil(row) -> :none
         chain -> chain.kind
+        thunder -> thunder.kind
         row.main["id"] == "ViperStrikePlayer" -> :viper
         true -> :direct
       end
@@ -83,6 +87,7 @@ defmodule Yap.Calculations.Combat.Attack do
       ctx: ctx,
       row: row,
       mechanic: mode,
+      thunder: thunder,
       blades: blades,
       blade_issue: reason,
       repeat?: not is_nil(row) and Chains.repeated?(row.main),
@@ -183,6 +188,7 @@ defmodule Yap.Calculations.Combat.Attack do
       case attack.mechanic do
         :decay -> Chains.evidence(:decay, ctx.input.scaling, values.herald)
         :vortex -> Chains.evidence(:vortex, ctx.input.scaling, values.vortex)
+        :thunder -> attack.thunder
         _ -> nil
       end
 
@@ -198,10 +204,12 @@ defmodule Yap.Calculations.Combat.Attack do
           nil
       end
 
+    duration = if attack[:thunder], do: Thunder.duration(ctx, row, values.attack_ms), else: values[:attack_ms]
+
     Map.merge(attack, %{
       rank: rank,
       cooldown: cooldown,
-      ms: values[:attack_ms],
+      ms: duration,
       cost: cost,
       setup: setup,
       proof: proof,

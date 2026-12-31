@@ -4,7 +4,7 @@ defmodule Yap.Calculations.Mechanics.Conversion do
   and passive conversions of the hit. Gain-as-extra is a separate step.
   A secondary strike, ammunition or explosion can use another amount.
   """
-  alias Yap.Calculations.Mechanics.{Checks, Facts, Values}
+  alias Yap.Calculations.Mechanics.{Checks, Facts, Quarterstaff, Values}
 
   @global %{
     lightning_to_cold: {[:lightning], :cold},
@@ -90,7 +90,7 @@ defmodule Yap.Calculations.Mechanics.Conversion do
          %{"id" => effect, "active_skill" => %{"display_name" => ^name}} when is_binary(effect) <- main,
          true <- Checks.socket?(gem, effects),
          %{} = conversion <- primary(main) do
-      priced = is_tuple(weapon(main))
+      priced = is_tuple(weapon(main)) or Quarterstaff.reviewed?(main)
 
       %Facts{
         source: {:skill, key},

@@ -5,7 +5,7 @@ defmodule Yap.Calculations.Combat do
   Only the resulting measurements and editable assumptions leave it.
   """
   alias Yap.Calculations.{Character, Loadout}
-  alias Yap.Calculations.Combat.{Attack, Damage, Defence, Findings, Output, Pool, Rotations, Settings, Timeline}
+  alias Yap.Calculations.Combat.{Attack, Damage, Defence, Findings, Output, Pool, Rotations, Settings, Speed, Timeline}
   alias Yap.Calculations.Interactions.{Context, Resources}
 
   def compare(before, proposed, mode, params, preferred \\ nil, replay? \\ false)
@@ -22,10 +22,12 @@ defmodule Yap.Calculations.Combat do
          second = if(shared, do: first, else: Attack.select(proposed, alternate.value)),
          :ok <- reservation([first, second]),
          fields = Settings.fields(first, second, shared, replay?),
-         {:ok, values} <- Settings.parse(fields, params) do
+         params = timing(mode, first, params),
+         {:ok, values} <- parse(first, fields, params) do
       {a, b} = pair(mode, first, second, values)
 
       choices = for option <- [primary, alternate], option && option.value, do: option
+      entered = if values[:assumed_speed], do: Map.delete(values, :attack_ms), else: values
 
       {:ok,
        %{
@@ -35,7 +37,7 @@ defmodule Yap.Calculations.Combat do
          right: Map.put(b, :items, changed_items(proposed, left)),
          choices: choices,
          recommendations: if(shared and params["recommend"] == "true", do: Rotations.find(first, values)),
-         fields: Enum.map(fields, &%{&1 | value: values[&1.key]}),
+         fields: Enum.map(fields, &%{&1 | value: entered[&1.key]}),
          summary: Findings.summary(a, b, values, choices),
          notes: Findings.notes(a, b, values, shared),
          goal: values.goal,
@@ -48,6 +50,30 @@ defmodule Yap.Calculations.Combat do
   end
 
   def compare(_, _, _, _, _, _), do: {:error, :invalid}
+
+  # A generated guide can be missing a speed roll. The fallback keeps the
+  # resource timeline running, but must never become an entered measurement.
+  defp parse(%{ctx: %{estimated_rank: true} = ctx, mechanic: mechanic, row: row}, fields, params)
+       when not is_nil(row) and mechanic not in [:slam, :thunder] do
+    if params["attack_ms"] in [nil, ""] and not Speed.known?(ctx) do
+      estimate = Map.put(params, "attack_ms", to_string(Speed.default_interval(ctx)))
+
+      with {:ok, values} <- Settings.parse(fields, estimate) do
+        {:ok, Map.put(values, :assumed_speed, true)}
+      end
+    else
+      Settings.parse(fields, params)
+    end
+  end
+
+  defp parse(_, fields, params), do: Settings.parse(fields, params)
+
+  # With no current attack the only time field belongs to the proposal.
+  defp timing(:change, %{row: nil}, %{"other_ms" => ms} = params) when ms not in ["0", ""] do
+    Map.put(params, "attack_ms", ms)
+  end
+
+  defp timing(_, _, params), do: params
 
   defp supported?(ctx), do: Character.supported?(ctx.input) and is_map(ctx.report.ratings)
 
@@ -110,13 +136,21 @@ defmodule Yap.Calculations.Combat do
 
   defp pair(mode, first, second, values) do
     {simple, label, other} = titles(mode, first, second)
-    {simulate(first, simple, label, values), simulate(second, :full, other, Settings.right(values, mode == :rotation))}
+    left = simulate(first, simple, label, values)
+    right = simulate(second, :full, other, Settings.right(values, mode == :rotation))
+
+    if mode == :rotation and right.mechanic == :thunder and right.output.charged == 0 do
+      {left, %{right | title: "No charged slams"}}
+    else
+      {left, right}
+    end
   end
 
   defp titles(:sets, left, right), do: {:full, set(left), set(right)}
   defp titles(:change, _, _), do: {:full, "Current", "Proposed"}
   defp titles(:rotation, _, %{mechanic: :decay}), do: {:plain, "Attacks only", "With Dreamer’s Wrath"}
   defp titles(:rotation, _, %{mechanic: :vortex}), do: {:plain, "Direct shots", "With Blazing Vortex"}
+  defp titles(:rotation, _, %{mechanic: :thunder}), do: {:plain, "Uncharged slams", "Build and spend Power Charges"}
   defp titles(:rotation, _, %{allies: [_ | _]}), do: {:plain, "Player only", "With companions"}
   defp titles(:rotation, _, %{mirage: %{}}), do: {:plain, "Player only", "With Mirage"}
 
@@ -163,15 +197,18 @@ defmodule Yap.Calculations.Combat do
     output = Output.evaluate(attack, damage, timeline, values)
     defence = shared || Defence.evaluate(ctx, timeline, values)
     warning = rank_warning(attack, values)
+    missed = attack.use? and attack.mechanic == :thunder and output.charged == 0
 
     unverified =
-      ((output.blade_contacts > 0 and is_nil(output.blade_damage)) or output.blade_limit or
-         Damage.uncertain?(ctx)) || Damage.missing_rolls?(attack) ||
+      (values[:assumed_speed] == true or
+         ((output.blade_contacts > 0 and is_nil(output.blade_damage)) or output.blade_limit or
+            Damage.uncertain?(ctx))) || Damage.missing_rolls?(attack) ||
         damage.unsupported_links ||
         (damage.viper && damage.viper.unverified > 0)
 
     %{
       title: title,
+      weapon_interval: attack.mechanic in [:thunder, :slam],
       mode: attack.mode,
       set: set(attack),
       weapon: weapon(ctx),
@@ -182,10 +219,12 @@ defmodule Yap.Calculations.Combat do
       ceiling: damage.ceiling,
       model: damage.model,
       copies: damage.vortex,
-      effect: if(attack.use?, do: Loadout.payoff(attack.mechanic)),
+      effect: if(attack.use? and not missed, do: Loadout.payoff(attack.mechanic)),
       mechanic: if(attack.use?, do: attack.mechanic),
       rotation: instruction(attack, damage, values),
       cost: if(attack.cost, do: Resources.describe(attack.cost)),
+      flurry_cost: if(damage[:thunder], do: Resources.describe(attack.proof.flurry_cost)),
+      siphon_cost: if(damage[:thunder], do: Resources.describe(attack.proof.siphon_cost)),
       setup: if((attack.use? and attack.setup) && damage.vortex, do: Resources.describe(attack.setup)),
       reservations: ctx.cost.base,
       timeline: Map.drop(timeline, [:actions]),
@@ -193,7 +232,7 @@ defmodule Yap.Calculations.Combat do
       defence: defence,
       rank_warning: warning,
       issues: issues(attack, damage, timeline, values, output, warning),
-      accountable: verified and not is_nil(damage.hit) and is_nil(timeline.stopped) and !unverified
+      accountable: verified and not missed and not is_nil(damage.hit) and is_nil(timeline.stopped) and !unverified
     }
   end
 
@@ -203,6 +242,10 @@ defmodule Yap.Calculations.Combat do
 
   defp instruction(%{row: nil}, _, _), do: nil
   defp instruction(%{mode: :once, row: row}, _, _), do: "Use #{row.name} once."
+
+  defp instruction(%{use?: true, mechanic: :thunder}, _, _) do
+    "Use Tempest Flurry four times without a recovery gap. Consume Shock with Siphoning Strike, then use Falling Thunder."
+  end
 
   defp instruction(%{mode: :refresh}, %{viper: %{} = poison}, _) do
     "Time the next stab for ordinary poison expiry after #{Context.number(poison.duration)} s, or attack a new target."
@@ -269,6 +312,18 @@ defmodule Yap.Calculations.Combat do
 
     [
       d.reason,
+      if values[:assumed_speed] do
+        "Assuming #{values.attack_ms} ms per attack. Check speed rolls or enter your measured time under Timing and hits."
+      end,
+      if(d.model == :base, do: "Projected from an unmodified weapon."),
+      if(ctx[:opening_cast], do: "This attack comparison skips the opening cast of #{ctx.opening_cast}."),
+      if a.mechanic in [:thunder, :slam] do
+        "Base weapon interval includes local speed. Conditional bonuses, Rage and random charge effects are excluded."
+      end,
+      if a.use? and a.mechanic == :thunder do
+        "#{output.charges} charges gained · #{output.charged} charged hits in #{output.slams} slams. " <>
+          "Count one projectile or the cone, and one shockwave when Shock is consumed."
+      end,
       warning,
       a.missing,
       a.condition,

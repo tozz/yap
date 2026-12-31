@@ -200,34 +200,66 @@ defmodule Yap.Explore.Routing do
         do: {key, delta}
   end
 
-  @doc "Return only strict improvements. Callers must still prove the character's mechanics."
-  def challenge(%{ws: ws, tree: tree, request: request, profile: profile, best: best}, round) do
-    active = Priorities.for_routes(profile, [best])
-    {proposals, attempts, failures} = Completion.challenge(tree, request, active, best, round)
+  @doc "Return weighted improvements or a shortlist for a measured combat replay."
+  def challenge(%{ws: ws, tree: tree, request: request, profile: profile, best: best} = search, round) do
+    replay = search[:combat]
+    # Each round tries a different destination or branch cut. Both
+    # profiles need every pass, including the periodic reconnections.
+    profiles = if replay, do: [replay.profile, profile], else: [profile]
+    [active | _] = prices = Enum.map(profiles, &Priorities.for_routes(&1, [best]))
+
+    {proposals, attempts, failures} =
+      Enum.reduce(prices, {[], 0, 0}, fn pricing, {plans, count, errors} ->
+        {routes, attempts, failures} = Completion.challenge(tree, request, pricing, best, round)
+        {plans ++ routes, count + attempts, errors + failures}
+      end)
+
+    branches =
+      if replay do
+        for nodes <- Enum.take(replay.seeds, 4),
+            {:ok, route} <- [Routes.finish(tree, request, :complete, nodes)],
+            do: route
+      else
+        []
+      end
 
     fitted =
       fit_candidates(
         tree,
         request,
         active,
-        proposals,
+        Enum.uniq_by(proposals ++ branches, & &1.tree),
         &recheck(ws, request, &1, &2),
         &check(ws, :current, tree, &1, request)
       )
       |> Enum.uniq_by(& &1.tree)
       |> Enum.reject(&(&1.tree == best.tree))
 
-    {score, _, _} = Priorities.rank(profile, best)
+    eligible? =
+      if replay do
+        fn route ->
+          route.budget.passive == best.budget.passive and not MapSet.member?(replay.seen, route.tree["allocated"])
+        end
+      else
+        {score, _, _} = Priorities.rank(profile, best)
+        fn route -> elem(Priorities.rank(profile, route), 0) < score end
+      end
+
     {blocked, uncertain} = issues(best)
 
     improved =
       for route <- fitted,
           {b, u} = issues(route),
           b <= blocked and u <= uncertain,
-          elem(Priorities.rank(profile, route), 0) < score,
+          eligible?.(route),
           do: route
 
-    %{routes: rank(improved, profile), attempts: attempts, checked: length(fitted), failures: failures}
+    %{
+      routes: rank(improved, profile),
+      attempts: attempts + length(branches),
+      checked: length(fitted),
+      failures: failures
+    }
   end
 
   defp choose_branches(ws, at, tree, request, set, scenario) do
@@ -815,6 +847,7 @@ defmodule Yap.Explore.Routing do
              :combat_attack,
              :combat_viper_level,
              :combat_interval,
+             :combat_speed,
              :combat_resources,
              :combat_defence,
              :combat_damage

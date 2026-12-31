@@ -92,6 +92,9 @@ defmodule YapWeb.ExploreLive.Encounter do
       :error ->
         false
 
+      {:ok, ""} when is_nil(field.default) ->
+        false
+
       {:ok, n} when is_binary(n) and byte_size(n) <= 8 ->
         not match?({v, ""} when v >= field.min and v <= field.max, Integer.parse(n))
 
@@ -198,7 +201,7 @@ defmodule YapWeb.ExploreLive.Encounter do
                   min={field.min}
                   max={field.max}
                   step="1"
-                  required
+                  required={not is_nil(field.default)}
                   phx-debounce="300"
                 />
               <% end %>
@@ -237,7 +240,7 @@ defmodule YapWeb.ExploreLive.Encounter do
           phx-mounted={JS.ignore_attributes("open")}
         >
           <summary>Assumptions</summary>
-          <p :for={f <- @result.fields} :if={f.key != :ward}>{f.label} · {f.value}</p>
+          <p :for={f <- @result.fields} :if={f.key != :ward}>{f.label} · {f.value || "Unknown"}</p>
         </details>
         <.results result={@result} references={@references} />
       </details>

@@ -97,9 +97,18 @@ defmodule Yap.Calculations.Mechanics.Knowledge do
       end
 
     items =
-      for u <- uniques do
-        {{:unique, u.key}, Facts.unique(u.key, u.item, u.flags, u.grants, scaling)}
-      end
+      Enum.flat_map(uniques, fn u ->
+        source = {:unique, u.key}
+        primary = Facts.unique(u.key, u.item, u.flags, u.grants, scaling)
+
+        if gear && Yap.Calculations.CompanionDamage.local?(u.item["game_id"]) do
+          range = Facts.main_hand(u.key, u.item, gear)
+          extra = if u.grants != [] or primary != nil, do: [{source, primary}], else: []
+          extra ++ [{source, range}]
+        else
+          [{source, primary}]
+        end
+      end)
 
     supports =
       for key <- Support.keys(), do: {{:support, key}, Support.socket(key, gems[key], scaling)}
@@ -204,7 +213,7 @@ defmodule Yap.Calculations.Mechanics.Knowledge do
         input_keys: f.input_keys ++ inputs,
         triggers: triggers,
         timing: Map.merge(timing, f.timing),
-        damage: damage(f, main),
+        damage: Map.merge(f.damage, damage(f, main)),
         capabilities: Uses.interaction(f),
         costs: Map.take(modifies, [:glory_required])
     }

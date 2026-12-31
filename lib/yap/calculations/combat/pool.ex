@@ -67,6 +67,22 @@ defmodule Yap.Calculations.Combat.Pool do
     end
   end
 
+  # When recovery cannot resume an attack there is no recorded wait.
+  # Keep that lost time separate from actual regeneration delays.
+  def mana_blocked?(%{limited?: true} = pool, %{mana: mana}) do
+    mana > pool.max_mana + 1.0e-8 or (pool.mana_rate == 0 and mana > pool.mana + 1.0e-8)
+  end
+
+  def mana_blocked?(_, _), do: false
+
+  # A charge is spent when the paid action starts. Recovery cannot
+  # finance that action and cannot exceed available Mana.
+  def after_spend(pool, %{recover_mana: percent}) when percent > 0 do
+    %{pool | mana: min(pool.max_mana, pool.mana + pool.max_mana * percent / 100)}
+  end
+
+  def after_spend(pool, _), do: pool
+
   defp wait(need, _) when need < 1.0e-8, do: 0
   defp wait(_, rate) when rate == 0, do: nil
   defp wait(need, rate), do: ceil(need * 1000 / rate - 1.0e-8)

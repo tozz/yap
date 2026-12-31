@@ -16,6 +16,8 @@ The active stash supplies new characters. When you opt in to matching items, the
 
 The first trees appear as soon as they pass the character checks. Inspecting a passive, opening the allocated list or switching weapon sets keeps that version available while YAP tries other routes. The tree can still improve. **Passive bonuses vs. first tree** shows gains and losses for that direction’s priorities. Actual damage still depends on skills, equipment and the encounter.
 
+When YAP can price an attack, open **Compare passive paths** to see how a branch pays for its travel. Check the first three seconds, the 30-second average, time spent waiting for Mana and known defences. For example, a [Falling Thunder Titan](explore-mechanics.md#comparing-passive-branches) can get more charged hits by reducing costs, even if the opening hits become weaker. To plan around a different Mana supply, change **Combat resources** in the draft and search again.
+
 Under **Compare versions**, choose another version and open **Changes from…** to see how it differs from the first. Two versions can wear the same required unique. For example, **Standard** can keep the original tree priorities while the **Blackbraid** version gives Armour more weight.
 
 - **Use results so far** stops the calculation and opens the verified results. Review the build before deciding whether to save. An SSF direction that needs an unowned drop stays preview-only.
@@ -69,6 +71,12 @@ The planner prioritises the character’s interactions or your chosen tree goals
 
 You may see points left if an explicit restriction, unavailable choice or an unverified effect prevents a safe path. For example, with Chaos Inoculation pinned, the planner cannot assume you can pay Sanguimancy’s Life costs. A measured objective also protects equipment requirements and its calculated result.
 
+### Comparing a weapon with its prerequisites
+
+Try **Huntress → Spirit Walker → Minions and companions**, level 90. Leave the weapon, skill and item choices blank. In **Compare versions**, compare the three-companion route using Treefingers with the one using Giant’s Blood on the tree. Open **Companion attacks** to see how much the main hand adds per attack, the Strength it needs and when a Mark helps. The comparison shows how spending points on Strength changes Life. Both routes still need enough Spirit for the actual beast.
+
+Exclude the main weapon to try a different one. Exclude the sceptre to try fewer companion types. In self-found mode, unowned uniques are possible upgrades. Turn on owned items and enter the ranges displayed on your weapon to use your own rolls. Unowned targets use a plain base or a reviewed minimum roll without quality. An owned weapon with missing damage has no measured gain. The [worked comparison](explore-mechanics.md#main-hand-damage-for-companions) explains what the numbers include.
+
 ### Checking a direction
 
 Leave the focus and required skills blank to let the server look for [interactions with the chosen Ascendancy](explore-mechanics.md). For example, a **Huntress → Ritualist → Area attacks** search can identify a sprint trigger. Leave **Plan with the endgame Ritual unlock** unchecked until you intend to plan for that unlock. If the required item is excluded, the interaction is omitted.
@@ -85,7 +93,7 @@ The preview uses proposed gear and any matching owned copies you included. Savin
 
 For each direction the solver tries different branches, then compares sets of clusters sharing travel. Short trees can move straight to cluster comparisons once the local options run out. The [cluster calculation](../lib/yap/calculations/cluster_budget.ex) finds the highest-scoring combination among the paths under consideration. Other paths through the passive tree can still be better. Periodically YAP keeps a sample of valuable nodes, adds new destinations and rebuilds the connections from the class start. This lets several clusters change together.
 
-A replacement must improve the original weighted priorities, keep the same skills, equipment and Ascendancy purchases, and pass the character checks again. The tree check counter includes repeat evaluations in different passes.
+Each replacement keeps the skills, equipment and Ascendancy purchases and must pass the character checks again. Ordinarily it must improve the weighted priorities. For a supported attack on one set, a better replay can outweigh a lower score on automatically suggested priorities. It must preserve the weighted score of your explicit choices, the passive point spend and the measured defences. The tree check counter includes repeat evaluations in different passes.
 
 - **Poison Assassin** can stack ordinary poison, plan around Plaguefinger and elemental hits, or convert to Necrotic Poison. Conversion is conditional. Plaguefinger changes damage eligibility. It does not add elemental damage to a weapon.
 - **Spirit Walker** can plan two types with Trusted Kinship or three with Sylvan’s Effigy. Type permission is distinct from reservation and from the number of creatures summoned. Tame Beast can have an unknown cost. An optional Ascendancy purchase must give way to a requested path.

@@ -8,6 +8,13 @@ defmodule Yap.Explore.CharacterPlan.Utility do
   alias Yap.Explore.CharacterPlan.Style
 
   @actions %{
+    "SkillGemSnipersMark" =>
+      {:setup, "Mark a priority target for your companions. Reapply the Mark after a critical hit consumes it."},
+    "SkillGemFreezingMark" => {:setup, "Mark a priority target for your companions. Freezing it consumes the Mark."},
+    "SkillGemVoltaicMark" =>
+      {:setup, "Mark a priority target for your companions. Electrocuting it consumes the Mark."},
+    "SkillGemBloodhoundsMark" =>
+      {:setup, "Mark a priority target for your companions. Heavy Stun can consume the Mark."},
     "SkillGemDespair" =>
       {:setup, "Curse the target before dealing chaos damage. Wait for the resistance penalty to apply."},
     "SkillGemElementalWeakness" => {:setup, "Lower the target’s elemental resistances before the damage sequence."},
@@ -64,8 +71,19 @@ defmodule Yap.Explore.CharacterPlan.Utility do
 
     # A setup on one weapon set cannot establish a second set's damage.
     # Shared reservations below must be weapon independent.
+    mark =
+      if dir[:armament][:marked] == true and not cursed and not swapping do
+        choose(
+          ~w(SkillGemSnipersMark SkillGemFreezingMark SkillGemVoltaicMark SkillGemBloodhoundsMark),
+          ctx,
+          index,
+          keys,
+          :mark
+        )
+      end
+
     curse =
-      unless cursed or swapping or Enum.any?(pool, & &1.form) do
+      unless not is_nil(mark) or cursed or swapping or Enum.any?(pool, & &1.form) do
         [
           if(chaos, do: "SkillGemDespair"),
           if(elemental, do: "SkillGemElementalWeakness"),
@@ -99,12 +117,13 @@ defmodule Yap.Explore.CharacterPlan.Utility do
 
     reservations = if enabled?(effects, :no_spirit), do: 0, else: room(ctx, keys)
     buffs = [defence, buff] |> Enum.reject(&is_nil/1) |> Enum.take(reservations)
-    Enum.take(List.wrap(curse) ++ buffs, max(9 - length(keys), 0))
+    Enum.take(List.wrap(mark || curse) ++ buffs, max(9 - length(keys), 0))
   end
 
   defp choose(candidates, ctx, pool, already, type) do
     Enum.find(candidates, fn key ->
-      match?(%{utility: ^type}, pool[key]) and key not in already and pool[key].minimum <= ctx.draft.level and
+      is_map_key(ctx.gems, key) and match?(%{utility: ^type}, pool[key]) and key not in already and
+        pool[key].minimum <= ctx.draft.level and
         Style.fits_weapon?(pool[key], ctx.draft)
     end)
   end

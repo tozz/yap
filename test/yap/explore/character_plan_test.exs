@@ -501,6 +501,21 @@ defmodule Yap.Explore.CharacterPlanTest do
     next
   end
 
+  test "dagger copies use only eligible poison damage until a provider enables all hits",
+       %{scope: scope, assassin: draft} do
+    physical = measured_dagger(physical: {45, 80}, fire: {1, 2})
+    elemental = measured_dagger(physical: {4, 8}, fire: {90, 150})
+    {:ok, ws} = Explore.change(scope, workspace(scope), {:spare, nil, physical, "main1", :current, "1"})
+    [a] = Map.keys(ws.items)
+    {:ok, ws} = Explore.change(scope, ws, {:spare, nil, elemental, "main1", :current, "1"})
+    [b] = Map.keys(ws.items) -- [a]
+
+    for {mechanic, expected} <- [stack: a, all_hits: b] do
+      assert %{choices: [choice]} = run(scope, %{draft | use_owned: true, mechanic: mechanic})
+      assert choice.equipment.copies["main1"] == expected
+    end
+  end
+
   test "a generated Viper Strike uses the estimated gem rank on the original and reopened preview",
        %{scope: scope, assassin: draft} do
     weapon = measured_dagger(physical: {45, 80})
@@ -516,6 +531,26 @@ defmodule Yap.Explore.CharacterPlanTest do
     assert {:ok, id} = CharacterPlan.save(scope, d, choice, "Viper with a dagger")
     assert {:ok, saved} = Explore.open(scope, id)
     assert is_nil(saved.viper_level)
+  end
+
+  test "Combat keeps a generated attack provisional until a missing speed roll is measured",
+       %{scope: scope, assassin: draft} do
+    weapon = measured_dagger(physical: {45, 80})
+    {:ok, _} = Explore.change(scope, workspace(scope), {:spare, nil, weapon, "main1", :current, "1"})
+    draft = edit(scope, draft, {:rule, {:require, @gloves}})
+    [choice | _] = run(scope, %{draft | use_owned: true, skills: ["SkillGemViperStrike"], level: 24}).choices
+    assert choice.encounter.fight.assumptions.assumed_speed
+    refute choice.encounter.fight.normal[:damage]
+    assert {:ok, report} = CharacterPlan.combat(scope, choice, %{})
+    refute report.right.accountable
+    assert Enum.any?(report.right.issues, &String.contains?(&1, "speed roll"))
+    inputs = Explore.Combat.inputs(report)
+    assert inputs["attack_ms"] == ""
+    assert {:ok, reopened} = CharacterPlan.combat(scope, choice, inputs)
+    refute reopened.right.accountable
+    assert {:ok, measured} = CharacterPlan.combat(scope, choice, Map.put(inputs, "attack_ms", "420"))
+    assert measured.right.accountable
+    assert Explore.Combat.inputs(measured)["attack_ms"] == "420"
   end
 
   test "Assassin choices identify real poison providers and spend only the requested allowance",

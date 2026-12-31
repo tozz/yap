@@ -10,6 +10,35 @@ defmodule Yap.Calculations.Profiles do
   import Yap.Calculations.Mechanics.Release, only: [checked: 1]
 
   @profiles %{
+    "Treefingers" =>
+      {"FourUniqueGlovesStr2", "Armours/Gloves/FourGlovesStr2",
+       [
+         {"(30-60)% increased Armour", :outside},
+         {"Adds (6-10) to (12-16) Physical Damage to Attacks", :outside},
+         {"5% reduced Attack Speed", :reduced_attack_speed},
+         {"+(15-20) to Strength", {:str, "Strength", 15..20}},
+         {"(20-30)% increased Stun Buildup", :outside},
+         {"Ignore Strength Requirements of main hand Weapon", :ignore_main_strength},
+         {"Giant's Blood", :giants_blood}
+       ]},
+    "The Hammer of Faith" =>
+      {"FourUniqueTwoHandMace13", "Weapons/TwoHandWeapons/TwoHandMaces/FourTwoHandMace13",
+       [
+         {"(300-350)% increased Physical Damage", :outside},
+         {"10% reduced Attack Speed", :outside},
+         {"+10% to all Elemental Resistances", :hammer_resistances},
+         {"50% increased Mana Regeneration Rate", :hammer_regeneration},
+         {"Every 10 seconds, gain a random non-damaging Shrine buff for 20 seconds", :outside}
+       ]},
+    "Trenchtimbre" =>
+      {"FourUniqueOneHandMace4", "Weapons/OneHandWeapons/OneHandMaces/FourOneHandMace4",
+       [
+         {"25% increased Melee Strike Range with this weapon", :outside},
+         {"Adds (13-15) to (22-25) Physical Damage", :outside},
+         {"(20-30)% increased Attack Speed", :outside},
+         {"+(1-2) to Level of all Minion Skills", :outside},
+         {"Increases and Reductions to Minion Attack Speed also affect you", :outside}
+       ]},
     "Caged Mammoth" =>
       {"FourGlovesStr7", "Armours/Gloves/FourGlovesStr7",
        [
@@ -144,12 +173,16 @@ defmodule Yap.Calculations.Profiles do
          {"(50-75)% increased Spirit", {:spirit, "Spirit shown on the sceptre", 0..999}},
          {"Allies in your Presence Regenerate (50-100) Life per second", :outside},
          {"+(6-12) to all Attributes", {:all, "All attributes", 6..12}},
-         {"Companions deal (50-100)% increased damage to your Marked targets", :outside},
+         {"Companions deal (50-100)% increased damage to your Marked targets",
+          {:marked_companion_damage, "Companion damage against your Marked targets (%)", 50..100}},
          {"You can have any number of Companions of different types", :distinct_companions}
        ]}
   }
 
   @requirements %{
+    "Treefingers" => {nil, 11, 16, 0, 0},
+    "The Hammer of Faith" => {nil, 61, 108, 0, 0},
+    "Trenchtimbre" => {nil, 16, 31, 0, 0},
     "Caged Mammoth" => {nil, 54, 67, 0, 0},
     "Tidebreaker" => {nil, 45, 80, 0, 0},
     "Hrimnor's Hymn" => {nil, 4, 11, 0, 0},

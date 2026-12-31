@@ -283,7 +283,7 @@ defmodule Yap.Explore.CharacterPlan.EquipmentPlans do
   end
 
   def ids(%{equipment_plan: plan}), do: Enum.map(plan.targets, & &1.id)
-  def ids(_), do: []
+  def ids(dir), do: Yap.Explore.CharacterPlan.CompanionArms.ids(dir)
 
   # Only suggested hand items can change on a swap. Shared pieces and
   # explicit player requirements are checked on both sets.

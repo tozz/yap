@@ -7,6 +7,66 @@ defmodule Yap.Explore.CharacterSearchTest do
   alias Yap.Explore.CharacterPlan.{Candidates, Draft, Loadout}
   import Yap.UsersFixtures
 
+  test "a Titan can replace a high-weight detour with a verified gain at the requested level" do
+    scope = user_scope_fixture()
+    {:ok, d} = Draft.open(scope, "Warrior")
+    assert {:error, :mana} = Draft.change(scope, d, {:settings, %{"mana" => "0"}})
+    assert {:error, :mana} = Draft.change(scope, d, {:settings, %{"recovery" => "-1"}})
+
+    {:ok, d} =
+      Draft.change(
+        scope,
+        d,
+        {:settings, %{"ascendancy" => "Warrior1", "style" => "melee", "mana" => "1000", "recovery" => "20"}}
+      )
+
+    d = %{d | synergy: :falling_thunder}
+
+    publish = fn p, result ->
+      if p.stage != :comparing do
+        Process.put(:progress, p)
+        if p.checked == 0, do: Process.put(:initial, result.choices)
+      end
+    end
+
+    assert {:ok, result} = CharacterPlan.search(scope, d, :latest, 4, publish)
+    assert best = Enum.find(result.choices, &(&1.direction[:sequence] == {:falling_thunder, :power}))
+    id = best.plan["id"]
+    first = Enum.find(Process.get(:initial), &(&1.plan["id"] == id))
+    assert best.plan["skills"] == first.plan["skills"]
+    assert best.equipment == first.equipment
+    assert best.budget.passive == first.budget.passive and best.budget.passive == 113
+    assert best.budget.ascendancy == 8
+    assert Fight.preserves?(first.encounter, best.encounter)
+    initial = first.encounter.fight
+    chosen = best.encounter.fight
+    assert chosen.normal.sustained > initial.normal.sustained
+    assert chosen.normal.minimum_life >= initial.normal.minimum_life
+    assert chosen.normal.count >= initial.normal.count
+    assert chosen.normal.basis == :base
+    assert chosen.conservative.count == 0
+    assert Enum.all?(initial.defences, fn {stat, n} -> chosen.defences[stat] >= n end)
+    assert %{kind: :changed, before: a, after: b, points: n} = Process.get(:progress).exchanges[id]
+    original = first.plan["allocated"]
+    chosen_nodes = best.plan["allocated"]
+    assert n == Yap.Calculations.Respec.cost(original, chosen_nodes)
+    switched = for {k, v} <- original, chosen_nodes[k], chosen_nodes[k] != v, do: k
+    assert Process.get(:progress).exchanges[id].reassigned == length(switched)
+    assert n > 0 and a.travel <= n and b.travel <= n
+    assert a.damage == initial.normal.sustained and b.damage == chosen.normal.sustained
+    assert {:ok, %{fight: ^chosen}} = CharacterPlan.encounter(scope, best, %{"scenario" => "packs"})
+    assert {:ok, next} = CharacterPlan.encounter(scope, best, %{"scenario" => "packs", "recovery" => "150"})
+    assert next.fight.normal.waits < chosen.normal.waits
+    assert {:ok, comparison} = CharacterPlan.combat(scope, best, %{})
+    assert comparison.scenario == "packs"
+    assert comparison.right.skill == "Falling Thunder"
+    assert comparison.right.accountable and comparison.right.output.charged > 0
+    assert comparison.left.output.charged == 0
+    assert Enum.find(comparison.fields, &(&1.key == :regen)).value == 20
+    assert {:ok, ^id} = CharacterPlan.save(scope, d, best, "Thunder")
+    assert Builds.load(scope, id)["allocated"] == best.plan["allocated"]
+  end
+
   test "an Oracle needs the physical bridge before buying beyond the Entwined radius" do
     alias Yap.Calculations.{Branches, ClusterBudget, Objective, Routes}
     state = Yap.ExploreFixtures.entwined()

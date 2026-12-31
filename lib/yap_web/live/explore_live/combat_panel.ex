@@ -120,15 +120,21 @@ defmodule YapWeb.ExploreLive.CombatPanel do
 
     # A sole attack has no visible selector. Carry its identity with the
     # observations when the proposed attack moves between columns.
+    right = if report.left.skill, do: @right_fields, else: ["attack_ms" | @right_fields]
+
     params =
       before
       |> Map.take(~w(attack other))
       |> Map.merge(Map.take(params, Map.keys(before)))
-      |> clear_observations(before, "attack", @left_fields -- ~w(attack reserved ally vortex placement placement_mode))
+      |> clear_observations(
+        before,
+        "attack",
+        ["attack_ms" | @left_fields] -- ~w(attack reserved ally vortex placement placement_mode)
+      )
       |> clear_observations(
         before,
         "other",
-        @right_fields -- ~w(other other_reserved other_ally other_ms other_vortex other_placement other_placement_mode)
+        right -- ~w(other other_reserved other_ally other_vortex other_placement other_placement_mode)
       )
       |> change_mode(socket.assigns)
 
@@ -223,32 +229,40 @@ defmodule YapWeb.ExploreLive.CombatPanel do
   defp change_mode(%{"against" => next} = inputs, %{inline: true, observations: saved, report: report}) do
     # A set without a player attack hides the timing controls in rotation.
     # Restore them with the attack, while keeping any shared fields on screen.
-    prior = Map.drop(saved[next] || %{}, @left_fields)
+    left = if report.left.skill, do: ["attack_ms" | @left_fields], else: @left_fields
+    prior = Map.drop(saved[next] || %{}, left)
     right = if report.left.skill, do: @right_fields, else: ["attack_ms" | @right_fields]
     Map.merge(prior, Map.drop(inputs, right))
   end
 
   # In a proposal dialog the proposed attack moves between columns.
-  defp change_mode(%{"against" => next} = inputs, %{inline: false, observations: saved}) do
+  defp change_mode(%{"against" => next} = inputs, %{inline: false, observations: saved, report: report}) do
     sides = @left_fields ++ @right_fields
-    base = Map.merge(Map.drop(saved[next] || %{}, sides), Map.drop(inputs, sides))
+    # A cleared time must stay cleared when a different attack moves
+    # into the same field. Restore the current side separately below.
+    base = Map.merge(Map.drop(saved[next] || %{}, ["attack_ms" | sides]), Map.drop(inputs, sides))
 
     base =
       case {next, saved[next]} do
         {"rotation", _} ->
-          if inputs["other_ms"] in [nil, "", "0"], do: base, else: Map.put(base, "attack_ms", inputs["other_ms"])
+          case inputs["other_ms"] do
+            nil when not is_nil(report.left.skill) -> Map.delete(base, "attack_ms")
+            ms when ms in [nil, "", "0"] -> base
+            ms -> Map.put(base, "attack_ms", ms)
+          end
 
-        {"change", %{"other_ms" => _} = prior} ->
-          restored = Map.merge(base, Map.take(prior, ["attack_ms" | @left_fields]))
+        {"change", previous} ->
+          # Rotation starts on the proposal. Restore the current attack's
+          # own time even if the previous proposal was unavailable. The
+          # comparison owns the fallback when only the right side can act.
+          prior = previous || %{}
+          restored = Map.merge(Map.delete(base, "attack_ms"), Map.take(prior, ["attack_ms" | @left_fields]))
 
-          if prior["other_ms"] != "0" or inputs["attack_ms"] != restored["attack_ms"] do
+          if inputs["attack_ms"] && (prior["other_ms"] != "0" or inputs["attack_ms"] != restored["attack_ms"]) do
             Map.put(restored, "other_ms", inputs["attack_ms"])
           else
             restored
           end
-
-        {"change", %{} = prior} ->
-          Map.merge(base, Map.take(prior, @left_fields))
 
         _ ->
           base
@@ -279,6 +293,11 @@ defmodule YapWeb.ExploreLive.CombatPanel do
   defp current(nil), do: %{}
 
   defp current(report), do: Combat.inputs(report)
+
+  # With no current attack the only time field belongs to the proposal.
+  # Its value travels with the active skill, never with the empty side.
+  defp retained_inputs(%{against: "change", left: %{skill: nil}} = report), do: Map.delete(current(report), "attack_ms")
+  defp retained_inputs(report), do: current(report)
 
   defp cancel(socket) do
     case socket.assigns[:job] do
@@ -321,7 +340,7 @@ defmodule YapWeb.ExploreLive.CombatPanel do
     assign(socket,
       job: nil,
       report: report,
-      observations: Map.put(observations, report.against, current(report)),
+      observations: Map.put(observations, report.against, retained_inputs(report)),
       missing_set: missing_set(socket.assigns.source, report),
       dirty: false,
       pending: %{},
@@ -392,6 +411,9 @@ defmodule YapWeb.ExploreLive.CombatPanel do
        [
          {:simple, "Actions", &if(&1.skill, do: &1.output.actions)},
          {:attacks, "Attacks", &if(&1.skill, do: &1.output.attacks)},
+         {:charges, "Power Charges gained", &if(&1.mechanic == :thunder, do: &1.output.charges)},
+         {:charged, "Charged slams", &if(&1.mechanic == :thunder, do: &1.output.charged)},
+         {:first_charged, "First charged hit", &time(&1.output.first_charged)},
          {:first, "First attack lands", &time(&1.output.first_attack)},
          {:wrath, "First explosion", &time(&1.output.first_burst)},
          {:peak_decay, "Peak Decay", & &1.output.peak_decay},
@@ -408,7 +430,9 @@ defmodule YapWeb.ExploreLive.CombatPanel do
          {:blocked, "Poisons blocked", & &1.output.poison[:blocked]},
          {:expected, "Expected Necrotic applications", &if(&1.output.poison[:lethal], do: &1.output.poison.expected)},
          {:spirit, "Base Spirit reserved", &if(&1.skill || &1.reservations > 0, do: &1.reservations)},
-         {:attack_cost, "Cost per attack", & &1.cost},
+         {:flurry_cost, "Tempest Flurry per use", & &1.flurry_cost},
+         {:siphon_cost, "Siphoning Strike per use", & &1.siphon_cost},
+         {:attack_cost, "Main attack per use", & &1.cost},
          {:other_cost, "Cost per vortex", & &1.setup},
          {:mana_cost, "Mana needed", &if(&1.skill, do: &1.timeline.cost.mana)},
          {:life_cost, "Life needed",
@@ -562,7 +586,10 @@ defmodule YapWeb.ExploreLive.CombatPanel do
         min={@field.min}
         max={@field.max}
         step="1"
-        required={@field.key not in [:other_ms, :hit_left, :hit_right, :ally, :other_ally, :clone, :other_clone]}
+        required={
+          not is_nil(@field.value) and
+            @field.key not in [:other_ms, :hit_left, :hit_right, :ally, :other_ally, :clone, :other_clone]
+        }
         description={@field.help}
       />
     <% end %>

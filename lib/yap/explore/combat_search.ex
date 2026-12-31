@@ -79,6 +79,10 @@ defmodule Yap.Explore.CombatSearch do
         %{mechanic: :decay} ->
           {%{decay: 10, chaos_damage: 8, attack_damage: 7, generic_damage: 7, attack_speed: 5}, weapon(spec)}
 
+        %{mechanic: type} when type in [:thunder, :slam] ->
+          {%{attack_damage: 10, elemental_attack: 9, lightning_damage: 9, melee_damage: 6, elemental_damage: 7},
+           %{attack_speed: 10, skill_speed: 10, lightning_damage: 6, attack_damage: 6, generic_damage: 6}}
+
         _ ->
           {weapon(spec),
            %{

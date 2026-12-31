@@ -31,7 +31,31 @@ defmodule Yap.Calculations.Mechanics.UtilitySkills do
 
   @rules Map.merge(@curses, @buffs)
 
-  def keys, do: Map.keys(@rules)
+  @marks %{
+    "SkillGemSnipersMark" => "SnipersMarkPlayer",
+    "SkillGemVoltaicMark" => "VoltaicMarkPlayer",
+    "SkillGemFreezingMark" => "FreezingMarkPlayer",
+    "SkillGemBloodhoundsMark" => "BloodhoundsMarkPlayer"
+  }
+
+  def keys, do: ["SkillGemArmourBreaker" | Map.keys(@marks) ++ Map.keys(@rules)]
+
+  def read(key, %{"kind" => "skill"}, [main | _]) when is_map_key(@marks, key) do
+    active = main["active_skill"]
+
+    if main["id"] == @marks[key] and active["is_manually_casted"] == true and
+         "Mark" in (active["types"] || []) and active["weapon_restrictions"] == [] and
+         Values.constant?(main, "number_of_marks_allowed_per_type", 1) and
+         Values.constant?(main, "base_skill_effect_duration", 8000) do
+      :mark
+    end
+  end
+
+  def read("SkillGemArmourBreaker", %{"kind" => "skill"}, [%{"id" => "ArmourBreakerPlayer"} = main]) do
+    if main["active_skill"]["is_manually_casted"] == true and signed?(main, "apply_X_armour_break_on_hit", :positive) do
+      :armour_break
+    end
+  end
 
   def read(key, gem, [main | _] = parts) when is_map_key(@rules, key) do
     {effect, field, sign} = @rules[key]

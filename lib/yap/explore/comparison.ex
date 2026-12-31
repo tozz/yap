@@ -32,6 +32,7 @@ defmodule Yap.Explore.Comparison do
           goal: goal,
           purpose: if(fit, do: :fit, else: :equipment),
           catalogue: context.catalogue,
+          gear: context.input.gear,
           picker: context.picker
         }
 
@@ -47,6 +48,7 @@ defmodule Yap.Explore.Comparison do
                :combat_attack,
                :combat_viper_level,
                :combat_interval,
+               :combat_speed,
                :combat_resources,
                :combat_defence,
                :combat_damage
@@ -312,7 +314,7 @@ defmodule Yap.Explore.Comparison do
           {:error, :set_node}
 
         selected ->
-          trial = Trial.check_guide(trial, ctx.state, ctx.picker, selected.report)
+          trial = Trial.check_guide(trial, ctx, selected.report)
           summaries = Map.new(sets, fn {set, data} -> {set, %{data | report: Difference.snapshot(data.report)}} end)
           rules = Availability.check(equipped, equipped.slots, ctx.set, selected.report)
           {:ok, summarize(ctx, route, trial, summaries, selected, rules)}

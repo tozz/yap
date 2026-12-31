@@ -28,6 +28,10 @@ defmodule Yap.Calculations.Combat.Rotations do
     %{baseline: baseline, winner: winner, preview: preview, tried: length(candidates)}
   end
 
+  defp baseline(%{mechanic: :thunder} = attack, values) do
+    simulate(attack, values, :direct, "Repeat uncharged slams", :plain, %{})
+  end
+
   defp baseline(%{mechanic: type} = attack, values) when type in [:decay, :vortex] do
     title = if type == :vortex, do: "Fire directly", else: "Attack without Wrath"
     simulate(attack, values, :direct, title, :plain, %{})
@@ -39,6 +43,10 @@ defmodule Yap.Calculations.Combat.Rotations do
 
   defp baseline(attack, values) do
     simulate(attack, values, :direct, "Repeat the attack", :full, %{})
+  end
+
+  defp alternatives(%{mechanic: :thunder} = attack, values, _) do
+    [simulate(attack, values, :thunder, "Build and spend Power Charges", :full, %{})]
   end
 
   defp alternatives(%{mechanic: :decay} = attack, values, side) do
@@ -142,6 +150,7 @@ defmodule Yap.Calculations.Combat.Rotations do
   end
 
   defp feasible?(%{kind: kind, side: side}, _) when kind in [:vortex, :single], do: side.output.interceptions > 0
+  defp feasible?(%{kind: :thunder, side: side}, _), do: side.output.charged > 0
   defp feasible?(_, _), do: true
 
   defp measured?(%{output: %{attacks: 0}}, _), do: false

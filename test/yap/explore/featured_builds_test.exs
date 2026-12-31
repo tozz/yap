@@ -1,7 +1,7 @@
 defmodule Yap.Explore.FeaturedBuildsTest do
   @moduledoc """
-  Four featured mechanics, frozen 29 December 2026, plus a discovery
-  challenge outside the reference set.
+  Four featured mechanics, frozen 29 December 2026, plus independent
+  Titan and companion discovery challenges.
   Give the generator only a class and Ascendancy. Inspect whole, legal
   directions after generation. No guide path, equipment list or gem row
   is supplied to the planner. Access checks are a separate experiment.
@@ -107,6 +107,49 @@ defmodule Yap.Explore.FeaturedBuildsTest do
 
   for scenario <- [:packs, :boss] do
     @scenario scenario
+
+    test "Spirit Walker discovers main-hand transfer and multiple companion types against #{scenario}", %{scope: scope} do
+      for tree <- versions() do
+        result = generate(scope, tree, "Huntress", "Huntress2", @scenario)
+        assert [winner | _] = result.choices
+        playable(scope, winner)
+        assert winner.proof.active == [:effigy]
+        assert winner.direction.mechanic == :three
+        assert %{"main1" => "unique:335", "gloves" => "unique:77", "off1" => "unique:443"} = winner.equipment.ids
+
+        assert %{
+                 source: :minimum,
+                 percent: 60,
+                 added: %{"physical" => {249.6, 374.4}},
+                 average: 312.0,
+                 companions: 3,
+                 strength: 0,
+                 access: :gloves,
+                 break: "Armour Breaker",
+                 mark: %{amount: "50–100", skill: "SkillGemSnipersMark"}
+               } = winner.companion_damage
+
+        assert row(winner, "SkillGemSnipersMark")
+        assert "SupportGemDemolisher" in row(winner, "SkillGemArmourBreaker")["supports"]
+        assert Enum.any?(winner.branches, &(&1.verified and &1.key == "765"))
+        refute winner.plan["allocated"]["32349"]
+        assert winner.equipment.copies == %{}
+        assert is_nil(winner.plan["gear"]["gloves"]["interim"])
+        assert "Tame Beast" in winner.reservation.unknown
+        assert winner.plan["notes"] =~ "minimum rolls"
+        assert winner.plan["notes"] =~ "while your Mark"
+        assert Enum.any?(winner.warnings, &String.contains?(&1, "unmounted"))
+
+        assert passive = Enum.find(result.choices, &(&1.companion_damage && &1.companion_damage.access == :passive))
+        assert passive.plan["allocated"]["32349"]
+        refute passive.equipment.ids["gloves"]
+        assert passive.companion_damage.strength == 324
+        assert passive.companion_damage.average == winner.companion_damage.average
+        assert passive.companion_damage.attributes.str >= 324
+        assert winner.companion_damage.attributes.str in 16..323
+        assert winner.companion_damage.benefit > passive.companion_damage.benefit
+      end
+    end
 
     test "Titan discovers a supported attack that feeds a totem against #{scenario}", %{scope: scope} do
       for tree <- versions() do

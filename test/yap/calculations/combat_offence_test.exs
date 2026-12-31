@@ -51,6 +51,14 @@ defmodule Yap.Calculations.CombatOffenceTest do
     result
   end
 
+  test "Hollow Palm keeps its own attack timing and observed hit without a staff", %{tree: tree} do
+    ctx = load(shadow([]), "SkillGemFallingThunder", %{}) |> add(tree, ~w(64601))
+    report = compare(ctx, %{"hit_left" => "1300", "attack_ms" => "500"})
+    assert report.right.skill == "Falling Thunder"
+    refute report.right.weapon_interval
+    assert report.right.output.sustain == 2600
+  end
+
   test "each confirmed Viper Strike hand inflicts Decay even without measured stab damage", ctx do
     items = %{"main1" => ctx.dagger, "off1" => ctx.dagger}
 
@@ -140,8 +148,11 @@ defmodule Yap.Calculations.CombatOffenceTest do
     focus = %{effect: :lead, skills: ["SkillGemIceShot"], extra: [], spirit: 60}
     preview = Yap.Calculations.Interactions.run(%{input | scenario: :boss}, %{"action_ms" => "1000"}, focus)
     assert preview.fight.normal.unit == :copy
-    assert preview.fight.normal.first_ms == 2000
-    assert preview.fight.conservative.first_ms == 2250
+    # Slower attacks delay the shot, independently of placing the vortex.
+    assert preview.fight.assumptions.placement == 600
+    assert preview.fight.normal.first_ms == 600 + 1000
+    assert preview.fight.conservative.first_ms == 600 + 1250
+    assert preview.fight.normal.first_ms == compare(input, %{"attack_ms" => "1000"}).right.output.first_copy
     assert preview.fight.condition =~ "rank 1"
     assert preview.fight.condition =~ "2 m"
     assert preview.fight.condition =~ "one contact per attack"

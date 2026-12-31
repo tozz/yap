@@ -33,6 +33,7 @@ defmodule Yap.Calculations.Combat.Defence do
       dance: 0,
       diverted: 0,
       warning: nil,
+      cycle_paid: true,
       lethal: nil,
       hits: 0,
       survived: 0,
@@ -41,7 +42,7 @@ defmodule Yap.Calculations.Combat.Defence do
 
     period = values.interval * 1000
     hits = for at <- period..@window//period, do: {at, :hit}
-    costs = for action <- timeline.actions, pool.limited?, do: {action.start, {:pay, action.cost}}
+    costs = for action <- timeline.actions, pool.limited?, do: {action.start, {:pay, action}}
     maximum = Mitigation.maximum(profile, first)
     {_, taken} = Mitigation.receive_hit(profile, first, values.hit)
     rate = if restriction, do: 0, else: 0.125 * max(0, 100 + Context.stat(ctx, :es_recharge_rate)) / 100
@@ -58,7 +59,7 @@ defmodule Yap.Calculations.Combat.Defence do
 
         case event do
           :hit -> hit(state, rules)
-          {:pay, cost} -> {:cont, spend(state, cost)}
+          {:pay, action} -> {:cont, spend(state, action)}
           :finish -> {:halt, state}
         end
       end)
@@ -158,10 +159,18 @@ defmodule Yap.Calculations.Combat.Defence do
     end
   end
 
-  defp spend(state, cost) do
-    case Pool.pay(state.pool, cost) do
-      {:ok, paid} -> %{state | pool: paid, minimum: min(state.minimum, paid.life)}
-      :missed -> %{state | warning: state.warning || state.pool.time}
+  defp spend(state, action) do
+    # The planned sequence assumes an undisturbed pool. If a hit
+    # prevents one payment, that cycle cannot refund a Power Charge.
+    state = if action[:phase] == 0, do: %{state | cycle_paid: true}, else: state
+
+    case Pool.pay(state.pool, action.cost) do
+      {:ok, paid} ->
+        pool = if state.cycle_paid, do: Pool.after_spend(paid, action), else: paid
+        %{state | pool: pool, minimum: min(state.minimum, paid.life)}
+
+      :missed ->
+        %{state | warning: state.warning || state.pool.time, cycle_paid: false}
     end
   end
 

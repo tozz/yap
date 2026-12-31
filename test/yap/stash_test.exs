@@ -149,6 +149,39 @@ defmodule Yap.StashTest do
     assert {:error, :unknown} = Paste.read(pin, String.replace(text, "Gauze Wraps", "Wrong Base"))
   end
 
+  test "pasted companion equipment preserves the displayed damage and conditional Mark roll", %{pin: pin} do
+    sceptre = """
+    Item Class: Sceptres
+    Rarity: Unique
+    Sylvan's Effigy
+    Stoic Sceptre
+    --------
+    Spirit: 159 (augmented)
+    --------
+    Companions deal 84(50-100)% increased damage to your Marked targets
+    +9 to all Attributes
+    """
+
+    assert {:ok, %{data: data}} = Paste.read(pin, sceptre)
+    assert data["rolls"] == %{"spirit" => 159, "all" => 9, "marked_companion_damage" => 84}
+
+    hammer = """
+    Item Class: Two Hand Maces
+    Rarity: Unique
+    The Hammer of Faith
+    Giant Maul
+    --------
+    Physical Damage: 429-644 (augmented)
+    --------
+    313% increased Physical Damage
+    +10% to all Elemental Resistances
+    """
+
+    assert {:ok, %{data: data}} = Paste.read(pin, hammer)
+    assert data["damage"] == %{"physical" => %{"min" => 429, "max" => 644}}
+    assert data["rolls"] == %{}
+  end
+
   test "magic item names can include the base's prefix and suffix without inferring rolls", %{pin: pin} do
     text = fn name -> "Item Class: Daggers\nRarity: Magic\n#{name}\n--------\nPhysical Damage: 3-17" end
 

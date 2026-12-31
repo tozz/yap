@@ -468,9 +468,12 @@ defmodule Yap.Explore.CharacterSequencesTest do
     bad = Map.put(Yap.ExploreFixtures.item(key), "damage", %{"chaos" => %{"min" => 5, "max" => 10}})
     {:ok, ws} = Explore.change(scope, ws, {:spare, nil, bad, "main1", :current, "1"})
     [bad_id] = Map.keys(ws.items)
-    good = Map.merge(bad, %{"required_level" => 2, "damage" => %{"cold" => %{"min" => 5, "max" => 10}}})
+    weak = Map.put(bad, "damage", %{"cold" => %{"min" => 5, "max" => 10}})
+    {:ok, ws} = Explore.change(scope, ws, {:spare, nil, weak, "main1", :current, "1"})
+    [weak_id] = Map.keys(ws.items) -- [bad_id]
+    good = Map.merge(bad, %{"required_level" => 2, "damage" => %{"cold" => %{"min" => 50, "max" => 100}}})
     {:ok, ws} = Explore.change(scope, ws, {:spare, nil, good, "main1", :current, "1"})
-    [good_id] = Map.keys(ws.items) -- [bad_id]
+    [good_id] = Map.keys(ws.items) -- [bad_id, weak_id]
     early = run(scope, draft)
     assert Enum.any?(early.issues, &(&1.reason == {:skill_level, "Siphoning Strike", 22}))
     draft = %{draft | level: 22}

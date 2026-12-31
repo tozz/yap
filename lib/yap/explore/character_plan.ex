@@ -15,6 +15,7 @@ defmodule Yap.Explore.CharacterPlan do
   alias Yap.Explore.{Availability, Collection, Goals, Leveling, Routing}
 
   alias Yap.Explore.CharacterPlan.{
+    CompanionArms,
     Composition,
     Directions,
     Discovery,
@@ -23,6 +24,7 @@ defmodule Yap.Explore.CharacterPlan do
     EquipmentPlans,
     Granted,
     Loadout,
+    PassiveReview,
     Partnerships,
     Search,
     Sequences,
@@ -42,6 +44,7 @@ defmodule Yap.Explore.CharacterPlan do
     :equipment,
     :budget,
     :proof,
+    :companion_damage,
     :reservation,
     :sequence,
     :branches,
@@ -57,13 +60,21 @@ defmodule Yap.Explore.CharacterPlan do
   def encounter(scope, preview, params, set \\ "1") do
     with :ok <- active_set(preview, set) do
       with_preview(scope, preview, fn ws ->
+        params = if is_map(params), do: Draft.resources(preview.draft, params), else: params
+
         if preview.swap do
           Swaps.encounter(ws, preview.direction, params, set)
         else
-          focus = fight(preview.draft, preview.direction, preview.sequence)
+          focus = fight(preview.draft, preview.direction, preview.sequence, preview.equipment, set)
           Explore.encounter(scope, ws, :current, set, params, focus)
         end
       end)
+    end
+  end
+
+  defp fight(draft, direction, sequence, equipment, set) do
+    if focus = fight(draft, direction, sequence) do
+      Map.put(focus, :project_weapon, is_nil(equipment.copies["main" <> set]))
     end
   end
 
@@ -88,7 +99,9 @@ defmodule Yap.Explore.CharacterPlan do
 
   defp fight(draft, %{skills: [_ | _] = skills} = dir, sequence) do
     order =
-      if dir[:sequence] && sequence do
+      if dir[:sequence] && sequence && !match?({:companions, _}, dir.sequence) do
+        # Companion steps describe reservation and capture, separate
+        # from the player's repeatable attack.
         # Combined sequences also carry instructions for granted skills.
         # Time only the actual socketed steps in their verified order.
         for step <- sequence.steps, step.skill in skills, do: step.skill
@@ -218,7 +231,7 @@ defmodule Yap.Explore.CharacterPlan do
         verify(ctx, setup, equipment, candidate)
       end
 
-      {:ok, search, verify}
+      {:ok, PassiveReview.prepare(search, choice), verify}
     else
       _ -> :unavailable
     end
@@ -471,7 +484,8 @@ defmodule Yap.Explore.CharacterPlan do
          :ok <- Progression.check(setup.skills, ctx.gems, draft.level),
          {:ok, first} <- measure(ctx, setup, ws, "1"),
          {:ok, proof} <- prove(setup.direction.mechanic, tree, first.input, first.report),
-         {:ok, encounter} <- forecast(ctx, setup, first),
+         {:ok, transfer} <- CompanionArms.verify(ctx, setup, first, equipment),
+         {:ok, encounter} <- forecast(ctx, setup, first, equipment),
          {:ok, instructions, gear, swap, encounter} <- finish(ctx, setup, first, ws, encounter),
          branches = Swaps.branches(Granted.confirm(first.branches, encounter), swap, ctx),
          {:ok, benefits} <- Enablers.verify(Map.put(setup, :budget, budget), first.input, branches, first.report),
@@ -479,7 +493,8 @@ defmodule Yap.Explore.CharacterPlan do
          warnings = Enum.uniq(first.warnings ++ ((swap && swap.warnings) || [])),
          sequence = first.sequence,
          plan = %{plan | "gear" => gear},
-         plan = Map.put(plan, "notes", notes(setup, proof, benefits ++ warnings, sequence, branches, instructions)),
+         details = CompanionArms.notes(transfer) ++ benefits,
+         plan = Map.put(plan, "notes", notes(setup, proof, details ++ warnings, sequence, branches, instructions)),
          {:ok, _} <- Plan.validate(tree, plan) do
       {:ok,
        %__MODULE__{
@@ -494,6 +509,7 @@ defmodule Yap.Explore.CharacterPlan do
          equipment: equipment,
          budget: budget,
          proof: proof,
+         companion_damage: transfer,
          reservation: first.reservation,
          sequence: sequence,
          branches: branches,
@@ -505,13 +521,14 @@ defmodule Yap.Explore.CharacterPlan do
     end
   end
 
-  defp forecast(_, %{direction: %{swap: _}}, _), do: {:ok, nil}
+  defp forecast(_, %{direction: %{swap: _}}, _, _), do: {:ok, nil}
 
-  defp forecast(ctx, setup, first) do
+  defp forecast(ctx, setup, first, equipment) do
     encounter =
       Interactions.project(first.input, first.report, setup.skills, ctx.gems,
         scenario: ctx.draft.scenario,
-        fight: fight(ctx.draft, setup.direction, first.sequence),
+        params: Draft.resources(ctx.draft),
+        fight: fight(ctx.draft, setup.direction, first.sequence, equipment, "1"),
         squire: setup.squire && setup.squire.attack
       )
 

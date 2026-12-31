@@ -50,7 +50,7 @@ defmodule Yap.Calculations.Report do
     metrics = metrics(totals, effects, gaps, limits)
     ratings = Character.estimates(input, assessment, gaps)
     viper = viper_estimate(skills, input.weapon_set, active, verified, totals, reliable, poison)
-    shortfalls = Requirements.shortfalls(input, totals, blocked)
+    shortfalls = Requirements.shortfalls(input, assessment)
     {conditional, fields, alternatives} = Requirements.possible_unlocks(input, passives, active, shortfalls)
     {ratings, viper, dependencies} = dependent_estimates(input, passives, ratings, viper, fields, alternatives)
 
@@ -63,6 +63,7 @@ defmodule Yap.Calculations.Report do
         scaling: Map.get(input, :scaling_revision)
       },
       ratings: ratings,
+      companion_damage: companion_damage(input, main, reliable, evidence),
       viper: viper,
       set: input.weapon_set,
       attributes: Rules.attributes(input.attributes, totals),
@@ -70,7 +71,7 @@ defmodule Yap.Calculations.Report do
       effects: effects,
       metrics: metrics,
       blocked: blocked,
-      hand_conflict: Requirements.hand_conflict(input.equipment.items, input.weapon_set, passives),
+      hand_conflict: Requirements.hand_conflict(input.equipment.items, input.weapon_set, totals),
       confirmed_restrictions: confirmed,
       blockers: limits.blocked,
       goal_warnings: goal_warnings(limits),
@@ -102,6 +103,17 @@ defmodule Yap.Calculations.Report do
       }
     }
   end
+
+  defp companion_damage(input, %{weapon: true} = main, %{companion_weapon_damage: _} = totals, evidence) do
+    if Yap.Calculations.Mechanics.Release.weapon?(input.gear, main.id) and not Passives.withheld?(input.passives) do
+      with %{} = result <- Yap.Calculations.CompanionDamage.measured(main, totals) do
+        providers = for %{stat: :companion_weapon_damage, source: source} <- evidence, uniq: true, do: source.name
+        Map.put(result, :providers, providers)
+      end
+    end
+  end
+
+  defp companion_damage(_, _, _, _), do: nil
 
   # Only mark estimates that can change when a blocked item comes online.
   # Blanks on a different stat need not prevent a measured improvement.
@@ -266,6 +278,9 @@ defmodule Yap.Calculations.Report do
     is_map_key(stats, :no_elemental_damage) and is_map_key(stats, :fire_spell_chaos) and
       not is_map_key(stats, :chaos_ignite)
   end
+
+  @doc "Spirit supplied by active, verified sources, before skill reservations."
+  def known_spirit(totals), do: Map.get(spirit(totals), :spirit, 0)
 
   defp spirit(%{no_spirit: n} = totals) when n > 0 do
     totals |> Map.delete(:spirit_percent) |> Map.put(:spirit, 0)

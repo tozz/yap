@@ -9,7 +9,7 @@ defmodule Yap.Calculations.Rules do
   alias Yap.Calculations.PassiveText
 
   import Yap.Calculations.Mechanics.Release, only: [checked: 1]
-  @version 14
+  @version 16
   # A converted stat cannot be counted towards its original goal. We
   # retain its source in the report without pricing the conversion.
   @poison_damage ~w(poison opening duration slowed_duration faster extra_poison double_poison poison_chance opening_chance final_poison_duration reapply)a
@@ -298,26 +298,27 @@ defmodule Yap.Calculations.Rules do
         {key, div(amount * factor, 100)}
       end
 
+    flags = for key <- item.flags, applies?(item, key, passives), into: %{}, do: Modifiers.item_flag(key)
+    # A keystone granted by both the tree and an item applies only once.
+    flags = if passives[:giants_blood] == 1, do: Map.delete(flags, :giants_blood), else: flags
+
     values =
-      case Map.pop(values, :elemental_resistances) do
+      case Map.pop(add(values, flags), :elemental_resistances) do
         {nil, rest} -> rest
         {n, rest} -> add(rest, %{fire: n, cold: n, lightning: n})
       end
 
-    values =
-      if item[:slot] == "body" do
-        # A Smith's connected notables grant flat Armour on their own.
-        # The item bonuses require this body to pass the normal checks.
-        for {rule, key} <- [body_fire: :fire, body_life_percent: :life_percent, body_strength_percent: :str_percent],
-            amount = passives[rule],
-            reduce: values do
-          acc -> Map.update(acc, key, amount, &(&1 + amount))
-        end
-      else
-        values
+    if item[:slot] == "body" do
+      # A Smith's connected notables grant flat Armour on their own.
+      # The item bonuses require this body to pass the normal checks.
+      for {rule, key} <- [body_fire: :fire, body_life_percent: :life_percent, body_strength_percent: :str_percent],
+          amount = passives[rule],
+          reduce: values do
+        acc -> Map.update(acc, key, amount, &(&1 + amount))
       end
-
-    for key <- item.flags, applies?(item, key, passives), into: values, do: Modifiers.item_flag(key)
+    else
+      values
+    end
   end
 
   @attribute_factors %{str: :str_percent, dex: :dex_percent, int: :int_percent}

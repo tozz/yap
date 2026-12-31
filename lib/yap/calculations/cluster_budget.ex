@@ -8,14 +8,14 @@ defmodule Yap.Calculations.ClusterBudget do
 
   alias Yap.Calculations.{Branches, Routes}
 
-  def extend(tree, request, profile, nodes, room) do
+  def extend(tree, request, profile, nodes, room, mode \\ :best) do
     steps = Branches.options(tree, request, profile, nodes, room)
-    keys = purchases(steps, profile.scores, room)
+    keys = purchases(steps, profile.scores, room, mode)
     Routes.purchases(tree, request, nodes, keys)
   end
 
   @doc false
-  def purchases(steps, scores, room) do
+  def purchases(steps, scores, room, mode \\ :best) do
     # A radius purchase is a legal leaf, but the path through it must
     # still pay for travel from the class start. Keep its physical parent
     # for the connected case and its direct option for the detached case.
@@ -34,7 +34,7 @@ defmodule Yap.Calculations.ClusterBudget do
     {table, _} = solve(%{children: children, scores: scores, shortcuts: shortcuts, room: room}, nil)
 
     table
-    |> Enum.max_by(fn {cost, {score, _}} -> {score, -cost} end)
+    |> Enum.max_by(fn {cost, {score, _}} -> {mode == :exact and cost == room, score, -cost} end)
     |> then(fn {_, {_, keys}} -> keys end)
   end
 

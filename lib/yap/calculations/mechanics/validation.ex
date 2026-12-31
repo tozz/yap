@@ -34,7 +34,7 @@ defmodule Yap.Calculations.Mechanics.Validation do
     Map.put(gear, :review, %{approved: true, patch: pin.patch, gear: pin.gear})
   end
 
-  def verify(%{pin: pin, records: records, knowledge: knowledge} = scan, tree, structural) do
+  def verify(%{pin: pin, records: records, knowledge: knowledge} = scan, tree, structural, gear) do
     reference = reference(pin.patch)
 
     if foundation(tree) == reference.foundation do
@@ -70,12 +70,43 @@ defmodule Yap.Calculations.Mechanics.Validation do
 
       held = for {id, state} <- decisions, state in [:added, :review], into: MapSet.new(), do: id
 
+      current = weapon_inputs(gear)
+
+      weapons =
+        for key <- Map.keys(Map.merge(reference.weapons, current)),
+            reference.weapons[key] != current[key],
+            into: MapSet.new(),
+            do: key
+
+      held = for key <- weapons, is_map_key(records, {:dagger, key}), into: held, do: {:dagger, key}
+
+      # Unique descriptions need not change when their base's implicit
+      # modifier changes. Suspend the provider before checking its grants.
+      held =
+        for {key, item} <- gear["uniques"], item["base"] in weapons, into: held, do: {:unique, "unique:" <> key}
+
       # A public socket can also be granted by equipment or a passive.
       # Its held private row cannot be recovered via the second provider.
       skills = for id <- held, {:skill, origin} <- [records[id].binding], into: MapSet.new(), do: origin
 
       held =
         for {id, effects} <- knowledge.effects, Enum.any?(effects, &(&1.origin in skills)), into: held, do: id
+
+      # Stash measurements are bound to a gear revision alone. The tree
+      # used during refresh must not change its allowed measurements.
+      catalogue_items = held_items(held, records)
+
+      # A unique granting a keystone inherits its mechanics even if the
+      # item still has exactly the same line of text.
+      held =
+        if {:passive, "32349"} in held or not is_map_key(records, {:passive, "32349"}) do
+          for {{:unique, _} = source, effects} <- knowledge.effects,
+              Enum.any?(effects, &(:oversized_weapons in &1.produces)),
+              into: held,
+              do: source
+        else
+          held
+        end
 
       held =
         for {{:ascendancy, key} = id, _} <- records,
@@ -105,8 +136,10 @@ defmodule Yap.Calculations.Mechanics.Validation do
         gems: pin.gems,
         gear: pin.gear,
         skills: skills,
+        weapons: weapons,
         daggers: for({:dagger, key} <- held, into: MapSet.new(), do: key),
-        items: for(id <- held, {:item, identity} <- [records[id].binding], into: MapSet.new(), do: identity),
+        items: held_items(held, records),
+        catalogue_items: catalogue_items,
         passives: passives,
         allocation: for({key, _} <- passives, key in structural, into: MapSet.new(), do: key)
       }
@@ -127,19 +160,32 @@ defmodule Yap.Calculations.Mechanics.Validation do
 
       knowledge = %{knowledge | effects: Map.drop(knowledge.effects, suspended)}
 
+      changed_bases =
+        for key <- Enum.sort(weapons), {:dagger, key} not in held do
+          %{key: key, kind: :weapon, name: gear["bases"][key]["name"] || key, validation: :review}
+        end
+
+      held_rows = Enum.map(suspended, fn id -> Map.take(records[id], [:kind, :key, :name, :validation]) end)
+      pending = held_rows ++ changed_bases
+      complete = pending == [] and removed == [] and scan.missing == []
+
       report = %{
         rules: Rules.version(),
         reference: reference.version,
-        status: if(suspended == [] and removed == [] and scan.missing == [], do: :validated, else: :partial),
+        status: if(complete, do: :validated, else: :partial),
         removed: removed,
         decisions: Enum.frequencies_by(records, fn {_, row} -> row.validation end),
-        held: Enum.map(suspended, fn id -> Map.take(records[id], [:kind, :key, :name, :validation]) end)
+        held: pending
       }
 
       Map.merge(scan, %{records: records, knowledge: knowledge, validation: report, review: review})
     else
       unverified(scan)
     end
+  end
+
+  defp held_items(held, records) do
+    for id <- held, {:item, identity} <- [records[id].binding], into: MapSet.new(), do: identity
   end
 
   def unverified(scan) do
@@ -182,6 +228,18 @@ defmodule Yap.Calculations.Mechanics.Validation do
     {tree.limits, bases}
   end
 
+  # Ordinary weapons do not have a unique-item row. A new range, implicit
+  # modifier or equipment requirement still needs review before projection.
+  defp weapon_inputs(gear) do
+    for {id, base} <- gear["bases"],
+        "weapon" in (base["tags"] || []) or is_integer(base["properties"]["attack_time"]),
+        into: %{} do
+      fields = Map.take(base, ~w(item_class tags requirements drop_level properties implicits skills_granted))
+      mods = Map.take(gear["mods"] || %{}, base["implicits"] || [])
+      {id, {fields, mods}}
+    end
+  end
+
   defp reference(patch) do
     {tree_id, gem_id, gear_id} = Release.baseline(patch)
     key = {__MODULE__, Rules.version(), tree_id}
@@ -203,6 +261,7 @@ defmodule Yap.Calculations.Mechanics.Validation do
 
         reference = %{
           foundation: foundation(tree),
+          weapons: weapon_inputs(gear),
           version: tree.version,
           rows: rows,
           structural: structural_keys(tree, nil)

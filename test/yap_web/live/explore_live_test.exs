@@ -25,6 +25,23 @@ defmodule YapWeb.ExploreLiveTest do
     refute has_element?(share, "#equipment-view")
   end
 
+  test "weapon comparisons show measured companion ranges and a missing roll stays unknown" do
+    alias YapWeb.ExploreLive.{Estimates, Results}
+
+    assert Results.roll_summary(%{"marked_companion_damage" => 84}) ==
+             "84% increased companion damage against targets you Mark"
+
+    changes = %{
+      {:companion, "physical"} => {{:range, 249.6, 374.4}, nil},
+      companion_average: {312.0, :unmeasured}
+    }
+
+    assert Estimates.changes(changes) == [
+             {"Companion attacks · average added damage", "312", "Unmeasured"},
+             {"Companion attacks · added physical", "249.6–374.4", "Unmeasured"}
+           ]
+  end
+
   test "weapon check follows private item changes and slots on the same saved build", %{
     conn: conn,
     scope: scope,

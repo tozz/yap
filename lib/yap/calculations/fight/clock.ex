@@ -37,12 +37,13 @@ defmodule Yap.Calculations.Fight.Clock do
       cond do
         pool.max_life < 1 -> "No Life remains after reservations."
         Enum.any?(contexts, &(&1.cost.base > 0 and Context.has?(&1, :no_spirit))) -> "This setup removes Spirit."
-        spirit > Map.get(values, :spirit, 0) -> "The active skills need at least #{spirit} Spirit."
+        spirit > Map.get(values, :spirit, 0) -> "The listed base reservations exceed the Spirit allowance."
         true -> nil
       end
 
     %{
       pool: pool,
+      minimum_life: pool.life,
       now: 0,
       cooldowns: %{},
       waits: 0,
@@ -136,12 +137,12 @@ defmodule Yap.Calculations.Fight.Clock do
         mana: min(pool.max_mana, max(0, pool.mana + pool.mana_rate * ms / 1000 - cost.mana))
     }
 
-    %{clock | pool: left, now: left.time}
+    %{clock | pool: left, now: left.time, minimum_life: min(clock.minimum_life, left.life)}
   end
 
   defp deliver(clock, action) do
     {:ok, paid} = Pool.pay(clock.pool, action.cost)
-    advance(%{clock | pool: paid}, paid.time + action.duration)
+    advance(%{clock | pool: paid, minimum_life: min(clock.minimum_life, paid.life)}, paid.time + action.duration)
   end
 
   defp record(clock, action, start) do

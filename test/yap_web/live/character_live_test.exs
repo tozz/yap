@@ -313,12 +313,59 @@ defmodule YapWeb.CharacterLiveTest do
     assert has_element?(view, "#no-directions", "2 Ascendancy points")
   end
 
+  test "changing the source of Giant’s Blood compares the requirements and explains the projected damage", ctx do
+    {:ok, view, _} = live(ctx.conn, ~p"/builds/plan?class=Huntress")
+    run(view, style: "summons", ascendancy: "Huntress2")
+    assert has_element?(view, "#companion-weapon summary", "+312 average added damage (projected)")
+    assert has_element?(view, "#companion-weapon", "The Mórrigan's Balance")
+    assert has_element?(view, "#companion-weapon", "minimum rolls, no quality")
+    assert has_element?(view, "#companion-weapon", "249.6–374.4 physical")
+    assert has_element?(view, "#companion-weapon", "50–100% increased companion damage")
+    assert has_element?(view, "#companion-weapon", "waive main-hand Strength")
+    assert has_element?(view, "#fight-heading", "Armour Breaker")
+    assert has_element?(view, "#fight-costs", "160 Spirit before efficiency")
+    assert has_element?(view, "#fight-replay", "change Available Spirit under Adjust assumptions")
+    view |> form("#combat-inputs-packs-0", spirit: "500") |> render_change()
+    refute has_element?(view, "#fight-normal .limit", "Spirit")
+    refute has_element?(view, "#fight-replay", "change Available Spirit")
+
+    assert has_element?(
+             view,
+             "#fight-replay",
+             "Only timing and costs are available. Check the actual reservation costs in game"
+           )
+
+    view |> element("#compare-versions button", "Giant’s Blood on tree") |> render_click()
+    assert has_element?(view, "#version-changes", "Main-hand Strength required · 0 → 324")
+    assert has_element?(view, "#version-changes", "Strength from known sources")
+    assert has_element?(view, "#version-changes", "Life from known sources")
+    refute has_element?(view, "#version-changes", "Average added per attack")
+    assert has_element?(view, "#companion-weapon", "requires 324 Strength")
+    refute has_element?(view, "#companion-weapon", "waive main-hand Strength")
+  end
+
+  test "versions using the same three required items distinguish the player attack", ctx do
+    {:ok, view, _} = live(ctx.conn, ~p"/builds/plan?class=Huntress")
+    click(view, "#toggle-item-rules")
+
+    for query <- ["Treefingers", "Sylvan's Effigy", "The Hammer of Faith"] do
+      view |> form("#item-search", query: query) |> render_change()
+      click(view, "#item-matches [phx-value-action=require]")
+    end
+
+    run(view, style: "summons", ascendancy: "Huntress2")
+    assert has_element?(view, "#compare-versions button", "Treefingers · Armour Breaker")
+    assert has_element?(view, "#compare-versions button", "Treefingers · Boneshatter")
+    view |> element("#compare-versions button", "Treefingers · Boneshatter") |> render_click()
+    assert has_element?(view, "#suggested-skills", "Boneshatter")
+  end
+
   test "a late exclusion cannot remove the next direction’s item", ctx do
     {:ok, view, _} = live(ctx.conn, ~p"/builds/plan?class=Huntress")
     run(view, style: "summons", ascendancy: "Huntress2")
     original = view |> element("#exclude-off1") |> render() |> LazyHTML.from_fragment() |> LazyHTML.query("button")
     token = original |> LazyHTML.attribute("phx-value-token") |> List.first()
-    view |> element("#compare-versions button", "Three companions") |> render_click()
+    view |> element("#compare-versions button", "Giant’s Blood on tree") |> render_click()
     assert has_element?(view, "#direction-title", "Three companions")
     render_click(view, "exclude", %{"slot" => "off1", "token" => token})
     render_async(view, 8_000)
@@ -375,6 +422,13 @@ defmodule YapWeb.CharacterLiveTest do
     assert has_element?(view, "#suggested-gear", "Plaguefinger")
     assert has_element?(view, "#suggested-gear", "Gauze Wraps · Level 4")
     assert has_element?(view, "#character-source", "Plaguefinger")
+    click(view, "#combat-character-open")
+    assert has_element?(view, "#combat-character-dialog", "Check speed rolls")
+    refute has_element?(view, "#combat-character-attack_ms[required]")
+    view |> form("#combat-character-form", combat: %{attack_ms: "420"}) |> render_submit()
+    assert has_element?(view, "#combat-character-attack_ms[value='420']")
+    refute has_element?(view, "#combat-character-dialog", "Check speed rolls")
+    view |> with_target("#combat-character") |> render_click("dismiss", %{})
     assert preview(view)["plan"]["allocated"] != physical["plan"]["allocated"]
     id = preview(view)["direction"]
     render_click(view, "inspect", %{"key" => "10364", "id" => physical["direction"], "set" => "1"})
@@ -831,6 +885,61 @@ defmodule YapWeb.CharacterLiveTest do
     assert comparison.references[removed] =~ "more Damage while Surrounded"
   end
 
+  test "a Titan can reopen the passive comparison with the resource assumptions used for ranking", ctx do
+    alias Yap.Explore.CharacterPlan.Searches
+    alias YapWeb.CharacterLive
+    {:ok, view, _} = live(ctx.conn, ~p"/builds/plan?class=Warrior")
+    assert has_element?(view, "#combat-resources", "1000 Mana")
+    run(view, ascendancy: "Warrior1", style: "melee", focus: "skill:falling_thunder", mana: "980", recovery: "21")
+    assert has_element?(view, "#passive-comparison", "980 Mana · 21 recovered per second")
+    assert has_element?(view, "#passive-comparison [data-game-tip]")
+    assert has_element?(view, "#passive-comparison table", "Charged slams")
+    assert has_element?(view, "#passive-comparison table", "Travel points")
+    assert has_element?(view, "#passive-comparison table", "Boss damage/s")
+    assert has_element?(view, "#passive-comparison table", "Packs damage/s")
+
+    [node | _] =
+      view
+      |> render()
+      |> LazyHTML.from_fragment()
+      |> LazyHTML.query("#passive-comparison button")
+      |> LazyHTML.attribute("phx-value-key")
+
+    button = "#passive-comparison button[phx-value-key='#{node}']"
+    name = view |> element(button) |> render() |> LazyHTML.from_fragment() |> LazyHTML.text() |> String.trim()
+    click(view, button)
+    assert has_element?(view, "#socket-name", name)
+    %{id: id} = Searches.latest(ctx.scope)
+    {:ok, other, _} = live(ctx.conn, ~p"/builds/plan?#{[search: id]}")
+    assert has_element?(other, "#passive-comparison", "980 Mana · 21 recovered per second")
+    assert preview(other)["plan"] == preview(view)["plan"]
+    assert Builds.list(ctx.scope) == []
+
+    # A rejected challenger may arrive after the initial tree. No
+    # change of leader or page reload is needed to show the comparison.
+    {:ok, job} = Searches.get(ctx.scope, id)
+    initial = progress_socket(ctx.scope, job)
+    first = %{job | status: :running, progress: %{job.progress | exchanges: %{}}}
+    {:noreply, first_view} = CharacterLive.handle_info({:search_progress, id, first}, initial)
+    refute first_view.assigns.exchange
+    key = first_view.assigns.selected.plan["id"]
+    retained = put_in(first.progress.exchanges[key], %{job.progress.exchanges[key] | kind: :retained})
+    {:noreply, next_view} = CharacterLive.handle_info({:search_progress, id, retained}, first_view)
+    assert next_view.assigns.exchange.kind == :retained
+    assert next_view.assigns.ticket == first_view.assigns.ticket
+  end
+
+  test "passive comparisons use the same class overrides as the tooltip" do
+    {:ok, tree} = Trees.fetch(shadow()["revision"])
+    choice = %{plan: shadow(), goal: %{ascendancy: "Shadow1"}}
+    ctx = %{draft: %{class: "Shadow"}, tree: tree}
+    exchange = %{before: %{highlights: ["36778"]}, after: %{highlights: []}}
+    report = %{progress: %{exchanges: %{choice.plan["id"] => exchange}}}
+    result = YapWeb.CharacterLive.Options.exchange(ctx, report, choice)
+    assert [%{name: "Attack Damage", tip: tip}] = result.before.highlights
+    assert tip =~ "Attack Damage"
+  end
+
   test "the same focused sequence with different Ascendancy branches shares a version picker", ctx do
     {:ok, view, _} = live(ctx.conn, ~p"/builds/plan?class=Warrior")
     choose(view, ascendancy: "Warrior1", style: "ranged")
@@ -1093,6 +1202,25 @@ defmodule YapWeb.CharacterLiveTest do
     for ref <- workers, do: assert_receive({:DOWN, ^ref, :process, _, _}, 2_000)
   end
 
+  defp progress_socket(scope, job) do
+    %Phoenix.LiveView.Socket{
+      assigns: %{
+        __changed__: %{},
+        current_scope: scope,
+        draft: job.draft,
+        search_id: job.id,
+        job: {:directions, job.id},
+        selected: nil,
+        choices: [],
+        index: nil,
+        picked: false,
+        inspected: nil,
+        allocated: nil,
+        stage_edits: %{}
+      }
+    }
+  end
+
   test "a preview click in flight retains the displayed result if a different leader arrives first", ctx do
     alias Yap.Explore.CharacterPlan.{Draft, Searches}
     alias YapWeb.CharacterLive
@@ -1106,22 +1234,7 @@ defmodule YapWeb.CharacterLiveTest do
              Searches.follow(ctx.scope, search.id, self())
 
     # Replay the last two reports before the completion message.
-    initial = %Phoenix.LiveView.Socket{
-      assigns: %{
-        __changed__: %{},
-        current_scope: ctx.scope,
-        draft: draft,
-        search_id: job.id,
-        job: {:directions, job.id},
-        selected: nil,
-        choices: [],
-        index: nil,
-        picked: false,
-        inspected: nil,
-        allocated: nil,
-        stage_edits: %{}
-      }
-    }
+    initial = progress_socket(ctx.scope, job)
 
     report = fn socket, leader ->
       progress = %{job | status: :running, result: %{job.result | choices: [leader]}}

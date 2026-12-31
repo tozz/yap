@@ -347,7 +347,8 @@ defmodule Yap.Explore.CharacterCompositionTest do
     assert [%{cost: %{companions: companions}}] = stage.sets
     assert length(companions) == 2
     assert [attack | rest] = stage.snapshot["skills"]
-    assert attack["id"] == "SkillGemLightningSpear"
+    assert attack["id"] == hd(choice.plan["skills"])["id"]
+    refute Enum.any?(rest, &(&1["id"] == "SkillGemSnipersMark"))
     assert length(attack["supports"]) == stage.links
     assert Enum.all?(rest, &(&1["supports"] != []))
   end

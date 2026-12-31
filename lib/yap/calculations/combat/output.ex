@@ -38,6 +38,14 @@ defmodule Yap.Calculations.Combat.Output do
     total = if priced, do: Enum.sum(buckets)
     allies = allies(attack, values, strikes)
     attacks = length(strikes)
+    charged = for %{charged: true} = action <- strikes, do: action.at
+
+    contacts =
+      if damage[:thunder] do
+        Enum.sum_by(strikes, & &1.contacts)
+      else
+        (attacks - intercepted) * damage.contacts + copies
+      end
 
     %{
       direct: if(measured, do: sum(hits)),
@@ -59,7 +67,11 @@ defmodule Yap.Calculations.Combat.Output do
       first_attack: if(strikes != [], do: hd(strikes).at),
       actions: length(actions),
       attacks: attacks,
-      contacts: (attacks - intercepted) * damage.contacts + copies,
+      contacts: contacts,
+      charged: length(charged),
+      first_charged: List.first(charged),
+      charges: Enum.count(strikes, & &1[:gained]),
+      slams: Enum.count(strikes, &(&1[:phase] == 5)),
       buckets: buckets,
       total: total,
       opening: if(priced, do: hd(buckets)),
@@ -70,6 +82,8 @@ defmodule Yap.Calculations.Combat.Output do
   end
 
   defp direct(_, %{hit: nil}), do: {[], []}
+
+  defp direct(strikes, %{thunder: %{}}), do: {Enum.map(strikes, &{&1.at, &1.amount}), []}
 
   defp direct(strikes, damage) do
     hits = for a <- strikes, a.kind == :attack, do: {a.at, damage.hit * damage.contacts}

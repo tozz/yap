@@ -154,6 +154,11 @@ defmodule Yap.Calculations.Mechanics.Checks do
   ]
   @encounter_skills Map.new(@attacks, &{"SkillGem" <> &1, &1 <> "Player"})
                     |> Map.merge(
+                      Map.new(Yap.Calculations.Mechanics.Quarterstaff.attacks(), fn id ->
+                        {"SkillGem" <> String.trim_trailing(id, "Player"), id}
+                      end)
+                    )
+                    |> Map.merge(
                       Map.new(@banners, fn {id, part, _, _, _} ->
                         {"SkillGem" <> String.trim_trailing(part, "Player"), id}
                       end)

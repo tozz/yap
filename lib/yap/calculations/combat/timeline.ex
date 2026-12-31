@@ -5,7 +5,7 @@ defmodule Yap.Calculations.Combat.Timeline do
   target arrives after that impact. Even with speed bonuses every step
   consumes at least 50 ms.
   """
-  alias Yap.Calculations.Combat.{Blades, Pool}
+  alias Yap.Calculations.Combat.{Blades, Pool, Thunder}
   alias Yap.Calculations.Interactions.{Context, Timing}
 
   @window 30_000
@@ -19,8 +19,11 @@ defmodule Yap.Calculations.Combat.Timeline do
   def run(attack, damage, values, start \\ nil) do
     ctx = attack.ctx
 
+    pool = if start, do: start.pool, else: Pool.new(ctx, values)
+
     initial = %{
-      pool: if(start, do: start.pool, else: Pool.new(ctx, values)),
+      pool: pool,
+      minimum_life: if(start, do: Map.get(start, :minimum_life, pool.life), else: pool.life),
       time: if(start, do: start.now, else: Map.get(values, :start, 0) * 1000),
       vortices: [],
       placed: false,
@@ -34,6 +37,7 @@ defmodule Yap.Calculations.Combat.Timeline do
       queue: [],
       cooldown_wait: 0,
       cost_wait: 0,
+      mana_shortfall_ms: 0,
       pause: 0,
       actions: [],
       stopped: nil
@@ -42,6 +46,7 @@ defmodule Yap.Calculations.Combat.Timeline do
     setup =
       cond do
         not attack.use? -> nil
+        damage[:thunder] -> :thunder
         damage.decay && damage.contacts > 0 -> :wrath
         damage.vortex -> :vortex
         true -> nil
@@ -63,8 +68,10 @@ defmodule Yap.Calculations.Combat.Timeline do
       actions: actions,
       stopped: final.stopped,
       cost_wait: final.cost_wait,
+      mana_shortfall_ms: final.mana_shortfall_ms,
       cooldown_wait: final.cooldown_wait,
       pause: final.pause,
+      minimum_life: final.minimum_life,
       cost: for(key <- [:life, :mana], into: %{}, do: {key, spent(actions, key)})
     }
   end
@@ -84,7 +91,9 @@ defmodule Yap.Calculations.Combat.Timeline do
     state = %{state | cooldown_wait: state.cooldown_wait + delayed - state.time, pause: state.pause + ready - delayed}
 
     if ready + ms <= @window do
-      case Pool.ready(pool, cost) do
+      required = if kind == 0, do: Thunder.reserve(pool, spec.damage.thunder, cost), else: cost
+
+      case Pool.ready(pool, required) do
         {:ok, paid} ->
           first = paid.time
           last = first + ms
@@ -94,7 +103,7 @@ defmodule Yap.Calculations.Combat.Timeline do
             {:ok, pool} = Pool.pay(paid, cost)
             enemy = if kind == :channel, do: state.target, else: target(spec.values, last)
             hit = %{at: last, start: first, kind: kind, cost: cost, target: enemy}
-            clock = %{state | time: last, pool: pool}
+            clock = %{state | time: last, pool: pool, minimum_life: min(state.minimum_life, pool.life)}
             {after_hit, hit} = resolve(clock, spec, hit)
             step(%{after_hit | actions: [hit | state.actions]}, spec)
           else
@@ -102,12 +111,15 @@ defmodule Yap.Calculations.Combat.Timeline do
           end
 
         {:error, reason} ->
-          %{state | stopped: reason}
+          lost = if Pool.mana_blocked?(pool, required), do: @window - ready, else: 0
+          %{state | stopped: reason, mana_shortfall_ms: lost}
       end
     else
       state
     end
   end
+
+  defp action(state, %{setup: :thunder} = spec), do: Thunder.action(state, spec)
 
   defp action(state, %{setup: :vortex, attack: a, vortex: timer, values: v}) do
     ready = ready_at(a.cooldown, state.queue, state.time)
@@ -168,6 +180,11 @@ defmodule Yap.Calculations.Combat.Timeline do
   end
 
   def ready_at(_, _, time), do: time
+
+  defp resolve(state, %{setup: :thunder} = spec, action) do
+    action = Thunder.resolve(state, spec, action)
+    {%{state | pool: Pool.after_spend(state.pool, action)}, action}
+  end
 
   defp resolve(state, spec, %{kind: :vortex} = action) do
     proof = spec.attack.proof

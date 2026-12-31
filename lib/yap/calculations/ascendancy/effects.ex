@@ -149,6 +149,7 @@ defmodule Yap.Calculations.Ascendancy.Effects do
   def prerequisites("28745"), do: ["62523"]
   def prerequisites("30115"), do: ["60634"]
   def prerequisites("52703"), do: ["23416"]
+  def prerequisites("765"), do: ["62743"]
   def prerequisites(_), do: []
 
   @providers for {_, id, {:grant, _} = proof} <- Notables.evidence(), into: %{}, do: {id, proof}

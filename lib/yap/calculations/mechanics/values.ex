@@ -273,6 +273,9 @@ defmodule Yap.Calculations.Mechanics.Values do
       when id == "ViperStrikePlayer" and level == 7 and not is_map_key(row, "damage_multiplier") ->
         100
 
+      row when id == "TempestFlurryPlayer" and level == 13 and is_map(row) and map_size(row) == 0 ->
+        100
+
       _ ->
         nil
     end

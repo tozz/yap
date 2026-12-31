@@ -6,7 +6,7 @@ defmodule Yap.Explore.CombatGoal do
   """
   alias Yap.{Calculations, Explore, Gems}
   alias Yap.Calculations.{Chains, Passives}
-  alias Yap.Calculations.Combat.{Attack, Mitigation, Pool, Rotations, Settings}
+  alias Yap.Calculations.Combat.{Attack, Mitigation, Pool, Rotations, Settings, Speed}
   alias Yap.Calculations.Interactions.Context
   alias Yap.Explore.{Combat, CombatProfile}
 
@@ -29,8 +29,16 @@ defmodule Yap.Explore.CombatGoal do
       }
 
       case play(spec, attack) do
-        %{status: :known} = baseline -> {:ok, Map.put(spec, :baseline, baseline)}
-        %{status: reason} -> {:error, reason}
+        %{status: :known} = baseline ->
+          prices =
+            if spec.goal != "survival" do
+              Yap.Calculations.Combat.Passives.equipped(attack, spec.inputs, baseline)
+            end
+
+          {:ok, Map.merge(spec, %{baseline: baseline, prices: prices})}
+
+        %{status: reason} ->
+          {:error, reason}
       end
     else
       :none -> {:error, :combat_missing}
@@ -107,14 +115,13 @@ defmodule Yap.Explore.CombatGoal do
   def tie(_), do: 0
 
   defp speed(ctx) do
-    rolled =
-      for {slot, item} <- ctx.items,
-          {key, _, _} <- item.bonuses,
-          key in [:attack_speed, :skill_speed],
-          into: %{},
-          do: {{slot, key}, item.values[key]}
+    weapon = ctx.items["main" <> ctx.input.weapon_set]
 
-    %{total: 100 + Map.get(ctx.totals, :attack_speed, 0) + Map.get(ctx.totals, :skill_speed, 0), rolled: rolled}
+    %{
+      total: 100 + Speed.bonus(ctx),
+      rolled: Speed.rolls(ctx),
+      weapon: weapon && Map.take(weapon, [:id, :values, :damage])
+    }
   end
 
   # A missing roll is not zero. Omit the same part of both loadouts so
@@ -126,6 +133,17 @@ defmodule Yap.Explore.CombatGoal do
 
   # Hold the underlying attack interval fixed. Only supported additive speed
   # changes are known. Item ranges do not include a weapon's base attack time.
+  defp adjust(%{mechanic: type} = spec, ctx) when type in [:thunder, :slam] do
+    proposed = speed(ctx)
+    # The weapon interval includes local speed only. Even a roll missing
+    # on both sides can change how many attacks fit before the cutoff.
+    cond do
+      spec.speed.weapon != proposed.weapon -> nil
+      not Speed.known?(ctx) -> :unknown_speed
+      true -> spec.inputs
+    end
+  end
+
   defp adjust(%{inputs: %{"attack_ms" => ms}} = spec, ctx) do
     proposed = speed(ctx)
 
@@ -151,11 +169,14 @@ defmodule Yap.Explore.CombatGoal do
 
     with true <- spec.mechanic == attack.mechanic,
          true <- Pool.available_life(attack.ctx) > 0,
+         %{} <- inputs,
          :ok <- interval(inputs),
          {:ok, values} <- Settings.parse(fields, inputs) do
       evaluate(spec, attack, inputs, values)
     else
       false -> unavailable(:combat_attack)
+      :unknown_speed -> unavailable(:combat_speed)
+      nil -> unavailable(:combat_changed)
       :outside -> unavailable(:combat_interval)
       {:error, _} -> unavailable(:combat_changed)
     end
@@ -169,7 +190,9 @@ defmodule Yap.Explore.CombatGoal do
 
   # Screen swaps on one schedule, then search the full set of possible
   # rotations for each finalist. A screen is never returned as a result.
-  defp evaluate(%{stage: :nominate, baseline: base}, attack, inputs, values) do
+  # With Falling Thunder one speed change can move Siphoning Strike
+  # outside Shock. Always replay both of its short schedules.
+  defp evaluate(%{stage: :nominate, baseline: base}, attack, inputs, values) when attack.mechanic != :thunder do
     params = Map.take(base.inputs, ~w(pause_ms rhythm extract placement_mode cycle))
 
     timing =
@@ -227,6 +250,12 @@ defmodule Yap.Explore.CombatGoal do
         opening: if(side.accountable, do: x.opening),
         actions: x.actions,
         wait: side.timeline.cost_wait,
+        paid_life: if(inputs["resources"] == "limited", do: side.timeline.cost.life),
+        weapon_interval: side.weapon_interval,
+        minimum_life: floor(side.timeline.minimum_life),
+        charged: x.charged,
+        charges: x.charges,
+        slams: x.slams,
         max_hit: if(is_nil(defence.provisional), do: defence.max_hit),
         survived: defence.survived,
         inputs: Map.merge(inputs, candidate.params)

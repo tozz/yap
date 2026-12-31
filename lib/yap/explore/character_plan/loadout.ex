@@ -4,10 +4,10 @@ defmodule Yap.Explore.CharacterPlan.Loadout do
   targets stay separate. Generic stat priorities are guide instructions,
   never numerical bonuses used to solve requirements.
   """
-  alias Yap.Calculations.{Equipment, Mechanics, Progression, Requirements, SkillRole}
+  alias Yap.Calculations.{CompanionDamage, Equipment, Mechanics, Progression, Report, Requirements, Rules, SkillRole}
   alias Yap.Explore.Availability
   alias Yap.Calculations.Synergies.{Checks, Hit, Links}
-  alias Yap.Explore.CharacterPlan.{EquipmentPlans, Hands}
+  alias Yap.Explore.CharacterPlan.{EquipmentPlans, Hands, Utility}
 
   @copy_limit 8
 
@@ -15,7 +15,7 @@ defmodule Yap.Explore.CharacterPlan.Loadout do
 
   def options(ctx, %{direction: %{swap: _}} = setup) do
     with {:ok, first} <- layouts(ctx, active(setup, "1")),
-         {:ok, second} <- layouts(ctx, active(setup, "2")) do
+         {:ok, second} <- layouts(ctx, active(setup, "2"), "2") do
       # Both sets must satisfy explicit requirements. A weapon can stay
       # equipped across sets, but cannot occupy two slots in one set.
       pairs =
@@ -52,7 +52,7 @@ defmodule Yap.Explore.CharacterPlan.Loadout do
     end
   end
 
-  defp layouts(ctx, setup) do
+  defp layouts(ctx, setup, set \\ "1") do
     rules = ctx.draft.availability
     required = Enum.sort(MapSet.union(rules.required, setup.key_items))
 
@@ -64,7 +64,13 @@ defmodule Yap.Explore.CharacterPlan.Loadout do
       placements =
         for id <- required do
           entry = Equipment.catalogue_item(ctx.picker, id)
-          {id, Enum.filter(slots, &(&1 in entry.slots and &1 in ctx.picker.items[id].slots))}
+          options = Enum.filter(slots, &(&1 in entry.slots and &1 in ctx.picker.items[id].slots))
+
+          if setup.direction[:armament][:weapon] == id do
+            {id, Enum.filter(options, &(&1 == "main1"))}
+          else
+            {id, options}
+          end
         end
 
       bases =
@@ -72,6 +78,11 @@ defmodule Yap.Explore.CharacterPlan.Loadout do
         |> place(%{})
         |> Enum.flat_map(&Hands.complete(&1, ctx, weapons))
         |> Enum.uniq()
+
+      weapons =
+        weapons
+        |> Map.put(:damage_types, damage_types(setup))
+        |> Map.put(:reservations, fn -> reservations(ctx, setup, set) end)
 
       expand = fn slots ->
         for copies <- copies(ctx, slots, weapons), do: equipment(ctx, slots, copies, setup)
@@ -116,9 +127,14 @@ defmodule Yap.Explore.CharacterPlan.Loadout do
   end
 
   defp copies(ctx, slots, weapons) do
-    for {slot, id} <- Enum.sort(slots), options = ctx.owned[id], reduce: [%{}] do
+    # Rank competing sceptres with all the other copies in place. A
+    # piece of armour or jewellery can fund the remaining reservation.
+    ordered = Enum.sort_by(slots, fn {slot, _} -> {slot == "off1", slot} end)
+
+    for {slot, id} <- ordered, options = ctx.owned[id], reduce: [%{}] do
       choices ->
         alternatives(choices, fn copies ->
+          preference = copy_preference(ctx, slot, id, weapons, slots, copies)
           used = Map.values(copies)
           sources = if slot in ["main1", "off1"], do: weapons.sources, else: []
           source_rank = fn {_, item} -> Hit.rank(item["damage"] || %{}, sources) end
@@ -126,6 +142,7 @@ defmodule Yap.Explore.CharacterPlan.Loadout do
           available =
             options
             |> Enum.reject(fn {instance, _} -> instance in used end)
+            |> Enum.sort_by(&{preference.(&1), equivalent_roll(&1, slot, weapons)}, :desc)
             |> Enum.uniq_by(fn {_, item} = copy -> {Hit.present(item["damage"] || %{}), attributes(copy)} end)
 
           case available do
@@ -137,11 +154,98 @@ defmodule Yap.Explore.CharacterPlan.Loadout do
 
             _ ->
               needs = shortfalls(ctx, slots, copies, slot, weapons.passives)
-              ranked = Enum.sort_by(available, &{source_rank.(&1), rank(&1, needs)}, :desc)
+
+              ranked =
+                Enum.sort_by(available, &{preference.(&1), source_rank.(&1), rank(&1, needs)}, :desc)
+
               for {instance, _} <- Enum.take(ranked, @copy_limit), do: Map.put(copies, slot, instance)
           end
         end)
     end
+  end
+
+  # Never collapse equivalent attack sources in inventory order. Among
+  # copies with the same damage types and attributes keep the higher
+  # displayed average. The final ordering still favours a required type
+  # and rolls that make the rest of the set wearable.
+  defp damage_types(%{skills: [%{"id" => "SkillGemViperStrike"} | _]} = setup) do
+    if setup.direction.mechanic == :all_hits or setup.effects[:all_hit_damage] == 1 do
+      :all
+    else
+      ~w(physical chaos)
+    end
+  end
+
+  defp damage_types(_), do: :all
+
+  # Break ties before collapsing copies, keeping attribute fit first
+  # across distinct groups. Extra Spirit on shared gear can free up a
+  # stronger Mark roll on the sceptre selected last.
+  defp equivalent_roll({_, item}, slot, %{passives: %{companion_weapon_damage: _} = passives})
+       when slot not in @hands do
+    if Rules.applies?(%{slot: slot}, :spirit, passives) do
+      item["rolls"]["spirit"] || 0
+    else
+      0
+    end
+  end
+
+  defp equivalent_roll({_, item}, _slot, %{damage_types: types}) do
+    for {type, range} <- item["damage"] || %{}, types == :all or type in types, reduce: 0 do
+      acc -> acc + range["min"] + range["max"]
+    end
+  end
+
+  defp copy_preference(ctx, "main1", id, %{passives: %{companion_weapon_damage: percent}}, _, _) do
+    {:ok, item} = Equipment.describe(ctx.gear, id)
+    weapon = Map.put(item, :id, id)
+
+    fn {_, raw} ->
+      CompanionDamage.average(CompanionDamage.displayed(weapon, raw["damage"] || %{}, percent))
+    end
+  end
+
+  defp copy_preference(ctx, "off1", id, %{passives: %{companion_weapon_damage: _} = passives} = weapons, slots, copies) do
+    case ctx.owned[id] do
+      [_, _ | _] ->
+        {needed, marked} = weapons.reservations.()
+        allowance = Utility.allowance(ctx.draft.level)
+        raw = %{level: ctx.draft.level, items: items(ctx, Map.delete(slots, "off1"), copies)}
+        {:ok, other} = Equipment.resolve(ctx.gear, ctx.draft.version, "1", raw)
+
+        totals =
+          Enum.reduce(other.items, passives, fn {_, item}, totals ->
+            Rules.add(totals, Rules.item(item, passives))
+          end)
+
+        usable = Rules.applies?(%{slot: "off1"}, :spirit, totals)
+
+        fn {_, raw} ->
+          rolls = raw["rolls"]
+          spirit = if usable, do: rolls["spirit"] || 0, else: 0
+          available = Report.known_spirit(Rules.add(totals, %{spirit: spirit}))
+          mark = if marked, do: rolls["marked_companion_damage"] || 0, else: 0
+          {min(needed, max(allowance, available)), mark, spirit}
+        end
+
+      _ ->
+        fn _ -> 0 end
+    end
+  end
+
+  defp copy_preference(_, _, _, _, _, _), do: fn _ -> 0 end
+
+  # Rank competing sceptres before collapsing equivalent copies. Meet
+  # known reservations first, then prefer a useful conditional roll.
+  # The fitted tree still has to recheck the complete set in Fight.
+  defp reservations(ctx, setup, set) do
+    granted = Enum.map(setup.grants, & &1.id)
+    gems = for row <- setup.skills, key <- [row["id"] | row["supports"]], do: ctx.gems[key]
+    ids = granted ++ Enum.map(gems, & &1["id"])
+    scaling = Yap.Gems.Scaling.reviewed(ctx.draft.gem_revision, Enum.uniq(ids))
+    input = %{weapon_set: set, passives: %{}, scaling: scaling, granted_skills: granted}
+    cost = Links.cost(setup.skills, ctx.gems, input)
+    {cost.base, Enum.any?(setup.skills, &("Mark" in ctx.gems[&1["id"]]["tags"]))}
   end
 
   # When many hand layouts compete for the same shortlist, try the
@@ -151,10 +255,10 @@ defmodule Yap.Explore.CharacterPlan.Loadout do
     raw = %{level: ctx.draft.level, items: items(ctx, slots, copies)}
     {:ok, equipment} = Equipment.resolve(ctx.gear, ctx.draft.version, "1", raw)
     input = %{weapon_set: "1", attributes: ctx.tree.classes[ctx.draft.class]["base"], equipment: equipment}
-    {totals, _, blocked} = Requirements.activate(input, passives)
+    result = Requirements.fit(input, passives)
 
     input
-    |> Requirements.shortfalls(totals, Map.delete(blocked, slot))
+    |> Requirements.shortfalls(%{result | issues: Map.delete(result.issues, slot)})
     |> Enum.reduce(%{}, fn gaps, acc -> Map.merge(acc, gaps, fn _, x, y -> max(x, y) end) end)
   end
 
@@ -430,7 +534,13 @@ defmodule Yap.Explore.CharacterPlan.Loadout do
           unique = %{"item" => id, "importance" => "essential"}
           interim = "type:" <> entry.class
 
-          if ctx.picker.items[interim] && slot in ctx.picker.items[interim].slots do
+          dependent =
+            if slot == "gloves" do
+              {:ok, gloves} = Equipment.describe(ctx.gear, id)
+              :giants_blood in gloves.flags
+            end
+
+          if !dependent && ctx.picker.items[interim] && slot in ctx.picker.items[interim].slots do
             Map.put(unique, "interim", ordinary(ctx, setup, slot, interim))
           else
             unique
@@ -468,6 +578,10 @@ defmodule Yap.Explore.CharacterPlan.Loadout do
     ~w(LocalPhysicalDamageReductionRating LocalPhysicalDamageReductionRatingPercent
        LocalBaseArmourAndEvasionRating LocalArmourAndEvasion LocalBaseArmourAndEnergyShield
        LocalArmourAndEnergyShield IncreasedLife ColdResistance FireResistance LightningResistance)
+  end
+
+  defp preferred_stats(_, %{direction: %{armament: _}}, "main1", _, _) do
+    ~w(LocalPhysicalDamage LocalPhysicalDamagePercent LocalLightningDamage LocalColdDamage)
   end
 
   defp preferred_stats(ctx, setup, "main1", type, key) do

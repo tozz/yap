@@ -391,6 +391,12 @@ defmodule Yap.Calculations.Mechanics.Facts do
   {amplifier, small_stat, gain} = Yap.Calculations.Mechanics.SmallPassives.rule()
 
   @passives %{
+    "765" =>
+      {"AscendancyHuntress2Notable4", "weapon_damage_%_granted_to_companions", {:companion_weapon_damage, 60},
+       [:companion_weapon_damage], [owner: :companion, requires: [:companion], conditions: [:main_hand, :attack]]},
+    "32349" =>
+      {"passive_keystone_giants_blood", "keystone_giants_blood", {:giants_blood, 1}, [:oversized_weapons],
+       [conditions: [:triple_martial_requirements, :half_strength_life]]},
     "59" =>
       {"AscendancyWitch3Notable9", "curses_never_expire", {:additional_curses, 1}, [:persistent_curse],
        [
@@ -606,6 +612,21 @@ defmodule Yap.Calculations.Mechanics.Facts do
 
   def restriction?(flag), do: is_map_key(@restrictions, flag)
 
+  # A local weapon range is independent of another effect on the same
+  # item. A stun trigger, for example, isn't needed to transfer damage.
+  def main_hand(key, item, gear) do
+    if estimate = Yap.Calculations.CompanionDamage.project(gear, key, 100) do
+      tags = gear["bases"][item["base"]]["tags"]
+      two_handed = "twohand" in tags and Enum.any?(~w(mace axe sword), &(&1 in tags))
+      events = if two_handed, do: [:main_hand_damage, :oversized_main_hand], else: [:main_hand_damage]
+
+      fact({:unique, key}, item["name"], item["game_id"], events,
+        conditions: [:equipped, :main_hand, :minimum_rolls],
+        damage: %{ranges: estimate.added}
+      )
+    end
+  end
+
   def unique(key, item, flags, grants, scaling) do
     {origin, primary, parts} =
       with [provider] <- grants,
@@ -676,6 +697,11 @@ defmodule Yap.Calculations.Mechanics.Facts do
         fact(source, name, item["game_id"], [:necrotic_hit],
           conditions: [:hit_with_this_weapon],
           prevents: @restrictions.no_elemental_damage
+        )
+
+      :giants_blood in flags and :ignore_main_strength in flags ->
+        fact(source, name, item["game_id"], [:oversized_weapons, :ignore_main_strength],
+          conditions: [:equipped, :triple_martial_requirements, :half_strength_life]
         )
 
       :distinct_companions in flags ->

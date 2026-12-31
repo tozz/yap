@@ -202,7 +202,13 @@ defmodule Yap.Calculations.Mechanics.Coverage do
 
     report =
       if opts[:queue] do
-        Map.merge(report, %{queue: Inventory.queue(rows), families: gaps(rows, :all)})
+        # Weapon bases outside the dagger catalogue have no inventory row.
+        weapons =
+          for %{kind: :weapon, key: key, name: name} <- Map.get(report.validation, :held, []) do
+            %{kind: :weapon, key: key, name: name, pending: %{unverified: 1}, partial: false}
+          end
+
+        Map.merge(report, %{queue: weapons ++ Inventory.queue(rows), families: gaps(rows, :all)})
       else
         report
       end

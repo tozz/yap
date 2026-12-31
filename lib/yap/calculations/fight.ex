@@ -5,9 +5,10 @@ defmodule Yap.Calculations.Fight do
   and a second run with a harder condition establish what it can deliver.
   Do not combine different payoffs into a damage score.
   """
-  alias Yap.Calculations.Combat.Timeline
+  alias Yap.Calculations.Combat.{Speed, Thunder, Timeline}
   alias Yap.Calculations.Fight.{Attack, Clock, Curse, Eclipse, Ground, Rotation, Sequence, Sustain}
   alias Yap.Calculations.Interactions.{Context, Resources}
+  alias Yap.Calculations.Report
   import Context, only: [field: 4]
 
   def focus(_, %{sets: _} = focus), do: focus
@@ -27,7 +28,22 @@ defmodule Yap.Calculations.Fight do
 
   # A manually picked skill sequence can reach the same verified
   # interaction as a discovery. Never inspect a class or guide name.
-  def focus(ctx, %{effect: :lead, skills: [first | _]} = focus) do
+  def focus(ctx, %{effect: :lead, skills: [primary | _]} = focus) do
+    # A companion can lead a guide without being a repeatable action.
+    # Time an explicit player attack when there is no ordered sequence.
+    focus =
+      if focus[:order] in [nil, []] and "Companion" in (ctx.gems[primary]["tags"] || []) do
+        attacks = Yap.Calculations.Combat.Attack.options(ctx, nil)
+
+        case Enum.find(focus.skills, &List.keymember?(attacks, &1, 1)) do
+          nil -> focus
+          key -> %{focus | skills: [key | List.delete(focus.skills, key)]}
+        end
+      else
+        focus
+      end
+
+    [first | _] = focus.skills
     lead = Enum.find(Context.ordered_skills(ctx), &(&1.key == first))
 
     effect =
@@ -49,6 +65,13 @@ defmodule Yap.Calculations.Fight do
 
         Context.source(ctx, "QueensProcessionReservationPlayer") && Context.source(ctx, "ShadowIllusionPlayer") ->
           :illusion
+
+        first == "SkillGemTameBeast" ->
+          nil
+
+        Thunder.sequence?(focus[:order]) and
+            Yap.Calculations.Combat.Attack.select(ctx, first).mechanic == :thunder ->
+          :attack
 
         match?([_, _ | _], focus[:order]) ->
           :rotation
@@ -81,6 +104,34 @@ defmodule Yap.Calculations.Fight do
   def fields(_, %{effect: :unavailable}), do: []
 
   def fields(contexts, focus) do
+    ctx = hd(contexts)
+    attack = focus.effect == :attack
+
+    staff =
+      attack and hd(focus.skills) == "SkillGemFallingThunder" and
+        Yap.Calculations.Combat.Attack.select(ctx, "SkillGemFallingThunder").mechanic in [:thunder, :slam]
+
+    timed =
+      attack and not staff and Map.has_key?(Yap.Calculations.Mechanics.Checks.encounter_skills(), hd(focus.skills))
+
+    duration =
+      cond do
+        timed and not Speed.known?(ctx) ->
+          field(:action_ms, "Measured ms per attack after speed modifiers", nil, 100..5000)
+
+        timed ->
+          field(:action_ms, "Milliseconds per attack after speed modifiers", Speed.default_interval(ctx), 100..5000)
+
+        not staff ->
+          field(:action_ms, "Milliseconds per action, excluding channels", 500, 100..5000)
+
+        opening(ctx, focus) ->
+          field(:action_ms, "Opening curse cast time (ms)", 500, 100..5000)
+
+        true ->
+          nil
+      end
+
     spirit = Enum.max_by(contexts, & &1.cost.base).cost.base
     mana = Enum.any?(contexts, &(not Context.has?(&1, :no_mana)))
     reserved = Enum.any?(contexts, &(&1.cost.life != []))
@@ -93,11 +144,18 @@ defmodule Yap.Calculations.Fight do
     [
       life_field(contexts),
       if(mana, do: field(:mana, "Player maximum Mana", 1000, 1..999_999)),
-      if(spirit > 0, do: field(:spirit, "Available Spirit", focus.spirit, 0..9999)),
+      if(spirit > 0, do: spirit_field(contexts, focus)),
       if(reserved, do: field(:reserved, "Life reserved by skills", 0, 0..999_999)),
       if(mana, do: field(:recovery, "Mana recovered per second before Mind Over Matter", 20, 0..99_999)),
       if(regen, do: field(:life_recovery, "Life regenerated per second", 0, 0..99_999)),
-      field(:action_ms, "Milliseconds per action, excluding channels", 500, 100..5000),
+      duration,
+      if(timed && opening(ctx, focus), do: field(:cast_ms, "Opening curse cast time (ms)", 500, 100..5000)),
+      if staff do
+        field(:weapon_ms, "Base weapon interval before attack speed (ms)", Thunder.interval(ctx), 100..5000)
+      end,
+      if staff and Thunder.sequence?(focus[:order]) do
+        field(:shock_ms, "Shock after the final strike (ms, 0 if it fails)", 8000, 0..30_000)
+      end,
       if(length(contexts) > 1, do: field(:swap_ms, "Milliseconds per weapon swap", 500, 0..5000)),
       if(focus.effect in [:fire_infusion, :cold_infusion, :lightning_infusion],
         do: field(:pickup_ms, "Milliseconds to collect an Infusion", 500, 0..5000)
@@ -107,6 +165,22 @@ defmodule Yap.Calculations.Fight do
       )
     ]
     |> Enum.reject(&is_nil/1)
+  end
+
+  # The planning allowance is a fallback for an incomplete character.
+  # A measured sceptre can already supply more than that. Take the
+  # smaller contribution on swaps and keep manual input authoritative.
+  defp spirit_field(contexts, focus) do
+    available =
+      for ctx <- contexts do
+        if Context.has?(ctx, :no_spirit) do
+          0
+        else
+          max(focus.spirit, Report.known_spirit(ctx.totals))
+        end
+      end
+
+    field(:spirit, "Available Spirit", min(Enum.min(available), 9999), 0..9999)
   end
 
   defp life_field([ctx]), do: Resources.life_field(ctx)
@@ -121,6 +195,14 @@ defmodule Yap.Calculations.Fight do
 
   def evaluate(contexts, focus, values, results) do
     ctx = hd(contexts)
+    # A sequence using the weapon's interval has no generic action input
+    # unless an explicit opening cast precedes it.
+    values =
+      case values do
+        %{action_ms: nil} -> Map.merge(values, %{action_ms: Speed.default_interval(ctx), assumed_speed: true})
+        _ -> Map.put_new(values, :action_ms, values[:weapon_ms])
+      end
+
     facts = for r <- results, r.facts[:status] != :unavailable, into: %{}, do: {r.key, r.facts}
 
     with %{} = spec <- prepare(contexts, focus, values, facts),
@@ -131,13 +213,29 @@ defmodule Yap.Calculations.Fight do
       %{
         key: {focus.effect, focus.skills, spec.metric, spec[:mechanic], ctx.scenario, length(contexts)},
         metric: spec.metric,
+        mechanic: spec[:mechanic],
+        defences: Map.take(ctx.report.ratings, [:life, :armour, :evasion, :shield]),
         label: spec.label,
         scenario: ctx.scenario,
         stress: spec.stress,
         condition: spec.condition,
         setup: setup && setup.name,
         assumptions:
-          Map.take(values, [:action_ms, :mana, :recovery, :life_recovery, :spirit, :swap_ms, :reserved, :pickup_ms]),
+          Map.take(values, [
+            :action_ms,
+            :assumed_speed,
+            :cast_ms,
+            :mana,
+            :recovery,
+            :life_recovery,
+            :spirit,
+            :swap_ms,
+            :reserved,
+            :pickup_ms,
+            :weapon_ms,
+            :shock_ms
+          ])
+          |> Map.merge(Map.take(spec[:options] || %{}, [:placement])),
         pools: Map.take(start.pool, [:max_life, :max_mana, :life_rate, :mana_rate]),
         spirit: Enum.max_by(contexts, & &1.cost.base).cost.base,
         uncertain: Enum.any?(contexts, &(&1.cost.unknown != [] or &1.cost.life != [])),
@@ -151,14 +249,19 @@ defmodule Yap.Calculations.Fight do
 
   # Only an explicitly composed opening curse precedes the core actions.
   # An unrelated socket in the guide is not evidence that it is cast here.
-  defp setup(ctx, focus, values, facts) do
+  defp opening(ctx, focus) do
     extras = for row <- Context.ordered_skills(ctx), row.key in focus.extra, do: row
+    Enum.find(extras, &("AppliesCurse" in (&1.main["active_skill"]["types"] || [])))
+  end
 
-    case Enum.find(extras, &("AppliesCurse" in (&1.main["active_skill"]["types"] || []))) do
+  defp setup(ctx, focus, values, facts) do
+    case opening(ctx, focus) do
       nil ->
         {:ok, nil}
 
       row ->
+        values = %{values | action_ms: values[:cast_ms] || values.action_ms}
+
         case facts[row.key] do
           %{burst: %{cost: cost}} ->
             {:ok, Clock.action(ctx, row, values.action_ms, cost)}
@@ -172,8 +275,8 @@ defmodule Yap.Calculations.Fight do
     end
   end
 
-  defp prepare([ctx], %{effect: :attack, skills: [lead | _]}, values, _) do
-    Attack.prepare(ctx, lead, values)
+  defp prepare([ctx], %{effect: :attack, skills: [lead | _]} = focus, values, _) do
+    Attack.prepare(ctx, lead, values, focus)
   end
 
   defp prepare([ctx], %{effect: :rotation, order: order}, values, _) do
@@ -242,11 +345,17 @@ defmodule Yap.Calculations.Fight do
       scores = Enum.map(runs, &performance/1)
       # A version that still works in the harder case wins before
       # comparing counts. The requested encounter stays primary.
-      {{fight.key, other.key}, Enum.map(scores, &elem(&1, 0)), scores}
+      {{fight.key, other.key, basis(fight)}, Enum.map(scores, &elem(&1, 0)), scores}
     end
   end
 
   def quality(_), do: nil
+
+  defp basis(%{mechanic: type} = fight) when type in [:thunder, :slam] do
+    {fight.normal[:basis], Map.take(fight.assumptions, [:mana, :recovery, :weapon_ms, :shock_ms])}
+  end
+
+  defp basis(fight), do: fight.normal[:basis]
 
   defp runs(fight), do: [fight.normal, fight.conservative, fight.other.normal, fight.other.conservative]
 
@@ -272,6 +381,13 @@ defmodule Yap.Calculations.Fight do
 
     Enum.all?(Enum.zip(runs(before), runs(candidate)), fn {a, b} ->
       Enum.all?(keys, fn key -> Map.get(b, key, 0) >= Map.get(a, key, 0) end)
+    end)
+  end
+
+  defp preserves_contributions?(%{metric: :attack} = before, candidate) do
+    Enum.all?(Enum.zip(runs(before), runs(candidate)), fn {a, b} ->
+      life = is_nil(a[:minimum_life]) or (is_number(b[:minimum_life]) and b.minimum_life >= a.minimum_life)
+      life and (a[:unit] != :charged or b.count >= a.count)
     end)
   end
 

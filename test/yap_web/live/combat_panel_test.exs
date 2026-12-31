@@ -147,6 +147,71 @@ defmodule YapWeb.CombatPanelTest do
     refute ws.plan["skills"]
   end
 
+  test "the first switch to a comparison keeps the proposed bow time off the current quarterstaff", ctx do
+    {:ok, tree} = Trees.fetch(shadow()["revision"])
+
+    plan =
+      Map.merge(Plan.new(tree, "Ranger", false), %{
+        "ascendancy" => "Ranger1",
+        "gem_revision" => shadow()["gem_revision"],
+        "skills" => [%{"id" => "SkillGemFallingThunder", "set" => "1", "supports" => []}]
+      })
+
+    ws = workspace(ctx.scope, plan)
+    staff = item("base:Metadata/Items/Weapons/TwoHandWeapons/Staves/FourQuarterstaff1")
+    {:ok, _} = Explore.change(ctx.scope, ws, {:save, nil, staff, "main1", :current, "1"})
+    {:ok, view, _} = live(ctx.conn, ~p"/builds/#{plan["id"]}/explore?view=sets")
+    view |> element("#set-options button", ~r/Blazing Vortex → Ice Shot.*The Flame of Hope/s) |> render_click()
+    render_async(view)
+    view |> element("#combat-sets-open") |> render_click()
+    render_async(view)
+
+    submit = fn data ->
+      view |> form("#combat-sets-form", combat: data) |> render_submit()
+      render_async(view)
+    end
+
+    submit.(%{attack_ms: "900"})
+    submit.(%{against: "change"})
+    assert has_element?(view, "#combat-sets-attack_ms[value='714']")
+    assert has_element?(view, "#combat-sets-other_ms[value='900']")
+    submit.(%{against: "rotation"})
+    assert has_element?(view, "#combat-sets-attack_ms[value='900']")
+  end
+
+  test "changing the sole proposed attack drops its old interval when switching modes", ctx do
+    knives = %{"id" => "SkillGemEtherealKnives", "supports" => [], "set" => "1"}
+    plan = Map.merge(ctx.ws.plan, %{"id" => Ecto.UUID.generate(), "sequence" => 0, "skills" => [knives]})
+    ws = workspace(ctx.scope, plan)
+    {:ok, view, _} = live(ctx.conn, ~p"/builds/#{ws.plan["id"]}/explore?view=sets")
+    view |> element("#set-options button", "Whirling Blades") |> render_click()
+    render_async(view)
+    view |> element("#combat-sets-open") |> render_click()
+    render_async(view)
+
+    submit = fn data ->
+      view |> form("#combat-sets-form", combat: data) |> render_submit()
+      render_async(view)
+    end
+
+    submit.(%{attack_ms: "900"})
+    submit.(%{against: "change"})
+    assert has_element?(view, "#combat-sets-attack_ms[value='900']")
+    refute has_element?(view, "#combat-sets-other_ms")
+    submit.(%{other: "SkillGemEtherealKnives", against: "rotation"})
+    assert has_element?(view, "#combat-sets-attack_ms[value='500']")
+
+    submit.(%{attack_ms: "820"})
+    submit.(%{against: "change"})
+    assert has_element?(view, "#combat-sets-attack_ms[value='820']")
+    submit.(%{against: "rotation"})
+    submit.(%{attack: "SkillGemWhirlingBlades", against: "change"})
+    assert has_element?(view, "#combat-sets-attack_ms[value='500']")
+
+    submit.(%{other: "SkillGemEtherealKnives", attack_ms: "740", against: "rotation"})
+    assert has_element?(view, "#combat-sets-attack_ms[value='740']")
+  end
+
   test "a proposed attack keeps its own measured time and hit in the rotation", ctx do
     knives = %{"id" => "SkillGemEtherealKnives", "supports" => [], "set" => "1"}
     plan = Map.merge(ctx.ws.plan, %{"id" => Ecto.UUID.generate(), "sequence" => 0, "skills" => [knives]})
@@ -256,6 +321,39 @@ defmodule YapWeb.CombatPanelTest do
     {view, fn params -> view |> form("#combat-main-form", combat: params) |> render_submit() end}
   end
 
+  test "changing to weapon timing drops the matching interval on the other set", ctx do
+    skills =
+      for name <- ~w(TempestFlurry FallingThunder SiphoningStrike),
+          do: %{"id" => "SkillGem" <> name, "set" => "all", "supports" => []}
+
+    ws = workspace(ctx.scope, %{shadow([]) | "skills" => skills})
+    staff = item("base:Metadata/Items/Weapons/TwoHandWeapons/Staves/FourQuarterstaff1")
+
+    for set <- ~w(1 2), reduce: ws do
+      current ->
+        {:ok, next} = Explore.change(ctx.scope, current, {:save, nil, staff, "main" <> set, :current, set})
+        next
+    end
+
+    {:ok, view, _} = live(ctx.conn, ~p"/builds/#{ws.plan["id"]}/explore?view=combat")
+    submit = fn data -> view |> form("#combat-main-form", combat: data) |> render_submit() end
+    submit.(%{against: "2", attack: "SkillGemTempestFlurry"})
+    assert has_element?(view, "#combat-main-other_ms[value='0']")
+    submit.(%{against: "rotation", attack: "SkillGemFallingThunder"})
+    assert has_element?(view, "#combat-main-attack_ms[value='714']")
+    assert has_element?(view, "#combat-main [data-measure=flurry_cost]", "Mana")
+    assert has_element?(view, "#combat-main [data-measure=siphon_cost]", "Mana")
+    submit.(%{against: "2"})
+    assert has_element?(view, "#combat-main-attack_ms[value='714']")
+    assert has_element?(view, "#combat-main-other_ms[value='500']")
+    assert has_element?(view, "#combat-main-shock_ms")
+    submit.(%{other: "SkillGemFallingThunder"})
+    assert has_element?(view, "#combat-main-other_ms[value='714']")
+    submit.(%{shock_ms: "0"})
+    assert has_element?(view, "#combat-main th", "Set I")
+    assert has_element?(view, "#combat-main th", "Set II")
+  end
+
   test "a third set does not inherit timing when the left set has no attack", ctx do
     {view, submit} = third_set(ctx, ~w(2 3))
     submit.(%{against: "2"})
@@ -344,9 +442,20 @@ defmodule YapWeb.CombatPanelTest do
            )
 
     refute has_element?(view, "#combat-sets-hit_left")
+    # Initially only the current attack has an interval. After changing
+    # the proposed skill both need their own measurement.
+    for data <- [%{against: "change"}, %{attack_ms: "650"}, %{against: "rotation"}] do
+      view |> form("#combat-sets-form", combat: data) |> render_submit()
+      render_async(view)
+    end
+
     view |> form("#combat-sets-form", combat: %{attack: "SkillGemLightningSpear"}) |> render_submit()
     render_async(view)
     assert has_element?(view, "#combat-sets-dialog .pair", "Lightning Spear")
     assert has_element?(view, "#combat-sets-hit_left")
+    view |> form("#combat-sets-form", combat: %{attack_ms: "900", against: "change"}) |> render_submit()
+    render_async(view)
+    assert has_element?(view, "#combat-sets-attack_ms[value='650']")
+    assert has_element?(view, "#combat-sets-other_ms[value='900']")
   end
 end

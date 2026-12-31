@@ -46,6 +46,9 @@ defmodule Yap.Explore.ChainPlanTest do
       assert first.equipment.ids["main1"] == "unique:470"
       assert first.sequence.topic == :vortex
       assert first.plan["notes"] =~ "Blazing Vortex"
+      assert {:ok, replay} = CharacterPlan.combat(scope, first, %{})
+      assert replay.right.output.first_copy == first.encounter.fight.normal.first_ms
+      assert replay.right.output.attacks == first.encounter.fight.normal.attacks
       mirage = Enum.find(choices, &Map.has_key?(&1.plan["allocated"], "5817"))
       assert mirage, inspect(issues)
       assert mirage.plan["notes"] =~ "separately in Mirage Deadeye"

@@ -39,7 +39,8 @@ defmodule Yap.MechanicsCoverageTaskTest do
     report = JSON.decode!(output)
     refute Map.has_key?(report, "records")
     assert report["validation"]["status"] == "bundled"
-    assert Enum.sort(Map.keys(report["checks"])) == ~w(assassin blood_mage ritualist squire titan)
+    assert Enum.sort(Map.keys(report["checks"])) == ~w(assassin blood_mage companions ritualist squire titan)
+    assert report["checks"]["companions"] == %{"packs" => "connected", "boss" => "connected"}
     for {_, checks} <- report["checks"], do: assert(checks == %{"boss" => "connected", "packs" => "connected"})
 
     pending = Enum.group_by(report["queue"], & &1["kind"])

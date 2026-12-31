@@ -4,7 +4,17 @@ defmodule Yap.Calculations.Mechanics.SocketEffects do
   spell. Only this part can gain a capability or a restriction. Generic
   observations cannot activate a link, generate an event or price damage.
   """
-  alias Yap.Calculations.Mechanics.{Checks, Conversion, Facts, ItemEffects, Knowledge, Support, SupportStats, Values}
+  alias Yap.Calculations.Mechanics.{
+    Checks,
+    Conversion,
+    Facts,
+    ItemEffects,
+    Knowledge,
+    Quarterstaff,
+    Support,
+    SupportStats,
+    Values
+  }
 
   @exclusions %{
     "base_deal_no_damage" => [:damage],
@@ -124,8 +134,8 @@ defmodule Yap.Calculations.Mechanics.SocketEffects do
         # stat of the same name on its parent, a sibling or another set.
         profiled =
           for fact <- facts,
-              fact.origin == gem["id"] and fact.effect == part["id"] and fact.effect == set["id"],
-              key <- fact.input_keys,
+              fact.origin == gem["id"] and fact.effect == part["id"],
+              key <- inputs(fact, set["id"]),
               do: key
 
         used = Enum.uniq(traced ++ profiled ++ Enum.map(scoped, &elem(&1, 0)))
@@ -140,6 +150,9 @@ defmodule Yap.Calculations.Mechanics.SocketEffects do
   end
 
   def extract(_, _, _, _), do: %{effects: [], total: 0, pending: []}
+
+  defp inputs(%{effect: id, input_keys: keys}, id), do: keys
+  defp inputs(fact, id), do: Quarterstaff.inputs(fact, id)
 
   defp provider?({:support, key}, gem, parts), do: SupportStats.provider?(key, gem, parts)
   defp provider?({:internal, id}, _, parts), do: Checks.provider?(id, parts)

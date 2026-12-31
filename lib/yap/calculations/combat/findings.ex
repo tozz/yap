@@ -16,6 +16,10 @@ defmodule Yap.Calculations.Combat.Findings do
     "Choose another player attack to compare damage. You can still check survival below."
   end
 
+  def summary(%{mode: :plain}, %{mechanic: :thunder, output: %{charged: 0}}, _, _) do
+    "No charged slams landed. Check the final strike’s Shock, time to Siphoning Strike and available Mana."
+  end
+
   def summary(a, b, %{goal: "simple"}, _) do
     cond do
       not a.accountable or not b.accountable ->

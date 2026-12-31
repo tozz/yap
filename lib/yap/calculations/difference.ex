@@ -26,6 +26,8 @@ defmodule Yap.Calculations.Difference do
         {key, estimate(report.ratings[key], status)}
       end
 
+    ratings = companion_damage(ratings, report[:companion_damage])
+
     case report.viper do
       %{status: :calculated} = viper ->
         stats =
@@ -47,6 +49,17 @@ defmodule Yap.Calculations.Difference do
         ratings
     end
   end
+
+  # Compare only measured weapon damage. Keep the range and the
+  # recipient so an equal average of a different type remains visible.
+  defp companion_damage(ratings, %{source: :displayed} = damage) do
+    for {type, {lo, hi}} <- damage.added, into: Map.put(ratings, :companion_average, damage.average) do
+      {{:companion, type}, {:range, lo, hi}}
+    end
+  end
+
+  defp companion_damage(ratings, %{source: :missing}), do: Map.put(ratings, :companion_average, :unmeasured)
+  defp companion_damage(ratings, _), do: ratings
 
   defp estimate(value, :known), do: value
   defp estimate(value, status), do: {value, status}

@@ -217,6 +217,13 @@ defmodule Yap.Stash.Paste do
   end
 
   # Advanced copies include the possible roll range after the actual value.
+  defp modifier("companions deal " <> rest) do
+    case Regex.run(~r/^(\d{1,3})(?:\(\d{1,3}-\d{1,3}\))?% increased damage to your marked targets$/, rest) do
+      [_, amount] -> {amount, :marked_companion_damage}
+      _ -> nil
+    end
+  end
+
   defp modifier("aftershocks of slam skills have " <> rest) do
     case Regex.run(~r/^(\d{1,3})(?:\(\d{1,3}-\d{1,3}\))?% chance to create jagged ground$/, rest) do
       [_, amount] -> {amount, :ground_chance}

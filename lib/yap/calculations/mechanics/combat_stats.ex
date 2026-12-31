@@ -44,6 +44,15 @@ defmodule Yap.Calculations.Mechanics.CombatStats do
     mana_cost_efficiency: {"base_mana_cost_efficiency_+%", :increase, :mana_cost},
     channel_mana_efficiency: {"base_mana_cost_efficiency_+%_of_channelling_skills", :increase, :channelling_skill},
     mana_cost_reduction: {"base_mana_cost_-%", :reduce, :mana_cost},
+    quarterstaff_speed: {"quarterstaff_attack_speed_+%", :increase, :quarterstaff},
+    two_handed_damage: {"damage_+%_with_two_handed_weapons", :increase, :two_handed_weapons},
+    two_handed_melee_damage: {"damage_+%_with_two_handed_melee_weapons", :increase, :two_handed_melee_weapons},
+    charge_duration: {"charge_duration_+%", :increase, :charges},
+    power_duration: {"power_charge_duration_+%", :increase, :power_charge},
+    power_mana: {"recover_x%_of_maximum_mana_when_you_consume_a_power_charge", :share, :power_charge_consumed},
+    quarterstaff_charges:
+      {"quarterstaff_skills_that_consume_power_charges_count_as_consuming_x_additional_power_charges", :add,
+       :quarterstaff_power_charge_consumed},
     life_cost: {"base_life_cost_+%", :increase, :life_cost},
     skill_duration: {"skill_effect_duration_+%", :increase, :always},
     infusion_duration: {"infusion_duration_+%", :increase, :elemental_infusion},
@@ -86,6 +95,15 @@ defmodule Yap.Calculations.Mechanics.CombatStats do
   def key(stat), do: elem(Map.fetch!(@fields, stat), 0)
   def known?(id), do: is_map_key(@by_id, id)
 
+  # Optional branches can be nominated for these effects. Cost paid
+  # as Life is tracked separately to avoid mistaking it for efficiency.
+  @priced ~w(quarterstaff_speed two_handed_damage two_handed_melee_damage charge_duration
+    power_duration quarterstaff_charges power_mana mana_cost_efficiency attack_cost_efficiency
+    cost_efficiency mana_cost_reduction)a
+  @replay for field <- [:cost_as_life | @priced], into: %{}, do: {elem(Map.fetch!(@fields, field), 0), field}
+
+  def replay_field(id), do: @replay[id]
+
   @groups %{
     enthusiast: [red_support_life: 5, blue_support_mana: 5, green_support_speed: 5],
     valour: [valour_per_two_seconds: 4, valour_per_ten_glory: 4]
@@ -116,7 +134,7 @@ defmodule Yap.Calculations.Mechanics.CombatStats do
     end) or Enum.any?(@flags, fn stat -> stats[key(stat)] not in [nil, 1] end)
   end
 
-  def effect(source, node, id, n) do
+  def effect(source, node, id, n, optional) do
     {stat, operation, condition} = Map.fetch!(@by_id, id)
 
     %Facts{
@@ -129,7 +147,7 @@ defmodule Yap.Calculations.Mechanics.CombatStats do
       operation: operation,
       modifies: %{stat => amount(stat, n)},
       conditions: if(condition == :always, do: [], else: [condition]),
-      capabilities: [:recognize, :calculate, :combat]
+      capabilities: Yap.Calculations.Mechanics.Uses.capabilities(true, optional and stat in @priced and n > 0, true)
     }
   end
 end

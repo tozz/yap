@@ -5,7 +5,7 @@ defmodule Yap.Explore.CharacterPlan.Search do
   another skill or weapon using different weights.
   """
   alias Yap.Calculations.Completion
-  alias Yap.Explore.CharacterPlan.{Candidates, Directions, Style, Swaps}
+  alias Yap.Explore.CharacterPlan.{Candidates, Directions, PassiveReview, Style, Swaps}
   alias Yap.Explore.Routing
 
   # A whole-cluster replacement can pay off many passes after the first
@@ -24,7 +24,8 @@ defmodule Yap.Explore.CharacterPlan.Search do
             checked: 0,
             improved: 0,
             failures: 0,
-            changes: %{}
+            changes: %{},
+            exchanges: %{}
 
   def run(ctx, rounds, publish, steps) do
     {progress, results, lookup} = compare(ctx, steps[:generate], publish, rounds)
@@ -80,7 +81,7 @@ defmodule Yap.Explore.CharacterPlan.Search do
         issue = %{title: Style.summary(draft), reason: :style_conflict}
         {progress, %{initial | issues: [issue]}, nil}
 
-      automatic or Enum.any?(directions, &Map.has_key?(&1, :partners)) ->
+      automatic or Enum.any?(directions, &(&1[:partners] || &1[:armament])) ->
         # A focused plan can have thousands of combinations of inferred
         # actions. Survey them within the same budget as an open search.
         family = if automatic, do: &Candidates.family/1, else: &Candidates.focused_family/1
@@ -327,25 +328,46 @@ defmodule Yap.Explore.CharacterPlan.Search do
 
     # The route score is only a shortlist. Re-prove skills, grants,
     # equipment, stat requirements and mechanics before publishing.
-    improved =
-      Enum.find_value(trial.routes, fn route ->
-        with {:ok, choice} <- verify.(route),
-             true <- Candidates.preserves?(best, choice),
-             true <- Swaps.preserves?(best, choice),
-             true <- preserves_warnings?(best, choice) do
-          {route, choice}
-        else
-          _ -> nil
-        end
+    pairs =
+      trial.routes
+      |> Stream.map(&{&1, verify.(&1)})
+      |> Stream.flat_map(fn
+        {route, {:ok, choice}} ->
+          if Candidates.compatible?(best, choice) and Swaps.preserves?(best, choice) and
+               preserves_warnings?(best, choice) do
+            [{route, choice}]
+          else
+            []
+          end
+
+        _ ->
+          []
       end)
+
+    {improved, search, progress} =
+      if search[:combat] do
+        {winner, alternative} = PassiveReview.select(search, best, pairs)
+        choice = if winner, do: elem(winner, 1), else: best
+        id = choice.plan["id"]
+        report = PassiveReview.describe(search, choice, alternative, progress.exchanges[id])
+        exchanges = if report, do: Map.put(progress.exchanges, id, report), else: progress.exchanges
+        {winner, PassiveReview.remember(search, trial), %{progress | exchanges: exchanges}}
+      else
+        winner =
+          Enum.find(pairs, fn {_, choice} -> Yap.Calculations.Fight.preserves?(best.encounter, choice.encounter) end)
+
+        {winner, search, progress}
+      end
 
     case improved do
       {route, choice} ->
         choices = List.replace_at(results.choices, index, choice)
         changes = Map.put(progress.changes, choice.plan["id"], Routing.priority_changes(search, route))
 
-        {%{search | best: route}, %{results | choices: choices},
-         %{progress | improved: progress.improved + 1, changes: changes}}
+        updated = %{search | best: route}
+        updated = if search[:combat], do: PassiveReview.prepare(updated, choice), else: updated
+
+        {updated, %{results | choices: choices}, %{progress | improved: progress.improved + 1, changes: changes}}
 
       nil ->
         {search, results, progress}

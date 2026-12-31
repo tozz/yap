@@ -6,6 +6,7 @@ defmodule Yap.Calculations.Priorities do
   """
 
   alias Yap.Calculations.{Ascendancy, Character, Objective, Passives, Routes, Rules, Target, Travel, Viper}
+  alias Yap.Calculations.Mechanics.{CombatStats, SmallPassives}
 
   @attributes [:str, :dex, :int]
 
@@ -20,6 +21,34 @@ defmodule Yap.Calculations.Priorities do
   def selectable?(_, _), do: false
 
   def prepare(tree, gear, request, weapon_set \\ nil, target \\ nil) do
+    goal = request.goal
+    keys = List.delete(Objective.priorities(goal), :refunds)
+    build(tree, gear, request, weapon_set, target, keys, factors(goal), false)
+  end
+
+  # Common integer scale keeps comparisons deterministic across workers.
+  defp factors(goal) do
+    for {key, _, scale} <- Objective.priorities(), weight = goal.weights[key], into: %{} do
+      {key, div(60 * weight, scale)}
+    end
+  end
+
+  @doc "Break ties on the same goal after applying the fitted character’s restrictions."
+  def fitted(goal, report) do
+    for {stat, factor} <- factors(goal),
+        stat != :refunds and not is_map_key(report.blockers, stat),
+        value = report.totals[stat],
+        reduce: 0 do
+      sum -> sum + factor * value
+    end
+  end
+
+  @doc "Nomination prices for a replay. These are never player weights."
+  def combat(tree, gear, request, weapon_set, factors) do
+    build(tree, gear, request, weapon_set, nil, Map.keys(factors), factors, true)
+  end
+
+  defp build(tree, gear, request, weapon_set, target, keys, factors, replay?) do
     %{class: class, goal: goal} = request
     candidate = Routes.purchases(tree, request, %{}, request.ordinary ++ request.asc)
     candidate = Ascendancy.Selection.variants(request, candidate)
@@ -28,12 +57,13 @@ defmodule Yap.Calculations.Priorities do
     # An amplifier in the wider candidate pool must not affect prices.
     fixed = Map.take(entries, Map.keys(request.required))
     input = %{gear: gear, class: class, passives: fixed, ascendancy: goal.ascendancy}
-    keys = List.delete(Objective.priorities(goal), :refunds)
+    amplified = replay? and SmallPassives.active?(input)
 
     {all, restrictions, attributes, modifiers} =
       for {key, entry} <- entries, reduce: {%{}, %{}, %{}, %{}} do
         {effects, restrictions, attributes, modifiers} ->
           values = Rules.contributions(entry, input)
+          values = if replay?, do: combat_stats(values, entry, amplified), else: values
           blockers = Rules.blockers(values)
 
           gains =
@@ -54,12 +84,6 @@ defmodule Yap.Calculations.Priorities do
 
     target = Target.index(target, all)
 
-    # Common integer scale keeps comparisons deterministic across workers.
-    factors =
-      for {key, _, scale} <- Objective.priorities(), weight = goal.weights[key], into: %{} do
-        {key, div(60 * weight, scale)}
-      end
-
     original = MapSet.new(Map.keys(request.original))
 
     %{
@@ -77,6 +101,19 @@ defmodule Yap.Calculations.Priorities do
       blocked: %{}
     }
     |> reprice(factors)
+  end
+
+  # Read the same raw amounts as Interactions.Context without folding them
+  # into general character totals. The equipped attack sets their prices.
+  defp combat_stats(values, entry, amplified) do
+    for %{source: %{"stats" => raw}} = passive when is_map(raw) <- [entry, entry.choice],
+        not Map.get(passive, :withheld, false),
+        {key, amount} when is_integer(amount) <- raw,
+        field = CombatStats.replay_field(key),
+        value = SmallPassives.combat_stat(passive, amplified, key, amount),
+        reduce: values do
+      acc -> Map.update(acc, field, value, &(&1 + value))
+    end
   end
 
   # A percentage bonus cannot be valued like a flat attribute. Nominate
@@ -204,7 +241,7 @@ defmodule Yap.Calculations.Priorities do
     amounts = total(profile, Map.keys(nodes))
 
     factors =
-      for {key, _, unit} <- Objective.priorities(), weight = profile.factors[key], into: %{} do
+      for {key, _, unit} <- Objective.priorities(), weight = profile.factors[key], into: profile.factors do
         covered = max(0, Map.get(amounts, key, 0))
         {key, max(1, div(weight * 4 * unit, 4 * unit + covered))}
       end

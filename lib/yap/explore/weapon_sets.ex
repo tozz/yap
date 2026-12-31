@@ -371,7 +371,7 @@ defmodule Yap.Explore.WeaponSets do
 
   defp guide_changes(ctx, hand, copy, report) do
     previous = ctx.state["gear"][hand.slot]["item"]
-    warning = Trial.guide_pairing(copy["gear"], ctx.picker, report)
+    warning = Trial.guide_pairing(copy["gear"], ctx, report)
 
     replacement =
       if previous && previous != hand.id do

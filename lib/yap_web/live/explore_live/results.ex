@@ -30,6 +30,8 @@ defmodule YapWeb.ExploreLive.Results do
     {:spirit_percent, "Spirit modifier", "%"},
     {:cost_efficiency, "Cost efficiency", "%"},
     {:companion_efficiency, "Companion reservation efficiency", "%"},
+    {:companion_weapon_damage, "Main-hand damage added to companion attacks", "%"},
+    {:marked_companion_damage, "Companion damage against your Marked targets", "%"},
     {:requirements, "Item attribute requirements", "%"},
     {:weapon_requirements, "Martial weapon attribute requirements", "%"},
     {:focus_effect, "Bonuses from a focus", "%"},
@@ -234,6 +236,7 @@ defmodule YapWeb.ExploreLive.Results do
   end
 
   defp roll("elemental_resistances", amount), do: "#{amount}% to all elemental resistances"
+  defp roll("marked_companion_damage", amount), do: "#{amount}% increased companion damage against targets you Mark"
   defp roll(key, amount) when key in ~w(attack_speed poison_chance), do: "#{amount}% #{String.replace(key, "_", " ")}"
   defp roll(key, amount) when key in ~w(fire cold lightning chaos), do: "#{amount}% #{key} resistance"
   defp roll("all", amount), do: "#{amount} to all attributes"

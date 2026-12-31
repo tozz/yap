@@ -171,6 +171,7 @@ defmodule Yap.Calculations.Mechanics.Modifiers do
     "cannot_poison_enemies_poisoned_by_non_necrotic_poison" => [:lethal],
     "non_necrotic_poison_%_chance_to_reapply_on_expiry" => [:reapply],
     "keystone_2_companions" => [:two_companions],
+    "weapon_damage_%_granted_to_companions" => [:companion_weapon_damage],
     "reservation_efficiency_+%_of_companion_skills" => [:companion_efficiency],
     "tame_beast_can_target_unique_beasts" => [:unique_beast],
     "double_number_of_poison_you_can_inflict" => [:double_poison],
@@ -194,6 +195,9 @@ defmodule Yap.Calculations.Mechanics.Modifiers do
   }
 
   def item_flag(:ghostwrithe), do: {:life_to_shield, 35}
+  def item_flag(:reduced_attack_speed), do: {:attack_speed, -5}
+  def item_flag(:hammer_resistances), do: {:elemental_resistances, 10}
+  def item_flag(:hammer_regeneration), do: {:mana_regen, 50}
   def item_flag(:slam_chance), do: {:slam_chance, 10}
   def item_flag(flag), do: {flag, 1}
 
@@ -223,7 +227,10 @@ defmodule Yap.Calculations.Mechanics.Modifiers do
   @gains for type <- @types, {from, stat} <- WeaponDamage.gains()[to_string(type)], into: %{}, do: {stat, {from, type}}
 
   def owner(stat) when stat in [:minion_damage, :minion_life, :minion_amulet], do: :minion
-  def owner(stat) when stat in [:companion_damage, :companion_life], do: :companion
+
+  def owner(stat) when stat in [:companion_damage, :companion_life, :companion_weapon_damage, :marked_companion_damage],
+    do: :companion
+
   def owner(:totem_damage), do: :totem
   def owner(_), do: :player
 
@@ -326,6 +333,8 @@ defmodule Yap.Calculations.Mechanics.Modifiers do
   def scope(:final_poison_duration), do: {:poison_duration, :multiply, :always}
   def scope(:unique_beast), do: {:unique_beast, :permission, :tame_beast}
   def scope(:companion_efficiency), do: {:reservation_efficiency, :increase, :companion_skills}
+  def scope(:marked_companion_damage), do: {:companion_damage, :increase, :your_marked_target}
+  def scope(:companion_weapon_damage), do: {:weapon_damage, :gain, :companion_attack}
   def scope(:poison), do: {:poison_magnitude, :increase, :always}
   def scope(:decay), do: {:decay_inflicted, :increase, :always}
   def scope(:bleed), do: {:bleeding_magnitude, :increase, :always}
@@ -414,6 +423,7 @@ defmodule Yap.Calculations.Mechanics.Modifiers do
       when stat in [
              :int_for_dex,
              :giants_blood,
+             :ignore_main_strength,
              :ignore_gloves,
              :hollow_palm,
              :arcane_archery,

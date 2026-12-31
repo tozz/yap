@@ -491,6 +491,22 @@ defmodule Yap.Explore.ComparisonTest do
     end
   end
 
+  test "guide hand warnings use the guide's own gloves independently of private equipment", %{scope: scope} do
+    mace = %{"item" => "unique:335", "importance" => "essential"}
+    gloves = %{"item" => "unique:77", "importance" => "essential"}
+    plan = Map.merge(spirit_walker(), %{"gear_revision" => Gear.latest()["1.0.1"], "gear" => %{"main1" => mace}})
+
+    planned = walker(scope, put_in(plan, ["gear", "gloves"], gloves))
+    rows = compare(scope, planned, :three, :effigy, "1-off1")
+    refute best(rows.direct).route.trial.guide_warning
+
+    private = plan |> Map.put("id", Ecto.UUID.generate()) |> put_in(["allocated", "1140"], "str")
+    ws = walker(scope, put_in(private, ["allocated", "11825"], "str"))
+    assert {:ok, equipped} = Explore.change(scope, ws, {:save, nil, item("unique:77"), "gloves", :current, "1"})
+    rows = compare(scope, equipped, :three, :effigy, "1-off1")
+    assert best(rows.direct).route.trial.guide_warning =~ "Giant’s Blood"
+  end
+
   test "Gear pairing warnings follow the proposed tree when it adds Giant’s Blood", %{scope: scope} do
     mace = %{"item" => "type:Two Hand Mace", "stats" => []}
     plan = Map.merge(spirit_walker(), %{"gear_revision" => Gear.latest()["1.0.1"], "gear" => %{"main1" => mace}})

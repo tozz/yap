@@ -192,6 +192,7 @@
           </p>
           <details :if={@differences} class="sequence" id="version-changes">
             <summary>Changes from {GameTips.inline(@differences.title, @differences.references)}</summary>
+            <p :for={change <- @differences.companions}>{change}</p>
             <div :if={@differences.combat != []} id="version-combat">
               <strong>30 seconds with the original assumptions</strong>
               <p :for={change <- @differences.combat}>{GameTips.inline(change, @differences.references)}</p>
@@ -222,6 +223,70 @@
               <b>{name}</b> · {Options.benefits(@selected.swap, id)}
             </p>
           </div>
+          <details :if={@exchange} id="passive-comparison" phx-mounted={JS.ignore_attributes("open")}>
+            <summary>Compare passive paths</summary>
+            <p>
+              Compared two ways to spend {@exchange.points} {if @exchange.points == 1, do: "point", else: "points"} at level {@draft.level}.
+              Both use the same skills and equipment.
+            </p>
+            <p :if={@exchange.reassigned > 0} class="hint">
+              <%= if @exchange.reassigned == 1 do %>
+                One travel point stays on the path and changes attribute.
+              <% else %>
+                {@exchange.reassigned} travel points stay on the path and change attributes.
+              <% end %>
+            </p>
+            <p :if={@exchange.kind == :retained} class="hint">
+              The alternative didn’t improve both checks while preserving defences and your priorities.
+            </p>
+            <p
+              :for={
+                {label, side} <- [
+                  {if(@exchange.kind == :changed, do: "First tree", else: "Alternative"), @exchange.before},
+                  {"Selected", @exchange.after}
+                ]
+              }
+              :if={side.highlights != []}
+            >
+              <strong>{label} highlights</strong>
+              <%= for node <- side.highlights do %>
+                ·
+                <button
+                  type="button"
+                  phx-click="inspect"
+                  phx-value-id={@selected.plan["id"]}
+                  phx-value-set={@weapon_set}
+                  phx-value-key={node.key}
+                  phx-value-focus="true"
+                  data-game-tip={node.tip}
+                >
+                  {node.name}
+                </button>
+              <% end %>
+            </p>
+            <table>
+              <thead>
+                <tr>
+                  <th scope="col">30 seconds</th>
+                  <th scope="col">{if @exchange.kind == :changed, do: "First tree", else: "Alternative"}</th>
+                  <th scope="col">Selected</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr :for={{label, left, right} <- Options.measures(@exchange.before, @exchange.after)}>
+                  <th scope="row">{label}</th>
+                  <td>{left}</td>
+                  <td>{right}</td>
+                </tr>
+              </tbody>
+            </table>
+            <p class="hint">
+              {if @exchange.after.basis == :base,
+                do: "Projected from an unmodified weapon.",
+                else: "Uses displayed weapon damage."}
+              {@exchange.after.mana} Mana · {@exchange.after.recovery} recovered per second. No incoming damage.
+            </p>
+          </details>
           <details :if={changes = Options.passive_changes(@report, @selected)} id="search-changes">
             <summary>Passive bonuses vs. first tree</summary>
             <p>{changes}</p>
@@ -237,6 +302,19 @@
               extra={@references}
             />
           </p>
+          <details
+            :if={@selected.companion_damage}
+            id="companion-weapon"
+            class="sequence"
+            phx-mounted={JS.ignore_attributes("open")}
+          >
+            <summary>{Options.companion_summary(@selected.companion_damage)}</summary>
+            <p :for={line <- Options.transfer_notes(@selected)}>{GameTips.inline(line, @references)}</p>
+            <p class="hint">
+              Main hand requires {@selected.companion_damage.strength} Strength.
+              Known sources provide {@selected.companion_damage.attributes.str} Strength.
+            </p>
+          </details>
           <details
             :if={@active_branches != []}
             class="sequence"
@@ -595,6 +673,30 @@
                   required
                 />
               </div>
+              <details id="combat-resources" phx-mounted={JS.ignore_attributes("open")}>
+                <summary>Combat resources · {@draft.mana} Mana · {@draft.recovery}/s</summary>
+                <div class="pair">
+                  <.input
+                    type="number"
+                    label="Maximum Mana"
+                    field={@settings_form[:mana]}
+                    min="1"
+                    max="999999"
+                    required
+                  />
+                  <.input
+                    type="number"
+                    label="Mana recovered per second"
+                    field={@settings_form[:recovery]}
+                    min="0"
+                    max="99999"
+                    required
+                  />
+                </div>
+                <p class="hint">
+                  Use the amounts you expect at your target level. Time spent waiting for Mana can change the recommended passives.
+                </p>
+              </details>
               <.input
                 type="checkbox"
                 field={@settings_form[:use_owned]}

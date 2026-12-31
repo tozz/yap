@@ -12,6 +12,7 @@ defmodule Yap.Explore.CharacterPlan.Directions do
   alias Yap.Explore.CharacterPlan.{
     Candidates,
     Chains,
+    CompanionArms,
     Composition,
     Discovery,
     Draft,
@@ -33,7 +34,15 @@ defmodule Yap.Explore.CharacterPlan.Directions do
     (not is_nil(d.style) or d.skills == []) and (d.grant in @dependent_grants or Draft.target(d) == "")
   end
 
-  def candidates(ctx), do: Enablers.expand(ctx, selections(ctx))
+  def candidates(%{draft: draft} = ctx) do
+    hypotheses = Enablers.expand(ctx, selections(ctx))
+
+    if draft.style != nil or automatic?(draft) do
+      CompanionArms.expand(ctx, hypotheses)
+    else
+      hypotheses
+    end
+  end
 
   # A direct catalogue query can ask to audit just the supplied sockets,
   # without asking the planner to find a play style for them.
@@ -87,7 +96,12 @@ defmodule Yap.Explore.CharacterPlan.Directions do
     index = Style.index(ctx)
     required = Enum.any?(d.skills, fn key -> index[key] && index[key].style end)
 
-    if required and fitted != [] do
+    # A required player attack can fit only through a speculative group
+    # of companions. Keep independent summons open while the group still
+    # needs a passive, a unique or a higher level.
+    groups_only = open_companions?(d) and Enum.all?(fitted, &(&1.mechanic in [:two, :three]))
+
+    if required and fitted != [] and not groups_only do
       []
     else
       for {key, %{reason: :lead} = skill} <- Enum.sort(index),
@@ -191,18 +205,18 @@ defmodule Yap.Explore.CharacterPlan.Directions do
       companions >= 2 and d.style in [nil, "summons", "hybrid"] ->
         Enum.map(seeds, &Sequences.enrich(d, &1))
 
-      companions == 1 and length(d.skills) == 1 ->
-        others = alternatives(ctx, seeds, d.skills)
+      companions == 1 and (length(d.skills) == 1 or d.style in ["summons", "hybrid"]) ->
+        others = alternatives(ctx, seeds, requested_outputs(ctx))
 
         if d.style do
-          single = from_gem(ctx, hd(d.skills), d.ascendancy)
-          Enum.uniq([single | others])
+          single = from_gem(ctx, Enum.find(d.skills, &(&1 in @companions)), d.ascendancy)
+          Enum.uniq([%{single | skills: Enum.uniq(single.skills ++ d.skills)} | others])
         else
           others
         end
 
       true ->
-        goals = if companions == 1, do: [], else: seeds
+        goals = if companions == 1 and d.style not in ["summons", "hybrid"], do: [], else: seeds
 
         prioritize(ctx, alternatives(ctx, goals, requested_outputs(ctx)))
     end
@@ -442,10 +456,18 @@ defmodule Yap.Explore.CharacterPlan.Directions do
 
     grants = Granted.companions(ctx)
     slots = max(length(required), count - length(grants))
-    companions = Enum.take(Enum.uniq(required ++ @companions), slots)
+    index = Style.index(ctx)
+
+    available =
+      for id <- @companions,
+          Draft.skill?(ctx.gems, id) and is_map_key(index, id),
+          "Companion" in (ctx.gems[id]["tags"] || []),
+          do: id
+
+    companions = Enum.take(Enum.uniq(required ++ available), slots)
 
     requested =
-      if ctx.draft.mechanic != nil or length(required) >= 2 do
+      if ctx.draft.mechanic != nil or required != [] do
         ctx |> SkillRole.outputs(companion_actions(ctx)) |> List.first()
       end
 
@@ -476,26 +498,40 @@ defmodule Yap.Explore.CharacterPlan.Directions do
     Partnerships.anchors(%{ctx | draft: player}).draft.skills
   end
 
+  defp open_companions?(%{style: "summons", skills: skills}), do: not Enum.any?(skills, &(&1 in @companions))
+  defp open_companions?(_), do: false
+
   # Compare an optional player attack before fitting the weapon, supports
   # and Ascendancy. Preserve a requested action and keep the original
   # options in case the alternative fails its actual hit or cost checks.
   defp companion_options(%{draft: %{style: style} = d} = ctx, seeds) when style in [nil, "summons", "hybrid"] do
-    if automatic?(d) and companion_actions(ctx) == [] do
-      seeds ++ Enum.flat_map(seeds, &attacks(ctx, &1))
-    else
-      seeds
+    cond do
+      not automatic?(d) ->
+        seeds
+
+      companion_actions(ctx) == [] ->
+        seeds ++ Enum.flat_map(seeds, &attacks(ctx, &1))
+
+      open_companions?(d) ->
+        # A player can name the attack alone and leave the companions
+        # open. The attack itself cannot lead a summons direction.
+        options =
+          for action <- Candidates.companion_actions(ctx), action in d.skills, key <- [:two, :three] do
+            dir = direction(ctx, key, d.ascendancy)
+            companion_attack(ctx, dir, action)
+          end
+
+        seeds ++ options
+
+      true ->
+        seeds
     end
   end
 
   defp companion_options(_, seeds), do: seeds
 
-  defp attacks(ctx, %{mechanic: key, skills: [current | companions]} = dir) when key in [:two, :three] do
-    grants = Granted.companions(ctx)
-
-    for attack <- Candidates.companion_attacks(ctx, current) do
-      play = companion_play(ctx, attack, companions, grants)
-      with_attack(%{dir | skills: companions, play: play}, attack, ctx)
-    end
+  defp attacks(ctx, %{mechanic: key, skills: [current | _]} = dir) when key in [:two, :three] do
+    for attack <- Candidates.companion_attacks(ctx, current), do: companion_attack(ctx, dir, attack)
   end
 
   defp attacks(ctx, %{grant: %{effect: "SquireCompanionPlayer"}, skills: skills} = dir) do
@@ -506,6 +542,11 @@ defmodule Yap.Explore.CharacterPlan.Directions do
   end
 
   defp attacks(_, _), do: []
+
+  defp companion_attack(ctx, %{skills: [_ | companions]} = dir, attack) do
+    play = companion_play(ctx, attack, companions, Granted.companions(ctx))
+    with_attack(%{dir | skills: companions, play: play}, attack, ctx)
+  end
 
   defp with_attack(dir, attack, ctx) do
     %{dir | title: dir.title <> " · " <> ctx.gems[attack]["name"], skills: [attack | dir.skills], links: []}
@@ -685,7 +726,7 @@ defmodule Yap.Explore.CharacterPlan.Directions do
     core = Composition.core(ctx, direction)
     skills = core ++ Composition.extra(direction)
     branch = direction.branch
-    base = d |> Draft.objective() |> Enablers.pin(direction)
+    base = d |> Draft.objective() |> Enablers.pin(direction) |> CompanionArms.pin(direction)
     travel = Objective.new(tree, d.class, %{}).travel
     preferred = %{direction | weights: Style.weights(d, direction.weights, effects)}
     weights = preferred |> Sequences.priorities(effects) |> converted_priorities(ctx, preferred, effects)
@@ -821,6 +862,8 @@ defmodule Yap.Explore.CharacterPlan.Directions do
     count = Enum.count(skills, &(&1 in @companions)) + Enum.count(grants, &Grants.companion?/1)
 
     cond do
+      main == :two and count < 2 -> {:error, :skill_data}
+      main == :three and count < 3 -> {:error, :skill_data}
       main == :two and count > 2 -> {:error, :third_companion}
       main in [:two, :three] -> {:ok, nil}
       count >= 3 -> {:ok, :three}

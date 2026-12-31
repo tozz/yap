@@ -6,7 +6,7 @@ defmodule Yap.Calculations.Respec do
   """
 
   alias Yap.Builds.Allocation
-  alias Yap.Calculations.{Branches, Priorities, Routes, Target, Travel}
+  alias Yap.Calculations.{Branches, ClusterBudget, Priorities, Routes, Target, Travel}
 
   @max_refunds 10
   def max_refunds, do: @max_refunds
@@ -18,15 +18,7 @@ defmodule Yap.Calculations.Respec do
   def exchanges(tree, request, profile, limit, fitting) do
     original = request.original
     priced = profile |> Priorities.active(original) |> Priorities.spread(original)
-    fixed = protected(tree, request, priced)
-
-    cuts =
-      for key <- Map.keys(original) -- Map.keys(fixed),
-          lost = cut(tree, request, key),
-          length(lost) <= limit,
-          not Enum.any?(lost, &is_map_key(fixed, &1)),
-          valid_cut?(tree, request, lost),
-          do: lost
+    cuts = cuts(tree, request, priced, limit)
 
     # A couple of independent leaves can fund a cluster even when every
     # single cut of that size would discard an important connector.
@@ -39,6 +31,39 @@ defmodule Yap.Calculations.Respec do
         bought != original,
         uniq: true,
         do: bought
+  end
+
+  defp cuts(tree, request, profile, limit) do
+    fixed = protected(tree, request, profile)
+
+    for key <- Map.keys(request.original) -- Map.keys(fixed),
+        lost = cut(tree, request, key),
+        length(lost) in 1..limit//1,
+        not Enum.any?(lost, &is_map_key(fixed, &1)),
+        valid_cut?(tree, request, lost),
+        do: lost
+  end
+
+  @doc """
+  Challenge entire arms at equal spend. Keep a representative at each
+  cost and a second one with the most travel. The replacement can split
+  between several clusters sharing a connector. Every point is charged.
+  """
+  def branches(tree, request, profile, original, limit) do
+    request = %{request | original: original}
+    profile = Priorities.active(profile, original)
+    ranked = cuts(tree, request, profile, limit) |> Enum.sort_by(&loss(profile, &1))
+    distant = Enum.sort_by(ranked, fn lost -> -Enum.count(lost, &is_binary(original[&1])) end)
+    options = Enum.uniq_by(ranked, &length/1) ++ Enum.uniq_by(distant, &length/1)
+
+    for lost <- Enum.uniq(options),
+        seed = Map.drop(original, lost),
+        priced = %{profile | available: Enum.reduce(lost, profile.available, &MapSet.delete(&2, &1))},
+        grown = ClusterBudget.extend(tree, request, priced, seed, length(lost), :exact),
+        map_size(grown) == map_size(original),
+        grown != original,
+        uniq: true,
+        do: grown
   end
 
   defp protected(tree, request, profile) do

@@ -38,6 +38,22 @@ defmodule Yap.Explore.Combat do
 
   # Initially show the very same two rotations that established the
   # ranking. Subsequent comparisons use only the edited form fields.
+  defp benchmark(
+         %CharacterPlan{encounter: %{fight: %{metric: :attack, assumptions: timing}}, draft: draft},
+         _,
+         _,
+         params
+       )
+       when map_size(params) == 0 do
+    %{
+      "resources" => "limited",
+      "attack_ms" => if(timing[:assumed_speed], do: "", else: to_string(timing[:weapon_ms] || timing.action_ms)),
+      "mana" => to_string(draft.mana),
+      "regen" => to_string(draft.recovery),
+      "scenario" => to_string(draft.scenario)
+    }
+  end
+
   defp benchmark(%Routing{target: {:combat, set}} = route, set, menu, params) when map_size(params) == 0 do
     case Target.result(route) do
       %{before: %{status: :known} = a, after: b} ->
@@ -81,6 +97,9 @@ defmodule Yap.Explore.Combat do
   end
 
   defp preferred(%CharacterPlan{direction: %{chain: _, skills: [key]}}), do: key
+
+  defp preferred(%CharacterPlan{encounter: %{fight: %{key: {_, [lead | _], :attack, _, _, _}}}}), do: lead
+
   defp preferred(%WeaponSets{action: {:chain, _, key, _, _}}), do: key
   defp preferred(%WeaponSets{action: {:orbit, _}}), do: "SkillGemWhirlingBlades"
   defp preferred(%WeaponSets{action: {:mirage, key, _}}), do: key
@@ -111,9 +130,15 @@ defmodule Yap.Explore.Combat do
   defp mode("change"), do: :change
   defp mode(_), do: :sets
 
-  defp pair(ws, at, set, %CharacterPlan{}, "rotation") do
+  defp pair(ws, at, set, %CharacterPlan{} = preview, "rotation") do
     with {:ok, context} <- load(%{ws | viper_level: Progression.rank(ws.level)}, at, set) do
-      estimated = Map.put(context, :estimated_rank, true)
+      estimated =
+        Map.merge(context, %{
+          estimated_rank: true,
+          opening_cast: get_in(preview.encounter, [:fight, :setup]),
+          project_weapon: is_nil(preview.equipment.copies["main" <> set])
+        })
+
       {:ok, estimated, estimated}
     end
   end

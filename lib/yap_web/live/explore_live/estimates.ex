@@ -57,6 +57,11 @@ defmodule YapWeb.ExploreLive.Estimates do
           </dl>
         <% end %>
       </details>
+      <section :if={@report[:companion_damage]} id="companion-result">
+        <h3>Companion attacks</h3>
+        <p>{GameTips.inline(Yap.Calculations.CompanionDamage.statement(@report.companion_damage), @references)}</p>
+        <p class="hint">Only active companions benefit. Check their Spirit costs on this weapon set.</p>
+      </section>
       <section :if={@viper} id="viper-result">
         <h3><span data-game-tip={@references["Viper Strike"]}>Viper Strike</span> poison</h3>
         <%= if @viper.status == :calculated do %>
@@ -164,6 +169,7 @@ defmodule YapWeb.ExploreLive.Estimates do
       "Enter displayed weapon damage ranges in My equipment and check your skill and supports. An observed hit can’t price an upgrade.",
     combat_resources: "No rotation can pay its costs. Check the Mana and Life limits in Combat.",
     combat_interval: "After speed changes this attack falls outside the supported range of 50–30,000 ms.",
+    combat_speed: "Check attack speed rolls and item requirements in My equipment, then save the fight again.",
     combat_viper_level: "Enter the Viper Strike rank in Equipment, then save the fight again in Combat.",
     combat_defence: "This setup has an unverified defence. Check the incoming hit in Combat.",
     combat_fit: "No fitted tree could play the saved encounter within these limits."
@@ -292,7 +298,9 @@ defmodule YapWeb.ExploreLive.Estimates do
                 Survived {row.survived} hits of {row.inputs["hit"]} before mitigation.
               <% else %>
                 <span class="sequence">{row.title}</span>
-                {row.inputs["attack_ms"]} ms per attack
+                {row.inputs["attack_ms"]} ms {if row[:weapon_interval], do: "base weapon interval", else: "per attack"}
+                <span :if={row[:kind] == :thunder}> · Charged slams {row.charged}</span>
+                <span :if={row[:paid_life] && row.paid_life > 0}> · Lowest Life after costs {row.minimum_life}</span>
                 <span :if={row.first_burst}> · Burst at {amount(row.first_burst / 1000)} s</span>
                 <span :if={row.peak && row.peak > 0}> · Peak Decay {row.peak}</span>
                 <span :if={row.wait > 0}> · {amount(row.wait / 1000)} s waiting</span>
@@ -358,6 +366,8 @@ defmodule YapWeb.ExploreLive.Estimates do
   defp hand_name(:off), do: "Off hand"
 
   def amount(nil), do: "—"
+  def amount(:unmeasured), do: "Unmeasured"
+  def amount({:range, lo, hi}), do: "#{amount(lo)}–#{amount(hi)}"
   def amount({value, status}), do: "#{amount(value)} #{status}"
   def amount(n) when is_integer(n), do: Integer.to_string(n)
   def amount(n) when n > 0 and n < 0.01, do: "<0.01"
@@ -372,17 +382,26 @@ defmodule YapWeb.ExploreLive.Estimates do
           {key, scenario} <- [opening: "opening", repeat: "repeat", necrotic_only: "only Necrotic Poison present · new"],
           do: {{side, part, key}, "#{hand_name(side)} · #{label} · #{scenario} poison/s"}
 
+    ranges = for type <- WeaponDamage.types(), do: {{:companion, type}, "Companion attacks · added #{type}"}
+
     entries =
       @ratings ++
+        [companion_average: "Companion attacks · average added damage"] ++
+        ranges ++
         [duration: "Poison duration (s)", limit: "Stab poison limit", burst_limit: "Burst poison limit"] ++ labels
 
     for {key, label} <- entries,
         {old, next} <- List.wrap(deltas[key]),
         amount(old) != amount(next),
         not duplicate?(key, deltas) do
-      {label, amount(old), amount(next)}
+      {label, change_amount(key, old, deltas, 0), change_amount(key, next, deltas, 1)}
     end
   end
+
+  defp change_amount({:companion, _}, nil, %{companion_average: change}, side)
+       when elem(change, side) == :unmeasured, do: amount(:unmeasured)
+
+  defp change_amount(_, value, _, _), do: amount(value)
 
   defp duplicate?({side, part, scenario} = key, deltas) when scenario != :opening,
     do: deltas[key] == deltas[{side, part, :opening}]

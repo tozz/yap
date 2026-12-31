@@ -1571,6 +1571,262 @@ defmodule Yap.Calculations.InteractionsTest do
     refute without_setup && without_setup.fight
   end
 
+  @staff "base:Metadata/Items/Weapons/TwoHandWeapons/Staves/FourQuarterstaff1"
+  @steps ~w(SkillGemTempestFlurry SkillGemSiphoningStrike SkillGemFallingThunder)
+  @charge %{effect: :lead, order: @steps, skills: Enum.reverse(@steps), spirit: 60, extra: []}
+  @steady %{"recovery" => "999", "weapon_ms" => "700"}
+
+  defp thunder(rows \\ Enum.map(@steps, &row/1), keys \\ [], items \\ %{}) do
+    staff = Map.put(item(@staff), "damage", %{"physical" => %{"min" => 100, "max" => 100}})
+    prepare(rows, Map.put_new(items, "main1", staff), keys)
+  end
+
+  test "measured bows use passive speed once and an entered interval stays measured" do
+    bow = item("base:Metadata/Items/Weapons/TwoHandWeapons/Bows/FourBow1")
+    slots = %{"main1" => Map.put(bow, "damage", %{"physical" => %{"min" => 40, "max" => 80}})}
+
+    for key <- ~w(SkillGemLightningArrow SkillGemIceShot) do
+      focus = %{effect: :lead, skills: [key], spirit: 60, extra: []}
+
+      play = fn ids, params ->
+        input = prepare([row(key)], slots, ids)
+        run(input, :boss, Map.put(params, "recovery", "999"), fight: focus).fight.normal
+      end
+
+      base = play.([], %{})
+      fast = play.(~w(53280 65228 42459), %{})
+      assert base.attacks == 60
+      assert fast.attacks > base.attacks
+      assert fast.damage > base.damage
+      assert play.(~w(53280 65228 42459), %{"action_ms" => "500"}) == base
+
+      pending = prepare([row(key)], Map.put(slots, "gloves", item("unique:97")))
+      automatic = run(pending, :boss, %{"recovery" => "999"}, fight: focus)
+      refute automatic.fight.normal[:damage]
+      refute Yap.Calculations.Fight.quality(automatic)
+      measured = run(pending, :boss, %{"recovery" => "999", "action_ms" => "475"}, fight: focus)
+      assert measured.fight.normal.attacks == 63
+      assert measured.fight.normal.damage > base.damage
+      assert Yap.Calculations.Fight.quality(measured)
+    end
+  end
+
+  test "Falling Thunder pays four Flurry uses and consumes a live Shock on the same enemy" do
+    fight = run(thunder(), :boss, @steady, fight: @charge).fight
+    assert %{metric: :attack, mechanic: :thunder, normal: normal, conservative: missed} = fight
+    # 140% of weapon speed. The third and fourth uses have distinct penalties.
+    assert normal.first_ms == 500 + 500 + 769 + 909 + 700 + 1167
+    assert normal.charges == normal.slams and normal.slams == normal.count
+    assert normal.actions == normal.slams * 6 + 4
+    assert normal.spent.mana == normal.slams * (4 * 37 + 47 + 76) + 4 * 37
+    assert missed.charges == 0 and missed.count == 0 and missed.slams == normal.slams
+    assert missed.spent == normal.spent and missed.damage > 0
+    assert_in_delta normal.damage - missed.damage, normal.slams * (724 + 437 * 3 - 437), 0.001
+    assert normal.opening_damage == 5 * 140 + 452
+    assert fight.other.normal.count < normal.count
+    assert fight.other.normal.slams == normal.slams
+
+    expired = run(thunder(), :boss, Map.put(@steady, "shock_ms", "700"), fight: @charge)
+    assert expired.fight.normal == missed
+    assert run(thunder(), :boss, Map.put(@steady, "shock_ms", "701"), fight: @charge).fight.normal == normal
+    poor = run(thunder(), :boss, %{"mana" => "100", "recovery" => "0"}, fight: @charge)
+    assert poor.fight.normal.count == 0 and poor.fight.normal.spent.mana == 0
+  end
+
+  test "the lightning cluster wins only when the character can afford its attacks" do
+    staff = Map.put(item(@staff), "damage", %{"physical" => %{"min" => 100, "max" => 100}})
+    rows = Enum.map(@steps, &row/1)
+    lightning = prepare(rows, %{"main1" => staff}, ~w(11736 18651 26905 63863 8821))
+    efficient = prepare(rows, %{"main1" => staff}, ~w(29408 31888 34300))
+
+    compare = fn recovery ->
+      params = %{"mana" => "415", "recovery" => recovery, "weapon_ms" => "700"}
+      for input <- [lightning, efficient], do: run(input, :boss, params, fight: @charge).fight.normal
+    end
+
+    [damage, cost] = compare.("0")
+    assert damage.count == 1 and cost.count == 2
+    assert damage.opening_damage > cost.opening_damage and damage.sustained < cost.sustained
+    assert damage.waits == 0 and damage.mana_shortfall_ms > 0
+    {:ok, %{"gems" => gems}} = Gems.fetch(lightning.scaling_revision)
+    ctx = Interactions.Context.build(lightning, Calculations.evaluate(lightning), rows, gems, scenario: :boss)
+    dry = run(lightning, :boss, %{"mana" => "415", "recovery" => "0", "weapon_ms" => "700"}, fight: @charge)
+    assert Calculations.Combat.Passives.generated(ctx, dry).mana_cost_efficiency > 0
+    [damage, cost] = compare.("150")
+    assert damage.mana_shortfall_ms == 0
+    assert damage.count == cost.count and damage.count == 6
+    assert damage.sustained > cost.sustained
+  end
+
+  test "a charged hit can cross a pack boundary, but cannot spend an expired charge" do
+    fight = run(thunder(), :packs, Map.put(@steady, "weapon_ms", "550"), fight: @charge).fight
+    assert fight.normal.first_ms in 3001..4500
+    assert fight.normal.charges >= fight.normal.count
+    slow = run(thunder(), :boss, %{"mana" => "205", "recovery" => "3"}, fight: @charge)
+    assert slow.fight.normal.charges == 1
+    assert slow.fight.normal.slams == 1
+    assert slow.fight.normal.count == 0
+    extended = thunder(Enum.map(@steps, &row/1), ~w(40480))
+    live = run(extended, :boss, %{"mana" => "205", "recovery" => "3"}, fight: @charge)
+    assert live.fight.normal.count == live.fight.normal.charges and live.fight.normal.count == 1
+    assert live.fight.normal.spent == slow.fight.normal.spent
+    assert live.fight.normal.first_ms > 15_000
+  end
+
+  test "quarterstaff branches change speed, damage, effective charges and actual Mana recovery independently" do
+    compare = fn keys, params ->
+      input = thunder(Enum.map(@steps, &row/1), keys)
+      run(input, :boss, Map.merge(@steady, params), fight: @charge).fight.normal
+    end
+
+    plain = compare.([], %{})
+    faster = compare.(~w(4536 11598 44516 37514), %{})
+    assert faster.first_ms < plain.first_ms
+    assert faster.count > plain.count
+    heavy = compare.(~w(52392 30636), %{})
+    assert heavy.first_ms > plain.first_ms
+    assert_in_delta heavy.opening_damage, plain.opening_damage * 1.5, 0.001
+
+    extra = compare.(~w(9444), %{})
+    assert extra.count == plain.count and extra.charges == plain.charges
+    assert_in_delta extra.damage - plain.damage, plain.count * 437, 0.001
+    dry = %{"mana" => "530", "recovery" => "0"}
+    assert compare.([], dry).count == 1
+    assert compare.(~w(58198), dry).count == 2
+    assert compare.(~w(58198), Map.put(dry, "shock_ms", "0")).slams == 1
+    assert compare.(~w(58198 9444), %{dry | "mana" => "520"}).count == 1
+  end
+
+  test "the finisher must actually be able to Shock with the active equipment and Ascendancy" do
+    rows = Enum.map(@steps, &row/1)
+
+    for {keys, items} <- [
+          {~w(9029), %{}},
+          {[], %{"ring1" => item("unique:168")}},
+          {[], %{"ring1" => item("unique:171")}}
+        ] do
+      normal = run(thunder(rows, keys, items), :boss, @steady, fight: @charge).fight.normal
+      assert normal.charges == 0 and normal.slams > 0
+    end
+
+    shaper = thunder(rows, ~w(39640), %{"ring1" => item("unique:168")})
+    empowered = run(shaper, :boss, @steady, fight: @charge).fight.normal
+    assert empowered.charges > 0
+    refute empowered[:damage]
+  end
+
+  test "a fixed Fire quarterstaff uses its base interval and cannot invent Physical damage for Shock" do
+    fire = %{"fire" => %{"min" => 25, "max" => 40}}
+    physical = %{"physical" => %{"min" => 100, "max" => 100}}
+
+    play = fn ranges ->
+      staff = Map.put(item("unique:204"), "damage", ranges)
+      boots = item("base:Metadata/Items/Armours/Boots/FourBootsInt1", %{"dex" => 10})
+      slots = %{"main1" => staff, "boots" => boots}
+      input = thunder(Enum.map(@steps, &row/1), [], slots)
+      run(input, :boss, %{"recovery" => "999"}, fight: @charge)
+    end
+
+    for ranges <- [physical, Map.merge(fire, physical)] do
+      invalid = play.(ranges)
+      assert invalid.fight.normal.charges == 0
+      refute invalid.fight.normal[:damage]
+      refute Yap.Calculations.Fight.quality(invalid)
+    end
+
+    valid = play.(fire)
+    assert valid.fight.normal.charges == 0
+    assert is_number(valid.fight.normal.damage)
+    assert valid.fight.assumptions.weapon_ms == 769
+  end
+
+  test "a conditional Shock restriction cannot prove charged damage until requirements are known" do
+    rows = Enum.map(@steps, &row/1)
+    held = thunder(rows, [], %{"helmet" => item("unique:76")})
+    assert "helmet" in Calculations.evaluate(held).coverage.conditional
+    result = run(held, :boss, @steady, fight: @charge)
+    assert result.fight.normal.charges == 0
+    refute Yap.Calculations.Fight.quality(result)
+
+    active = put_in(held.equipment.items["main1"].values, %{dex: 25, int: 25})
+    blocked = run(active, :boss, @steady, fight: @charge)
+    assert blocked.fight.normal.charges == 0
+    assert is_number(blocked.fight.normal.damage)
+  end
+
+  test "project a quarterstaff's fixed implicit once and withhold a changed implicit" do
+    id = String.replace_suffix(@staff, "1", "4")
+    plain = thunder(Enum.map(@steps, &row/1), ~w(58397 39567), %{"main1" => item(id)})
+    "base:" <> key = id
+    props = plain.gear["bases"][key]["properties"]
+    average = (props["physical_damage_min"] + props["physical_damage_max"]) / 2
+    focus = Map.put(@charge, :project_weapon, true)
+    expected = run(thunder(), :boss, @steady, fight: @charge).fight.normal
+    white = run(plain, :boss, @steady, fight: focus).fight.normal
+    assert_in_delta white.damage, (average + 18) / 100 * expected.damage, 0.001
+    edited = put_in(plain.gear["mods"]["QuarterstaffImplicitBaseLightningDamage1"]["stats"], [])
+    refute run(edited, :boss, @steady, fight: focus).fight.normal[:damage]
+    copy = Map.put(item(id), "damage", %{"lightning" => %{"min" => 100, "max" => 100}})
+    measured = thunder(Enum.map(@steps, &row/1), ~w(58397 39567), %{"main1" => copy})
+    assert_in_delta run(measured, :boss, @steady, fight: focus).fight.normal.damage, expected.damage, 0.001
+  end
+
+  test "separate payment supports from a link which disables the charged projectile" do
+    [a, b, c] = @steps
+    plain = run(thunder(), :boss, @steady, fight: @charge).fight.normal
+
+    for id <- ~w(SupportGemInspiration SupportGemInspirationTwo) do
+      cheaper = thunder([row(a, [id]), row(b), row(c)])
+      result = run(cheaper, :boss, @steady, fight: @charge).fight.normal
+      assert result.spent.mana < plain.spent.mana
+      assert result.damage == plain.damage
+    end
+
+    for id <- ~w(SupportGemPursuit SupportGemRetreat) do
+      changed = thunder([row(a), row(b), row(c, [id])])
+      result = run(changed, :boss, @steady, fight: @charge).fight.normal
+      refute result[:damage]
+      assert result.count == 0
+    end
+  end
+
+  test "only an explicit target can project a plain weapon and no unknown links can rank its damage" do
+    blank = prepare(Enum.map(@steps, &row/1), %{"main1" => item(@staff)})
+    owned = run(blank, :boss, @steady, fight: @charge)
+    refute owned.fight.normal[:damage]
+    refute Yap.Calculations.Fight.quality(owned)
+    target = run(blank, :boss, @steady, fight: Map.put(@charge, :project_weapon, true))
+    assert target.fight.normal.basis == :base
+    assert Yap.Calculations.Fight.quality(target)
+    measured = run(thunder(), :boss, @steady, fight: @charge)
+    assert measured.fight.normal.basis == :weapon
+    assert_in_delta target.fight.normal.damage, 0.095 * measured.fight.normal.damage, 0.001
+    refute Yap.Calculations.Fight.preserves?(target, measured)
+    [a, b, c] = @steps
+    altered = thunder([row(a), row(b), row(c, ["SupportGemBrutality"])])
+    refute Yap.Calculations.Fight.quality(run(altered, :boss, @steady, fight: @charge))
+  end
+
+  test "a held quarterstaff cannot be used to compare either a target or an owned copy" do
+    "base:" <> key = @staff
+
+    for input <- [thunder(), prepare(Enum.map(@steps, &row/1), %{"main1" => item(@staff)})] do
+      review = %{
+        approved: true,
+        patch: input.gear["patch"],
+        gear: input.gear["revision"],
+        weapons: MapSet.new([key]),
+        passives: MapSet.new(),
+        daggers: MapSet.new()
+      }
+
+      held = %{input | gear: Map.put(input.gear, :review, review)}
+      result = run(held, :boss, @steady, fight: Map.put(@charge, :project_weapon, true))
+      refute Yap.Calculations.Fight.quality(result)
+      refute result.fight && result.fight.normal[:damage]
+    end
+  end
+
   test "the paid attack clock needs measured weapon damage before comparing a version" do
     lead = "SkillGemViperStrike"
     focus = %{effect: :lead, skills: [lead], extra: [], spirit: 60}

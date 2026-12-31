@@ -180,14 +180,15 @@ defmodule Yap.Calculations.Travel do
   end
 
   defp loadout(%{skills: []} = input, passives, :weighted) do
-    {totals, _, issues} = Requirements.activate(input, passives)
-    {issues, 0, 0, Requirements.shortfalls(input, totals, issues), nil}
+    result = Requirements.fit(input, passives)
+    {result.issues, 0, 0, Requirements.shortfalls(input, result), nil}
   end
 
   defp loadout(input, passives, :weighted) do
-    {totals, active, issues, provisional} = Requirements.equip(input, passives)
-    missing = Report.missing_weapons(input, active, totals, Map.drop(active, provisional))
-    {issues, missing, 0, Requirements.shortfalls(input, totals, issues), nil}
+    result = Requirements.assess(input, passives)
+    verified = Map.drop(result.active, result.provisional)
+    missing = Report.missing_weapons(input, result.active, result.totals, verified)
+    {result.issues, missing, 0, Requirements.shortfalls(input, result), nil}
   end
 
   # Wearing an item and verifying all its prerequisites can require
@@ -197,8 +198,8 @@ defmodule Yap.Calculations.Travel do
     result = Requirements.assess(input, passives)
     verified = Map.drop(result.active, result.provisional)
     missing = Report.missing_weapons(input, result.active, result.totals, verified)
-    fit = Requirements.shortfalls(input, result.totals, result.issues)
-    confirm = Requirements.shortfalls(input, result.verified_totals, result.dependencies)
+    fit = Requirements.shortfalls(input, result)
+    confirm = Requirements.shortfalls(input, result.verified_totals, result.dependencies, result.verified_checks)
     uncertain = Enum.count(result.provisional, &(not Rules.transformed?(&1, passives)))
     selected = if mode != :verify, do: {mode, input, result}
     {result.issues, missing, uncertain, fit ++ confirm, selected}

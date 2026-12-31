@@ -447,6 +447,8 @@ defmodule YapWeb.CharacterLive do
         "form" => draft.form || "",
         "damage" => draft.damage || "",
         "scenario" => to_string(draft.scenario),
+        "mana" => draft.mana,
+        "recovery" => draft.recovery,
         "squire_skill" => draft.squire_skill || "",
         "ritual_unlocked" => draft.ritual_unlocked,
         "level" => draft.level,
@@ -528,6 +530,7 @@ defmodule YapWeb.CharacterLive do
   defp reset_results(socket) do
     assign(socket,
       selected: nil,
+      exchange: nil,
       picked: false,
       report: nil,
       resume: nil,
@@ -712,6 +715,16 @@ defmodule YapWeb.CharacterLive do
     report = job |> Map.take([:status, :elapsed, :progress, :reason]) |> Map.put(:finishable, Job.finishable?(job))
     socket = assign(socket, report: report)
 
+    # A rejected challenger can provide the first useful comparison
+    # without changing the displayed choice. Keep the existing tree
+    # ticket, inspection and edited Combat assumptions intact.
+    socket =
+      if s.selected && is_nil(s.exchange) && report.progress.exchanges[s.selected.plan["id"]] do
+        assign(socket, exchange: Options.exchange(context(socket), report, s.selected))
+      else
+        socket
+      end
+
     case job.result do
       nil -> socket
       result -> show_choices(socket, result, job.kept)
@@ -792,6 +805,7 @@ defmodule YapWeb.CharacterLive do
       progression: false,
       stage_edits: Map.put_new(socket.assigns.stage_edits, choice.plan["id"], %{name: choice.plan["name"]}),
       branch_tips: direction.branch_tips,
+      exchange: Options.exchange(ctx, socket.assigns.report, choice),
       references: direction.references,
       ticket: Ecto.UUID.generate(),
       targets: Options.targets(ctx, choice),

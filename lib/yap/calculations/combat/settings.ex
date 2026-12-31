@@ -3,7 +3,7 @@ defmodule Yap.Calculations.Combat.Settings do
   Only fields meaningful for this comparison are interpreted. Conditions
   are shared between the two runs. Socket choices may differ between sets.
   """
-  alias Yap.Calculations.Combat.{Damage, Pool}
+  alias Yap.Calculations.Combat.{Damage, Pool, Thunder}
   alias Yap.Calculations.Interactions.Context
 
   @encounters [{"Boss without adds", "boss"}, {"Fresh pack targets", "packs"}]
@@ -73,6 +73,7 @@ defmodule Yap.Calculations.Combat.Settings do
     attacks? = Enum.any?(attacks, & &1.row)
     decay = :decay in roles
     vortex = :vortex in roles
+    lead = if left.row, do: left, else: right
     allies = Enum.any?(attacks, &(&1.allies != []))
     used = Enum.map(attacks, & &1.ctx)
     ghost = Enum.any?(used, & &1.skills["GhostDancePlayer"])
@@ -105,21 +106,15 @@ defmodule Yap.Calculations.Combat.Settings do
       {ghost, [n(:shrouds, "Starting Ghost Shrouds", 0, 0..3, :defence)]},
       {attacks?,
        [
-         n(:attack_ms, "Milliseconds per attack", 500, interval, :play),
+         timing(:attack_ms, lead, interval),
          n(:target_armour, "Enemy armour", 0, 0..1_000_000, :enemy),
          n(:target_elemental, "Enemy elemental resistance (%)", 0, -200..90, :enemy),
          n(:target_chaos, "Enemy chaos resistance (%)", 0, -200..90, :enemy)
        ]},
-      {not shared? && left.row && right.row,
-       [
-         Map.put(
-           n(:other_ms, "Right · ms per attack (0 to match)", 0, 0..interval.last, :play),
-           :minimum,
-           interval.first
-         )
-       ]},
-      {not shared? and left.mechanic in [:decay, :vortex], [strategy(:strategy, "Left · actions")]},
-      {not shared? and right.mechanic in [:decay, :vortex], [strategy(:other_strategy, "Right · actions")]},
+      {not shared? && left.row && right.row, [timing(:other_ms, right, interval, left)]},
+      {:thunder in roles, [n(:shock_ms, "Shock duration on the final strike (0 if it fails)", 8000, 0..30_000, :play)]},
+      {not shared? and left.mechanic in [:decay, :vortex, :thunder], [strategy(:strategy, "Left · actions")]},
+      {not shared? and right.mechanic in [:decay, :vortex, :thunder], [strategy(:other_strategy, "Right · actions")]},
       {left.repeat?, [n(:contacts, contacts, 1, 0..50, :play)]},
       {not shared? and right.repeat?, [n(:other_contacts, "Right · hits per multi-hit attack", 1, 0..50, :play)]},
       {refreshable?(left), [rhythm(:rhythm, if(shared?, do: "Stab timing", else: "Left · stab timing"))]},
@@ -168,7 +163,31 @@ defmodule Yap.Calculations.Combat.Settings do
       {not shared? and observable?(right), [n(:hit_right, "Right · observed damage per hit", 0, 0..99_999_999, :play)]}
     ]
 
-    for {show, fields} <- controls, show, field <- fields, do: Map.put(field, :help, help(field.key, chaos))
+    for {show, fields} <- controls, show, field <- fields, do: Map.put_new(field, :help, help(field.key, chaos))
+  end
+
+  defp timing(key, attack, interval, left \\ nil) do
+    weapon = attack.mechanic in [:thunder, :slam]
+    distinct = left && (weapon or left.mechanic in [:thunder, :slam])
+
+    cond do
+      weapon ->
+        prefix = if key == :other_ms, do: "Right · ", else: ""
+
+        n(key, prefix <> "Base weapon interval (ms)", Thunder.interval(attack.ctx), interval, :play)
+        |> Map.put(:help, "Use the weapon’s own attack interval. Skill and character speed apply separately.")
+
+      distinct ->
+        n(key, "Right · ms per attack", 500, interval, :play)
+        |> Map.put(:help, help(:attack_ms, false))
+
+      key == :other_ms ->
+        n(key, "Right · ms per attack (0 to match)", 0, 0..interval.last, :play)
+        |> Map.put(:minimum, interval.first)
+
+      true ->
+        n(key, "Milliseconds per attack", 500, interval, :play)
+    end
   end
 
   def refreshable?(%{mechanic: :viper, ctx: %{report: %{viper: %{status: :calculated, limit: 1} = viper}}} = attack) do
@@ -242,7 +261,10 @@ defmodule Yap.Calculations.Combat.Settings do
   end
 
   defp observable?(%{row: nil}), do: false
+  defp observable?(%{mechanic: type}) when type in [:thunder, :slam], do: false
   defp observable?(%{row: row}), do: row.main["id"] != "ViperStrikePlayer"
+
+  defp help(:shock_ms, _), do: "Milliseconds. Siphoning Strike must hit the same enemy before Shock ends."
 
   defp help(key, _) when key in [:contacts, :other_contacts],
     do: "Use observed hits on one enemy. Exclude Shades and missed knives."
@@ -309,13 +331,17 @@ defmodule Yap.Calculations.Combat.Settings do
     if List.keymember?(opts, choice, 1), do: choice
   end
 
+  # Switching from a shared interval to a pair of different measurements
+  # can restore a saved "same as left". Start with the right weapon instead.
+  defp parse_field(%{key: :other_ms, min: min, value: default}, token) when min > 0 and token in ["0", ""], do: default
+
   defp parse_field(%{key: key}, "")
        when key in [:hit_left, :hit_right, :other_ms, :ally, :other_ally, :clone, :other_clone], do: 0
 
   defp parse_field(field, value) when is_binary(value) and byte_size(value) <= 9 do
     case Integer.parse(value) do
       {n, ""} when n >= field.min and n <= field.max ->
-        if field.key != :other_ms or n == 0 or n >= field.minimum, do: n
+        if n == 0 or n >= Map.get(field, :minimum, field.min), do: n
 
       _ ->
         nil

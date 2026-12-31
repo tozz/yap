@@ -36,7 +36,7 @@ defmodule Yap.Explore.CharacterPlan.Style do
     "ranged" => ~w(bow crossbow spear dagger talisman mace),
     "area" => ~w(dagger sword mace quarterstaff talisman spear bow crossbow),
     "caster" => ~w(wand staff sceptre dagger talisman),
-    "summons" => ~w(sceptre wand staff spear bow sword),
+    "summons" => ~w(sceptre wand staff spear bow sword mace dagger),
     "totems" => ~w(mace crossbow spear quarterstaff wand staff),
     "traps" => ~w(traps),
     "hybrid" => ~w(dagger spear talisman bow crossbow sword mace quarterstaff wand staff sceptre)

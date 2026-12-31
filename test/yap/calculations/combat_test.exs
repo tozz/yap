@@ -122,6 +122,31 @@ defmodule Yap.Calculations.CombatTest do
     assert defence(%{shield | totals: %{no_mana: 1}}, settings).diverted == 0
   end
 
+  test "an incoming hit can prevent Siphoning Strike from funding the next charge refund" do
+    shield = sample(%{life: 10000}, %{"keystone_mana_shield" => 1})
+    settings = %{mana: 500, regen: 300, hit: 500, interval: 3, resources: "limited"}
+
+    cycle = fn offset, refund ->
+      for {phase, ms, cost} <- [{0, 0, 37}, {1, 561, 37}, {2, 1122, 37}, {3, 1985, 37}, {4, 3004, 47}, {5, 3789, 76}] do
+        %{
+          phase: phase,
+          start: ms + offset,
+          cost: %{mana: cost, life: 0},
+          recover_mana: if(phase == 5, do: refund, else: 0)
+        }
+      end
+    end
+
+    plain = defence(shield, settings, cycle.(0, 0))
+    interrupted = defence(shield, settings, cycle.(0, 3))
+    assert interrupted.warning == 3004
+    assert interrupted.diverted == plain.diverted
+    # A fresh paid sequence may still earn its own refund.
+    next = defence(shield, settings, cycle.(0, 3) ++ cycle.(6700, 3))
+    without = defence(shield, settings, cycle.(0, 0) ++ cycle.(6700, 0))
+    assert_in_delta next.diverted - without.diverted, 15, 0.001
+  end
+
   test "recovery is capped per interval and does not continue after a lethal hit" do
     ctx = sample(%{shield: 800})
     assert defence(ctx, %{interval: 4}).recharge == 0

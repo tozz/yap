@@ -4,10 +4,10 @@ defmodule Yap.Calculations.Fight.Attack do
   Only quote damage when the hit and its supports have a complete model.
   Other active skills, conditional procs and allies are outside this run.
   """
-  alias Yap.Calculations.Combat.{Attack, Damage, Output, Settings, Timeline}
+  alias Yap.Calculations.Combat.{Attack, Damage, Output, Settings, Thunder, Timeline}
   alias Yap.Calculations.Fight.Clock
 
-  def prepare(ctx, key, values) do
+  def prepare(ctx, key, values, focus \\ %{}) do
     with %{row: %{} = row} = selected <- Attack.select(ctx, key),
          fields = Settings.fields(selected, selected, true),
          {:ok, defaults} <- Settings.parse(fields, %{}),
@@ -15,20 +15,23 @@ defmodule Yap.Calculations.Fight.Attack do
            Map.merge(defaults, %{
              scenario: to_string(ctx.scenario),
              resources: "limited",
-             attack_ms: values.action_ms,
-             placement: values.action_ms
+             attack_ms: values[:weapon_ms] || values.action_ms,
+             assumed_speed: values[:assumed_speed] == true,
+             shock_ms: values[:shock_ms] || 0,
+             project_weapon: focus[:project_weapon] == true
            }),
-         %{cost: %{} = cost} = attack <- Attack.configure(selected, options, :full),
+         mode = if(selected.mechanic == :thunder and not Thunder.sequence?(focus[:order]), do: :plain, else: :full),
+         %{cost: %{} = cost} = attack <- Attack.configure(selected, options, mode),
          %{} = action <- Clock.manual(ctx, %{row | rank: attack.rank}, values),
          true <- cost == action.cost,
          damage = Damage.prepare(attack, options),
          true <- attack.mechanic not in [:vortex, :decay] or (attack.use? and is_map(attack.setup)) do
       %{
-        label: row.name,
+        label: if(damage[:thunder], do: "Tempest Flurry → Siphoning Strike → Falling Thunder", else: row.name),
         metric: :attack,
-        mechanic: attack.mechanic,
-        stress: "An extra 250 ms between attacks.",
-        unit: unit(attack.mechanic),
+        mechanic: if(attack.mechanic == :thunder and mode == :plain, do: :slam, else: attack.mechanic),
+        stress: if(damage[:thunder], do: "The final strike fails to Shock.", else: "An extra 250 ms between attacks."),
+        unit: if(damage[:thunder], do: :charged, else: unit(attack.mechanic)),
         condition: limit(attack, damage, options),
         attack: attack,
         damage: damage,
@@ -43,7 +46,42 @@ defmodule Yap.Calculations.Fight.Attack do
   defp unit(:vortex), do: :copy
   defp unit(_), do: :attack
 
+  defp limit(%{mechanic: type} = attack, damage, _) when type in [:thunder, :slam] do
+    hand = attack.ctx.items["main" <> attack.ctx.input.weapon_set]
+
+    source =
+      case damage.model do
+        :base -> "Projected from an unmodified #{hand.name}. "
+        :weapon -> "Uses displayed quarterstaff damage. "
+        _ -> "Add displayed quarterstaff damage to measure hits. "
+      end
+
+    cycle =
+      case damage.thunder do
+        nil ->
+          "One uncharged cone per slam. "
+
+        %{shock: 0} ->
+          "Four uninterrupted Flurry uses. Without Shock, Siphoning Strike grants no charge. Count one uncharged cone. "
+
+        %{shock: duration, charge_ms: charge} ->
+          "Four uninterrupted Flurry uses. Assume the final hit Shocks for #{duration} ms. " <>
+            "Siphon the same enemy before it expires. Spend the charge within #{charge / 1000} s. " <>
+            "Count one shockwave on consumption, then one charged projectile or the uncharged cone. "
+      end
+
+    (damage.reason || source) <>
+      " " <> cycle <> "No enemy mitigation, critical hits, Rage, distance bonuses or random charge effects."
+  end
+
   defp limit(attack, damage, options) do
+    timing =
+      if options.assumed_speed do
+        "Check speed rolls or enter the measured attack time to compare damage. "
+      else
+        ""
+      end
+
     action =
       case attack.mechanic do
         :decay ->
@@ -60,21 +98,28 @@ defmodule Yap.Calculations.Fight.Attack do
 
     contacts = if damage.contacts == 1, do: "one contact", else: "#{damage.contacts} contacts"
 
-    action <>
+    timing <>
+      action <>
       "Player attacks only, with #{contacts} per attack and no enemy mitigation. Check other skills and allies separately."
   end
 
   def run(spec, clock, mode) do
-    attack = if mode == :stress, do: %{spec.attack | ms: spec.attack.ms + 250}, else: spec.attack
-    timeline = Timeline.run(attack, spec.damage, spec.options, clock)
-    out = Output.evaluate(attack, spec.damage, timeline, spec.options)
+    {attack, damage} =
+      case {mode, spec.unit} do
+        {:stress, :charged} -> {spec.attack, put_in(spec.damage, [:thunder, :shock], 0)}
+        {:stress, _} -> {%{spec.attack | ms: spec.attack.ms + 250}, spec.damage}
+        _ -> {spec.attack, spec.damage}
+      end
+
+    timeline = Timeline.run(attack, damage, spec.options, clock)
+    out = Output.evaluate(attack, damage, timeline, spec.options)
     spent = Map.merge(clock.spent, timeline.cost, fn _, n, m -> n + m end)
 
     final = %{
       clock
       | actions: clock.actions + out.actions,
         spent: spent,
-        opening: clock.opening || if(out.actions > 0, do: spec.label),
+        opening: clock.opening || if(out.actions > 0, do: List.first(String.split(spec.label, " → "))),
         waits: clock.waits + timeline.cost_wait,
         cooldown_wait: clock.cooldown_wait + timeline.cooldown_wait,
         stopped: limit_reason(attack, spec.damage, timeline)
@@ -85,18 +130,32 @@ defmodule Yap.Calculations.Fight.Attack do
         :burst -> %{count: out.bursts, first_ms: out.first_burst}
         :copy -> %{count: out.copies, first_ms: out.first_copy}
         :attack -> %{count: out.attacks, first_ms: out.first_attack}
+        :charged -> %{count: out.charged, first_ms: out.first_charged, slams: out.slams, charges: out.charges}
       end
 
     priced = is_nil(attack.blade_issue) and (is_nil(spec.damage.blades) or is_map(spec.damage.blades.cost))
 
     known =
-      priced and is_number(spec.damage.hit) and not Damage.uncertain?(attack.ctx) and not Damage.missing_rolls?(attack) and
+      priced and not spec.options.assumed_speed and is_number(spec.damage.hit) and not Damage.uncertain?(attack.ctx) and
+        not Damage.missing_rolls?(attack) and
         not spec.damage.unsupported_links and not out.blade_limit and
         not (out.blade_contacts > 0 and is_nil(out.blade_damage)) and
         not (is_map(spec.damage.viper) and spec.damage.viper.unverified > 0)
 
-    measured = if known, do: %{damage: out.total, opening_damage: out.opening, sustained: out.sustain}, else: %{}
-    {final, units |> Map.put(:attacks, out.attacks) |> Map.merge(measured)}
+    measured =
+      if known do
+        %{damage: out.total, opening_damage: out.opening, sustained: out.sustain, basis: damage.model}
+      else
+        %{}
+      end
+
+    resources = %{
+      attacks: out.attacks,
+      minimum_life: floor(timeline.minimum_life),
+      mana_shortfall_ms: timeline.mana_shortfall_ms
+    }
+
+    {final, units |> Map.merge(resources) |> Map.merge(measured)}
   end
 
   defp limit_reason(%{blade_issue: reason}, _, _) when is_binary(reason), do: reason

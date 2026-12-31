@@ -8,6 +8,9 @@ defmodule YapWeb.ExploreLive.FightReport do
   attr :references, :map, required: true
 
   def report(assigns) do
+    fight = assigns.fight
+    assigns = assign(assigns, :timing_only, fight.metric == :attack and not is_number(fight.normal[:damage]))
+
     ~H"""
     <section class="replay" id="fight-replay" aria-labelledby="fight-heading" aria-live="polite">
       <h3 id="fight-heading">{GameTips.inline(@fight.label, @references)} · 30 seconds</h3>
@@ -27,7 +30,7 @@ defmodule YapWeb.ExploreLive.FightReport do
                 {count(run.attacks, "player attack")}
               </span>
               <span :if={is_number(run[:damage])}>
-                First 3 s · {Context.number(run.opening_damage)} player damage.
+                {if run[:basis] == :base, do: "Projected · "} First 3 s · {Context.number(run.opening_damage)} player damage.
                 Average · {Context.number(run.sustained)}/s
               </span>
               <span :if={run.stopped} class="limit">{GameTips.inline(run.stopped, @references)}</span>
@@ -42,14 +45,26 @@ defmodule YapWeb.ExploreLive.FightReport do
         Open with {GameTips.inline(@fight.setup, @references)}. Its cost and cast time are included.
       </p>
       <p>{GameTips.inline(@fight.condition, @references)}</p>
-      <p :if={@fight.uncertain}>Check the unconfirmed reservations. This result cannot rank versions.</p>
-      <p :if={@fight.metric == :attack && !is_number(@fight.normal[:damage])}>
-        Only timing and costs are available. These attack counts cannot rank versions.
+      <p :if={@fight.spirit > 0 && @fight.spirit > @fight.assumptions.spirit}>
+        To try a different Spirit budget, change <strong>Available Spirit</strong> under Adjust assumptions.
+      </p>
+      <p :if={@fight.uncertain || @timing_only}>
+        {if @timing_only, do: "Only timing and costs are available. "}
+        {if @fight.uncertain, do: "Check the actual reservation costs in game. "} This result does not affect the order of the builds.
       </p>
       <details id="fight-costs" phx-mounted={JS.ignore_attributes("open")}>
         <summary>Time and resources</summary>
         <p>
-          {seconds(@fight.assumptions.action_ms)} per action before cooldowns and channels.
+          <%= cond do %>
+            <% @fight.assumptions[:weapon_ms] -> %>
+              Base weapon interval · {seconds(@fight.assumptions.weapon_ms)} before skill and attack speed modifiers.
+            <% @fight.metric == :attack -> %>
+              {seconds(@fight.assumptions.action_ms)} per attack before cooldowns and channels.
+              <span :if={@fight.mechanic == :vortex}>Allow {seconds(@fight.assumptions.placement)} to place a vortex.</span>
+            <% true -> %>
+              {seconds(@fight.assumptions.action_ms)} per action before cooldowns and channels.
+          <% end %>
+          <span :if={@fight.setup}>Opening cast · {seconds(@fight.assumptions[:cast_ms] || @fight.assumptions.action_ms)}.</span>
           <%= if @fight.assumptions[:swap_ms] do %>
             Allow {seconds(@fight.assumptions.swap_ms)} per swap. Both sets share the smaller pools and slower recovery.
           <% end %>
@@ -58,11 +73,13 @@ defmodule YapWeb.ExploreLive.FightReport do
           Start with {Context.number(@fight.pools.max_life)} Life and {Context.number(@fight.pools.max_mana)} Mana.
           Recover {Context.number(@fight.pools.life_rate)} Life and {Context.number(@fight.pools.mana_rate)} Mana per second.
           <%= if @fight.spirit > 0 do %>
-            Required Spirit · {@fight.spirit} of {@fight.assumptions.spirit} available.
+            Base reservations use {@fight.spirit} Spirit before efficiency and unknown costs.
+            The allowance is {@fight.assumptions.spirit}.
           <% end %>
         </p>
         <p :for={{label, run} <- [{"Your assumptions", @fight.normal}, {"Harder conditions", @fight.conservative}]}>
           <b>{label}</b> · {count(run.actions, "action")} · {Resources.describe(run.spent)} spent. {waiting(run)}
+          <span :if={run[:minimum_life] && run.spent.life > 0}>Lowest Life after costs · {run.minimum_life}</span>
         </p>
         <p>
           Incoming damage and healing from pickups are excluded. Changing assumptions only updates this preview.
@@ -80,6 +97,7 @@ defmodule YapWeb.ExploreLive.FightReport do
   def outcome(:follow_up, run), do: count(run.count, "possible follow-up")
   def outcome(:rotation, run), do: count(run.count, "paid sequence")
   def outcome(:attack, %{unit: :burst} = run), do: count(run.count, "possible burst")
+  def outcome(:attack, %{unit: :charged} = run), do: "#{run.count} charged of #{count(run[:slams] || 0, "slam")}"
   def outcome(:attack, %{unit: :copy, count: 1}), do: "1 possible projectile copy"
   def outcome(:attack, %{unit: :copy} = run), do: "#{run.count} possible projectile copies"
   def outcome(:attack, run), do: count(run.count, "attack")

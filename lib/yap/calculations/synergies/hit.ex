@@ -48,13 +48,30 @@ defmodule Yap.Calculations.Synergies.Hit do
   def rank(ranges, types), do: if(Enum.any?(types, &positive?(ranges, &1)), do: 2, else: 0)
 
   def ranges(nil), do: %{}
-  def ranges(%{cold_dagger: true} = item), do: elemental(item, "cold")
 
   def ranges(item) do
+    case fixed_element(item) do
+      nil -> item.damage
+      type -> elemental(item, type)
+    end
+  end
+
+  def fixed_element(%{cold_dagger: true}), do: "cold"
+
+  def fixed_element(%{flags: flags}) do
     cond do
-      :sentry in item.flags -> elemental(item, "fire")
-      :skysliver in item.flags -> elemental(item, "lightning")
-      true -> item.damage
+      :sentry in flags -> "fire"
+      :skysliver in flags -> "lightning"
+      true -> nil
+    end
+  end
+
+  # Type evidence can come from the weapon itself. A displayed range
+  # used for damage must also agree with that weapon's restrictions.
+  def consistent?(item, ranges) do
+    case fixed_element(item) do
+      nil -> true
+      type -> positive?(ranges, type) and not positive?(ranges, "physical")
     end
   end
 

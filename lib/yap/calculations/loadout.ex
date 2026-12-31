@@ -79,6 +79,7 @@ defmodule Yap.Calculations.Loadout do
 
   def payoff(:decay), do: "Build and consume Decay"
   def payoff(:vortex), do: "Blazing Vortex copies"
+  def payoff(:thunder), do: "Spend a Power Charge"
 
   defp chains(ctx, usable) do
     for kind <- [:decay, :vortex],

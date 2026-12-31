@@ -6,7 +6,7 @@ defmodule Yap.Calculations.Mechanics.Encounters do
   """
   alias Yap.Calculations.{Chains, Progression}
   alias Yap.Calculations.Chains.Mirage
-  alias Yap.Calculations.Mechanics.{Checks, CombatStats, Conversion, Facts, Knowledge, Values}
+  alias Yap.Calculations.Mechanics.{Checks, CombatStats, Conversion, Facts, Knowledge, Quarterstaff, Values}
   import Yap.Calculations.Mechanics.Values, only: [constant?: 3]
 
   @banners Checks.banners()
@@ -49,6 +49,14 @@ defmodule Yap.Calculations.Mechanics.Encounters do
 
   def socket(_, _, _), do: nil
 
+  @staff Quarterstaff.attacks()
+  defp attack(%{effect: effect} = base, main) when effect in @staff do
+    if Quarterstaff.reviewed?(main) do
+      extra = if effect == "FallingThunderPlayer", do: [], else: [:falling_thunder_sequence]
+      hit(base, main, extra)
+    end
+  end
+
   defp attack(base, main) do
     active = main["active_skill"]
     weapon = if base.effect in ["IceShotPlayer", "LightningArrowPlayer"], do: "Bow", else: "Dagger"
@@ -57,19 +65,24 @@ defmodule Yap.Calculations.Mechanics.Encounters do
     if active["weapon_restrictions"] == [weapon] and is_list(active["types"]) and "Attack" in active["types"] and
          "Hit" in active["types"] and
          conversion != :changed and Enum.all?(1..20, &is_integer(Values.damage_multiplier(main, &1))) do
-      damage = if conversion, do: %{conversion: Conversion.primary(main)}, else: %{}
-
-      Knowledge.profile(
-        %{
-          base
-          | subject: :weapon_hit,
-            operation: :scale,
-            damage: damage,
-            conditions: [:legal_socket, :weapon_requirements, :measured_weapon, :verified_links]
-        },
-        main
-      )
+      hit(base, main, [])
     end
+  end
+
+  defp hit(base, main, extra) do
+    conversion = Conversion.primary(main)
+    damage = if conversion, do: %{conversion: conversion}, else: %{}
+
+    Knowledge.profile(
+      %{
+        base
+        | subject: :weapon_hit,
+          operation: :scale,
+          damage: damage,
+          conditions: [:legal_socket, :weapon_requirements, :measured_weapon, :verified_links | extra]
+      },
+      main
+    )
   end
 
   defp fact(source, name, origin, id) do

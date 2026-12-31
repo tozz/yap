@@ -113,7 +113,7 @@ defmodule Yap.Calculations.Mechanics.Catalogue do
       original = Map.get(gear, :review, %{})
 
       {:ok,
-       Enum.reduce([:items, :passives, :daggers, :allocation], review, fn key, acc ->
+       Enum.reduce([:items, :passives, :daggers, :weapons, :allocation], review, fn key, acc ->
          Map.update!(acc, key, &MapSet.union(&1, Map.get(original, key, MapSet.new())))
        end)}
     else
@@ -272,7 +272,7 @@ defmodule Yap.Calculations.Mechanics.Catalogue do
 
         data =
           {Map.drop(item, ~w(art inventory_height inventory_width)), base["requirements"],
-           Map.take(scaling, grants ++ origins)}
+           Map.take(base || %{}, ~w(item_class tags properties implicits)), Map.take(scaling, grants ++ origins)}
 
         status =
           cond do
@@ -419,7 +419,7 @@ defmodule Yap.Calculations.Mechanics.Catalogue do
       cond do
         candidate ->
           scan
-          |> Validation.verify(tree, structural)
+          |> Validation.verify(tree, structural, gear)
           |> recheck_partners(tree, gems, scaling, socket, {partners, suggestions, suggested})
 
         Release.bundled?(pin) ->

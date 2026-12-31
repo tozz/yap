@@ -42,6 +42,8 @@ defmodule Yap.Explore.CharacterPlan.Candidates do
 
   # Keep each requested sequence. Different partners for another
   # required action are versions of that same sequence.
+  def focused_family(%{armament: _, mechanic: key}), do: {:companions, key}
+
   def focused_family(dir) do
     {dir[:sequence], dir.mechanic, dir[:grant], dir[:chain], Partnerships.core_skills(dir), dir.item}
   end
@@ -56,7 +58,7 @@ defmodule Yap.Explore.CharacterPlan.Candidates do
 
   defp evidence(dir) do
     cond do
-      dir[:discovery] || dir[:chain] -> 4
+      dir[:discovery] || dir[:chain] || dir[:armament] -> 4
       dir.mechanic || dir[:pair] || (dir[:sequence] && length(dir.skills) > 1) -> 3
       dir[:grant] || dir[:sequence] -> 2
       dir[:equipment_plan] || dir[:enabler] -> 1
@@ -111,6 +113,20 @@ defmodule Yap.Explore.CharacterPlan.Candidates do
         need -> [need]
       end)
     end
+  end
+
+  def companion_actions(%{draft: d} = ctx) do
+    pool = Style.index(ctx)
+    rules = criteria(d)
+    sockets = triggers(ctx)
+
+    for {key, %{reason: :lead, role: :damage} = skill} <- pool,
+        skill.minimum <= d.level and "Attack" in skill.tags and "Hit" in skill.tags,
+        Style.fits_weapon?(skill, d) do
+      {-coverage(sockets[key], rules), not skill.area, skill.minimum, key}
+    end
+    |> Enum.sort()
+    |> Enum.map(&elem(&1, 3))
   end
 
   # A companion does not have to dictate the player's attack. Look for
@@ -218,15 +234,28 @@ defmodule Yap.Explore.CharacterPlan.Candidates do
 
     natural = Enum.any?(dir.skills, &(@affinities[d.class] in (ctx.gems[&1]["groups"] || [])))
     blocked = Enum.any?(ids, &(&1 in d.availability.excluded))
-    drop = d.availability.mode == :ssf and (hints.missing_required or owned < length(ids))
+    missing = Enum.any?(ids, &(String.starts_with?(&1, "unique:") and not Map.has_key?(ctx.owned, &1)))
+    drop = d.availability.mode == :ssf and (hints.missing_required or missing)
 
     # A single requested skill is a starting point for a build. A
     # specified combination is stronger evidence of the intended play.
     # An optional player attack gives requested companions a way to use
     # the Ascendancy. A bare pair should not win solely for omitting it.
+    extra = dir.skills -- d.skills
+
     expanded =
-      length(d.skills) > 1 and dir.skills -- d.skills != [] and dir.mechanic not in [:two, :three] and
-        is_nil(dir[:companion_attack])
+      length(d.skills) > 1 and
+        case dir.mechanic do
+          key when key in [:two, :three] ->
+            # Keep a named companion and player action together without
+            # requiring another capture. If only companions were named,
+            # leave their mounted and dismounted attacks on equal terms.
+            Enum.any?(d.skills, &("Companion" not in (ctx.gems[&1]["tags"] || []))) and
+              Enum.any?(extra, &("Companion" in (ctx.gems[&1]["tags"] || [])))
+
+          _ ->
+            extra != [] and is_nil(dir[:companion_attack])
+        end
 
     spell = Map.get(hints.spells, List.first(dir.skills), 0)
     uses_weapon = Enum.any?(dir.skills, &MapSet.member?(hints.weapon_skills, &1))
@@ -239,8 +268,8 @@ defmodule Yap.Explore.CharacterPlan.Candidates do
     mount = if "SkillGemRhoaMount" in dir.skills, do: hints.mount[List.first(dir.skills)]
 
     rank =
-      {interest, evidence(dir) < 4, -(evidence(dir) + min(4, potential)), mount == :unavailable, not natural,
-       -evidence(dir), is_map_key(dir, :swap), length(ids), order}
+      {interest, evidence(dir) < 4, -(evidence(dir) + min(4, potential)), transfer(dir, dir[:armament]),
+       mount == :unavailable, not natural, -evidence(dir), is_map_key(dir, :swap), length(ids), order}
 
     %{
       direction: dir,
@@ -366,6 +395,18 @@ defmodule Yap.Explore.CharacterPlan.Candidates do
 
   defp version(entry), do: {entry.items, approach(entry)}
 
+  # A passive, an item and an unrestricted pair each change what the
+  # character has to invest. Compare those before variations in riding.
+  defp approach(%{direction: %{armament: arm, mechanic: mechanic}} = entry) do
+    access =
+      case entry do
+        %{choice: %{companion_damage: %{access: access}}} -> access
+        _ -> arm.permission && elem(arm.permission, 0)
+      end
+
+    {:companion_weapon, mechanic, access}
+  end
+
   defp approach(%{direction: dir} = entry) do
     # A sequence can supply a mechanic in more than one way. Keep a
     # different payoff (or a change of equipment in version/1) ahead
@@ -380,6 +421,12 @@ defmodule Yap.Explore.CharacterPlan.Candidates do
     {is_map_key(dir, :swap), interaction, entry.riding}
   end
 
+  defp transfer(%{armament: arm} = dir, %{average: n} = gain) do
+    {-n, dir.mechanic != :three, -Map.get(gain, :benefit, 0), match?({:passive, _}, arm.permission)}
+  end
+
+  defp transfer(_, _), do: {0, true, 0, true}
+
   def assess(entry, choice) do
     reasons = Enum.count(choice.branches, & &1.verified)
     full = choice.draft.ascendancy_points == choice.budget.ascendancy
@@ -390,7 +437,10 @@ defmodule Yap.Explore.CharacterPlan.Candidates do
     minimum = min(2, div(choice.draft.ascendancy_points, 2))
     material = full and reasons >= minimum and reasons > unsupported
     interest = {entry.interest, not material}
-    rank = {choice.optional, interest, -evidence(choice.direction), coverage, not is_nil(choice.swap), entry.rank}
+    benefit = transfer(choice.direction, Map.get(choice, :companion_damage))
+
+    rank =
+      {choice.optional, interest, -evidence(choice.direction), coverage, not is_nil(choice.swap), {benefit, entry.rank}}
 
     %{
       entry
@@ -406,8 +456,11 @@ defmodule Yap.Explore.CharacterPlan.Candidates do
   # A passive detour that improves the weighted stats must still support
   # the interactions for which the player chose this direction.
   def preserves?(best, choice) do
+    compatible?(best, choice) and Fight.preserves?(best.encounter, choice.encounter)
+  end
+
+  def compatible?(best, choice) do
     choice.budget.ascendancy >= best.budget.ascendancy and
-      Fight.preserves?(best.encounter, choice.encounter) and
       Enum.all?(best.branches, fn prior ->
         not prior.verified or Enum.any?(choice.branches, &(&1.key == prior.key and &1.verified))
       end)

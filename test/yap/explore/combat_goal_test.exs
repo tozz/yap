@@ -234,6 +234,129 @@ defmodule Yap.Explore.CombatGoalTest do
   end
 
   @settings %{primary: :combat, refunds: 3, minimum_life: nil, equipment: :owned}
+
+  defp staff(level, amount) do
+    item("base:Metadata/Items/Weapons/TwoHandWeapons/Staves/FourQuarterstaff#{level}")
+    |> Map.put("damage", %{"physical" => %{"min" => amount, "max" => amount}})
+  end
+
+  defp thunder_plan do
+    skills =
+      for name <- ~w(FallingThunder TempestFlurry SiphoningStrike),
+          do: %{"id" => "SkillGem" <> name, "set" => "all", "supports" => []}
+
+    %{shadow([]) | "skills" => skills}
+  end
+
+  test "Falling Thunder uses its own timing and does not inherit a measured hit profile", %{s: s} do
+    ws = workspace(s, thunder_plan()) |> equip(s, "main1", staff(1, 100))
+    ws = save(ws, s, %{"attack" => "SkillGemTempestFlurry", "attack_ms" => "1167", "hit_left" => "123"})
+    assert {:ok, _} = Explore.CombatProfile.fetch(ws, :current, "1")
+    measured = put_in(ws.goals.data["combat"]["current/1"]["inputs"]["attack"], "SkillGemFallingThunder")
+    assert :changed = Explore.CombatProfile.fetch(measured, :current, "1")
+    assert {:error, :combat_changed} = CombatGoal.prepare(measured, :current, "1")
+
+    params = %{"attack" => "SkillGemFallingThunder", "attack_ms" => "700", "shock_ms" => "0", "goal" => "opening"}
+    ws = save(ws, s, params)
+    assert {:ok, spec} = CombatGoal.prepare(ws, :current, "1")
+    assert spec.baseline.kind == :direct
+    assert spec.inputs["attack_ms"] == "700"
+    assert {:ok, report} = Explore.combat(s, ws, :current, "1", :equipped, params)
+    assert report.right.output.charged == 0
+    refute report.right.accountable
+    refute report.summary =~ "Build and spend Power Charges"
+    assert Objective.valid_weights?(Explore.CombatSearch.improvement(spec, %Objective{}).weights)
+  end
+
+  test "fewer actions below the damage floor cannot crowd out a valid same-cost passive swap" do
+    baseline = %{goal: "simple", sustain: 32}
+
+    candidates =
+      for {actions, index} <- Enum.with_index([30, 30, 30, 30, 31]) do
+        eligible = CombatGoal.eligible?(baseline, %{sustain: actions, status: :known})
+
+        %{
+          status: if(eligible, do: :gain, else: :unchanged),
+          cost: 1,
+          swaps: [],
+          tradeoffs: [],
+          value: -actions,
+          tie: actions,
+          route: %{tree: %{"allocated" => %{index => true}}}
+        }
+      end
+
+    assert [%{value: -31, status: :gain} | others] = Explore.Improvement.combat_candidates(candidates)
+    assert Enum.any?(others, &(&1.status == :unchanged))
+  end
+
+  test "the weapon interval alone cannot time a quarterstaff with an unknown speed roll", %{s: s} do
+    plan = %{thunder_plan() | "skills" => [hd(thunder_plan()["skills"])]}
+    ws = workspace(s, plan) |> equip(s, "main1", staff(1, 100)) |> equip(s, "gloves", item("unique:97"))
+    params = %{"attack_ms" => "667", "goal" => "sustain"}
+    assert {:ok, fight} = Explore.combat(s, ws, :current, "1", :equipped, params)
+    refute fight.right.accountable
+    assert Enum.any?(fight.right.issues, &String.contains?(&1, "speed roll"))
+    assert {:error, :combat_speed} = CombatGoal.prepare(save(ws, s, params), :current, "1")
+  end
+
+  test "a different quarterstaff or an unknown speed roll cannot inherit a saved interval", %{s: s} do
+    plan = %{thunder_plan() | "skills" => [hd(thunder_plan()["skills"])]}
+
+    ws =
+      workspace(s, plan)
+      |> equip(s, "main1", staff(1, 100))
+      |> equip(s, "gloves", item("unique:97", %{"attack_speed" => 4}))
+
+    ws = ws |> spare(s, "gloves", item("unique:97")) |> spare(s, "main1", staff(1, 110))
+    ws = save(ws, s, %{"attack_ms" => "667", "goal" => "sustain"})
+    assert {:ok, spec} = CombatGoal.prepare(ws, :current, "1")
+    assert spec.baseline.value > 0
+    assert spec.baseline.actions == 28
+    assert {:ok, results} = Explore.improve(s, ws, :current, "1", %{@settings | refunds: 0})
+    assert results.options == []
+  end
+
+  test "Improve refits equal-cost Titan branches and replays the saved quarterstaff attack", %{s: s} do
+    alias Yap.Explore.CharacterPlan
+    alias Yap.Explore.CharacterPlan.Draft
+    {:ok, base} = Draft.open(s, "Warrior")
+    draft = %{base | ascendancy: "Warrior1", style: "melee", synergy: :falling_thunder}
+    {:ok, results} = CharacterPlan.plan(s, draft)
+    target = Enum.find(results.choices, &(&1.direction[:sequence] == {:falling_thunder, :power}))
+
+    params = %{
+      "attack" => "SkillGemFallingThunder",
+      "scenario" => "boss",
+      "goal" => "sustain",
+      "resources" => "limited"
+    }
+
+    staff = item(target.equipment.ids["main1"])
+    ws = workspace(s, target.plan) |> equip(s, "main1", staff) |> save(s, params)
+    assert {:error, :combat_damage} = CombatGoal.prepare(ws, :current, "1")
+    measured = Map.put(staff, "damage", %{"physical" => %{"min" => 100, "max" => 200}})
+    ws = ws |> equip(s, "main1", measured) |> save(s, params)
+    assert {:ok, spec} = CombatGoal.prepare(ws, :current, "1")
+    assert spec.mechanic == :thunder
+    assert spec.prices.attack_damage > spec.prices.lightning_damage
+    assert spec.prices.lightning_as_cold > 0
+    assert spec.prices.mana_cost_efficiency > 0
+    assert {:ok, report} = Explore.combat(s, ws, :current, "1", :equipped, params)
+    assert report.right.output.charged > 0
+    assert report.left.output.charged == 0
+    assert report.right.accountable
+    opts = %{@settings | equipment: :passives, refunds: 8}
+    assert {:ok, result} = Explore.improve(s, ws, :current, "1", opts)
+    assert result.checked > 0 and result.replayed > 0
+    assert [%{route: best} | _] = result.options
+    assert best.delta.totals.added == best.delta.totals.refunded
+    assert (best.delta.totals.refunded + best.delta.totals.changed) in 1..8
+    assert Target.score(best) > spec.baseline.value
+    assert {:ok, refit} = Explore.replacement(s, ws, best)
+    assert Target.result(refit) == Target.result(best)
+  end
+
   test "Improve replays owned weapons, checks the exact private copy, and offers no unsupported swap", %{s: s, tree: t} do
     ws = monk(s, t) |> equip(s, "main1", measured_dagger(physical: {25, 100}))
     assert {:error, :combat_missing} = Explore.improve(s, ws, :current, "1", @settings)

@@ -33,6 +33,8 @@ defmodule Yap.Explore.CharacterPlan.Draft do
     :campaign,
     :ascendancy_points,
     support_limit: 5,
+    mana: 1000,
+    recovery: 20,
     availability: %Availability{},
     scenario: :packs,
     use_owned: false,
@@ -147,6 +149,9 @@ defmodule Yap.Explore.CharacterPlan.Draft do
 
       d.support_limit not in 1..5 ->
         {:error, :support_limit}
+
+      d.mana not in 1..999_999 or d.recovery not in 0..99_999 ->
+        {:error, :mana}
 
       not is_boolean(d.use_owned) or d.availability.mode not in [:ssf, :trade] ->
         {:error, :invalid}
@@ -309,6 +314,8 @@ defmodule Yap.Explore.CharacterPlan.Draft do
            scenario: encounter,
            use_owned: owned == "true",
            support_limit: number(fields, "support_limit", draft.support_limit),
+           mana: number(fields, "mana", draft.mana),
+           recovery: number(fields, "recovery", draft.recovery),
            level: number(fields, "level", draft.level),
            campaign: number(fields, "campaign", draft.campaign),
            ascendancy_points: number(fields, "ascendancy_points", draft.ascendancy_points)
@@ -358,12 +365,16 @@ defmodule Yap.Explore.CharacterPlan.Draft do
 
   defp edit(_, _, _), do: {:error, :invalid}
 
+  def resources(draft, params \\ %{}) do
+    Map.merge(%{"mana" => to_string(draft.mana), "recovery" => to_string(draft.recovery)}, params)
+  end
+
   defp number(fields, key, default) do
     case Map.fetch(fields, key) do
       :error ->
         default
 
-      {:ok, text} when is_binary(text) and byte_size(text) in 1..3 ->
+      {:ok, text} when is_binary(text) and byte_size(text) in 1..6 ->
         case Integer.parse(text) do
           {n, ""} -> n
           _ -> nil

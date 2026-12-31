@@ -13,7 +13,7 @@ defmodule Yap.Explore.CombatProfile do
     with %{} <- state,
          %{"source" => source, "inputs" => params} when is_map(params) <-
            get_in(ws.goals.data, ["combat", key(at, state, set)]) do
-      if source == source(ws, state, set), do: {:ok, params}, else: :changed
+      if source == source(ws, state, set, params), do: {:ok, params}, else: :changed
     else
       _ -> :none
     end
@@ -47,7 +47,8 @@ defmodule Yap.Explore.CombatProfile do
   defp validated(ws, at, set, state, params) when is_map(params) and map_size(params) <= 64 do
     with true <- Map.get(params, "against", "rotation") == "rotation" or {:error, :invalid},
          {:ok, report} <- Combat.run(ws, at, set, :equipped, Map.delete(params, "recommend")) do
-      {:ok, %{"source" => source(ws, state, set), "inputs" => Combat.inputs(report)}}
+      inputs = Combat.inputs(report)
+      {:ok, %{"source" => source(ws, state, set, inputs), "inputs" => inputs}}
     end
   end
 
@@ -56,14 +57,19 @@ defmodule Yap.Explore.CombatProfile do
   defp key(:current, _, set), do: "current/" <> set
   defp key(_, state, set), do: hash(selection(state)) <> "/" <> set
 
-  defp source(ws, state, set) do
+  defp source(ws, state, set, inputs) do
     equipped = Explore.equipment(ws, set)
     identities = Map.take(ws.slots, Map.keys(equipped.items))
 
-    hash(
+    setup =
       {Map.take(ws.plan, ~w(revision gem_revision class)), ws.revision, selection(state), set, equipped, identities,
        ws.viper_level, ws.squire_skill}
-    )
+
+    # Never reinterpret a measured attack time as a base weapon interval.
+    case inputs["attack"] do
+      "SkillGemFallingThunder" -> hash({setup, :quarterstaff_interval})
+      _ -> hash(setup)
+    end
   end
 
   defp selection(state), do: Map.take(state, ~w(ascendancy allocated sets skills))

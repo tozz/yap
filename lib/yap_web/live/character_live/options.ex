@@ -4,7 +4,7 @@ defmodule YapWeb.CharacterLive.Options do
   alias Yap.Calculations.{Grants, Mechanics, Objective}
   alias Yap.Calculations.Synergies.Recipes
   alias Yap.Explore.CharacterPlan.{Candidates, Composition, Directions, Draft, Sequences, Style, Utility}
-  alias YapWeb.ExploreLive.{FightReport, ItemRules, Passives, Results}
+  alias YapWeb.ExploreLive.{Estimates, FightReport, ItemRules, Passives, Results}
   alias YapWeb.GameTips
 
   @limit 6
@@ -383,6 +383,49 @@ defmodule YapWeb.CharacterLive.Options do
 
   def passive_changes(_, _), do: nil
 
+  def exchange(ctx, %{progress: %{exchanges: exchanges}}, choice) do
+    if report = exchanges[choice.plan["id"]] do
+      passives = Passives.context(ctx.tree, ctx.draft.class, choice.plan, choice.goal)
+
+      for side <- [:before, :after], reduce: report do
+        comparison ->
+          update_in(comparison, [side, :highlights], fn keys ->
+            keys
+            |> Stream.map(&Passives.describe(passives, &1, choice.plan["allocated"][&1]))
+            |> Stream.uniq_by(& &1.name)
+            |> Enum.take(3)
+          end)
+      end
+    end
+  end
+
+  def exchange(_, _, _), do: nil
+
+  def measures(a, b) do
+    {first, second} = if b.scenario == :boss, do: {"Boss", "Packs"}, else: {"Packs", "Boss"}
+
+    [
+      {first <> " damage/s", round(a.damage), round(b.damage)},
+      {second <> " damage/s", round(a.other), round(b.other)},
+      {"First 3 seconds", round(a.opening), round(b.opening)},
+      {if(b.unit == :charged, do: "Charged slams", else: "Payoffs"), a.count, b.count},
+      {"Recovery wait", "#{Float.round(a.waits / 1000, 1)} s", "#{Float.round(b.waits / 1000, 1)} s"},
+      {"Travel points in swap", a.travel, b.travel}
+    ] ++
+      for {key, label} <- [
+            life: "Life",
+            minimum_life: "Lowest Life after costs",
+            armour: "Armour",
+            evasion: "Evasion",
+            shield: "Energy Shield"
+          ],
+          b.defences[key] != a.defences[key],
+          key != :minimum_life or a.defences.life != a.defences.minimum_life or
+            b.defences.life != b.defences.minimum_life do
+        {label, a.defences[key], b.defences[key]}
+      end
+  end
+
   def duration(ms) when ms < 1000, do: "<1s"
   def duration(ms) when ms < 60_000, do: "#{div(ms, 1000)}s"
   def duration(ms), do: "#{div(ms, 60_000)}m #{rem(div(ms, 1000), 60)}s"
@@ -488,6 +531,8 @@ defmodule YapWeb.CharacterLive.Options do
         points: choice.budget.ascendancy,
         branches: branches,
         combat: FightReport.comparison(choice.encounter),
+        armament: Map.has_key?(dir, :armament),
+        transfer: choice.companion_damage,
         skills: for(row <- choice.plan["skills"] || [], do: ctx.gems[row["id"]]["name"]),
         supports: support_names(choice, ctx.gems),
         swap: not is_nil(choice.swap),
@@ -562,12 +607,14 @@ defmodule YapWeb.CharacterLive.Options do
     removed = MapSet.size(MapSet.difference(first.passives, selected.passives))
 
     combat = changes(first[:combat], selected[:combat])
+    companions = companion_changes(first[:transfer], selected[:transfer])
 
-    if combat != [] or lines != [] or selected.swap != first.swap or first.points != selected.points or
+    if combat != [] or companions != [] or lines != [] or selected.swap != first.swap or first.points != selected.points or
          added + removed > 0 do
       %{
         title: first.label,
         combat: combat,
+        companions: companions,
         added: added,
         removed: removed,
         references: Map.merge(first.references, selected.references),
@@ -586,6 +633,30 @@ defmodule YapWeb.CharacterLive.Options do
 
   defp changes(_, _), do: []
 
+  defp average(transfer), do: Estimates.amount(transfer.average)
+
+  def companion_summary(transfer) do
+    source = if transfer.source == :displayed, do: "owned", else: "projected"
+    "Companion attacks · +#{average(transfer)} average added damage (#{source})"
+  end
+
+  def transfer_notes(choice) do
+    Yap.Explore.CharacterPlan.CompanionArms.notes(choice.companion_damage)
+  end
+
+  defp companion_changes(%{} = left, %{} = right) do
+    for {label, first, second} <- [
+          {"Average added per attack", average(left), average(right)},
+          {"Main-hand Strength required", left.strength, right.strength},
+          {"Strength from known sources", left.attributes.str, right.attributes.str},
+          {"Life from known sources", left.life, right.life}
+        ],
+        first != second,
+        do: "#{label} · #{first} → #{second}"
+  end
+
+  defp companion_changes(_, _), do: []
+
   defp labels([_]), do: []
 
   defp labels(versions) do
@@ -603,6 +674,22 @@ defmodule YapWeb.CharacterLive.Options do
     for dir <- versions do
       label =
         case parts.(dir) -- common do
+          names when dir.armament and is_map(dir.transfer) ->
+            access =
+              case dir.transfer.access do
+                :gloves -> "Treefingers"
+                :passive -> "Giant’s Blood on tree"
+                :ordinary -> "Without Giant’s Blood"
+              end
+
+            shared_access =
+              Enum.any?(versions, fn other ->
+                other.id != dir.id and other.title == dir.title and other[:transfer][:access] == dir.transfer.access
+              end)
+
+            parts = if shared_access, do: [access, hd(dir.skills)], else: [access]
+            Enum.join(names ++ parts, " · ")
+
           [] when not dir.swap and split ->
             "Single set"
 
@@ -783,6 +870,7 @@ defmodule YapWeb.CharacterLive.Options do
     do: "Lethal Venom prevents ordinary poison stacking. Remove the pin or change the mechanic."
 
   def message(:allowance), do: "Check the target level, campaign points and Ascendancy points."
+  def message(:mana), do: "Enter 1–999999 Mana and 0–99999 recovery per second."
   def message(:class), do: "Choose a class in this tree."
   def message(:ascendancy), do: "Choose an Ascendancy for this class."
   def message(:style), do: "Choose a play style before planning."

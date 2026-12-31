@@ -5,6 +5,7 @@ defmodule Yap.Explore.CharacterPlan.Hands do
   """
   alias Yap.Calculations.{Equipment, Requirements}
   alias Yap.Calculations.Interactions.Darkness
+  alias Yap.Calculations.Mechanics.Release
   alias Yap.Calculations.Synergies.{Evidence, Hit}
   alias Yap.Explore.CharacterPlan.{Draft, Style}
   alias Yap.Explore.SkillConditions
@@ -143,6 +144,7 @@ defmodule Yap.Explore.CharacterPlan.Hands do
     by_type =
       for {key, %{"item_class" => type, "requirements" => %{"level" => level}} = base} <- ctx.gear["bases"],
           type in types,
+          Release.weapon?(ctx.gear, key),
           not ammo or Evidence.allows_ammo?(base["implicits"] || []),
           id = "base:" <> key,
           id not in d.availability.excluded,
@@ -182,7 +184,6 @@ defmodule Yap.Explore.CharacterPlan.Hands do
   defp darkness_base(gear, entries) do
     options =
       for {_, "base:" <> key = id, level} <- entries,
-          Yap.Calculations.Mechanics.Release.dagger?(gear, key),
           {low, _} <- Darkness.dagger_bonus(gear, gear["bases"][key]["implicits"] || []) do
         {-low, level, id}
       end
@@ -195,14 +196,16 @@ defmodule Yap.Explore.CharacterPlan.Hands do
 
   defp fits?(slots, ctx, weapons) do
     hands =
-      for {slot, id} <- Map.take(slots, ["main1", "off1"]), into: %{} do
+      for {slot, id} <- Map.take(slots, ["main1", "off1", "gloves"]), into: %{} do
         {:ok, item} = Equipment.describe(ctx.gear, id)
-        {slot, item}
+        {slot, Map.put(item, :slot, slot)}
       end
+
+    permissions = Requirements.potential_effects(hands, weapons.passives)
 
     (weapons.selected == [] or (match?(%{type: _}, hands["main1"]) and hands["main1"].type in weapons.selected)) and
       (not weapons.parry or Evidence.grants_parry?(hands["off1"])) and
-      is_nil(Requirements.hand_conflict(hands, "1", weapons.passives)) and
+      is_nil(Requirements.hand_conflict(hands, "1", permissions)) and
       Enum.all?(weapons.skills, fn skill ->
         {status, _} = Requirements.weapon(skill, hands, "1", weapons.passives)
         status in [:matched, :unrestricted]

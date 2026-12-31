@@ -24,12 +24,14 @@ defmodule Yap.Calculations.Combat.Damage do
   @unpriced ~w(lightning_to_cold cold_to_lightning elemental_to_chaos voltaxic)a
   @restrictions ~w(only_fire no_elemental_damage no_projectile_attacks all_hit_damage necrotic_weapon)a
 
-  def uncertain?(ctx) do
-    Enum.any?(@unpriced ++ @restrictions, fn key ->
-      possible = Map.get(ctx.report.totals, key, 0) > 0
-      Context.has?(ctx, key) != possible or (not possible and Context.conditional_stat?(ctx, key))
-    end)
+  def uncertain?(ctx), do: Enum.any?(@unpriced ++ @restrictions, &uncertain?(ctx, &1))
+
+  def uncertain?(ctx, key) do
+    possible = Map.get(ctx.report.totals, key, 0) > 0
+    Context.has?(ctx, key) != possible or (not possible and Context.conditional_stat?(ctx, key))
   end
+
+  def extra_conversion?(ctx), do: Enum.any?(@unpriced, &Context.has?(ctx, &1))
 
   def missing_rolls?(%{row: %{main: %{"id" => "ViperStrikePlayer"}}, ctx: ctx}) do
     fields = ctx.report.viper[:missing_inputs] || []
@@ -68,6 +70,10 @@ defmodule Yap.Calculations.Combat.Damage do
 
   defp weapon_effect(_, _, parts) do
     if SupportStats.separate_from_hit?(parts), do: %{}
+  end
+
+  def prepare(%{mechanic: type} = attack, values) when type in [:thunder, :slam] do
+    Yap.Calculations.Combat.Thunder.damage(attack, values)
   end
 
   def prepare(attack, values) do
@@ -209,7 +215,7 @@ defmodule Yap.Calculations.Combat.Damage do
       Enum.any?(hands, &(is_nil(&1) or not Requirements.verifiable?(&1) or &1.damage == %{})) ->
         unknown("Enter displayed weapon ranges in Equipment or try an observed hit here.")
 
-      Enum.any?(@unpriced, &Context.has?(ctx, &1)) or stats["all_damage_gained_as_cold_instead"] == 1 ->
+      extra_conversion?(ctx) or stats["all_damage_gained_as_cold_instead"] == 1 ->
         unknown("Use an observed hit for this additional damage conversion.")
 
       true ->
@@ -244,7 +250,11 @@ defmodule Yap.Calculations.Combat.Damage do
     weapon = if knife, do: [:dagger_damage, :one_handed_damage, :one_handed_melee_damage], else: []
     dual = if dual, do: [:dual_attack_damage], else: []
     type = if orbit, do: [:area_damage, :attack_area_damage], else: [:projectile_damage]
-    common = [:generic_damage, :attack_damage] ++ type ++ weapon ++ dual ++ target(values)
+    scale_attack(amounts, ctx, row, values, level, type ++ weapon ++ dual)
+  end
+
+  def scale_attack(amounts, ctx, row, values, level, scopes) do
+    common = [:generic_damage, :attack_damage] ++ scopes ++ target(values)
 
     for {type, value} <- amounts, into: %{} do
       keys = if type in @elements, do: [:elemental_damage, :elemental_attack | common], else: common
@@ -277,7 +287,7 @@ defmodule Yap.Calculations.Combat.Damage do
 
   defp factor(ctx, keys), do: max(0, 100 + Enum.sum_by(keys, &Map.get(ctx.totals, &1, 0))) / 100
 
-  defp mitigate(amounts, ctx, values) do
+  def mitigate(amounts, ctx, values) do
     multiplier = hit_multiplier(ctx, values)
 
     Enum.sum_by(amounts, fn

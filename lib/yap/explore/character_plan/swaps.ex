@@ -8,7 +8,7 @@ defmodule Yap.Explore.CharacterPlan.Swaps do
   alias Yap.Builds.Allocation
   alias Yap.Calculations.Interactions
   alias Yap.Calculations.Interactions.{Context, Pairings}
-  alias Yap.Explore.CharacterPlan.{Composition, EquipmentPlans, Granted, Loadout, Utility}
+  alias Yap.Explore.CharacterPlan.{Composition, Draft, EquipmentPlans, Granted, Loadout, Utility}
   alias Yap.Explore.WeaponSets.Specialize
 
   def extend(ctx, %{direction: %{swap: _}} = setup, equipment, plan) do
@@ -41,14 +41,14 @@ defmodule Yap.Explore.CharacterPlan.Swaps do
         allocations: plan["sets"],
         spent: Map.new(plan["sets"], fn {id, nodes} -> {id, Allocation.set_cost(ctx.tree, nodes)} end),
         measures: measures,
-        encounter: project(sides, right, dir, proof, %{}),
+        encounter: project(sides, right, dir, proof, Draft.resources(ctx.draft)),
         branches: final.branches,
         reservation: final.reservation,
         payments: final.payments,
         warnings: final.warnings
       }
 
-      encounter = project(sides, left, dir, proof, %{})
+      encounter = project(sides, left, dir, proof, Draft.resources(ctx.draft))
       {:ok, instructions(proof, dir, encounter), Map.merge(gear, targets), split, encounter}
     else
       {:error, reason} when is_binary(reason) -> {:error, {:blocked, reason}}

@@ -56,6 +56,20 @@ defmodule Yap.Calculations.FightTest do
     assert {:ok, %{now: 9500}} = Clock.perform(fifth, pair, 9500)
   end
 
+  test "the Spirit default uses the lower measured supply across a swap without adding the fallback twice" do
+    focus = %{effect: :linked, spirit: 60}
+    reserved = put_in(side().cost.base, 50)
+    a = %{reserved | totals: %{spirit: 170}}
+    b = %{reserved | totals: %{spirit: 100, spirit_percent: 20}}
+    default = fn sides -> Enum.find(Fight.fields(sides, focus), &(&1.key == :spirit)).default end
+
+    assert default.([a, b]) == 120
+    assert default.([b, a]) == 120
+    assert default.([reserved, a]) == 60
+    assert default.([a, %{b | totals: %{no_spirit: 1}}]) == 0
+    assert default.([a, %{b | totals: %{spirit: 160, lord_of_wilds: 1}}]) == 80
+  end
+
   test "a charge that never returns still accounts for the time lost waiting" do
     long = %{action(1) | timer: %{seconds: 40, stored: 1}}
     assert {:ok, first} = Clock.perform(clock(10), long)

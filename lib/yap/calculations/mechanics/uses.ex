@@ -50,7 +50,7 @@ defmodule Yap.Calculations.Mechanics.Uses do
 
   @planning ~w(ritual_sacrifice anchor_drop conditional_jagged_ground additional_aftershock_chance small_passive_bonus blood_reservoir spell_leech self_cast_curse sanguimancy curse_zone witchtoad doom_blast faster_curse instant_curse
     persistent_curse darkness_gain attack_from_stealth eclipse darkness_on_stealth glory_on_kill pin_buildup
-    ally_attack companion_strength sprint_self_hit
+    ally_attack companion_strength sprint_self_hit companion_weapon_damage oversized_weapons ignore_main_strength main_hand_damage
     predators_mark mark_activation active_volcano extra_eruption jagged_ground self_slam aftershock_chance additional_slam_aftershock
     travelling_frostbolt remote_nova chaos_debuff totem_projectile
     lightning_rod rod_burst whirlwind empowered_twister poison_hit ordinary_poison_stacks
@@ -72,7 +72,12 @@ defmodule Yap.Calculations.Mechanics.Uses do
       Enum.any?(events, &(&1 in @planning)) and not (:doom_blast in events and :kill in conditions) and
         :manual_cast not in conditions
 
-    capabilities(encounter, plan, encounter)
+    # Pricing a range or applying an equipment rule establishes a
+    # calculation without simulating a companion's attack cadence.
+    calculate =
+      encounter or Enum.any?(events, &(&1 in [:companion_weapon_damage, :oversized_weapons, :main_hand_damage]))
+
+    capabilities(calculate, plan, encounter)
   end
 
   def modifier(stat, amount, eligible) do

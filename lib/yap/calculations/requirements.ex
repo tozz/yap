@@ -34,7 +34,7 @@ defmodule Yap.Calculations.Requirements do
   def assess(input, passives) do
     main = "main" <> input.weapon_set
     off = "off" <> input.weapon_set
-    {totals, active, issues} = activate(input, passives)
+    %{totals: totals, active: active} = result = fit(input, passives)
 
     # Repeat with verified prerequisites only. A provisional ring can
     # unlock gloves for exploration, but cannot prove they are wearable.
@@ -53,6 +53,8 @@ defmodule Yap.Calculations.Requirements do
         end
       end
 
+    certain = stable_equipment(certain, result, input, passives)
+
     # Shields and foci can stand alone. Check their actual attribute
     # dependencies below even if the main weapon is provisional.
     certain =
@@ -63,36 +65,136 @@ defmodule Yap.Calculations.Requirements do
         certain
       end
 
-    {verified_totals, missing} =
+    {verified_totals, missing, verified_checks} =
       if certain == active do
-        {totals, %{}}
+        {totals, %{}, %{}}
       else
-        apply_items(certain, input.attributes, passives, input.equipment.level, main)
+        resolve(certain, input, passives)
       end
 
     verified = Map.drop(certain, Map.keys(missing))
     provisional = Map.keys(active) -- Map.keys(verified)
 
-    %{
-      totals: totals,
-      active: active,
-      issues: issues,
+    Map.merge(result, %{
       provisional: provisional,
       verified_totals: verified_totals,
+      verified_checks: verified_checks,
       dependencies: missing
-    }
+    })
   end
 
   def activate(input, passives) do
-    %{level: level, items: items} = input.equipment
+    result = fit(input, passives)
+    {result.totals, result.active, result.issues}
+  end
+
+  # A missing roll can make a weapon *harder* to equip. If a legal roll
+  # could activate Treefingers, only rely on items we could keep after
+  # Giant's Blood triples requirements. The unknown roll cannot pay the
+  # new requirement or provide any confirmed stats.
+  defp stable_equipment(items, %{issues: %{"gloves" => _}}, input, passives) do
+    gloves = input.equipment.items["gloves"]
+
+    with true <- grants_pairing?(gloves, passives) and passives[:giants_blood] != 1,
+         true <- Enum.any?(items, fn {_, item} -> "weapon" in item.tags end),
+         [_ | _] = rolls <- missing_attributes(input, passives, [:all, :str]),
+         %{active: %{"gloves" => _}} <- fit(upper_bound(input, rolls), passives) do
+      future = Rules.add(passives, Rules.item(gloves, passives))
+      {_, missing, _} = resolve(items, input, future)
+      Map.drop(items, Map.keys(missing))
+    else
+      _ -> items
+    end
+  end
+
+  defp stable_equipment(items, _, _, _), do: items
+
+  def fit(input, passives) do
+    items = input.equipment.items
+    {totals, issues, checks} = resolve(items, input, passives)
+    %{totals: totals, active: Map.drop(items, Map.keys(issues)), issues: issues, checks: checks}
+  end
+
+  defp resolve(items, input, passives) do
+    level = input.equipment.level
     main = "main" <> input.weapon_set
     off = "off" <> input.weapon_set
-    rejected = hand_conflict(items, input.weapon_set, passives)
-    candidates = if rejected, do: Map.delete(items, off), else: items
 
-    {totals, unmet} = apply_items(candidates, input.attributes, passives, level, main)
+    # A glove can relax the pairing rule and raise other requirements.
+    # Try clothing alone first to avoid charging the main hand for a
+    # requirement that will be waived as soon as the gloves are active.
+    {initial, pending, blocked, checks} =
+      if grants_pairing?(items["gloves"], passives) do
+        hands = Map.take(items, [main, off])
+        clothing = Map.drop(items, [main, off])
+        {initial, missing} = apply_items(clothing, input.attributes, passives, level, main)
+        remaining = Map.take(clothing, Map.keys(missing))
+
+        if Map.has_key?(remaining, "gloves") do
+          fund_gloves(input, initial, hands, remaining)
+        else
+          {initial, Map.merge(hands, remaining), %{}, %{}}
+        end
+      else
+        {passives, items, %{}, %{}}
+      end
+
+    rejected = hand_conflict(items, input.weapon_set, initial)
+    candidates = if rejected, do: Map.delete(pending, off), else: pending
+    {totals, unmet} = apply_items(candidates, input.attributes, initial, level, main)
     issues = if rejected, do: Map.put(unmet, off, [rejected]), else: unmet
-    {totals, Map.drop(items, Map.keys(issues)), issues}
+    {totals, Map.merge(issues, blocked), checks}
+  end
+
+  # Independent hand bonuses may pay for the gloves. Before permission,
+  # try either hand separately if both cannot be equipped together. A
+  # shield can go first, but a paired off hand needs the main weapon.
+  defp fund_gloves(input, initial, hands, remaining) do
+    set = input.weapon_set
+    main = "main" <> set
+    off = "off" <> set
+
+    orders =
+      cond do
+        is_nil(hand_conflict(hands, set, initial)) -> [hands]
+        paired?(hands[off]) -> [Map.delete(hands, off)]
+        hand_conflict(hands, set, potential_effects(remaining, initial)) -> [Map.delete(hands, off)]
+        true -> [Map.take(hands, [main]), Map.take(hands, [off])]
+      end
+
+    {donors, totals, gaps} =
+      orders
+      |> Enum.map(fn donors ->
+        trial = Map.merge(remaining, donors)
+        {totals, gaps} = apply_items(trial, input.attributes, initial, input.equipment.level, main)
+        {donors, totals, gaps}
+      end)
+      |> Enum.max_by(fn {_, totals, gaps} ->
+        {not Map.has_key?(gaps, "gloves"), Rules.attributes(input.attributes, totals).str}
+      end)
+
+    if Map.has_key?(gaps, "gloves") do
+      # The final loadout can have more Strength than was available to
+      # the gloves. Preserve the trial just for that slot's deficit.
+      {initial, Map.merge(hands, Map.delete(remaining, "gloves")), Map.take(gaps, ["gloves"]), %{"gloves" => totals}}
+    else
+      pending = Map.merge(Map.drop(hands, Map.keys(donors)), Map.take(Map.merge(remaining, donors), Map.keys(gaps)))
+      {totals, pending, %{}, %{}}
+    end
+  end
+
+  defp grants_pairing?(%{flags: flags} = gloves, passives),
+    do: :giants_blood in flags and Rules.applies?(gloves, :giants_blood, passives)
+
+  defp grants_pairing?(_, _), do: false
+
+  @doc "Anticipate the pairing penalty. The actual permission depends on activating the gloves in resolve/3."
+  def potential_effects(items, passives) do
+    if grants_pairing?(items["gloves"], passives) do
+      Map.put(passives, :giants_blood, 1)
+    else
+      passives
+    end
   end
 
   # A blank attribute is not a confirmed zero. Test the legal upper
@@ -104,23 +206,14 @@ defmodule Yap.Calculations.Requirements do
   def possible_unlocks(input, passives, active, shortfalls) do
     attributes = [:all | Enum.flat_map(shortfalls, &Map.keys/1)]
 
-    missing =
-      for {slot, item} <- input.equipment.items,
-          {key, label, range} <- item.bonuses,
-          key in attributes and not is_map_key(item.values, key),
-          Rules.applies?(item, key, passives),
-          do: {slot, key, label, range.last}
+    missing = missing_attributes(input, passives, attributes)
 
     fields = for {slot, _, label, _} <- missing, is_map_key(active, slot), do: {slot, label}
 
     if fields == [] do
       {[], [], []}
     else
-      bounded =
-        Enum.reduce(missing, input, fn {slot, key, _, upper}, acc ->
-          put_in(acc.equipment.items[slot].values[key], upper)
-        end)
-
+      bounded = upper_bound(input, missing)
       possible = assess(bounded, passives)
 
       case Map.keys(possible.active) -- Map.keys(active) do
@@ -147,13 +240,27 @@ defmodule Yap.Calculations.Requirements do
     end
   end
 
+  defp missing_attributes(input, passives, attributes) do
+    for {slot, item} <- input.equipment.items,
+        {key, label, range} <- item.bonuses,
+        key in attributes and not is_map_key(item.values, key),
+        Rules.applies?(item, key, passives),
+        do: {slot, key, label, range.last}
+  end
+
+  defp upper_bound(input, missing) do
+    Enum.reduce(missing, input, fn {slot, key, _, upper}, acc ->
+      put_in(acc.equipment.items[slot].values[key], upper)
+    end)
+  end
+
   # For branch estimates only, give the search an opportunity to reach
   # attribute requirements. Every candidate must still go through assess/2.
   def potential(input, passives) do
     %{items: items, level: level} = input.equipment
     eligible = Map.reject(items, fn {_, item} -> above_level?(item, level) or forbidden?(item, passives) end)
 
-    if hand_conflict(eligible, input.weapon_set, passives) do
+    if hand_conflict(eligible, input.weapon_set, potential_effects(eligible, passives)) do
       Map.delete(eligible, "off" <> input.weapon_set)
     else
       eligible
@@ -182,6 +289,8 @@ defmodule Yap.Calculations.Requirements do
   end
 
   @doc "Whether the item itself can be verified independently of level and attribute investment."
+  def verifiable?(%{withheld: true}), do: false
+
   def verifiable?(item) do
     is_map_key(item.requirements, :str) and not is_nil(item.requirements.level) and
       (not item.unique or item.flags != [] or item.reviewed or not is_nil(item[:planning]))
@@ -234,11 +343,23 @@ defmodule Yap.Calculations.Requirements do
   end
 
   defp apply_items(pending, base, totals, level, main) do
-    attrs = Rules.attributes(base, totals)
+    current = [{Rules.attributes(base, totals), totals}]
+
+    # A weapon funding Treefingers must fit now and stay equipped when
+    # Giant's Blood activates. The gloves' measured Strength counts only
+    # in the second check, never towards unlocking the gloves themselves.
+    weapon_checks =
+      if grants_pairing?(pending["gloves"], totals) do
+        future = Rules.add(totals, Rules.item(pending["gloves"], totals))
+        current ++ [{Rules.attributes(base, future), future}]
+      else
+        current
+      end
 
     problems =
       for {slot, item} <- pending,
-          reasons = missing(item, attrs, level, totals, main, pending),
+          checks = if("weapon" in item.tags, do: weapon_checks, else: current),
+          reasons = missing(item, checks, level, main, pending),
           reasons != [],
           into: %{},
           do: {slot, reasons}
@@ -256,7 +377,11 @@ defmodule Yap.Calculations.Requirements do
   # A branch can only help an item whose level is already reachable.
   # Keep numeric requirements alongside the ordinary player-facing
   # messages so the search never has to interpret their wording.
-  def shortfalls(input, totals, blocked) do
+  def shortfalls(input, result) do
+    shortfalls(input, result.totals, result.issues, result.checks)
+  end
+
+  def shortfalls(input, totals, blocked, checks \\ %{}) do
     attrs = Rules.attributes(input.attributes, totals)
     %{items: items, level: level} = input.equipment
     off = "off" <> input.weapon_set
@@ -267,13 +392,15 @@ defmodule Yap.Calculations.Requirements do
         item = items[slot],
         not forbidden?(item, totals),
         is_integer(item.requirements.level) and item.requirements.level <= level,
-        gaps = deficiencies(item, attrs, totals),
+        available = Map.get(checks, slot, totals),
+        current = if(is_map_key(checks, slot), do: Rules.attributes(input.attributes, available), else: attrs),
+        gaps = deficiencies(item, current, available),
         gaps != [],
-        choice <- alternatives(gaps, totals),
+        choice <- alternatives(gaps, available),
         uniq: true do
       for {key, amount, _available} <- choice, reduce: %{} do
         needs ->
-          flat = Rules.flat_shortfall(input.attributes, totals, key, amount)
+          flat = Rules.flat_shortfall(input.attributes, available, key, amount)
           Map.update(needs, key, flat, &max(&1, flat))
       end
     end
@@ -302,6 +429,7 @@ defmodule Yap.Calculations.Requirements do
   defp alternatives(gaps, _), do: [gaps]
 
   def needed(%{slot: "gloves"}, _, %{ignore_gloves: 1}), do: 0
+  def needed(%{slot: "main" <> _}, :str, %{ignore_main_strength: 1}), do: 0
 
   def needed(item, key, totals) do
     martial = "weapon" in item.tags
@@ -318,7 +446,7 @@ defmodule Yap.Calculations.Requirements do
         do: {key, needed, available}
   end
 
-  defp missing(item, attrs, level, totals, main, pending) do
+  defp missing(item, [{_, totals} | _] = checks, level, main, pending) do
     rarity =
       if forbidden?(item, totals) do
         ["Smith’s Masterwork requires normal body armour."]
@@ -327,7 +455,8 @@ defmodule Yap.Calculations.Requirements do
       end
 
     attributes =
-      for {key, needed, available} <- deficiencies(item, attrs, totals) do
+      for {attrs, rules} <- checks,
+          {key, needed, available} <- deficiencies(item, attrs, rules) do
         "#{needed} #{String.upcase(to_string(key))} required (#{available} available)."
       end
 

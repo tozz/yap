@@ -23,6 +23,7 @@ defmodule Yap.Explore.Improvement do
   }
 
   alias Yap.Calculations.Mechanics.Sources
+  alias Yap.Calculations.Combat.Passives, as: CombatPassives
   alias Yap.Explore.{Availability, CombatGoal, CombatLinks, CombatSearch, Goals, Routing, Trial, Upgrades}
 
   defp estimates(report) do
@@ -156,13 +157,14 @@ defmodule Yap.Explore.Improvement do
 
   defp search(ctx) do
     with {:ok, placements, skipped} <- Upgrades.placements(ctx),
-         passives = exchanges(ctx, []),
+         plans = prepare_branches(ctx),
+         passives = exchanges(plans, []),
          {:ok, singles} <- Upgrades.batches(placements, &direct(ctx, [&1])),
          {pairs, sampled} = Upgrades.pairs(ctx, singles),
          {:ok, paired} <- Upgrades.batches(pairs, &direct(ctx, &1)),
          direct = singles ++ paired,
          replans = Upgrades.replans(direct, ctx),
-         {:ok, rerouted} <- Upgrades.batches(replans, &replan(ctx, &1), :replan),
+         {:ok, rerouted} <- Upgrades.batches(replans, &replan(plans, &1), :replan),
          results = passives ++ direct ++ Enum.flat_map(rerouted, &elem(&1, 1)),
          {:ok, finalists, replayed} <- finalists(ctx, results),
          ctx = %{ctx | stage: :replay},
@@ -240,7 +242,8 @@ defmodule Yap.Explore.Improvement do
       optional = Map.new(ctx.protections, fn {set, baseline} -> {set, baseline.blocked -- changing} end)
       fitting = equipment_fit(ctx, optional)
       changes = Respec.exchanges(ctx.tree, ctx.request, priced, ctx.limit, fitting)
-      candidates = [ctx.request.original | changes] ++ strength(ctx, changes)
+      branches = combat_branches(ctx, priced)
+      candidates = [ctx.request.original | changes] ++ strength(ctx, changes) ++ branches
       evaluate(ctx, profile, candidates, swaps, optional)
     else
       # An unmeasured weapon can prevent pricing passive paths. Direct
@@ -248,6 +251,23 @@ defmodule Yap.Explore.Improvement do
       {:error, _} -> []
     end
   end
+
+  defp combat_branches(%{key: :combat, combat: %{prices: %{}}} = ctx, priced) do
+    CombatPassives.exchanges(ctx.tree, ctx.request, priced, ctx.request.original, ctx.limit)
+  end
+
+  defp combat_branches(_, _), do: []
+
+  # Every placement starts with the same measured attack and tree.
+  # Its equipment blockers are still applied separately by exchanges/2.
+  defp prepare_branches(%{key: :combat, combat: %{prices: %{} = prices}, limit: limit} = ctx) when limit > 0 do
+    original = %{ctx.request | required: ctx.request.original}
+    Map.put(ctx, :replay_profile, CombatPassives.profile(ctx.tree, ctx.inputs[ctx.set].gear, original, ctx.set, prices))
+  end
+
+  defp prepare_branches(ctx), do: ctx
+
+  defp profile(%{replay_profile: profile}), do: {:ok, profile}
 
   defp profile(%{key: :combat} = ctx) do
     goal = CombatSearch.improvement(ctx.combat, ctx.request.goal)
@@ -507,21 +527,26 @@ defmodule Yap.Explore.Improvement do
      result.route.tree["allocated"]}
   end
 
-  defp finalists(%{key: :combat} = ctx, results) do
+  @doc false
+  def combat_candidates(results) do
     # Keep direct and combined trials independent, including candidates
     # that merely tied at the baseline cadence. Some only win after
     # changing the cadence, especially at the ordinary poison limit.
-    candidates =
-      results
-      |> Enum.reject(&match?({:blocked, _}, &1.status))
-      |> Enum.group_by(&{Upgrades.new_item?(&1), &1.swaps == [], &1.cost == 0})
-      |> Enum.sort()
-      |> Enum.flat_map(fn {_, items} ->
-        sorted = Enum.sort_by(items, &rank/1)
-        Enum.take(sorted, 4) ++ Enum.take(Enum.uniq_by(sorted, & &1.cost), 4)
-      end)
-      |> Enum.uniq_by(&{&1.route.tree, Upgrades.identity(&1)})
+    results
+    |> Enum.reject(&match?({:blocked, _}, &1.status))
+    |> Enum.group_by(&{Upgrades.new_item?(&1), &1.swaps == [], &1.cost == 0})
+    |> Enum.sort()
+    |> Enum.flat_map(fn {_, items} ->
+      # A lower action count can also fall below the damage floor.
+      # Reserve slots for verified gains before testing new cadences.
+      sorted = Enum.sort_by(items, &{&1.status != :gain, rank(&1)})
+      Enum.take(sorted, 4) ++ Enum.take(Enum.uniq_by(sorted, & &1.cost), 4)
+    end)
+    |> Enum.uniq_by(&{&1.route.tree, Upgrades.identity(&1)})
+  end
 
+  defp finalists(%{key: :combat} = ctx, results) do
+    candidates = combat_candidates(results)
     ctx = %{ctx | stage: :replay}
 
     with {:ok, replayed} <- Upgrades.batches(candidates, &replay(ctx, &1), :replan) do

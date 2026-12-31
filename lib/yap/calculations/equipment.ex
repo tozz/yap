@@ -83,6 +83,7 @@ defmodule Yap.Calculations.Equipment do
         {:ok,
          %{
            name: base["name"],
+           withheld: Release.held_base?(Release.for_items(gear), key),
            type: base["item_class"],
            tags: base["tags"],
            implicits: base["implicits"] || [],
