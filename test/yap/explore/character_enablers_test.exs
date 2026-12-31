@@ -1,8 +1,9 @@
 defmodule Yap.Explore.CharacterEnablersTest do
-  use Yap.DataCase, async: false
+  use Yap.DataCase, async: true, group: :character_search
   alias Yap.Explore.CharacterPlan
   alias Yap.Calculations.Mechanics.Index
   alias Yap.Explore.CharacterPlan.{Composition, Discovery, Draft, EquipmentPlans}
+  import Yap.ExploreFixtures, only: [initial_search: 2]
   import Yap.UsersFixtures
 
   setup do
@@ -20,7 +21,7 @@ defmodule Yap.Explore.CharacterEnablersTest do
   end
 
   defp fitted(scope, d, accepts) do
-    assert {:ok, result} = CharacterPlan.plan(scope, d)
+    assert {:ok, result} = initial_search(scope, d)
     assert c = Enum.find(result.choices, accepts), inspect(result.issues)
     assert :ok == elem(CharacterPlan.save(scope, d, c, "Mechanic test"), 0)
     c
@@ -45,7 +46,7 @@ defmodule Yap.Explore.CharacterEnablersTest do
   test "lasting curses follow conversion and leave player choices alone", %{scope: s} do
     d = start(s, "Witch3", "melee", [], [])
     d = %{d | scenario: :boss, damage: "physical", pins: %{"18684" => true}}
-    assert {:ok, %{choices: [_ | _] = choices}} = CharacterPlan.plan(s, d)
+    assert {:ok, %{choices: [_ | _] = choices}} = initial_search(s, d)
     assert Enum.any?(choices, &(&1.direction[:enabler] == "59"))
 
     for c <- choices do
@@ -53,7 +54,7 @@ defmodule Yap.Explore.CharacterEnablersTest do
     end
 
     explicit = %{d | skills: ~w(SkillGemRollingSlam SkillGemVulnerability)}
-    assert {:ok, %{choices: [first | _]}} = CharacterPlan.plan(s, explicit)
+    assert {:ok, %{choices: [first | _]}} = initial_search(s, explicit)
     assert Enum.any?(first.plan["skills"], &(&1["id"] == "SkillGemVulnerability"))
   end
 
@@ -65,7 +66,7 @@ defmodule Yap.Explore.CharacterEnablersTest do
         ] do
       d = start(s, branch, "caster", ["SkillGemFireball"], [])
       request = %{d | pins: %{key => true, pin => true}, scenario: :boss, weapon: "wand"}
-      assert {:ok, %{choices: [first | _]}} = CharacterPlan.plan(s, request)
+      assert {:ok, %{choices: [first | _]}} = initial_search(s, request)
       assert first.plan["allocated"][key]
       assert Enum.any?(first.branches, &(&1.key == key and not &1.verified))
     end
@@ -74,14 +75,14 @@ defmodule Yap.Explore.CharacterEnablersTest do
   test "Martial Artist needs a Combo spender beside a usable Strike", %{scope: s} do
     d = start(s, "Monk1", "melee", ["SkillGemTempestFlurry"], [])
     d = %{d | weapon: "quarterstaff"}
-    assert {:ok, %{choices: [_ | _] = solo}} = CharacterPlan.plan(s, d)
+    assert {:ok, %{choices: [_ | _] = solo}} = initial_search(s, d)
 
     for c <- solo do
       refute Enum.any?(c.branches, &(&1.key in ["41751", "61586"] and &1.verified))
     end
 
     combo = %{d | skills: ["SkillGemTempestBell" | d.skills]}
-    assert {:ok, %{choices: [first | _]}} = CharacterPlan.plan(s, combo)
+    assert {:ok, %{choices: [first | _]}} = initial_search(s, combo)
     assert Enum.count(first.branches, &(&1.key in ["41751", "61586"] and &1.verified)) == 2
   end
 
@@ -111,7 +112,7 @@ defmodule Yap.Explore.CharacterEnablersTest do
     assert c.budget.ascendancy == 8
     assert Enum.all?(c.branches, & &1.verified)
     refute Map.has_key?(d.pins, "30115")
-    assert {:ok, short} = CharacterPlan.plan(s, %{d | ascendancy_points: 3})
+    assert {:ok, short} = initial_search(s, %{d | ascendancy_points: 3})
     refute Enum.any?(short.choices, & &1.plan["allocated"]["30115"])
   end
 
@@ -134,7 +135,7 @@ defmodule Yap.Explore.CharacterEnablersTest do
     pins = Map.new(~w(2254 51184 59636 9642 36302 17973 61027 3823), &{&1, true})
     d = %{d | weapon: "wand", level: 90, pins: pins}
     assert {:error, :limit} = Draft.change(s, d, {:pin, "8415", true})
-    assert {:ok, %{choices: [_ | _] = choices}} = CharacterPlan.plan(s, d)
+    assert {:ok, %{choices: [_ | _] = choices}} = initial_search(s, d)
 
     for c <- choices do
       assert c.budget.ascendancy == 8
@@ -153,7 +154,7 @@ defmodule Yap.Explore.CharacterEnablersTest do
   test "Ascendancy points alone can buy useful effects with no ordinary passive allowance", %{scope: s} do
     d = start(s, "Mercenary2", "caster", ["SkillGemSpark"], [])
     d = %{d | level: 1, campaign: 0, ascendancy_points: 8}
-    assert {:ok, %{choices: [c | _]}} = CharacterPlan.plan(s, d)
+    assert {:ok, %{choices: [c | _]}} = initial_search(s, d)
     assert c.budget.passive == 0
     assert c.budget.ascendancy == 8
     assert Enum.any?(c.branches, & &1.verified)
@@ -162,7 +163,7 @@ defmodule Yap.Explore.CharacterEnablersTest do
 
   test "a Blood Mage built around a granted skill uses the full Ascendancy", %{scope: s} do
     d = start(s, "Witch2", "caster", [], [])
-    assert {:ok, %{choices: [_ | _] = choices}} = CharacterPlan.plan(s, %{d | grant: "26282"})
+    assert {:ok, %{choices: [_ | _] = choices}} = initial_search(s, %{d | grant: "26282"})
 
     for c <- choices do
       assert c.plan["allocated"]["26282"]
@@ -244,7 +245,7 @@ defmodule Yap.Explore.CharacterEnablersTest do
     assert c.plan["allocated"]["42596"]
     assert c.goal.pins["19530"]
     refute d.pins["19530"]
-    assert {:ok, result} = CharacterPlan.plan(s, %{d | ascendancy_points: 0})
+    assert {:ok, result} = initial_search(s, %{d | ascendancy_points: 0})
     refute Enum.any?(result.choices, &("unique:74" in EquipmentPlans.ids(&1.direction)))
 
     boots = start(s, "Shadow1", "melee", ~w(SkillGemShadowAssault), ~w(unique:107))
@@ -262,7 +263,7 @@ defmodule Yap.Explore.CharacterEnablersTest do
     assert c.equipment.ids["helmet"] == "unique:74"
 
     eclipse = %{d | skills: ~w(SkillGemShadowAssault SkillGemEclipse)}
-    assert {:ok, result} = CharacterPlan.plan(s, eclipse)
+    assert {:ok, result} = initial_search(s, eclipse)
     refute Enum.any?(result.choices, ambush)
   end
 
@@ -308,7 +309,7 @@ defmodule Yap.Explore.CharacterEnablersTest do
     for gloves <- ~w(unique:97 unique:253) do
       d = start(s, "Shadow1", "ranged", pair, ["unique:345", gloves])
       d = %{d | weapon: "bow"}
-      assert {:ok, result} = CharacterPlan.plan(s, d)
+      assert {:ok, result} = initial_search(s, d)
       selected = Enum.filter(result.choices, &(get_in(&1.direction, [:pair, :payoff]) == "SkillGemLightningArrow"))
       assert selected != []
 
@@ -362,7 +363,7 @@ defmodule Yap.Explore.CharacterEnablersTest do
 
   test "a new anti-ailment restriction prevents the cold-to-fire equipment proposal", %{scope: s} do
     d = start(s, "Witch2", "caster", ~w(SkillGemIceNova), ~w(unique:302 unique:97))
-    assert {:ok, result} = CharacterPlan.plan(s, d)
+    assert {:ok, result} = initial_search(s, d)
     assert result.choices != []
 
     for c <- result.choices do
@@ -407,7 +408,7 @@ defmodule Yap.Explore.CharacterEnablersTest do
   test "a chance to make terrain and an extra weapon effect can work on the same slam", %{scope: s} do
     for {id, weapon, count} <- [{"unique:197", "Hrimnor's Hymn", 1}, {"unique:334", "Tidebreaker", 0}] do
       d = start(s, "Warrior1", "area", ~w(SkillGemSuperchargedSlam SkillGemShockwaveTotem), ["unique:517", id])
-      assert {:ok, %{choices: [c | _] = choices}} = CharacterPlan.plan(s, d)
+      assert {:ok, %{choices: [c | _] = choices}} = initial_search(s, d)
       names = Enum.map(choices, & &1.plan["name"])
       assert names == Enum.uniq(names)
       assert c.direction.discovery.effect == :conditional_eruption
@@ -427,7 +428,7 @@ defmodule Yap.Explore.CharacterEnablersTest do
 
   test "a discovery and its optional item each appear once in the saved name", %{scope: s} do
     d = start(s, "Warrior1", "area", ~w(SkillGemSuperchargedSlam SkillGemShockwaveTotem), ["unique:197"])
-    assert {:ok, %{choices: [_ | _] = choices}} = CharacterPlan.plan(s, d)
+    assert {:ok, %{choices: [_ | _] = choices}} = initial_search(s, d)
     assert Enum.any?(choices, &(EquipmentPlans.ids(&1.direction) != []))
     assert length(Enum.uniq_by(choices, & &1.plan["name"])) == length(choices)
 
@@ -454,6 +455,7 @@ defmodule Yap.Explore.CharacterEnablersTest do
          plan: %{"id" => Ecto.UUID.generate()},
          direction: actual,
          proposal: dir,
+         encounter: nil,
          branches: [%{verified: true}, %{verified: true}],
          draft: d,
          budget: %{ascendancy: d.ascendancy_points},

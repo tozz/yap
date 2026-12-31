@@ -46,6 +46,23 @@ defmodule Yap.Calculations.RoutesTest do
     end
   end
 
+  test "a single pin breaks cost ties by key, while two pins can share the other route" do
+    links = %{
+      "start" => ~w(b b a),
+      "a" => ~w(start end),
+      "b" => ~w(start c),
+      "c" => ~w(b end),
+      "end" => ~w(a c)
+    }
+
+    costs = %{"a" => 3, "b" => 1, "c" => 2, "end" => 1}
+    assert {:ok, direct} = Paths.connect(links, costs, ["start"], ["end"])
+    assert direct == MapSet.new(~w(a end))
+    assert {:ok, joint} = Paths.connect(links, costs, ["start"], ~w(c end))
+    assert joint == MapSet.new(~w(b c end))
+    assert {:error, {:unreachable, "end"}} = Paths.connect(links, Map.drop(costs, ~w(a c)), ["start"], ["end"])
+  end
+
   test "separate unlocked starts can each serve a pin" do
     links = %{"a" => ["b"], "b" => ["a"], "c" => ["d"], "d" => ["c"]}
     assert {:ok, paths} = Paths.connect(links, %{"b" => 1, "d" => 1}, ~w(a c), ~w(b d))

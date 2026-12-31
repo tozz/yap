@@ -4,11 +4,10 @@ defmodule Yap.Explore.SynergiesTest do
   alias Yap.Builds.Plan
   import Yap.ExploreFixtures
   import Yap.UsersFixtures
+  import Yap.MechanicsFixtures, only: [versions: 0]
 
   @spear "base:Metadata/Items/Weapons/OneHandWeapons/OneHandSpears/FourSpear1"
   @shield "base:Metadata/Items/Armours/Shields/FourShieldDex1"
-
-  defp versions, do: Enum.filter(Trees.versions(), &(&1.version in ["1.0.0c", "1.0.1"]))
 
   defp huntress(rev, rows \\ []) do
     {:ok, tree} = Trees.fetch(rev)

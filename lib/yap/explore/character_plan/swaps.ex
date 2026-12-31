@@ -8,7 +8,7 @@ defmodule Yap.Explore.CharacterPlan.Swaps do
   alias Yap.Builds.Allocation
   alias Yap.Calculations.Interactions
   alias Yap.Calculations.Interactions.{Context, Pairings}
-  alias Yap.Explore.CharacterPlan.{EquipmentPlans, Granted, Loadout}
+  alias Yap.Explore.CharacterPlan.{Composition, EquipmentPlans, Granted, Loadout, Utility}
   alias Yap.Explore.WeaponSets.Specialize
 
   def extend(ctx, %{direction: %{swap: _}} = setup, equipment, plan) do
@@ -28,7 +28,9 @@ defmodule Yap.Explore.CharacterPlan.Swaps do
     plan = ws.plan
 
     with {:ok, final} <- second.(),
-         {:ok, proof} <- Pairings.handoff(context(ctx, first), context(ctx, final), dir.pair),
+         sides = sides([first, final], setup.skills, ctx.gems, ctx.draft.scenario, setup.squire && setup.squire.attack),
+         [left, right] = sides,
+         {:ok, proof} <- Pairings.handoff(left, right, dir.pair),
          {:ok, measures} <- Specialize.assess_pair(ws, ctx.tree, ctx.gear, setup.goal, setup.jobs) do
       {targets, other} = Map.split(plan["gear"], ~w(main2 off2))
       gear = Loadout.adjust(other, first.input, first.report, ctx.picker)
@@ -39,18 +41,15 @@ defmodule Yap.Explore.CharacterPlan.Swaps do
         allocations: plan["sets"],
         spent: Map.new(plan["sets"], fn {id, nodes} -> {id, Allocation.set_cost(ctx.tree, nodes)} end),
         measures: measures,
-        encounter:
-          Interactions.project(final.input, final.report, setup.skills, ctx.gems,
-            scenario: ctx.draft.scenario,
-            squire: setup.squire && setup.squire.attack
-          ),
+        encounter: project(sides, right, dir, proof, %{}),
         branches: final.branches,
         reservation: final.reservation,
         payments: final.payments,
         warnings: final.warnings
       }
 
-      {:ok, instructions(proof, dir), Map.merge(gear, targets), split}
+      encounter = project(sides, left, dir, proof, %{})
+      {:ok, instructions(proof, dir, encounter), Map.merge(gear, targets), split, encounter}
     else
       {:error, reason} when is_binary(reason) -> {:error, {:blocked, reason}}
       {:error, _} = error -> error
@@ -90,16 +89,72 @@ defmodule Yap.Explore.CharacterPlan.Swaps do
     end
   end
 
-  defp context(ctx, side) do
-    Context.build(side.input, side.report, side.rows, ctx.gems, scenario: ctx.draft.scenario)
+  def encounter(ws, dir, params, set) when is_map(params) do
+    scenario = Interactions.scenario(params["scenario"])
+
+    with {:ok, %{"gems" => gems}} <- Yap.Gems.fetch(ws.plan["gem_revision"]),
+         {:ok, first} <- Yap.Calculations.prepare_saved(ws, :current, "1"),
+         {:ok, second} <- Yap.Calculations.prepare_saved(ws, :current, "2"),
+         loaded = for(input <- [first, second], do: %{input: input, report: Yap.Calculations.evaluate(input)}),
+         [left, right] = sides = sides(loaded, ws.plan["skills"], gems, scenario, ws.squire_skill),
+         active = if(set == "1", do: left, else: right) do
+      case Pairings.handoff(left, right, dir.pair) do
+        {:ok, proof} ->
+          {:ok, project(sides, active, dir, proof, params)}
+
+        {:error, reason} ->
+          result = Interactions.run(active, params, %{sets: sides, effect: :unavailable})
+          {:ok, explain(result, scenario, reason)}
+      end
+    else
+      _ -> {:error, :unavailable}
+    end
   end
 
-  defp instructions(proof, direction) do
+  def encounter(_, _, _, _), do: {:error, :unavailable}
+
+  # Opening is deliberately a one-action check. There can be no handoff.
+  defp explain(result, :opening, _), do: result
+  defp explain(result, _, reason), do: %{result | limits: [reason | result.limits]}
+
+  defp sides(loaded, rows, gems, scenario, squire) do
+    for side <- loaded do
+      Context.build(side.input, side.report, rows, gems, scenario: scenario, squire: squire)
+    end
+  end
+
+  defp project(sides, active, dir, proof, params) do
+    focus = %{
+      sets: sides,
+      proof: proof,
+      effect: dir.pair.event,
+      skills: dir.skills,
+      pair: dir.pair,
+      extra: Composition.extra(dir),
+      spirit: Utility.allowance(active.level)
+    }
+
+    Interactions.run(active, params, focus)
+  end
+
+  defp instructions(proof, direction, encounter) do
     timing = Context.number(proof.window_ms / 1000)
 
     feasible =
       "Check that the #{proof.trigger} survives the swap. Switching, aiming, reloading and travel must take less than #{timing} s with this setup. No burst damage is assumed."
 
-    Enum.join(proof.conditions ++ [feasible] ++ EquipmentPlans.notes(direction), " ")
+    status =
+      case encounter do
+        %{fight: %{normal: %{count: 0, stopped: reason}}} ->
+          [
+            "With the default timing and resources, the sequence fails. " <>
+              (reason || "Check the action and swap times.")
+          ]
+
+        _ ->
+          []
+      end
+
+    Enum.join(status ++ proof.conditions ++ [feasible] ++ EquipmentPlans.notes(direction), " ")
   end
 end

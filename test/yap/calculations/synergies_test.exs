@@ -7,7 +7,7 @@ defmodule Yap.Calculations.SynergiesTest do
   alias Yap.Gems.Scaling
 
   defp catalogues do
-    for v <- Trees.versions(), v.version in ["1.0.0c", "1.0.1"] do
+    for v <- Yap.MechanicsFixtures.versions() do
       {:ok, tree} = Trees.fetch(v.revision)
       rev = Gems.latest()[Gems.patch(v.version)]
       {:ok, %{"gems" => gems}} = Gems.fetch(rev)

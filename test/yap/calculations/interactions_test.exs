@@ -249,9 +249,29 @@ defmodule Yap.Calculations.InteractionsTest do
     assert Enum.any?(result.lines, &(&1 =~ "Fireball through"))
     assert Enum.any?(result.lines, &(&1 =~ "6 bolts fired"))
 
+    input = prepare([first, wall, row("SkillGemFireball")], %{})
+
+    focus = %{
+      effect: :lightning_infusion,
+      pair: result.facts.pair,
+      extra: [],
+      spirit: 60,
+      skills: [first["id"], wall["id"], "SkillGemFireball"]
+    }
+
+    assert %{fight: %{normal: active}} = run(input, :boss, %{}, fight: focus)
+    assert active.count > 0
+    assert active.first_ms == result.facts.requirements.expiry_ms + 500 + 3 * 500
+    assert active.actions >= active.count * 3
+    assert %{fight: %{normal: blocked}} = run(input, :boss, %{"mana" => "1"}, fight: focus)
+    assert blocked.count == 0 and blocked.stopped =~ "Mana"
+
     shorter = row("SkillGemFlameWall", ["SupportGemIntenseAgony"])
     check = run(prepare([first, shorter, row("SkillGemFireball")], %{}), :boss)
     assert Enum.any?(check.results, &(&1.facts[:requirements][:wall_ms] == 4800))
+    short = prepare([first, shorter, row("SkillGemFireball")], %{})
+    assert %{fight: %{normal: late}} = run(short, :boss, %{"action_ms" => "4800"}, fight: focus)
+    assert late.count == 0 and late.stopped =~ "wall"
   end
 
   test "an inhibitor on the consuming spell prevents that infusion" do
@@ -484,8 +504,27 @@ defmodule Yap.Calculations.InteractionsTest do
     refute facts(opening, :ground_eruption).opportunity
     refute Enum.any?(opening.fields, &(&1.key in [:patch_delay_ms, :channel_ms, :ground_hit_ms]))
 
+    focus = %{effect: :ground_eruption, skills: [attack["id"], totem["id"]], spirit: 60, extra: []}
+    assert %{fight: %{metric: :eruption}} = run(input, :boss, %{}, fight: focus)
+
+    # Expanse adds an eight-second cooldown after the one-second channel.
+    # The fourth hit at 30.75 s is outside the replay.
+    slow = update_in(attack["supports"], &["SupportGemExpanse" | &1])
+    repeated = run(prepare([slow, totem], setup), :boss, %{"recovery" => "999"}, fight: focus)
+    assert %{first_ms: 3750, count: 3} = repeated.fight.normal
+
+    for mana <- ["67", "68"] do
+      params = %{"recovery" => "13", "mana" => mana}
+      limited = run(input, :boss, params, fight: focus).fight.normal
+      assert limited.count == 5
+    end
+
+    stripped = prepare([%{attack | "supports" => []}, totem], setup)
+    unsupported = run(stripped, :boss, %{}, fight: focus)
+    refute unsupported && unsupported.fight
+
     for check <- [
-          run(prepare([%{attack | "supports" => []}, totem], setup)),
+          run(stripped),
           run(prepare([attack], setup)),
           run(prepare([totem], setup))
         ] do
@@ -849,6 +888,11 @@ defmodule Yap.Calculations.InteractionsTest do
     assert facts(run(removal, :boss), key).events == 0
     assert Enum.any?(hd(boss.results).lines, &String.contains?(&1, "expire"))
     assert facts(run(removal, :boss, %{"removals" => "1"}), key).events == 1
+    focus = %{effect: :self_cast_curse, skills: [key], extra: [], spirit: 60}
+    repeat = run(removal, :boss, %{"removals" => "1", "recovery" => "999"}, fight: focus)
+    assert repeat.fight.normal.count == 9
+    assert repeat.fight.conservative.casts == 1
+    assert repeat.fight.conservative.count == 0
 
     ground = prepare([row(key, ["SupportGemDoedresUndoing"])], %{}, ["59"])
     assert %{duration: duration, zones: 2} = facts(run(ground), key)
@@ -1335,6 +1379,21 @@ defmodule Yap.Calculations.InteractionsTest do
     end
   end
 
+  test "an ambush waits for both payments before committing a charge of Shroud" do
+    order = ~w(SkillGemWhirlingBlades SkillGemEclipse SkillGemShroud)
+    input = prepare(Enum.map(order, &row/1), %{"main1" => item(dagger())})
+    focus = %{effect: :extra_knives, skills: order, spirit: 60, extra: []}
+    params = %{"ambush" => "9", "mana" => "120", "recovery" => "20"}
+    blocked = run(input, :boss, params, fight: focus).fight.normal
+    assert blocked.ambushes == 0
+    assert blocked.spent.mana == 0
+    assert blocked.stopped =~ "Shroud"
+
+    working = run(input, :boss, %{params | "mana" => "158"}, fight: focus).fight.normal
+    assert working.ambushes > 0
+    assert working.actions == working.ambushes * 2
+  end
+
   test "only an independently damaging attack can supply the opening Glory" do
     slots = %{"main1" => item("base:Metadata/Items/Weapons/OneHandWeapons/OneHandSpears/FourSpear1")}
 
@@ -1422,9 +1481,16 @@ defmodule Yap.Calculations.InteractionsTest do
         ] do
       ids = Enum.map(["ImpendingDoomTwo" | link], &("SupportGem" <> &1))
       input = prepare([row("SkillGemDespair", ids)], %{})
-      p = facts(run(input, :boss, %{"casts" => "1", "removals" => "3"}), "SkillGemDespair")
+      focus = %{effect: :self_cast_curse, skills: ["SkillGemDespair"], extra: [], spirit: 60}
+      result = run(input, :boss, %{"casts" => "1", "removals" => "3"}, fight: focus)
+      p = facts(result, "SkillGemDespair")
       assert p.zones == zones and p.toads == toads
       assert p.events == if(zones > 0, do: 3, else: 1)
+      one = %{"casts" => "1", "removals" => "3", "mana" => to_string(p.burst.cost.mana), "recovery" => "0"}
+      replay = run(input, :boss, one, fight: focus).fight.normal
+      assert replay.casts == 1
+      assert replay.count == p.events
+      assert replay.toads == toads
     end
   end
 
@@ -1484,6 +1550,84 @@ defmodule Yap.Calculations.InteractionsTest do
       refute "23416" in nodes.([row(key)])
       refute "26383" in nodes.([row(key)])
     end
+  end
+
+  test "a verified order pays the setup first without crediting a kill or an unverified payoff" do
+    order = ~w(SkillGemContagion SkillGemEssenceDrain)
+    focus = %{effect: :lead, order: order, skills: Enum.reverse(order), spirit: 60, extra: []}
+    input = prepare(Enum.map(order, &row/1), %{})
+    params = %{"recovery" => "999"}
+    result = run(input, :packs, params, fight: focus)
+    assert %{metric: :rotation, normal: normal, conservative: slower} = result.fight
+    assert normal.opening == "Contagion"
+    assert normal.actions == 60 and normal.count == 30
+    assert normal.first_ms == 1000 and slower.first_ms == 1500
+    assert slower.actions == 40 and slower.count == 20
+    refute Yap.Calculations.Fight.quality(result)
+
+    limited = run(input, :packs, %{"mana" => "1"}, fight: focus)
+    assert %{count: 0, first_ms: nil, actions: 0} = limited.fight.normal
+    without_setup = run(prepare([row("SkillGemEssenceDrain")], %{}), :packs, params, fight: focus)
+    refute without_setup && without_setup.fight
+  end
+
+  test "the paid attack clock needs measured weapon damage before comparing a version" do
+    lead = "SkillGemViperStrike"
+    focus = %{effect: :lead, skills: [lead], extra: [], spirit: 60}
+    params = %{"recovery" => "999", "action_ms" => "500"}
+    rows = [row(lead)]
+    input = prepare(rows, %{"main1" => measured_dagger(physical: {45, 80})})
+    result = run(input, :boss, params, fight: focus)
+    assert %{metric: :attack, normal: normal, conservative: stress, other: other} = result.fight
+    assert normal.first_ms == 500 and normal.count == 60
+    assert stress.first_ms == 750 and stress.count == 40
+    assert normal.opening_damage > 0 and normal.damage > normal.opening_damage
+    assert_in_delta normal.sustained, normal.damage / 30, 0.0001
+    assert other.scenario == :packs
+    assert normal.damage > other.normal.damage
+    assert Yap.Calculations.Fight.quality(result)
+
+    unchecked = run(prepare(rows, %{"main1" => item(dagger())}), :boss, params, fight: focus)
+    assert unchecked.fight.normal.count == normal.count
+    refute unchecked.fight.normal[:damage]
+    refute Yap.Calculations.Fight.quality(unchecked)
+  end
+
+  test "a required Blade Vortex channel with no measured cost cannot rank a partial Monk attack" do
+    order = ~w(SkillGemWhirlingBlades SkillGemBladeVortex)
+    input = prepare(Enum.map(order, &row/1), %{"main1" => measured_dagger(physical: {45, 80})}, ~w(34817))
+    focus = %{effect: :lead, skills: order, extra: [], spirit: 60}
+    result = run(%{input | ascendancy: "Monk3"}, :boss, %{"recovery" => "999"}, fight: focus)
+    refute facts(result, :decay)[:status] == :unavailable
+    refute Yap.Calculations.Fight.quality(result)
+    assert result.fight.normal.stopped =~ "measured channel cost"
+    refute result.fight.normal[:damage]
+    assert result.fight.condition =~ "Herald of Chayula"
+  end
+
+  test "only volleys landing strictly before Eclipse drains the last Darkness count" do
+    blades = row("SkillGemWhirlingBlades")
+    eclipse = row("SkillGemEclipse", ["SupportGemGloriousCarnage"])
+    input = prepare([blades, eclipse], %{"main1" => item(dagger())})
+    params = %{"darkness" => "23", "kills" => "10", "recovery" => "999"}
+    focus = %{effect: :extra_knives, skills: [blades["id"], eclipse["id"]], spirit: 60, extra: []}
+    normal = run(input, :packs, params, fight: focus).fight.normal
+    assert normal.casts == 2 and normal.uptime_ms == 12_000
+    assert normal.count == 22
+  end
+
+  test "Eclipse pays the active Archmage cost in the individual check and the replay" do
+    blades = row("SkillGemWhirlingBlades")
+    eclipse = row("SkillGemEclipse", ["SupportGemGloriousCarnage"])
+    input = prepare([blades, eclipse, row("SkillGemArchmage")], %{"main1" => item(dagger())})
+    focus = %{effect: :extra_knives, skills: [blades["id"], eclipse["id"]], spirit: 120, extra: []}
+    params = %{"darkness" => "23", "kills" => "10", "mana" => "117"}
+    result = run(input, :packs, params, fight: focus)
+    assert result.fight.normal.casts == 0
+    assert facts(result, :eclipse).mana > 117
+    blood = prepare([blades, eclipse, row("SkillGemArchmage")], %{"main1" => item(dagger())}, ~w(19530))
+    plain = prepare([blades, eclipse], %{"main1" => item(dagger())}, ~w(19530))
+    assert facts(run(blood, :packs), :bloodstalker).cost.mana == facts(run(plain, :packs), :bloodstalker).cost.mana + 61
   end
 
   test "Pin checks the linked attack, its supports and actual weapon damage" do

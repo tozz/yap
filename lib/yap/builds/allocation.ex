@@ -15,10 +15,12 @@ defmodule Yap.Builds.Allocation do
     sets = Map.get(plan, "sets", %{})
     travel = travel_choices(tree.choices["wisdom"], nodes)
 
+    # Most trial refunds fail by disconnecting a branch. Reject those
+    # before checking each socket's point pool and selected option.
     with true <- is_map(sets) and map_size(sets) <= 3,
          {:ok, roots, pool} <- starts(character, asc),
-         true <- legal?(tree, nodes, pool, :shared, travel),
-         true <- connected?(tree, roots, nodes, asc) do
+         true <- connected?(tree, roots, nodes, asc),
+         true <- legal?(tree, nodes, pool, :shared, travel) do
       budget = budget(tree, nodes)
       manifold = Map.has_key?(nodes, tree.choices["manifold"])
       available = if manifold, do: ~w(1 2 3), else: ~w(1 2)

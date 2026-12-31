@@ -83,6 +83,7 @@ defmodule Yap.Calculations.Interactions.Pairings do
        %{
          status: :conditional,
          window_ms: window,
+         requirements: props,
          setup: setup.name,
          payoff: payoff.name,
          trigger: effect,
@@ -108,9 +109,27 @@ defmodule Yap.Calculations.Interactions.Pairings do
 
   defp primer(_, _, _), do: :ok
 
-  defp window(:gas_cloud, props), do: {props.duration_ms - (props[:fuse_ms] || 0), "cloud"}
-  defp window(:grenade, props), do: {props.fuse_ms, "live grenade"}
-  defp window(_, props), do: {props.infusion_ms, "collected Infusion"}
+  def window(:gas_cloud, props), do: {props.duration_ms - (props[:fuse_ms] || 0), "cloud"}
+  def window(:grenade, props), do: {props.fuse_ms, "live grenade"}
+  def window(:toxic_bloom, props), do: {props.duration_ms, "Bloom"}
+  def window(:lingering_arrow, props), do: {props.duration_ms, "lingering arrow"}
+  def window(_, props), do: {props.infusion_ms, "collected Infusion"}
+
+  # A grenade can also create the cloud or deliver the projectile hit.
+  # Its own fuse elapses before that event, independently of any timer
+  # on the skill being triggered.
+  def impact_delay(ctx, row) do
+    if "DetonatesAfterTime" in (row.main["active_skill"]["types"] || []) do
+      with false <- detonator_only?(row),
+           base when is_integer(base) and base > 0 <- value(row.main, "base_skill_detonation_time", row.rank) do
+        detonation(ctx, row, base)
+      else
+        _ -> nil
+      end
+    else
+      0
+    end
+  end
 
   defp inspect_pair(pair, ctx, pool, rows) do
     setup = rows[pair.source]

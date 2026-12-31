@@ -6,23 +6,17 @@ defmodule Yap.Explore.FeaturedBuildsTest do
   directions after generation. No guide path, equipment list or gem row
   is supplied to the planner. Access checks are a separate experiment.
   """
-  use Yap.DataCase, async: false
-  alias Yap.{Builds, Explore, Trees}
+  use Yap.DataCase, async: true, group: :foreground_routes
+  alias Yap.{Builds, Explore}
   alias Yap.Calculations.Mechanics.{Index, Knowledge}
   alias Yap.Calculations.Progression
   alias Yap.Explore.CharacterPlan
   alias Yap.Explore.CharacterPlan.{Candidates, Draft}
   import Yap.UsersFixtures
+  import Yap.MechanicsFixtures, only: [versions: 0]
 
   setup do
     %{scope: user_scope_fixture()}
-  end
-
-  defp versions do
-    for version <- ~w(1.0.0c 1.0.1) do
-      assert tree = Enum.find(Trees.versions(), &(&1.version == version))
-      tree
-    end
   end
 
   defp generate(scope, tree, class, asc, scenario, extra \\ %{}) do
@@ -65,9 +59,22 @@ defmodule Yap.Explore.FeaturedBuildsTest do
   defp row(choice, key), do: Enum.find(choice.plan["skills"] || [], &(&1["id"] == key))
   defp event(choice, key), do: Enum.find((choice.encounter && choice.encounter.results) || [], &(&1.key == key))
 
+  defp replay(scope, choice, changes) do
+    fields = Map.put(changes, "scenario", to_string(choice.draft.scenario))
+    assert {:ok, %{fight: %{normal: run}}} = CharacterPlan.encounter(scope, choice, fields)
+    run
+  end
+
   # Read the mechanical evidence only after generating the direction.
   # Each source used by the search needs a recommendable effect on this pin.
   defp knowledge(scope, c) do
+    assert %{other: other} = c.encounter.fight
+    other_scenario = if c.draft.scenario == :packs, do: :boss, else: :packs
+    assert other.scenario == other_scenario
+    assert {:ok, checked} = CharacterPlan.encounter(scope, c, %{"scenario" => to_string(other_scenario)})
+    assert Map.delete(checked.fight, :other) == other
+    assert Map.delete(c.encounter.fight, :other) == checked.fight.other
+
     assert {:ok, ctx} = Draft.load(scope, c.draft)
     assert %{changed: [], knowledge: %Knowledge{} = knowledge} = Index.load(ctx)
     assert knowledge.revision == {c.draft.revision, c.draft.gem_revision, c.draft.gear_revision}
@@ -134,6 +141,28 @@ defmodule Yap.Explore.FeaturedBuildsTest do
         assert facts.payment.placement.mana > 0 and facts.payment.channel.mana > 0
         assert facts.hit_ms < facts.totem_ms
         assert facts.patch_ms > 1000
+        assert %{metric: :eruption, normal: normal, conservative: late} = c.encounter.fight
+        assert normal.count > 1
+        assert normal.spent.mana > facts.payment.total.mana
+        # The isolated clock starts at placement. The shared clock
+        # first pays for the opening curse and the placement itself.
+        assert c.encounter.fight.setup
+        assert normal.first_ms == facts.hit_ms + 2 * c.encounter.fight.assumptions.action_ms
+        assert late.count == 0
+        assert replay(scope, c, %{"ground_hit_ms" => "4500"}) == late
+        assert %{count: 0, first_ms: nil, actions: 0} = replay(scope, c, %{"spirit" => "0"})
+        assert %{count: 0, actions: 0} = replay(scope, c, %{"mana" => "1"})
+        # Recheck the generated Titan with everything but the terrain
+        # support intact. A remembered direction cannot supply the patch.
+        path = [Access.key!(:plan), "skills", Access.filter(&(&1["id"] == host)), "supports"]
+        stripped = update_in(c, path, &List.delete(&1, link))
+        refute link in row(stripped, host)["supports"]
+
+        assert {:ok, result_without_link} =
+                 CharacterPlan.encounter(scope, stripped, %{"scenario" => to_string(@scenario)})
+
+        refute result_without_link && result_without_link.fight
+        refute event(%{c | encounter: result_without_link}, :ground_eruption)
         playable(scope, c)
 
         assert bonus = Enum.find(result.choices, &(&1.equipment.ids["main1"] == "unique:197"))
@@ -180,6 +209,13 @@ defmodule Yap.Explore.FeaturedBuildsTest do
         assert ground.triggers == [:toad_lands]
         assert removal.triggers == [:curse_removed]
         assert removal.timing.delay_ms == 400
+        assert %{metric: :removal, normal: normal, conservative: locked} = c.encounter.fight
+        assert normal.spent.life == normal.casts * result.burst.cost.life
+        assert normal.count > 0 and normal.toads > 0
+        assert locked.count == 0 and locked.toads == normal.toads
+        assert replay(scope, c, %{"removals" => "0"}) == locked
+        recovered = replay(scope, c, %{"life_recovery" => "500", "recovery" => "500"})
+        assert recovered.casts > normal.casts
 
         playable(scope, c)
       end
@@ -201,6 +237,13 @@ defmodule Yap.Explore.FeaturedBuildsTest do
         assert event(c, :eclipse).facts.uses > 0
         assert event(c, :eclipse).facts.first in 1..300
         assert event(c, :eclipse).facts.uptime > 0
+        assert %{metric: :eclipse, normal: paid, conservative: missed} = c.encounter.fight
+        assert paid.first_ms > 0 and paid.first_ms + paid.uptime_ms <= 30_000
+        assert paid.ambushes > 0 and paid.count > 0
+        assert paid.spent.mana > event(c, :eclipse).facts.mana
+        assert missed.count == 0 and missed.uptime_ms == 0
+        assert replay(scope, c, %{"ambush" => "0"}) == missed
+        assert %{count: 0, casts: 0} = replay(scope, c, %{"mana" => "300", "recovery" => "0"})
 
         data = knowledge(scope, c)
         rank = Progression.rank(c.draft.level)
@@ -239,6 +282,11 @@ defmodule Yap.Explore.FeaturedBuildsTest do
         assert event(c, :swarm).facts.hits > 0
         assert event(c, :illusion).facts.conditional == event(c, :swarm).facts.hits
         assert event(c, :illusion).facts.incoming == 0
+        assert %{metric: :self_hits, normal: sprint, conservative: brief} = c.encounter.fight
+        assert sprint.count == event(c, :swarm).facts.hits
+        assert brief.count < sprint.count and brief.count > 0
+        assert replay(scope, c, %{"nearby" => "2"}) == brief
+        assert %{count: 0, physical: {0, 0}} = replay(scope, c, %{"nearby" => "0", "incoming" => "10"})
 
         data = knowledge(scope, c)
         sprint = interaction(data, {:ascendancy, "38813"}, Progression.rank(c.draft.level))
@@ -264,6 +312,12 @@ defmodule Yap.Explore.FeaturedBuildsTest do
         assert event(c, :squire).facts.shared > 0
         assert %{recipient: "Squire", player: 0, per_hit: added} = event(c, :holyflame).facts
         assert added > 0
+        assert %{metric: :linked, normal: linked, conservative: separated} = c.encounter.fight
+        assert linked.uptime_ms > 0 and linked.per_hit == added
+        assert linked.first_ms + linked.uptime_ms <= 30_000
+        assert separated.uptime_ms == 0 and separated.per_hit == 0
+        assert replay(scope, c, %{"linked" => "0"}) == separated
+        assert replay(scope, c, %{"used" => "0"}).uptime_ms == 0
 
         data = knowledge(scope, c)
         link = interaction(data, {:unique, "unique:510"}, 1)

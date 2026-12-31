@@ -1,5 +1,5 @@
 defmodule Yap.Explore.CharacterPlanTest do
-  use Yap.DataCase, async: false
+  use Yap.DataCase, async: true, group: :foreground_routes
 
   alias Yap.{Builds, Explore, Trees}
   alias Yap.Explore.{CharacterPlan, Goals}
@@ -501,6 +501,23 @@ defmodule Yap.Explore.CharacterPlanTest do
     next
   end
 
+  test "a generated Viper Strike uses the estimated gem rank on the original and reopened preview",
+       %{scope: scope, assassin: draft} do
+    weapon = measured_dagger(physical: {45, 80})
+    {:ok, _} = Explore.change(scope, workspace(scope), {:spare, nil, weapon, "main1", :current, "1"})
+    d = %{draft | use_owned: true, skills: ["SkillGemViperStrike"], level: 24}
+    [choice | _] = run(scope, d).choices
+    assert choice.equipment.copies["main1"]
+    assert "SupportGemChaosMastery" in hd(choice.plan["skills"])["supports"]
+    assert choice.encounter.viper_rank == Yap.Calculations.Progression.rank(d.level) + 1
+    assert {:ok, projected} = CharacterPlan.encounter(scope, choice, %{"scenario" => to_string(d.scenario)})
+    assert projected.fight == choice.encounter.fight
+    assert is_number(projected.fight.normal[:damage]) and projected.fight.normal.damage > 0
+    assert {:ok, id} = CharacterPlan.save(scope, d, choice, "Viper with a dagger")
+    assert {:ok, saved} = Explore.open(scope, id)
+    assert is_nil(saved.viper_level)
+  end
+
   test "Assassin choices identify real poison providers and spend only the requested allowance",
        %{scope: scope, assassin: draft} do
     draft = edit(scope, draft, {:settings, %{"level" => "72", "campaign" => "18", "ascendancy_points" => "4"}})
@@ -684,6 +701,14 @@ defmodule Yap.Explore.CharacterPlanTest do
       assert %{choices: [fireball]} = run(scope, %{draft | skills: ["SkillGemFireball"]})
       assert spark.direction.title == "Spark"
       assert fireball.direction.title == "Fireball"
+
+      for spell <- [spark, fireball] do
+        assert %{fight: %{metric: :rotation, normal: paid, conservative: late}} = spell.encounter
+        assert paid.count > 0 and paid.spent.mana > 0
+        assert paid.first_ms == 500 and late.first_ms == 750
+        refute Yap.Calculations.Fight.quality(spell.encounter)
+      end
+
       assert Enum.all?(choices ++ [spark, fireball], &(&1.plan["revision"] == version.revision))
       assert first.plan["revision"] == version.revision
       assert first.plan["gear_revision"] == draft.gear_revision

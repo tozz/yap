@@ -1,5 +1,6 @@
 defmodule Yap.Calculations.SynergyConditionsTest do
   use Yap.DataCase, async: true
+  import Yap.MechanicsFixtures, only: [versions: 0]
 
   alias Yap.{Calculations, Gear, Gems, Trees}
   alias Yap.Builds.Plan
@@ -13,8 +14,6 @@ defmodule Yap.Calculations.SynergyConditionsTest do
   @mace "base:Metadata/Items/Weapons/OneHandWeapons/OneHandMaces/FourOneHandMace1"
   @spear "base:Metadata/Items/Weapons/OneHandWeapons/OneHandSpears/FourSpear1"
   @targe "base:Metadata/Items/Armours/Shields/FourShieldStrDex1"
-
-  defp versions, do: Enum.filter(Trees.versions(), &(&1.version in ["1.0.0c", "1.0.1"]))
 
   # Isolate a passive's own effects from travel nodes and any incidental
   # gains a particular route to it would pick up.

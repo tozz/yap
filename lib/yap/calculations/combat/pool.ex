@@ -61,8 +61,8 @@ defmodule Yap.Calculations.Combat.Pool do
     life = if cost.life == 0, do: 0, else: wait(cost.life + 1 - pool.life, pool.life_rate)
 
     cond do
-      cost.mana > pool.max_mana or is_nil(mana) -> {:error, "Not enough Mana to continue."}
-      cost.life >= pool.max_life or is_nil(life) -> {:error, "Paying the next Life cost would be lethal."}
+      cost.mana > pool.max_mana + 1.0e-8 or is_nil(mana) -> {:error, "Not enough Mana to continue."}
+      cost.life + 1 > pool.max_life + 1.0e-8 or is_nil(life) -> {:error, "Paying the next Life cost would be lethal."}
       true -> {:ok, advance(pool, pool.time + max(mana, life))}
     end
   end

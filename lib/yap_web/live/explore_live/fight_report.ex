@@ -1,0 +1,146 @@
+defmodule YapWeb.ExploreLive.FightReport do
+  use YapWeb, :html
+
+  alias Yap.Calculations.Fight
+  alias Yap.Calculations.Interactions.{Context, Resources}
+
+  attr :fight, :map, required: true
+  attr :references, :map, required: true
+
+  def report(assigns) do
+    ~H"""
+    <section class="replay" id="fight-replay" aria-labelledby="fight-heading" aria-live="polite">
+      <h3 id="fight-heading">{GameTips.inline(@fight.label, @references)} · 30 seconds</h3>
+      <dl>
+        <%= for {id, label, run} <- [{"normal", "With these assumptions", @fight.normal}, {"stress", @fight.stress, @fight.conservative}] do %>
+          <div id={"fight-#{id}"}>
+            <dt>{GameTips.inline(label, @references)}</dt>
+            <dd>
+              <strong>{GameTips.inline(outcome(@fight.metric, run), @references)}</strong>
+              <span :if={run.first_ms}>{first(@fight.metric)} {seconds(run.first_ms)}</span>
+              <span :if={run[:toads] != nil}>{GameTips.inline(count(run.toads, "possible Witchtoad spawn"), @references)}</span>
+              <span :if={run[:physical] && run.count > 0}>
+                {elem(run.physical, 0)}–{elem(run.physical, 1)} Physical before armour
+              </span>
+              <span :if={run[:per_hit] && run.per_hit > 0}>+{run.per_hit} Fire per ally hit from your Life</span>
+              <span :if={@fight.metric == :linked && run[:attacks] != nil}>
+                {count(run.attacks, "player attack")}
+              </span>
+              <span :if={is_number(run[:damage])}>
+                First 3 s · {Context.number(run.opening_damage)} player damage.
+                Average · {Context.number(run.sustained)}/s
+              </span>
+              <span :if={run.stopped} class="limit">{GameTips.inline(run.stopped, @references)}</span>
+            </dd>
+          </div>
+        <% end %>
+      </dl>
+      <p :if={@fight.other} id="fight-other">
+        {scenario(@fight.other)} · {GameTips.inline(summary(@fight.other, :normal), @references)}
+      </p>
+      <p :if={@fight.setup && @fight.normal.actions > 0}>
+        Open with {GameTips.inline(@fight.setup, @references)}. Its cost and cast time are included.
+      </p>
+      <p>{GameTips.inline(@fight.condition, @references)}</p>
+      <p :if={@fight.uncertain}>Check the unconfirmed reservations. This result cannot rank versions.</p>
+      <p :if={@fight.metric == :attack && !is_number(@fight.normal[:damage])}>
+        Only timing and costs are available. These attack counts cannot rank versions.
+      </p>
+      <details id="fight-costs" phx-mounted={JS.ignore_attributes("open")}>
+        <summary>Time and resources</summary>
+        <p>
+          {seconds(@fight.assumptions.action_ms)} per action before cooldowns and channels.
+          <%= if @fight.assumptions[:swap_ms] do %>
+            Allow {seconds(@fight.assumptions.swap_ms)} per swap. Both sets share the smaller pools and slower recovery.
+          <% end %>
+        </p>
+        <p>
+          Start with {Context.number(@fight.pools.max_life)} Life and {Context.number(@fight.pools.max_mana)} Mana.
+          Recover {Context.number(@fight.pools.life_rate)} Life and {Context.number(@fight.pools.mana_rate)} Mana per second.
+          <%= if @fight.spirit > 0 do %>
+            Required Spirit · {@fight.spirit} of {@fight.assumptions.spirit} available.
+          <% end %>
+        </p>
+        <p :for={{label, run} <- [{"Your assumptions", @fight.normal}, {"Harder conditions", @fight.conservative}]}>
+          <b>{label}</b> · {count(run.actions, "action")} · {Resources.describe(run.spent)} spent. {waiting(run)}
+        </p>
+        <p>
+          Incoming damage and healing from pickups are excluded. Changing assumptions only updates this preview.
+        </p>
+      </details>
+    </section>
+    """
+  end
+
+  def outcome(:eruption, run), do: count(run.count, "possible eruption")
+  def outcome(:eclipse, run), do: "#{seconds(run.uptime_ms)} active · #{count(run.count, "volley")}"
+  def outcome(:removal, run), do: count(run.count, "possible Doom Blast")
+  def outcome(:self_hits, run), do: count(run.count, "possible self-hit")
+  def outcome(:linked, run), do: "#{seconds(run.uptime_ms)} linked to the active Squire"
+  def outcome(:follow_up, run), do: count(run.count, "possible follow-up")
+  def outcome(:rotation, run), do: count(run.count, "paid sequence")
+  def outcome(:attack, %{unit: :burst} = run), do: count(run.count, "possible burst")
+  def outcome(:attack, %{unit: :copy, count: 1}), do: "1 possible projectile copy"
+  def outcome(:attack, %{unit: :copy} = run), do: "#{run.count} possible projectile copies"
+  def outcome(:attack, run), do: count(run.count, "attack")
+
+  defp waiting(%{waits: 0, cooldown_wait: 0}), do: "No delays from recovery or cooldowns."
+  defp waiting(%{waits: 0} = run), do: "Waited #{seconds(run.cooldown_wait)} for cooldowns."
+  defp waiting(%{cooldown_wait: 0} = run), do: "Waited #{seconds(run.waits)} for recovery."
+  defp waiting(run), do: "Waited #{seconds(run.waits)} for recovery and #{seconds(run.cooldown_wait)} for cooldowns."
+
+  defp scenario(%{scenario: :packs}), do: "Packs"
+  defp scenario(%{scenario: :boss}), do: "Boss without adds"
+
+  defp summary(fight, mode) do
+    run = fight[mode]
+    outcome = outcome(fight.metric, run)
+    time = if run.first_ms, do: " · first at #{seconds(run.first_ms)}", else: ""
+    rate = if is_number(run[:damage]), do: " · #{Context.number(run.sustained)}/s", else: ""
+    outcome <> time <> rate
+  end
+
+  # Keep the comparison tied to the search, even if the player changes
+  # an assumption on just one of the proposed versions afterwards.
+  def comparison(encounter) do
+    if quality = Fight.quality(encounter) do
+      rows =
+        for fight <- [encounter.fight, encounter.fight.other],
+            {mode, label} <- [normal: scenario(fight), conservative: scenario(fight) <> " under stress"],
+            run = fight[mode],
+            {item, value} <- measures(fight.metric, run) do
+          {label, item, value}
+        end
+
+      %{key: elem(quality, 0), rows: rows}
+    end
+  end
+
+  defp measures(metric, run) do
+    payoff =
+      case metric do
+        :eclipse -> count(run.count, "volley")
+        :linked -> nil
+        _ -> outcome(metric, run)
+      end
+
+    [
+      {:payoff, payoff},
+      {:first, if(run.first_ms, do: "first at #{seconds(run.first_ms)}")},
+      {:duration, if(metric in [:eclipse, :linked], do: "#{seconds(run.uptime_ms)} active")},
+      {:ally, if(metric == :linked, do: "+#{run[:per_hit] || 0} Fire per ally hit")},
+      {:attacks, if(metric == :linked, do: count(run[:attacks] || 0, "player attack"))},
+      {:spawns, if(metric == :removal, do: count(run[:toads] || 0, "possible Witchtoad spawn"))},
+      {:damage, if(is_number(run[:damage]), do: "#{Context.number(run.sustained)}/s")}
+    ]
+  end
+
+  defp count(1, name), do: "1 " <> name
+  defp count(n, name), do: "#{n} #{name}s"
+
+  defp first(:eclipse), do: "First activation at"
+  defp first(:linked), do: "Link starts at"
+  defp first(:rotation), do: "First sequence ends at"
+  defp first(_), do: "First opportunity at"
+  defp seconds(ms), do: "#{Context.number(ms / 1000)} s"
+end

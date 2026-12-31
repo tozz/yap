@@ -1,17 +1,16 @@
 defmodule Yap.Explore.ChainPlanTest do
-  use Yap.DataCase, async: false
+  use Yap.DataCase, async: true, group: :foreground_routes
 
-  alias Yap.{Builds, Trees}
+  alias Yap.Builds
   alias Yap.Calculations.Chains
   alias Yap.Explore.CharacterPlan
   alias Yap.Explore.CharacterPlan.Draft
   import Yap.UsersFixtures
+  import Yap.MechanicsFixtures, only: [versions: 0]
 
   setup do
     %{scope: user_scope_fixture()}
   end
-
-  defp versions, do: Enum.filter(Trees.versions(), &(&1.version in ["1.0.0c", "1.0.1"]))
 
   test "start at the Monk payoff and find the producers from the pinned export", %{scope: scope} do
     for v <- versions() do

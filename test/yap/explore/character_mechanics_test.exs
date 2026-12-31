@@ -1,7 +1,8 @@
 defmodule Yap.Explore.CharacterMechanicsTest do
-  use Yap.DataCase, async: false
+  use Yap.DataCase, async: true, group: :character_search
   alias Yap.Explore.CharacterPlan
   alias Yap.Explore.CharacterPlan.Draft
+  import Yap.ExploreFixtures, only: [initial_search: 2]
   import Yap.UsersFixtures
 
   setup do
@@ -41,7 +42,7 @@ defmodule Yap.Explore.CharacterMechanicsTest do
   test "excluded activation boots use a legal delay support instead", %{scope: scope} do
     d = start(scope, "Witch2", "caster")
     {:ok, d} = Draft.change(scope, d, {:rule, {:exclude, "unique:112"}})
-    assert {:ok, result} = CharacterPlan.plan(scope, d)
+    assert {:ok, result} = initial_search(scope, d)
     assert c = discovered(result, :self_cast_curse)
     refute "unique:112" in Map.values(c.equipment.ids)
     [row | _] = c.plan["skills"]
@@ -52,11 +53,11 @@ defmodule Yap.Explore.CharacterMechanicsTest do
 
   test "the sprint trigger disappears when the grant is locked or its item is excluded", %{scope: scope} do
     d = start(scope, "Huntress3", "area")
-    assert {:ok, result} = CharacterPlan.plan(scope, d)
+    assert {:ok, result} = initial_search(scope, d)
     refute discovered(result, :illusion)
     assert Enum.any?(result.issues, &(&1.reason == :ritual))
     {:ok, d} = Draft.change(scope, d, {:rule, {:exclude, "unique:38"}})
-    assert {:ok, result} = CharacterPlan.plan(scope, %{d | ritual_unlocked: true})
+    assert {:ok, result} = initial_search(scope, %{d | ritual_unlocked: true})
     refute discovered(result, :illusion)
     refute Enum.any?(result.choices, &("unique:38" in Map.values(&1.equipment.ids)))
   end
@@ -64,7 +65,7 @@ defmodule Yap.Explore.CharacterMechanicsTest do
   test "a drop-only helmet leaves a playable unlinked alternative", %{scope: scope} do
     d = start(scope, "Duelist2", "summons")
     {:ok, d} = Draft.change(scope, d, {:rule, {:mode, :ssf}})
-    assert {:ok, result} = CharacterPlan.plan(scope, d)
+    assert {:ok, result} = initial_search(scope, d)
     assert c = discovered(result, :linked_fire)
     assert c.optional and c.equipment.drops == ["unique:510"]
     assert {:error, :drop_only} = CharacterPlan.save(scope, d, c, "No helmet")
@@ -74,20 +75,20 @@ defmodule Yap.Explore.CharacterMechanicsTest do
 
   test "discovery cannot supersede explicit requests, unsupported openings or damage blockers", %{scope: scope} do
     d = start(scope, "Shadow1", "ranged")
-    assert {:error, :synergy} = CharacterPlan.plan(scope, %{d | scenario: :opening})
+    assert {:error, :synergy} = initial_search(scope, %{d | scenario: :opening})
 
-    assert {:ok, result} = CharacterPlan.plan(scope, %{d | skills: ["SkillGemLightningArrow"]})
+    assert {:ok, result} = initial_search(scope, %{d | skills: ["SkillGemLightningArrow"]})
     refute discovered(result, :extra_knives)
 
     d = start(scope, "Witch2", "caster")
-    assert {:ok, result} = CharacterPlan.plan(scope, %{d | pins: %{"18684" => true}})
+    assert {:ok, result} = initial_search(scope, %{d | pins: %{"18684" => true}})
     refute discovered(result, :self_cast_curse)
   end
 
   test "the Knight keeps an independent player attack when Spirit prevents the banner", %{scope: scope} do
     d = start(scope, "Duelist2", "summons")
     {:ok, d} = Draft.change(scope, %{d | scenario: :boss, weapon: "sword"}, {:rule, {:require, "unique:9"}})
-    assert {:ok, result} = CharacterPlan.plan(scope, d)
+    assert {:ok, result} = initial_search(scope, d)
     assert choice = discovered(result, :linked_fire)
     assert [%{"id" => "SkillGemChargedSlash"}, %{"id" => "SkillGemElementalWeakness"}] = choice.plan["skills"]
     assert choice.budget.ascendancy == 8
@@ -111,7 +112,7 @@ defmodule Yap.Explore.CharacterMechanicsTest do
     [copy] = Map.keys(ws.items)
 
     for draft <- [d, %{d | pins: %{"18684" => true}}, %{d | skills: ~w(SkillGemWhirlingBlades SkillGemRagingSpirits)}] do
-      assert {:ok, result} = CharacterPlan.plan(scope, draft)
+      assert {:ok, result} = initial_search(scope, draft)
       assert c = discovered(result, :extra_knives), inspect(result.issues)
       assert c.equipment.copies["main1"] == copy and c.equipment.ids["off1"] == shield
       refute "SupportGemPin" in hd(c.plan["skills"])["supports"]
@@ -174,7 +175,7 @@ defmodule Yap.Explore.CharacterMechanicsTest do
     {:ok, other} = Draft.change(scope, d, {:rule, {:require, boots}})
 
     for draft <- [%{d | level: 31}, other] do
-      assert {:ok, result} = CharacterPlan.plan(scope, draft)
+      assert {:ok, result} = initial_search(scope, draft)
       assert c = discovered(result, :self_cast_curse), inspect(result.issues)
       refute "unique:112" in Map.values(c.equipment.ids)
       assert "SupportGemFocusedCurse" in hd(c.plan["skills"])["supports"]
@@ -187,7 +188,7 @@ defmodule Yap.Explore.CharacterMechanicsTest do
     draft = start(scope, "Witch2", "caster")
     {:ok, d} = Draft.change(scope, draft, {:rule, {:mode, :ssf}})
     {:ok, d} = Draft.change(scope, d, {:rule, {:require, "unique:112"}})
-    assert {:ok, result} = CharacterPlan.plan(scope, d)
+    assert {:ok, result} = initial_search(scope, d)
     assert c = discovered(result, :self_cast_curse)
     assert hd(result.choices) == c
     assert Enum.all?(result.choices, &(&1.optional and "unique:112" in &1.equipment.drops))
@@ -200,7 +201,7 @@ defmodule Yap.Explore.CharacterMechanicsTest do
     draft = start(scope, "Duelist2", "summons")
     pins = Map.new(~w(1019 10998 1221 13942 14394 14418 14539), &{&1, true})
     d = %{draft | pins: pins}
-    assert {:ok, result} = CharacterPlan.plan(scope, d)
+    assert {:ok, result} = initial_search(scope, d)
     assert c = discovered(result, :linked_fire), inspect(result.issues)
     assert c.plan["allocated"]["52006"]
     assert Enum.all?(Map.keys(pins), &c.plan["allocated"][&1])
@@ -216,7 +217,7 @@ defmodule Yap.Explore.CharacterMechanicsTest do
   test "switching the player's weapon keeps the Squire's link instructions", %{scope: scope} do
     draft = start(scope, "Duelist2", "summons")
     d = %{draft | weapon: "wand"}
-    assert {:ok, result} = CharacterPlan.plan(scope, d)
+    assert {:ok, result} = initial_search(scope, d)
     assert c = discovered(result, :linked_fire)
     assert c.plan["notes"] =~ "Holyflame Link"
     assert c.plan["notes"] =~ "Squire"
@@ -228,7 +229,7 @@ defmodule Yap.Explore.CharacterMechanicsTest do
     for {branch, style, effect} <- [{"Shadow1", "ranged", :extra_knives}, {"Duelist2", "summons", :linked_fire}] do
       d = start(scope, branch, style)
       d = %{d | pins: %{"56349" => true, "51749" => true}}
-      assert {:ok, result} = CharacterPlan.plan(scope, d)
+      assert {:ok, result} = initial_search(scope, d)
       refute discovered(result, effect), branch
       assert Enum.any?(result.issues, &match?({:blocked, _}, &1.reason))
     end
@@ -237,7 +238,7 @@ defmodule Yap.Explore.CharacterMechanicsTest do
   test "a Blood Mage cannot pay Sanguimancy at one Life but can cast an alternative for Mana", %{scope: scope} do
     d = start(scope, "Witch2", "caster")
     d = %{d | scenario: :boss, pins: %{"56349" => true}}
-    assert {:ok, result} = CharacterPlan.plan(scope, d)
+    assert {:ok, result} = initial_search(scope, d)
     refute discovered(result, :self_cast_curse)
     assert %{reason: {:blocked, reason}} = Enum.find(result.issues, &String.contains?(&1.title, "Imminent Doom"))
     assert reason =~ "Despair"
@@ -245,7 +246,7 @@ defmodule Yap.Explore.CharacterMechanicsTest do
     assert result.choices != []
     assert Enum.all?(result.choices, &is_nil(&1.plan["allocated"]["8415"]))
     requested = %{d | skills: ["SkillGemSpark"]}
-    assert {:ok, %{choices: [choice | _]}} = CharacterPlan.plan(scope, requested)
+    assert {:ok, %{choices: [choice | _]}} = initial_search(scope, requested)
     assert Enum.any?(choice.plan["skills"], &(&1["id"] == "SkillGemSpark"))
     assert {:ok, _} = CharacterPlan.save(scope, requested, choice, "Mana instead")
   end
@@ -253,7 +254,7 @@ defmodule Yap.Explore.CharacterMechanicsTest do
   test "Blood Magic and one maximum Life also rule out unpayable fallback skills", %{scope: scope} do
     d = start(scope, "Witch2", "caster")
     d = %{d | scenario: :boss, pins: %{"56349" => true, "51749" => true}}
-    assert {:ok, result} = CharacterPlan.plan(scope, d)
+    assert {:ok, result} = initial_search(scope, d)
     assert result.choices == []
     assert Enum.any?(result.issues, &match?(%{reason: {:blocked, _}}, &1))
 
@@ -263,7 +264,7 @@ defmodule Yap.Explore.CharacterMechanicsTest do
           {"melee", "SkillGemRollingSlam"}
         ] do
       draft = %{d | style: style, skills: [skill]}
-      assert {:ok, %{choices: [], issues: [%{reason: {:blocked, reason}} | _]}} = CharacterPlan.plan(scope, draft)
+      assert {:ok, %{choices: [], issues: [%{reason: {:blocked, reason}} | _]}} = initial_search(scope, draft)
       assert reason =~ "one maximum Life"
     end
   end
@@ -271,11 +272,11 @@ defmodule Yap.Explore.CharacterMechanicsTest do
   test "a secondary skill may cost Life directly while a Spirit reservation remains usable", %{scope: scope} do
     d = start(scope, "Witch2", "melee")
     d = %{d | skills: ~w(SkillGemRollingSlam SkillGemBloodRage), pins: %{"56349" => true}}
-    assert {:ok, %{choices: [], issues: [%{reason: {:blocked, reason}} | _]}} = CharacterPlan.plan(scope, d)
+    assert {:ok, %{choices: [], issues: [%{reason: {:blocked, reason}} | _]}} = initial_search(scope, d)
     assert reason =~ "Blood Rage"
 
     d = %{d | style: "summons", skills: ["SkillGemSkeletalSniper"], pins: Map.put(d.pins, "51749", true)}
-    assert {:ok, %{choices: [c | _]}} = CharacterPlan.plan(scope, d)
+    assert {:ok, %{choices: [c | _]}} = initial_search(scope, d)
     assert {:ok, _} = CharacterPlan.save(scope, d, c, "Spirit only")
   end
 
@@ -288,13 +289,13 @@ defmodule Yap.Explore.CharacterMechanicsTest do
     fire = Fixture.measured_dagger(fire: {40, 50})
     {:ok, ws} = Explore.change(scope, ws, {:spare, nil, fire, "main1", :current, "1"})
     [copy] = Map.keys(ws.items)
-    assert {:ok, result} = CharacterPlan.plan(scope, %{d | pins: %{"7128" => true}})
+    assert {:ok, result} = initial_search(scope, %{d | pins: %{"7128" => true}})
     assert c = discovered(result, :extra_knives), inspect(result.issues)
     assert c.equipment.copies["main1"] == copy
     physical = Map.put(Fixture.measured_dagger(physical: {20, 30}), "required_level", 2)
     {:ok, ws} = Explore.change(scope, ws, {:spare, nil, physical, "main1", :current, "1"})
     [preferred] = Map.keys(ws.items) -- [copy]
-    assert {:ok, result} = CharacterPlan.plan(scope, d)
+    assert {:ok, result} = initial_search(scope, d)
     assert c = discovered(result, :extra_knives)
     assert c.equipment.copies["main1"] == preferred
   end
@@ -305,7 +306,7 @@ defmodule Yap.Explore.CharacterMechanicsTest do
     darkness = "base:Metadata/Items/Weapons/OneHandWeapons/Daggers/FourDagger10"
 
     project = fn draft ->
-      assert {:ok, result} = CharacterPlan.plan(scope, draft)
+      assert {:ok, result} = initial_search(scope, draft)
       assert choice = discovered(result, :extra_knives), inspect(result.issues)
       {choice.equipment.ids["main1"], Enum.find(choice.encounter.results, &(&1.key == :eclipse)).facts}
     end
@@ -372,7 +373,7 @@ defmodule Yap.Explore.CharacterMechanicsTest do
   test "a Squire can still benefit from Holyflame's base Fire when the player has only one Life", %{scope: scope} do
     d = start(scope, "Duelist2", "summons")
     draft = %{d | pins: %{"56349" => true}}
-    assert {:ok, result} = CharacterPlan.plan(scope, draft)
+    assert {:ok, result} = initial_search(scope, draft)
     assert c = discovered(result, :linked_fire), inspect(result.issues)
 
     assert %{recipient: "Squire", base: {8, 11}, per_hit: 0, mana: mana, life_cost: cost} =
@@ -390,7 +391,7 @@ defmodule Yap.Explore.CharacterMechanicsTest do
     ritualist = %{start(scope, "Huntress3", "area") | pins: %{"38813" => true}, ritual_unlocked: true}
 
     for {draft, key, effect} <- [{knight, "52006", :linked_fire}, {ritualist, "38813", :illusion}] do
-      assert {:ok, result} = CharacterPlan.plan(scope, draft)
+      assert {:ok, result} = initial_search(scope, draft)
       assert choice = discovered(result, effect), inspect(result.issues)
       assert choice.plan["allocated"][key]
       assert Enum.all?(result.choices, & &1.plan["allocated"][key])

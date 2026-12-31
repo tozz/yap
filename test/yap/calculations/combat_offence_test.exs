@@ -27,7 +27,8 @@ defmodule Yap.Calculations.CombatOffenceTest do
   end
 
   defp load(plan, gem, items, opts \\ []) do
-    rows = [%{"id" => gem, "supports" => Keyword.get(opts, :links, []), "set" => "all"}]
+    rows =
+      for key <- List.wrap(gem), do: %{"id" => key, "supports" => Keyword.get(opts, :links, []), "set" => "all"}
 
     {:ok, input} =
       Calculations.prepare(Map.put(plan, "skills", rows), Gear.latest()["1.0.1"],
@@ -62,6 +63,9 @@ defmodule Yap.Calculations.CombatOffenceTest do
 
       if level do
         assert_in_delta out.direct, out.attacks * Enum.sum_by(input.report.viper.hands, & &1.stab.total), 0.0001
+        focus = %{effect: :lead, skills: ["SkillGemViperStrike"], extra: [], spirit: 60}
+        preview = Yap.Calculations.Interactions.run(input, %{}, focus)
+        assert preview.fight.condition =~ "2 contacts per attack"
       else
         refute out.direct
       end
@@ -132,6 +136,32 @@ defmodule Yap.Calculations.CombatOffenceTest do
     assert seconds > 3 * 5.75
     expert = compare(add(input, ctx.tree, ["58418"])).right.output
     assert expert.setup == 6
+
+    focus = %{effect: :lead, skills: ["SkillGemIceShot"], extra: [], spirit: 60}
+    preview = Yap.Calculations.Interactions.run(%{input | scenario: :boss}, %{"action_ms" => "1000"}, focus)
+    assert preview.fight.normal.unit == :copy
+    assert preview.fight.normal.first_ms == 2000
+    assert preview.fight.conservative.first_ms == 2250
+    assert preview.fight.condition =~ "rank 1"
+    assert preview.fight.condition =~ "2 m"
+    assert preview.fight.condition =~ "one contact per attack"
+  end
+
+  test "an unaffordable reservation keeps the attack's payoff unit without estimating damage", ctx do
+    bow = Map.put(measured_dagger(physical: {100, 100}), "item", "unique:470")
+    boots = item("base:Metadata/Items/Armours/Boots/FourBootsInt1", %{"dex" => 100})
+
+    for {plan, key, gear, unit} <- [
+          {ctx.ranger, "SkillGemIceShot", %{"main1" => bow, "boots" => boots}, :copy},
+          {ctx.monk, "SkillGemWhirlingBlades", %{"main1" => ctx.dagger}, :burst}
+        ] do
+      input = load(plan, [key, "SkillGemBlink"], gear)
+      focus = %{effect: :lead, skills: [key], extra: [], spirit: 60}
+      blocked = Yap.Calculations.Interactions.run(input, %{"spirit" => "0"}, focus)
+      assert blocked.fight.normal.stopped =~ "Spirit"
+      assert %{unit: ^unit, count: 0, actions: 0} = blocked.fight.normal
+      refute Yap.Calculations.Fight.quality(blocked)
+    end
   end
 
   test "Multishot raises the ceiling without promising every projectile connects", ctx do
@@ -377,7 +407,9 @@ defmodule Yap.Calculations.CombatOffenceTest do
     alias Yap.Calculations.Mechanics.Encounters
 
     for key <- ~w(SkillGemWhirlingBlades SkillGemEtherealKnives SkillGemBladeVortex SkillGemViperStrike) do
-      input = load(ctx.monk, key, %{"main1" => ctx.dagger})
+      # Extracting a blade needs an Impale from a separate attack.
+      skills = if key == "SkillGemBladeVortex", do: ["SkillGemWhirlingBlades", key], else: key
+      input = load(ctx.monk, skills, %{"main1" => ctx.dagger})
       gem = input.gems[key]
       origin = gem["id"]
       assert Encounters.socket({:skill, key}, gem, input.input.scaling[origin]["effects"])
@@ -394,12 +426,30 @@ defmodule Yap.Calculations.CombatOffenceTest do
       refute Encounters.socket({:skill, key}, gem, changed.scaling[origin]["effects"])
       actual = Context.build(changed, Calculations.evaluate(changed), input.rows, input.gems, [])
 
-      if key == "SkillGemViperStrike" do
-        assert input.report.viper.status == :calculated
-        refute actual.report.viper.status == :calculated
-      else
-        refute compare(actual).right.accountable
-        assert compare(actual, %{"hit_left" => "100"}).right.output.direct > 0
+      case key do
+        "SkillGemViperStrike" ->
+          assert input.report.viper.status == :calculated
+          refute actual.report.viper.status == :calculated
+
+        "SkillGemBladeVortex" ->
+          params = %{"blade_source" => "weapon"}
+          original = compare(input, params).right.output
+          assert is_number(original.blade_damage) and original.blade_damage > 0
+          changed = compare(actual, params).right
+          refute changed.accountable
+          assert changed.output.direct == original.direct
+          assert is_nil(changed.output.blade_damage)
+          observed = compare(actual, %{"blade_hit" => "100"}).right
+          assert observed.accountable
+          assert observed.output.blade_contacts > 0
+          assert observed.output.blade_damage == 100 * observed.output.blade_contacts
+
+        _ ->
+          refute compare(actual).right.accountable
+          observed = compare(actual, %{"hit_left" => "100"}).right
+          assert observed.accountable
+          assert observed.output.contacts > 0
+          assert observed.output.direct == 100 * observed.output.contacts
       end
     end
   end

@@ -1,15 +1,15 @@
 defmodule Yap.Explore.CharacterStyleTest do
-  use Yap.DataCase, async: false
-  alias Yap.{Builds, Trees}
+  use Yap.DataCase, async: true
+  alias Yap.Builds
   alias Yap.Explore.CharacterPlan
   alias Yap.Explore.CharacterPlan.{Candidates, Draft, Style}
+  import Yap.ExploreFixtures, only: [initial_search: 2]
   import Yap.UsersFixtures
+  import Yap.MechanicsFixtures, only: [versions: 0]
 
   setup do
     %{scope: user_scope_fixture()}
   end
-
-  defp versions, do: Enum.filter(Trees.versions(), &(&1.version in ["1.0.0c", "1.0.1"]))
 
   defp start(scope, branch, style, weapon, revision \\ nil) do
     {:ok, d} = Draft.open(scope, String.replace(branch, ~r/\d$/, ""), revision)
@@ -18,7 +18,7 @@ defmodule Yap.Explore.CharacterStyleTest do
   end
 
   defp plan(scope, d) do
-    assert {:ok, result} = CharacterPlan.plan(scope, d)
+    assert {:ok, result} = initial_search(scope, d)
     assert result.choices != [], inspect(result.issues)
     assert result.choices == Enum.uniq_by(result.choices, & &1.direction)
     {:ok, ctx} = Draft.load(scope, d)
@@ -124,11 +124,11 @@ defmodule Yap.Explore.CharacterStyleTest do
 
   test "a player must choose the Ascendancy and how to fight, and the server owns all dependent menus", %{scope: scope} do
     {:ok, d} = Draft.open(scope, "Druid")
-    assert {:error, :ascendancy} = CharacterPlan.plan(scope, d)
-    assert {:error, :style} = CharacterPlan.plan(scope, %{d | ascendancy: "Druid2"})
-    assert {:error, :ascendancy} = CharacterPlan.plan(scope, %{d | ascendancy: "Shadow1", style: "melee"})
+    assert {:error, :ascendancy} = initial_search(scope, d)
+    assert {:error, :style} = initial_search(scope, %{d | ascendancy: "Druid2"})
+    assert {:error, :ascendancy} = initial_search(scope, %{d | ascendancy: "Shadow1", style: "melee"})
     d = start(scope, "Druid2", "melee", "talisman")
-    assert {:error, :unavailable} = CharacterPlan.plan(user_scope_fixture(), d)
+    assert {:error, :unavailable} = initial_search(user_scope_fixture(), d)
 
     for {field, value, reason} <- [
           {"style", "ranged_or_melee", :style},
@@ -183,7 +183,7 @@ defmodule Yap.Explore.CharacterStyleTest do
       end
 
       blocked = %{wolf | skills: ["SkillGemRollingMagma"]}
-      assert {:ok, %{choices: [], issues: [%{reason: :style_conflict}]}} = CharacterPlan.plan(scope, blocked)
+      assert {:ok, %{choices: [], issues: [%{reason: :style_conflict}]}} = initial_search(scope, blocked)
     end
   end
 
@@ -210,7 +210,7 @@ defmodule Yap.Explore.CharacterStyleTest do
       assert channel.direction.skills == ["SkillGemVolcano"]
 
       assert {:ok, %{choices: []}} =
-               CharacterPlan.plan(scope, %{d | weapon: "wand", synergy: :volcano, skills: ["SkillGemRollingMagma"]})
+               initial_search(scope, %{d | weapon: "wand", synergy: :volcano, skills: ["SkillGemRollingMagma"]})
     end
   end
 
@@ -244,9 +244,9 @@ defmodule Yap.Explore.CharacterStyleTest do
     assert c.equipment.ids["gloves"] == "unique:97"
     assert c.goal.weights.poison == 10
     assert c.proof.active != []
-    assert {:ok, %{choices: [], fallback: nil}} = CharacterPlan.plan(scope, %{d | weapon: "mace"})
+    assert {:ok, %{choices: [], fallback: nil}} = initial_search(scope, %{d | weapon: "mace"})
     {:ok, d} = Draft.change(scope, d, {:rule, {:exclude, "unique:97"}})
-    assert {:ok, %{choices: [], fallback: fallback}} = CharacterPlan.plan(scope, d)
+    assert {:ok, %{choices: [], fallback: fallback}} = initial_search(scope, d)
     assert fallback.draft == %{d | mechanic: :stack}
   end
 
@@ -271,7 +271,7 @@ defmodule Yap.Explore.CharacterStyleTest do
       explicit = %{d | grant: "34817", skills: ~w(SkillGemBladeVortex SkillGemWhirlingBlades)}
       [pair | _] = plan(scope, explicit)
       assert {:ok, _} = CharacterPlan.save(scope, explicit, pair, "Decay")
-      assert {:ok, %{choices: []}} = CharacterPlan.plan(scope, %{explicit | level: 40})
+      assert {:ok, %{choices: []}} = initial_search(scope, %{explicit | level: 40})
     end
   end
 
@@ -283,7 +283,7 @@ defmodule Yap.Explore.CharacterStyleTest do
     assert spell.plan["notes"] =~ "visage"
 
     assert {:ok, %{choices: [], issues: [%{reason: {:blocked, reason}} | _]}} =
-             CharacterPlan.plan(scope, %{d | skills: ["SkillGemVolcano"]})
+             initial_search(scope, %{d | skills: ["SkillGemVolcano"]})
 
     assert reason =~ "Align Fate"
     shaman = start(scope, "Druid2", "melee", "talisman")
@@ -318,7 +318,7 @@ defmodule Yap.Explore.CharacterStyleTest do
     {:ok, d} = Draft.change(scope, d, {:skill, "grant:Druid1:37782"})
 
     assert {:ok, %{choices: [], issues: [%{reason: {:blocked, message}}]}} =
-             CharacterPlan.plan(scope, %{d | skills: ["SkillGemVolcano"]})
+             initial_search(scope, %{d | skills: ["SkillGemVolcano"]})
 
     assert message =~ "Align Fate"
 
@@ -329,7 +329,7 @@ defmodule Yap.Explore.CharacterStyleTest do
     end
 
     {:ok, blocked} = Draft.change(scope, %{d | skills: ["SkillGemFireball"]}, {:rule, {:require, "unique:498"}})
-    assert {:ok, %{choices: []}} = CharacterPlan.plan(scope, blocked)
+    assert {:ok, %{choices: []}} = initial_search(scope, blocked)
     converted = plan(scope, %{blocked | pins: Map.put(blocked.pins, "42680", true)})
     assert Enum.any?(converted, &(&1.direction.skills == ["SkillGemFireball"]))
 
@@ -346,7 +346,7 @@ defmodule Yap.Explore.CharacterStyleTest do
     [c] = plan(scope, effigy)
     assert c.sequence.id == :debuff
     assert "SkillGemEssenceDrain" in c.direction.skills
-    assert {:ok, %{choices: []}} = CharacterPlan.plan(scope, %{effigy | pins: %{"59451" => true}})
+    assert {:ok, %{choices: []}} = initial_search(scope, %{effigy | pins: %{"59451" => true}})
 
     for slash <- plan(scope, %{start(scope, "Druid2", "melee", "talisman") | skills: ["SkillGemWolfCrossSlash"]}) do
       assert "SkillGemWolfPounce" in slash.direction.skills
@@ -383,7 +383,7 @@ defmodule Yap.Explore.CharacterStyleTest do
     assert blade.sequence.topic == :decay
     assert "SkillGemWhirlingBlades" in blade.direction.skills
     incompatible = %{monk | grant: "34817", style: "caster", skills: ["SkillGemFireball"]}
-    assert {:ok, %{choices: []}} = CharacterPlan.plan(scope, incompatible)
+    assert {:ok, %{choices: []}} = initial_search(scope, incompatible)
     [area | _] = plan(scope, %{monk | style: "area", skills: ["SkillGemBladeVortex"]})
     assert area.plan["notes"] =~ "Impale"
     assert "SkillGemWhirlingBlades" in Enum.map(area.plan["skills"], & &1["id"])
@@ -396,7 +396,7 @@ defmodule Yap.Explore.CharacterStyleTest do
         ] do
       d = start(scope, branch, style, weapon)
       {:ok, d} = Draft.change(scope, %{d | skills: [skill]}, {:skill, "grant:#{branch}:#{grant}"})
-      assert {:ok, result} = CharacterPlan.plan(scope, d)
+      assert {:ok, result} = initial_search(scope, d)
 
       assert result.choices == [] or
                Enum.all?(result.choices, fn c -> Enum.any?(c.branches, &(&1.key == grant and &1.verified)) end)
@@ -417,7 +417,7 @@ defmodule Yap.Explore.CharacterStyleTest do
     }
 
     {:ok, d} = Draft.change(scope, d, {:skill, "grant:Ranger1:5817"})
-    assert {:ok, result} = CharacterPlan.plan(scope, d)
+    assert {:ok, result} = initial_search(scope, d)
     assert result.issues != [] or result.choices != []
 
     for choice <- result.choices ++ plan(scope, %{d | skills: Enum.take(d.skills, 2)}) do
@@ -473,7 +473,7 @@ defmodule Yap.Explore.CharacterStyleTest do
       refute Enum.any?(choices, &("SkillGemPoisonTrap" in &1.direction.skills))
 
       assert {:ok, %{choices: [], issues: [%{reason: {:blocked, _}}]}} =
-               CharacterPlan.plan(scope, %{blocked | skills: ["SkillGemPoisonTrap"]})
+               initial_search(scope, %{blocked | skills: ["SkillGemPoisonTrap"]})
     end
   end
 
@@ -508,7 +508,7 @@ defmodule Yap.Explore.CharacterStyleTest do
       d = start(scope, branch, style, weapon)
 
       assert {:ok, %{choices: [], issues: [%{reason: {:blocked, _}}]}} =
-               CharacterPlan.plan(scope, %{d | grant: key, skills: [skill], scenario: :boss})
+               initial_search(scope, %{d | grant: key, skills: [skill], scenario: :boss})
     end
 
     # Snap alone supplies no first hit. A generated option now supplies
@@ -577,25 +577,32 @@ defmodule Yap.Explore.CharacterStyleTest do
     end
   end
 
-  test "a spell with no possible crit gets no critical wand priority", %{scope: scope} do
+  test "a wand prioritizes spell criticals only when the chosen skill can crit", %{scope: scope} do
     d = start(scope, "Druid1", "caster", "wand")
-    choices = plan(scope, %{d | skills: ["SkillGemFireball"]})
+    fireball = %{d | skills: ["SkillGemFireball"]}
+    choices = plan(scope, fireball)
 
-    assert Enum.any?(
-             choices,
-             &(&1.direction.skills == ["SkillGemFireball"] and not is_map_key(&1.direction, :equipment_plan))
-           )
+    assert ordinary =
+             Enum.find(
+               choices,
+               &(&1.direction.skills == ["SkillGemFireball"] and not is_map_key(&1.direction, :equipment_plan))
+             )
 
-    for c <- choices, c.direction.skills == ["SkillGemFireball"] do
-      if c.equipment.ids["off1"] == "unique:312" do
-        # Effigy of Cruelty specifically requires spell critical strikes.
-        refute "SupportGemControlledDestruction" in hd(c.plan["skills"])["supports"]
-        assert "SpellCriticalStrikeChance" in c.plan["gear"]["main1"]["stats"]
-      else
-        assert "SupportGemControlledDestruction" in hd(c.plan["skills"])["supports"]
-        refute "SpellCriticalStrikeChance" in c.plan["gear"]["main1"]["stats"]
-      end
-    end
+    assert "SupportGemControlledDestruction" in hd(ordinary.plan["skills"])["supports"]
+    refute "SpellCriticalStrikeChance" in ordinary.plan["gear"]["main1"]["stats"]
+
+    # Select the version that uses Effigy of Cruelty's spell critical effect.
+    {:ok, required} = Draft.change(scope, fireball, {:rule, {:require, "unique:312"}})
+    choices = plan(scope, required)
+
+    assert effigy =
+             Enum.find(choices, fn c ->
+               c.direction.skills == ["SkillGemFireball"] and c.equipment.ids["off1"] == "unique:312" and
+                 get_in(c.direction, [:equipment_plan, :host]) == "SkillGemFireball"
+             end)
+
+    refute "SupportGemControlledDestruction" in hd(effigy.plan["skills"])["supports"]
+    assert "SpellCriticalStrikeChance" in effigy.plan["gear"]["main1"]["stats"]
 
     for dot <- plan(scope, %{d | skills: ["SkillGemContagion"]}) do
       refute "SpellCriticalStrikeChance" in dot.plan["gear"]["main1"]["stats"]
@@ -618,7 +625,7 @@ defmodule Yap.Explore.CharacterStyleTest do
     end
 
     assert {:ok, %{choices: [], issues: [%{reason: {:blocked, message}}]}} =
-             CharacterPlan.plan(scope, %{d | grant: "12882", skills: ["SkillGemContagion"]})
+             initial_search(scope, %{d | grant: "12882", skills: ["SkillGemContagion"]})
 
     assert message =~ "Elemental Storm"
   end
@@ -657,7 +664,7 @@ defmodule Yap.Explore.CharacterStyleTest do
     refute Enum.any?(plan(scope, d), &("SkillGemFireball" in &1.direction.skills))
 
     assert {:ok, %{choices: [], issues: [%{reason: {:blocked, reason}} | _] = issues}} =
-             CharacterPlan.plan(scope, %{d | skills: ["SkillGemFireball"]})
+             initial_search(scope, %{d | skills: ["SkillGemFireball"]})
 
     for %{reason: {:blocked, message}} <- issues do
       assert message =~ "Blackflame" and message =~ "Avatar of Fire"
@@ -677,7 +684,7 @@ defmodule Yap.Explore.CharacterStyleTest do
 
       for skills <- [~w(SkillGemContagion SkillGemBlink), ~w(SkillGemSoulExtraction)] do
         assert {:ok, %{choices: [], issues: [%{reason: {:blocked, message}}]}} =
-                 CharacterPlan.plan(scope, %{d | skills: skills})
+                 initial_search(scope, %{d | skills: skills})
 
         assert message =~ source
       end
@@ -695,7 +702,7 @@ defmodule Yap.Explore.CharacterStyleTest do
 
     for skill <- ~w(SkillGemSpark SkillGemFireball) do
       assert {:ok, %{choices: [], issues: [%{reason: {:blocked, reason}}]}} =
-               CharacterPlan.plan(scope, %{blocked | skills: [skill]})
+               initial_search(scope, %{blocked | skills: [skill]})
 
       assert reason =~ "Moment of Vulnerability"
     end
@@ -766,7 +773,7 @@ defmodule Yap.Explore.CharacterStyleTest do
     for {base, skill, mode} <- [{melee, "SkillGemBloodiedBlade", :skill}, {caster, "SkillGemFireball", :focus}] do
       {:ok, requested} = Draft.change(scope, base, {mode, "grant:Monk3:34567"})
       blocked = %{requested | pins: Map.put(requested.pins, "18684", true), skills: [skill]}
-      assert {:ok, %{choices: [], issues: issues}} = CharacterPlan.plan(scope, blocked)
+      assert {:ok, %{choices: [], issues: issues}} = initial_search(scope, blocked)
       assert Enum.any?(issues, &match?(%{reason: {:blocked, "Archon of Chayula" <> _}}, &1))
     end
 
@@ -807,7 +814,7 @@ defmodule Yap.Explore.CharacterStyleTest do
     assert {:ok, _} = CharacterPlan.save(scope, d, first, "Living target")
 
     for key <- ["37548", "18684"] do
-      assert {:ok, %{choices: []}} = CharacterPlan.plan(scope, %{d | pins: %{key => true}})
+      assert {:ok, %{choices: []}} = initial_search(scope, %{d | pins: %{key => true}})
     end
   end
 
@@ -824,6 +831,6 @@ defmodule Yap.Explore.CharacterStyleTest do
              "Dreamer's Wrath"
            ]
 
-    assert {:ok, %{choices: []}} = CharacterPlan.plan(scope, %{d | pins: %{"37548" => true}})
+    assert {:ok, %{choices: []}} = initial_search(scope, %{d | pins: %{"37548" => true}})
   end
 end

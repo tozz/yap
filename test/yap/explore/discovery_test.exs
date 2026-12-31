@@ -1,5 +1,5 @@
 defmodule Yap.Explore.DiscoveryTest do
-  use Yap.DataCase, async: true
+  use Yap.DataCase, async: true, group: :foreground_routes
   import Yap.ExploreFixtures
   import Yap.UsersFixtures
   alias Yap.{Builds, Calculations, Explore, Gear, Trees}
@@ -21,7 +21,7 @@ defmodule Yap.Explore.DiscoveryTest do
   end
 
   test "a second two-type source does not buy a third companion on either export", %{scope: scope} do
-    for tree <- Trees.versions(), tree.version in ["1.0.0c", "1.0.1"] do
+    for tree <- Yap.MechanicsFixtures.versions() do
       ws = workspace(scope, spirit_walker(tree.revision))
       two = find(scope, ws, :two)
       assert two.current.status == :allowed

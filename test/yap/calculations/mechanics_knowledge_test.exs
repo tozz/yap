@@ -5,15 +5,7 @@ defmodule Yap.Calculations.MechanicsKnowledgeTest do
   alias Yap.Calculations.{Passives, Report, Rules}
   alias Yap.Calculations.Mechanics.{Catalogue, Conversion, Coverage, Facts, Knowledge, Support, Uses, Values}
 
-  defp pin(version \\ "1.0.1"), do: Enum.find(Catalogue.pins(), &(&1.version == version))
-
-  defp inputs do
-    pin = pin()
-    {:ok, tree} = Trees.fetch(pin.tree)
-    {:ok, %{"gems" => gems}} = Gems.fetch(pin.gems)
-    {:ok, gear} = Gear.fetch(pin.gear)
-    {pin, tree, gems, gear, Gems.Scaling.snapshot(pin.gems)}
-  end
+  import Yap.MechanicsFixtures
 
   defp effect(knowledge, source, category, rank \\ 1) do
     assert match = Enum.find(Knowledge.effects(knowledge, source, rank), &(&1.category == category))
@@ -23,7 +15,7 @@ defmodule Yap.Calculations.MechanicsKnowledgeTest do
   test "an effect's uses are independent on both exports and do not grant an item or event" do
     for version <- ~w(1.0.0c 1.0.1) do
       pin = pin(version)
-      %{knowledge: knowledge, records: rows} = Catalogue.load(pin)
+      %{knowledge: knowledge, records: rows} = baseline(pin)
       assert knowledge.revision == {pin.tree, pin.gems, pin.gear}
       assert knowledge.patch == pin.patch
       assert knowledge.changed == []
@@ -75,7 +67,7 @@ defmodule Yap.Calculations.MechanicsKnowledgeTest do
   end
 
   test "a rank projection separates the host, trigger, cooldown, duration, reservation and ongoing costs" do
-    knowledge = Catalogue.load(pin()).knowledge
+    knowledge = baseline(pin()).knowledge
     curse = {:skill, "SkillGemDespair"}
     early = effect(knowledge, curse, :interaction)
     later = effect(knowledge, curse, :interaction, 19)
@@ -116,8 +108,8 @@ defmodule Yap.Calculations.MechanicsKnowledgeTest do
   end
 
   test "a repeated identifier needs its own meaning, scope and corroborating statement" do
-    {pin, tree, gems, gear, scaling} = inputs()
-    loaded = Catalogue.scan(pin, tree, gems, gear, scaling)
+    {pin, tree, gems, gear, scaling} = sample()
+    loaded = baseline(pin)
     burn = {:passive, "21409"}
     effect = effect(loaded.knowledge, burn, :observation)
     assert effect.subject == :flammability_magnitude
@@ -139,8 +131,8 @@ defmodule Yap.Calculations.MechanicsKnowledgeTest do
   end
 
   test "travel nodes have one pending choice until a selected allocation supplies the value" do
-    {pin, tree, gems, gear, scaling} = inputs()
-    loaded = Catalogue.scan(pin, tree, gems, gear, scaling)
+    {pin, tree, _, gear, _} = sample()
+    loaded = baseline(pin)
     assert Enum.count(loaded.records, fn {_, row} -> row.kind == :passive and row.status == :choice end) == 305
 
     for key <- ["3251", "10100"] do
@@ -159,8 +151,8 @@ defmodule Yap.Calculations.MechanicsKnowledgeTest do
   end
 
   test "support fields share the verified attack and resource readers without pricing unknown side effects" do
-    {pin, tree, gems, gear, scaling} = inputs()
-    snapshot = Catalogue.scan(pin, tree, gems, gear, scaling)
+    {pin, tree, gems, gear, scaling} = sample()
+    snapshot = baseline(pin)
 
     links =
       for key <- ~w(SupportGemInspirationTwo SupportGemLifetap) do
@@ -204,8 +196,8 @@ defmodule Yap.Calculations.MechanicsKnowledgeTest do
   end
 
   test "the exact primary damage conversion does not transfer to another part or create an attack plan" do
-    {pin, tree, gems, gear, scaling} = inputs()
-    knowledge = Catalogue.scan(pin, tree, gems, gear, scaling).knowledge
+    {pin, _, gems, _, scaling} = sample()
+    knowledge = baseline(pin).knowledge
     key = "SkillGemLunarAssault"
     observed = effect(knowledge, {:skill, key}, :conversion)
     assert observed.damage.conversion == %{from: :physical, to: :cold, percent: 80, scope: :primary_hit}
@@ -247,7 +239,7 @@ defmodule Yap.Calculations.MechanicsKnowledgeTest do
   end
 
   test "a measured partial Ascendancy stat does not recommend buying the whole node" do
-    %{knowledge: knowledge} = Catalogue.load(pin())
+    %{knowledge: knowledge} = baseline(pin())
 
     for key <- ~w(21519 37769 45228 49122) do
       partial = effect(knowledge, {:ascendancy, key}, :modifier)
@@ -262,7 +254,7 @@ defmodule Yap.Calculations.MechanicsKnowledgeTest do
   end
 
   test "a global item conversion and a primary-hit conversion describe different stages" do
-    knowledge = Catalogue.load(pin()).knowledge
+    knowledge = baseline(pin()).knowledge
     hit = effect(knowledge, {:skill, "SkillGemLightningArrow"}, :conversion)
     ring = effect(knowledge, {:unique, "unique:168"}, :modifier)
     assert hit.damage.conversion == %{scope: :primary_hit, from: :physical, to: :lightning, percent: 80}
@@ -272,7 +264,7 @@ defmodule Yap.Calculations.MechanicsKnowledgeTest do
   end
 
   test "a grant must have the right primary and unique secondary effects on its own provider" do
-    {pin, tree, gems, gear, scaling} = inputs()
+    {pin, tree, gems, gear, scaling} = sample()
 
     test = [
       {"unique:510", "Metadata/Items/Gem/SkillGemHolyflameLink"},
@@ -298,7 +290,7 @@ defmodule Yap.Calculations.MechanicsKnowledgeTest do
     for version <- ~w(1.0.0c 1.0.1) do
       pin = pin(version)
       {:ok, tree} = Trees.fetch(pin.tree)
-      snapshot = Catalogue.load(pin)
+      snapshot = baseline(pin)
       limits = Knowledge.effects(snapshot.knowledge, {:ascendancy, "32637"})
 
       for stat <- [:physical_reduction_cap, :evade_cap] do
@@ -320,7 +312,7 @@ defmodule Yap.Calculations.MechanicsKnowledgeTest do
   end
 
   test "partial stat groups and mismatched public Spirit cannot keep their calculation claims" do
-    {pin, tree, gems, gear, scaling} = inputs()
+    {pin, tree, gems, gear, scaling} = sample()
 
     changed =
       gear
@@ -351,7 +343,7 @@ defmodule Yap.Calculations.MechanicsKnowledgeTest do
   end
 
   test "a damaged rank only withdraws its own providers, including independent spell casts" do
-    {pin, tree, gems, gear, scaling} = inputs()
+    {pin, tree, gems, gear, scaling} = sample()
     arc = gems["SkillGemArc"]["id"]
     eclipse = gems["SkillGemEclipse"]["id"]
     squire = "Metadata/Items/Gems/SkillGemAscendancySquireCompanion"
@@ -389,7 +381,7 @@ defmodule Yap.Calculations.MechanicsKnowledgeTest do
   end
 
   test "an item can convert, forbid, or enable a hit on just one weapon" do
-    knowledge = Catalogue.load(pin()).knowledge
+    knowledge = baseline(pin()).knowledge
     ghost = effect(knowledge, {:unique, "unique:18"}, :modifier)
     assert ghost.operation == :convert
     assert ghost.subject == :life
@@ -408,7 +400,7 @@ defmodule Yap.Calculations.MechanicsKnowledgeTest do
     alias Yap.Calculations.Synergies.{Recipes, Sequence}
 
     for version <- ~w(1.0.0c 1.0.1) do
-      knowledge = Catalogue.load(pin(version)).knowledge
+      knowledge = baseline(pin(version)).knowledge
 
       keys =
         for {topic, _, _} <- Recipes.topics(),
@@ -436,7 +428,7 @@ defmodule Yap.Calculations.MechanicsKnowledgeTest do
 
   test "encounter evidence separates a hit, a banner placement and an allocated grant on each export" do
     for version <- ~w(1.0.0c 1.0.1) do
-      knowledge = Catalogue.load(pin(version)).knowledge
+      knowledge = baseline(pin(version)).knowledge
 
       for name <- ~w(DefianceBanner DreadBanner WarBanner) do
         banner = effect(knowledge, {:skill, "SkillGem" <> name}, :encounter)
@@ -468,7 +460,7 @@ defmodule Yap.Calculations.MechanicsKnowledgeTest do
 
   test "support rank, timing and encounter effects do not promise a full recommendation" do
     for version <- ~w(1.0.0c 1.0.1) do
-      knowledge = Catalogue.load(pin(version)).knowledge
+      knowledge = baseline(pin(version)).knowledge
 
       impatience = Knowledge.effects(knowledge, {:support, "SupportGemAtzirisImpatience"})
       assert Enum.any?(impatience, &(&1.subject == :recovery and :combat in &1.capabilities))
@@ -509,7 +501,7 @@ defmodule Yap.Calculations.MechanicsKnowledgeTest do
   end
 
   test "changed rank, grant or secondary banner do not keep the corresponding combat check" do
-    {pin, tree, gems, gear, scaling} = inputs()
+    {pin, tree, gems, gear, scaling} = sample()
     banner = gems["SkillGemWarBanner"]["id"]
     knives = gems["SkillGemEtherealKnives"]["id"]
     prey = "Metadata/Items/Gems/SkillGemAscendancyBloodstalker"
@@ -541,8 +533,8 @@ defmodule Yap.Calculations.MechanicsKnowledgeTest do
       {:ok, tree} = Trees.fetch(release.tree)
       {:ok, %{"gems" => gems}} = Gems.snapshot(release.gems)
       ctx = %{tree: tree, gems: gems, draft: %{gem_revision: release.gems}}
-      catalogue = Catalogue.load(release)
-      hosts = Starters.skills(gems, Gems.Scaling.snapshot(release.gems))
+      catalogue = baseline(release)
+      hosts = Starters.skills(gems, scaling(release))
 
       Gems.Scaling.with_cache(fn ->
         for {key, skill} <- hosts,
@@ -568,9 +560,9 @@ defmodule Yap.Calculations.MechanicsKnowledgeTest do
 
     for version <- ~w(1.0.0c 1.0.1) do
       release = pin(version)
-      knowledge = Catalogue.load(release).knowledge
+      knowledge = baseline(release).knowledge
       {:ok, %{"gems" => gems}} = Yap.Gems.snapshot(release.gems)
-      leads = Starters.skills(gems, Yap.Gems.Scaling.snapshot(release.gems))
+      leads = Starters.skills(gems, scaling(release))
       assert map_size(leads) == Enum.count(gems, fn {_, gem} -> gem["kind"] != "support" end)
 
       for {key, %{reason: :lead}} <- leads do
@@ -601,7 +593,7 @@ defmodule Yap.Calculations.MechanicsKnowledgeTest do
       assert pact.capabilities == [:recognize, :recommend]
     end
 
-    {pin, tree, gems, gear, scaling} = inputs()
+    {pin, tree, gems, gear, scaling} = sample()
     # Unearth still lists Minion Pact, but the action creating the
     # minions cannot supply its own sacrifice.
     edited = put_in(gems, ["SkillGemBonestorm", "recommended"], [])
@@ -610,7 +602,7 @@ defmodule Yap.Calculations.MechanicsKnowledgeTest do
   end
 
   test "an active skill cannot supply an unrelated grant by appearing under another ID or as a secondary" do
-    {_, _, _, _, scaling} = inputs()
+    {_, _, _, _, scaling} = sample()
     prey = "Metadata/Items/Gems/SkillGemAscendancyBloodstalker"
     shadow = "Metadata/Items/Gems/SkillGemAscendancyIntoTheShadows"
     assert Knowledge.grant(prey, scaling[prey]).effect == "BloodstalkerPlayer"
@@ -625,7 +617,7 @@ defmodule Yap.Calculations.MechanicsKnowledgeTest do
       pin = pin(v)
       {:ok, tree} = Trees.fetch(pin.tree)
       {:ok, gear} = Gear.fetch(pin.gear)
-      knowledge = Catalogue.load(pin).knowledge
+      knowledge = baseline(pin).knowledge
       choices = effect(knowledge, {:ascendancy, "34566"}, :choice)
       assert Enum.sort(choices.modifies.one_of) == Enum.sort(~w(49874 37 1718))
 
@@ -652,8 +644,8 @@ defmodule Yap.Calculations.MechanicsKnowledgeTest do
   end
 
   test "an option removed from its parent and a changed Wisdom benefit lose calculation credit" do
-    {pin, tree, gems, gear, scaling} = inputs()
-    current = Catalogue.scan(pin, tree, gems, gear, scaling)
+    {pin, tree, gems, gear, scaling} = sample()
+    current = baseline(pin)
 
     changed =
       tree
@@ -669,9 +661,9 @@ defmodule Yap.Calculations.MechanicsKnowledgeTest do
 
   test "Winter's Bite can change available damage types without verifying a damage roll" do
     alias Yap.Calculations.Synergies.Hit
-    {pin, _, _, gear, _} = inputs()
+    {pin, _, _, gear, _} = sample()
     key = "unique:471"
-    fact = effect(Catalogue.load(pin).knowledge, {:unique, key}, :weapon)
+    fact = effect(baseline(pin).knowledge, {:unique, key}, :weapon)
     assert fact.capabilities == [:recognize, :calculate]
     assert fact.subject == :weapon_damage and fact.operation == :replace
     assert fact.conditions == [:equipped, :this_weapon]

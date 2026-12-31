@@ -8,6 +8,7 @@ defmodule Yap.Explore.CharacterPlan.Candidates do
   route scores. Only the same loadout and priorities can share a score.
   """
   alias Yap.Calculations.Ascendancy.Notables
+  alias Yap.Calculations.Fight
   alias Yap.Calculations.Mechanics.SkillHit
   alias Yap.Calculations.SkillRole
   alias Yap.Explore.Availability
@@ -406,6 +407,7 @@ defmodule Yap.Explore.CharacterPlan.Candidates do
   # the interactions for which the player chose this direction.
   def preserves?(best, choice) do
     choice.budget.ascendancy >= best.budget.ascendancy and
+      Fight.preserves?(best.encounter, choice.encounter) and
       Enum.all?(best.branches, fn prior ->
         not prior.verified or Enum.any?(choice.branches, &(&1.key == prior.key and &1.verified))
       end)
@@ -427,7 +429,55 @@ defmodule Yap.Explore.CharacterPlan.Candidates do
     end)
     |> Enum.sort_by(&elem(&1, 0))
     |> Enum.map(&elem(&1, 1))
+    |> compare_fights()
     |> comparisons()
+  end
+
+  # An explicit comparison keeps every result, even a fifth version.
+  # A later tree improvement may also change the order within a family.
+  def replay_order([_, _ | _] = choices, lookup) do
+    choices
+    |> Enum.map(&assess(lookup.(&1.direction), &1))
+    |> compare_fights()
+    |> Enum.map(& &1.choice)
+  end
+
+  def replay_order(choices, _), do: choices
+
+  # A stronger replay may take another version's slot only when both
+  # satisfy the same player preferences, access and Ascendancy checks.
+  # Keep the existing order between unrelated or unmeasured mechanics.
+  defp compare_fights(entries) do
+    indexed =
+      for entry <- entries do
+        case Fight.quality(entry.choice.encounter) do
+          {key, reliability, performance} ->
+            {optional, interest, evidence, coverage, swap, _} = entry.rank
+
+            group =
+              {entry.family, optional, interest, evidence, coverage, swap, entry.riding, entry.choice.goal.weights, key}
+
+            {group, {reliability, performance}, entry}
+
+          nil ->
+            {nil, nil, entry}
+        end
+      end
+
+    ordered =
+      indexed
+      |> Enum.group_by(&elem(&1, 0))
+      |> Map.new(fn {key, peers} -> {key, Enum.sort_by(peers, &elem(&1, 1), :desc)} end)
+
+    {sorted, _} =
+      Enum.map_reduce(indexed, ordered, fn {key, _, slot}, remaining ->
+        [{_, _, next} | rest] = remaining[key]
+        # Rank belongs to the slot. Keep it even if the displaced
+        # candidate is later removed by the four-version limit.
+        {%{next | rank: slot.rank}, Map.put(remaining, key, rest)}
+      end)
+
+    sorted
   end
 
   # In SSF one useful drop can still change a playable build. Keep its

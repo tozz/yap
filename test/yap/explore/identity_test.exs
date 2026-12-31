@@ -1,5 +1,5 @@
 defmodule Yap.Explore.IdentityTest do
-  use Yap.DataCase, async: false
+  use Yap.DataCase, async: true, group: :foreground_routes
 
   alias Yap.{Builds, Calculations, Explore, Trees}
   alias Yap.Calculations.{Grants, Objective, Routes}
@@ -7,12 +7,11 @@ defmodule Yap.Explore.IdentityTest do
   alias Yap.Explore.CharacterPlan
   alias Yap.Explore.CharacterPlan.Draft
   import Yap.UsersFixtures
+  import Yap.MechanicsFixtures, only: [versions: 0]
 
   setup do
     %{scope: user_scope_fixture()}
   end
-
-  defp versions, do: Enum.filter(Trees.versions(), &(&1.version in ["1.0.0c", "1.0.1"]))
 
   defp generate(scope, draft) do
     assert {:ok, result} = CharacterPlan.generate(scope, draft)

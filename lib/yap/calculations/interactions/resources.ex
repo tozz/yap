@@ -109,19 +109,17 @@ defmodule Yap.Calculations.Interactions.Resources do
     granted =
       for grant <- grants,
           [main | _] = effects <- [ctx.providers[grant.effect]] do
-        %{
-          main: main,
-          effects: effects,
-          name: grant.name,
-          links: [],
-          rank: ctx.rank,
-          reason: nil,
-          checked: %{stats: %{}}
-        }
+        Map.merge(granted(main, ctx.rank), %{effects: effects, name: grant.name})
       end
 
     Enum.flat_map(ordered_skills(ctx) ++ granted, &activations/1)
   end
+
+  defp granted(main, rank) do
+    %{main: main, effects: [main], links: [], rank: rank, reason: nil, checked: %{stats: %{}}}
+  end
+
+  def granted_payment(ctx, effect, rank, values), do: payment(ctx, granted(effect, rank), values)
 
   # Never charge for turning on a persistent reservation. Its manual
   # activation can have a separate ranked cost. A command is optional
@@ -250,12 +248,8 @@ defmodule Yap.Calculations.Interactions.Resources do
   def affordable(ctx, row, values, mana_modifier \\ 0) do
     available = if has?(ctx, :no_mana), do: 0, else: Map.get(values, :mana, 1000)
     maximum = life(ctx, values)
-    types = row.main["active_skill"]["types"]
-    spell = "Spell" in types and "Channel" not in types
-    extra = if spell, do: archmage(ctx, Map.put(values, :mana, available)), else: {:ok, 0}
 
-    with {:ok, added} <- extra,
-         {upfront, ongoing} when is_map(upfront) <- manual_payment(ctx, row, added, mana_modifier, maximum) do
+    with {upfront, ongoing} when is_map(upfront) <- payment(ctx, row, values, mana_modifier) do
       minimum = minimum_cost(row, upfront, ongoing)
 
       cond do
@@ -273,6 +267,18 @@ defmodule Yap.Calculations.Interactions.Resources do
       {:error, reason} -> {:error, "#{row.name} · #{reason}"}
       {:conditional, reason} -> {:error, "#{row.name} · #{reason}"}
       :error -> {:error, "Check the Mana cost of #{row.name}."}
+    end
+  end
+
+  # A sequence must pay the same price as the individual skill check.
+  # An unknown or automatic action is never a free manual cast.
+  def payment(ctx, row, values, mana_modifier \\ 0) do
+    types = row.main["active_skill"]["types"] || []
+    spell = "Spell" in types and "Channel" not in types
+    extra = if spell, do: archmage(ctx, Map.put_new(values, :mana, 1000)), else: {:ok, 0}
+
+    with {:ok, added} <- extra do
+      manual_payment(ctx, row, added, mana_modifier, life(ctx, values))
     end
   end
 
@@ -441,11 +447,6 @@ defmodule Yap.Calculations.Interactions.Resources do
 
   defp rounded({:error, _} = error), do: error
   defp rounded(cost), do: Map.new(cost, fn {k, value} -> {k, floor(value + 1.0e-8)} end)
-
-  def continuous(ctx, base, seconds) do
-    split(ctx, %{links: []}, base, 0)
-    |> Map.new(fn {k, rate} -> {k, rate * seconds / 60} end)
-  end
 
   def describe(%{mana: mana, life: life}) when life == 0, do: "#{number(mana)} Mana"
   def describe(%{mana: mana, life: life}) when mana == 0, do: "#{number(life)} Life"

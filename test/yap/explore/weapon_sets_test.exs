@@ -473,7 +473,7 @@ defmodule Yap.Explore.WeaponSetsTest do
   end
 
   test "a shared Ascendancy path names the active overrides", %{scope: scope} do
-    for v <- Trees.versions(), v.version in ["1.0.0c", "1.0.1"] do
+    for v <- Yap.MechanicsFixtures.versions() do
       {:ok, tree} = Trees.fetch(v.revision)
       ws = workspace(scope, Map.put(Plan.new(tree, "Witch", false), "ascendancy", "Witch3b"))
       target = %Yap.Calculations.Objective{level: 100, ascendancy: "Witch3b", pins: %{"2877" => true}}
@@ -545,7 +545,7 @@ defmodule Yap.Explore.WeaponSetsTest do
   end
 
   test "an active item-granted companion guides the set even without companion gems", %{scope: scope} do
-    for v <- Trees.versions(), v.version in ["1.0.0c", "1.0.1"] do
+    for v <- Yap.MechanicsFixtures.versions() do
       base = spirit_walker(v.revision) |> put_in(["allocated", "1140"], "int") |> Map.drop(~w(skills gem_revision))
       ws = workspace(scope, base)
       {:ok, ws} = Explore.change(scope, ws, {:save, nil, item("unique:443"), "main1", :current, "1"})

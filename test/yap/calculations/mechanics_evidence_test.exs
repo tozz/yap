@@ -4,11 +4,12 @@ defmodule Yap.Calculations.MechanicsEvidenceTest do
   alias Yap.Calculations.Combat.Attack
   alias Yap.Calculations.Mechanics.{Catalogue, Checks, Knowledge, Values}
   alias Yap.Gems
+  import Yap.MechanicsFixtures, only: [baseline: 1, scaling: 1]
 
   setup do
     pin = Enum.find(Catalogue.pins(), &(&1.version == "1.0.1"))
     {:ok, %{"gems" => gems}} = Gems.fetch(pin.gems)
-    %{pin: pin, gems: gems, scaling: Gems.Scaling.snapshot(pin.gems)}
+    %{pin: pin, gems: gems, scaling: scaling(pin)}
   end
 
   defp compile(ctx, scaling) do
@@ -17,9 +18,9 @@ defmodule Yap.Calculations.MechanicsEvidenceTest do
   end
 
   test "an upfront Mana charge cannot stand in for mixed or channelled payments" do
-    for pin <- Catalogue.pins(), pin.version in ~w(1.0.0c 1.0.1) do
+    for pin <- Yap.MechanicsFixtures.pins() do
       {:ok, %{"gems" => gems}} = Gems.fetch(pin.gems)
-      scaling = Gems.Scaling.snapshot(pin.gems)
+      scaling = scaling(pin)
       ctx = %{totals: %{}, stats: %{}}
 
       for {key, extra} <- [
@@ -175,7 +176,7 @@ defmodule Yap.Calculations.MechanicsEvidenceTest do
   test "automatic support choices account for blocked ailments and mana on both exports" do
     alias Yap.Calculations.Mechanics.{Starters, SupportSets}
 
-    for pin <- Catalogue.pins(), pin.version in ~w(1.0.0c 1.0.1) do
+    for pin <- Yap.MechanicsFixtures.pins() do
       {:ok, tree} = Yap.Trees.fetch(pin.tree)
       {:ok, %{"gems" => gems}} = Gems.fetch(pin.gems)
 
@@ -231,7 +232,7 @@ defmodule Yap.Calculations.MechanicsEvidenceTest do
       assert "SupportGemIgnition" in at_tier.("SkillGemWyvernFlameBreath", %{}, 1)
       refute Starters.unsuitable?(gems["SupportGemWildfire"], %{})
       assert "SupportGemInspiration" in at_tier.("SkillGemSpark", %{no_mana: 1}, 1)
-      knowledge = Catalogue.load(pin).knowledge
+      knowledge = baseline(pin).knowledge
       effects = Knowledge.effects(knowledge, {:support, "SupportGemInspiration"})
       assert Enum.any?(effects, &(&1.subject == :automatic_link and :recommend in &1.capabilities))
     end
@@ -259,9 +260,9 @@ defmodule Yap.Calculations.MechanicsEvidenceTest do
     alias Yap.Calculations.Chains.Mirage
     alias Yap.Calculations.Mechanics.Facts
 
-    for pin <- Catalogue.pins(), pin.version in ~w(1.0.0c 1.0.1) do
-      knowledge = Catalogue.load(pin).knowledge
-      scaling = Gems.Scaling.snapshot(pin.gems)
+    for pin <- Yap.MechanicsFixtures.pins() do
+      knowledge = baseline(pin).knowledge
+      scaling = scaling(pin)
 
       for {source, origin} <- [
             {{:ascendancy, "34817"}, Chains.provider(:decay)},
@@ -381,8 +382,8 @@ defmodule Yap.Calculations.MechanicsEvidenceTest do
   end
 
   test "linked attack ranks use their own exported multiplier and socket" do
-    for pin <- Catalogue.pins(), pin.version in ~w(1.0.0c 1.0.1) do
-      knowledge = Catalogue.load(pin).knowledge
+    for pin <- Yap.MechanicsFixtures.pins() do
+      knowledge = baseline(pin).knowledge
 
       for {key, amount} <- [{"SkillGemLightningArrow", 262}, {"SkillGemIceShot", 367}] do
         hit = Enum.find(Knowledge.effects(knowledge, {:skill, key}, 21), &(&1.subject == :weapon_hit))

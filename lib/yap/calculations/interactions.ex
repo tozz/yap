@@ -5,7 +5,7 @@ defmodule Yap.Calculations.Interactions do
   assign a steady-state damage score to an unverified rotation.
   """
 
-  alias Yap.Calculations.Character
+  alias Yap.Calculations.{Character, Fight}
 
   alias Yap.Calculations.Interactions.{
     Anchor,
@@ -34,38 +34,93 @@ defmodule Yap.Calculations.Interactions do
     if Character.supported?(input) and Keyword.get(opts, :scenario, :packs) in Keyword.keys(@scenarios) do
       input
       |> Context.build(report, rows, gems, opts)
-      |> run(Keyword.get(opts, :params, %{}))
+      |> run(Keyword.get(opts, :params, %{}), opts[:fight])
     end
   end
 
-  defp run(ctx, params) do
+  @doc false
+  def run(ctx, params, focus) do
+    result = project_one(ctx, params, focus)
+
+    # Keep the plan fixed when the target changes. In particular, do
+    # not let kills from a pack fund an activation against a lone boss.
+    case result do
+      %{fight: %{} = fight} ->
+        other = if ctx.scenario == :boss, do: :packs, else: :boss
+        alternative = other_target(ctx, params, focus, other)
+        %{result | fight: Map.put(fight, :other, alternative)}
+
+      _ ->
+        result
+    end
+  end
+
+  defp other_target(ctx, params, %{sets: sides} = focus, scenario) do
+    [first, second] = sides = Enum.map(sides, &%{&1 | scenario: scenario})
+
+    case Pairings.handoff(first, second, focus.pair) do
+      {:ok, proof} ->
+        other_target_on_set(ctx, params, %{focus | sets: sides, proof: proof}, scenario)
+
+      _ ->
+        nil
+    end
+  end
+
+  defp other_target(ctx, params, focus, scenario), do: other_target_on_set(ctx, params, focus, scenario)
+
+  defp other_target_on_set(ctx, params, focus, scenario) do
+    result = project_one(%{ctx | scenario: scenario}, params, focus)
+    result && result.fight
+  end
+
+  defp project_one(ctx, params, focus) do
     ctx = Remnants.consider(ctx, params)
     ctx = Map.put(ctx, :ground, Ground.find(ctx))
     ctx = Map.put(ctx, :pairs, Pairings.find(ctx))
+    focus = Fight.focus(ctx, focus)
     modules = Enum.filter(@modules, & &1.applies?(ctx))
 
-    if modules != [] do
-      fields =
-        (common(ctx, modules) ++ Enum.flat_map(modules, & &1.fields(ctx)))
-        |> Enum.uniq_by(& &1.key)
-        |> Enum.map(&Map.put(&1, :value, read(&1, params)))
+    if modules != [] or focus != nil do
+      rotation = if focus && ctx.scenario != :opening, do: Fight.fields(focus[:sets] || [ctx], focus), else: []
+
+      base = common(ctx, modules) ++ Enum.flat_map(modules, & &1.fields(ctx))
+      fields = observations(rotation ++ base, params)
 
       values = Map.new(fields, &{&1.key, &1.value})
       ctx = Map.put(ctx, :darkness_pickups, Remnants.darkness(ctx, values))
       results = Enum.flat_map(modules, & &1.evaluate(ctx, values))
 
-      if results != [] do
-        %{
-          scenario: ctx.scenario,
-          window: if(ctx.scenario == :opening, do: 0, else: 30),
-          rank: ctx.rank,
-          viper_rank: if(Enum.any?(results, &(&1.key == :poison)), do: ctx.viper_rank),
-          fields: fields,
-          results: results,
-          limits: limits(ctx)
-        }
+      fight = if rotation != [], do: Fight.evaluate(focus[:sets] || [ctx], focus, values, results)
+
+      cond do
+        is_nil(fight) and rotation != [] ->
+          # An unpriced sequence must not change the default recovery or
+          # expose unused controls on individual interactions.
+          project_one(ctx, params, nil)
+
+        results != [] or fight != nil or focus != nil ->
+          %{
+            fight: fight,
+            scenario: ctx.scenario,
+            window: if(ctx.scenario == :opening, do: 0, else: 30),
+            rank: ctx.rank,
+            viper_rank: if(Enum.any?(results, &(&1.key == :poison)), do: ctx.viper_rank),
+            fields: fields,
+            results: results,
+            limits: limits(ctx)
+          }
+
+        true ->
+          nil
       end
     end
+  end
+
+  defp observations(fields, params) do
+    fields
+    |> Enum.uniq_by(& &1.key)
+    |> Enum.map(&Map.put(&1, :value, read(&1, params)))
   end
 
   defp common(ctx, modules) do

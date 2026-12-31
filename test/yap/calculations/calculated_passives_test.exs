@@ -436,7 +436,7 @@ defmodule Yap.Calculations.CalculatedPassivesTest do
   end
 
   test "Viper route prices follow the converted hit and keep gains separate" do
-    for version <- Trees.versions(), version.version in ~w(1.0.0c 1.0.1) do
+    for version <- Yap.MechanicsFixtures.versions() do
       {tree, gear} = data(version)
       plan = put_in(assassin(tree.revision), ["skills", Access.at(0), "supports"], [])
       goal = %Objective{ascendancy: "Shadow1", kind: :tree, primary: :viper_opening, level: 100, campaign: 24}

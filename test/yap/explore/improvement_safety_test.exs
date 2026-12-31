@@ -56,7 +56,7 @@ defmodule Yap.Explore.ImprovementSafetyTest do
   end
 
   test "an unknown roll that could unlock the Effigy is different from zero on each patch" do
-    for tree <- Trees.versions(), tree.version in ["1.0.0c", "1.0.1"] do
+    for tree <- Yap.MechanicsFixtures.versions() do
       boots = item(@boots, %{"life" => 10, "str" => 0})
       effigy = item("unique:443", %{"all" => 12, "spirit" => 153})
       spare = item(@boots, %{@zero | "int" => 5})

@@ -428,7 +428,7 @@ defmodule Yap.Calculations.MechanicsIndexTest do
       for banned <- [[fire, staff], [staff, fire]] do
         blocked = Index.prevented(index, banned)
         assert paths(index, :critical_weakness, blocked: blocked) == []
-        assert paths(index, :spell_hit, blocked: blocked) |> Enum.all?(&(length(&1) > 1))
+        assert paths(index, :spell_hit, blocked: blocked) == []
       end
 
       refute ["Fireball"] in paths(index, :spell_hit, blocked: Index.prevented(index, [blackflame, fire]))
@@ -535,13 +535,13 @@ defmodule Yap.Calculations.MechanicsIndexTest do
   end
 
   test "each playable branch uses only evidence in its pinned inventory, including overrides" do
-    alias Yap.Calculations.Mechanics.{Catalogue, Knowledge}
+    alias Yap.Calculations.Mechanics.Knowledge
 
-    for pin <- Catalogue.pins(), pin.version in ~w(1.0.0c 1.0.1) do
+    for pin <- Yap.MechanicsFixtures.pins() do
       {:ok, tree} = Trees.fetch(pin.tree)
       {:ok, gear} = Yap.Gear.fetch(pin.gear)
       {:ok, %{"gems" => gems}} = Gems.fetch(pin.gems)
-      inventory = Catalogue.load(pin).knowledge
+      inventory = Yap.MechanicsFixtures.baseline(pin).knowledge
 
       for {class, character} <- tree.classes, branch <- character["ascendancies"] do
         draft = %{

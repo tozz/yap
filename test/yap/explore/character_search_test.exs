@@ -2,9 +2,9 @@ defmodule Yap.Explore.CharacterSearchTest do
   use Yap.DataCase, async: false
 
   alias Yap.{Builds, Trees}
-  alias Yap.Calculations.Priorities
+  alias Yap.Calculations.{Fight, Priorities}
   alias Yap.Explore.{CharacterPlan, Routing}
-  alias Yap.Explore.CharacterPlan.{Draft, Loadout}
+  alias Yap.Explore.CharacterPlan.{Candidates, Draft, Loadout}
   import Yap.UsersFixtures
 
   test "an Oracle needs the physical bridge before buying beyond the Entwined radius" do
@@ -58,15 +58,13 @@ defmodule Yap.Explore.CharacterSearchTest do
       {:ok, result} = CharacterPlan.search(scope, draft, version, 3, report)
       assert_receive {^key, %{improved: 0}, %{choices: initial}}
       assert initial != []
-      assert Enum.map(initial, & &1.direction) == Enum.map(result.choices, & &1.direction)
       {progress, last} = latest(key)
       assert progress.failures == 0
       assert progress.checked > 0
       assert result == last
       assert progress.changes != %{} or draft.ascendancy == "Druid1"
 
-      for {first, best} <- Enum.zip(initial, result.choices) do
-        assert first.plan["id"] == best.plan["id"]
+      for {first, best} <- refinements(initial, result.choices) do
         assert first.equipment == best.equipment
         assert first.goal == best.goal
         assert best.plan["skills"] == first.plan["skills"]
@@ -115,6 +113,23 @@ defmodule Yap.Explore.CharacterSearchTest do
     end
   end
 
+  # A stronger version may take the lead within its family. Track the
+  # original preview by ID even when its position in the list changes.
+  defp refinements(initial, final) do
+    family = &Candidates.family(&1.direction)
+    assert Enum.map(initial, family) == Enum.map(final, family)
+    by_id = Map.new(initial, &{&1.plan["id"], &1})
+    assert map_size(by_id) == length(initial)
+    assert final == Enum.uniq_by(final, & &1.plan["id"])
+
+    for best <- final do
+      first = Map.fetch!(by_id, best.plan["id"])
+      assert first.direction == best.direction
+      assert Fight.preserves?(first.encounter, best.encounter)
+      {first, best}
+    end
+  end
+
   defp ascendancy_purchases(ctx, plan) do
     Map.filter(plan["allocated"], fn {key, _} -> not is_nil(ctx.tree.nodes[key]["ascendancyId"]) end)
   end
@@ -145,6 +160,7 @@ defmodule Yap.Explore.CharacterSearchTest do
         style: "caster",
         level: 80,
         ascendancy_points: 0,
+        pins: %{"33292" => true},
         skills: ["SkillGemBonestorm"],
         weights: %{lightning_damage: 10}
     }
@@ -162,8 +178,15 @@ defmodule Yap.Explore.CharacterSearchTest do
     assert search.profile.weapon_set == "1"
     assert first.goal.weights.lightning_damage == 10
 
-    for route <- Routing.challenge(search, 0).routes do
+    # Give the search room to improve even if the level 80 tree is already optimal.
+    {:ok, next} = Routing.refinement(ws, ctx.tree, %{first.goal | level: 81}, first.plan["allocated"])
+    assert %{routes: [_ | _] = routes} = Routing.challenge(next, 0)
+
+    for route <- [search.best | routes] do
+      assert route.tree["allocated"]["33292"]
       refute Priorities.totals(search.profile, route)[:lightning_damage]
+      assert %{lightning_damage: amount} = Priorities.totals(%{search.profile | weapon_set: "2"}, route)
+      assert is_number(amount) and amount > 0
     end
   end
 
@@ -337,7 +360,7 @@ defmodule Yap.Explore.CharacterSearchTest do
 
     assert {:ok, result} = CharacterPlan.search(scope, draft, :latest, 8, report)
     assert_receive {^key, initial}
-    assert {first, best} = Enum.find(Enum.zip(initial, result.choices), fn {a, b} -> a.payments != b.payments end)
+    assert {first, best} = Enum.find(refinements(initial, result.choices), fn {a, b} -> a.payments != b.payments end)
     assert first.warnings -- first.payments == best.warnings -- best.payments
     assert best.plan["notes"] =~ hd(best.payments)
     assert {:ok, _} = CharacterPlan.save(scope, draft, best, "Refined Blood Mage")
@@ -353,12 +376,15 @@ defmodule Yap.Explore.CharacterSearchTest do
     assert option = first.plan["allocated"]["30726"]
     refute first.goal.pins["30726"]
     ws = Loadout.workspace(ctx, Map.put(first.plan, "allocated", %{}), first.equipment)
-    assert {:ok, search} = Routing.refinement(ws, ctx.tree, first.goal, first.plan["allocated"])
+    # Both deep rounds need room to return a strictly better connected tree.
+    goal = %{first.goal | level: first.goal.level + 4}
+    assert {:ok, search} = Routing.refinement(ws, ctx.tree, goal, first.plan["allocated"])
 
     for round <- [55, 59] do
       trial = Routing.challenge(search, round)
       assert trial.checked > 0
       assert trial.failures == 0
+      assert [_ | _] = trial.routes
       assert Enum.all?(trial.routes, &(&1.tree["allocated"]["30726"] == option))
     end
   end

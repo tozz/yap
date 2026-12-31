@@ -4,8 +4,32 @@ defmodule YapWeb.ExploreLive.Encounter do
   alias Yap.Calculations.Interactions
   alias Yap.Explore
   alias Yap.Explore.CharacterPlan
+  alias YapWeb.ExploreLive.FightReport
 
   @impl true
+  # Both weapon sets run one sequence. Keep its edited assumptions,
+  # refresh set-specific interactions and reject late events from the
+  # previous form. Selecting a different proposal still mounts afresh.
+  def update(
+        %{source: %CharacterPlan{}, weapon_set: set} = assigns,
+        %{assigns: %{weapon_set: prior} = previous} = socket
+      )
+      when set != prior do
+    socket = socket |> assign(assigns) |> assign(:result, assigns.initial) |> next_form()
+
+    cond do
+      previous.stale ->
+        {:ok, socket}
+
+      previous.observations == %{} and previous.result.scenario == assigns.initial.scenario ->
+        {:ok, assign(socket, :error, nil)}
+
+      true ->
+        params = Map.put(previous.observations, "scenario", to_string(previous.result.scenario))
+        {:ok, change(socket, params)}
+    end
+  end
+
   def update(assigns, socket) do
     socket = assign(socket, assigns)
 
@@ -114,7 +138,12 @@ defmodule YapWeb.ExploreLive.Encounter do
     ~H"""
     <div class="combat-check" id={@id}>
       <details id="combat-check" phx-mounted={JS.ignore_attributes("open")}>
-        <summary>Combat check · {label(@result)}</summary>
+        <summary>
+          Combat check · {label(@result)}
+          <span :if={!@stale && @result.fight} class="forecast" id="fight-summary">
+            {GameTips.inline(FightReport.outcome(@result.fight.metric, @result.fight.normal), @references)} in 30 s
+          </span>
+        </summary>
         <div :if={!@stale} class="scenarios btn-group" role="group" aria-label="Encounter">
           <button
             :for={{key, text} <- Interactions.scenarios()}
@@ -127,7 +156,11 @@ defmodule YapWeb.ExploreLive.Encounter do
             aria-pressed={to_string(@result.scenario == key)}
           >{text}</button>
         </div>
-        <.conditions :if={!@stale} references={@references} result={@result} />
+        <FightReport.report :if={!@stale && @result.fight} fight={@result.fight} references={@references} />
+        <p :if={!@stale && @result.scenario == :opening && @result.results == []}>
+          Select packs or a boss to check the full sequence.
+        </p>
+        <.conditions :if={!@stale && !@result.fight} references={@references} result={@result} />
         <p :if={!@stale and is_struct(@source, CharacterPlan)}>
           This check uses the proposed gear. Saving equips only items from your collection.
         </p>
@@ -142,7 +175,9 @@ defmodule YapWeb.ExploreLive.Encounter do
             phx-auto-recover="ignore"
             autocomplete="off"
           >
-            <.input type="hidden" id="combat-generation" name="generation" value={@generation} />
+            <div hidden>
+              <.input type="hidden" id="combat-generation" name="generation" value={@generation} />
+            </div>
             <%= for field <- @result.fields do %>
               <%= if field.key == :ward do %>
                 <.input
@@ -176,6 +211,11 @@ defmodule YapWeb.ExploreLive.Encounter do
           </.form>
         </details>
         <p :if={@error} class="problem" role="alert">{@error}</p>
+        <%= if !@stale && @result.fight && @result.results != [] do %>
+          <h3>Individual interactions</h3>
+          <p>Each check below starts separately.</p>
+          <.conditions references={@references} result={@result} />
+        <% end %>
         <.results :if={!@stale} references={@references} result={@result} />
       </details>
     </div>

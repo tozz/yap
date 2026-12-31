@@ -16,12 +16,12 @@ defmodule Yap.Calculations.Combat.Timeline do
   def target(%{scenario: "packs"}, time), do: div(max(0, time - 1), @bucket)
   def target(_, _), do: 0
 
-  def run(attack, damage, values) do
+  def run(attack, damage, values, start \\ nil) do
     ctx = attack.ctx
 
     initial = %{
-      pool: Pool.new(ctx, values),
-      time: Map.get(values, :start, 0) * 1000,
+      pool: if(start, do: start.pool, else: Pool.new(ctx, values)),
+      time: if(start, do: start.now, else: Map.get(values, :start, 0) * 1000),
       vortices: [],
       placed: false,
       expires: 0,
@@ -162,7 +162,9 @@ defmodule Yap.Calculations.Combat.Timeline do
   def ready_at(%{stored: n}, _, _) when n < 1, do: @window
 
   def ready_at(%{stored: n}, q, time) when length(q) >= n do
-    max(time, ceil(hd(q) * 1000 - 1.0e-8))
+    # A skill shared across sets can lose a stored use during a swap.
+    # Its queue must fall below the new capacity before the next cast.
+    max(time, ceil(Enum.at(q, -n) * 1000 - 1.0e-8))
   end
 
   def ready_at(_, _, time), do: time

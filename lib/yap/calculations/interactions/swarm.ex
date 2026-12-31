@@ -78,7 +78,15 @@ defmodule Yap.Calculations.Interactions.Swarm do
             ),
             if(is_nil(source(ctx, @shade)), do: "Shadow Illusion needs an active Gloomform on this set.")
           ],
-          %{hits: hits, base: {low, high}, range: range, more_stun: more, scales: scales}
+          %{
+            hits: hits,
+            base: {low, high},
+            range: range,
+            more_stun: more,
+            scales: scales,
+            interval_ms: interval,
+            speed: speed
+          }
         )
       else
         _ -> unavailable(:swarm, "Queen’s Procession", "Check the self-hit and stun rules for this export.")

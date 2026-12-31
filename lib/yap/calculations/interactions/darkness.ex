@@ -70,14 +70,13 @@ defmodule Yap.Calculations.Interactions.Darkness do
     }
   end
 
-  def eclipse(ctx, rates) do
+  def eclipse(ctx, rates, values) do
     effect = skill(ctx, "EclipsePlayer")
     rank = ctx.skills["EclipsePlayer"].rank
 
     with true <- Checks.eclipse?(effect),
          drain when is_integer(drain) and drain > 0 <- Values.ranked(effect, :darkness_drain_per_minute, rank),
-         base when is_integer(base) <- mana(effect, rank),
-         %{} = cost <- Resources.cost(ctx, ctx.skills["EclipsePlayer"], base),
+         {%{} = cost, _} <- Resources.payment(ctx, ctx.skills["EclipsePlayer"], values),
          :ok <- Resources.payable(ctx, cost) do
       rates = Map.merge(rates, %{drain: drain / 60, eclipse: Parameters.read(effect)})
       ticks = if ctx.scenario == :opening, do: 0, else: @ticks
@@ -101,15 +100,35 @@ defmodule Yap.Calculations.Interactions.Darkness do
   end
 
   defp run(rates, ticks, overflow) do
-    initial = %{stored: 0.0, glory: 0.0, first: nil, uses: 0, active: nil, uptime: 0, last: 0, spent: 0}
-    simulate(Map.put(initial, :charges, []), rates, ticks, overflow) |> Map.delete(:charges)
+    simulate(Map.put(initial(), :charges, []), rates, ticks, overflow) |> Map.delete(:charges)
+  end
+
+  def initial do
+    %{stored: 0.0, glory: 0.0, first: nil, uses: 0, active: nil, uptime: 0, last: 0, spent: 0}
+  end
+
+  # In a paid rotation the caller supplies actual completed ambushes,
+  # recent critical hits and whether the cast finished on this tick.
+  def advance(state, rates, tick, recent, impact) do
+    gain = gain(rates, tick, recent)
+
+    if state.active do
+      step(state, rates, tick, gain, false)
+    else
+      stored = if impact == :stealth, do: gain + rates.conceal, else: gain
+      charge(state, rates, tick, stored, false, impact == :ambush, impact == :cast)
+    end
+  end
+
+  defp gain(rates, tick, recent) do
+    incoming = rates.steady + rates.external + if(recent, do: rates.recent, else: 0)
+    incoming / 10 + Map.get(rates.pickups, tick, 0)
   end
 
   defp simulate(initial, rates, ticks, mode) do
     Enum.reduce_while(1..ticks//1, initial, fn tick, state ->
       recent = rates.critical > 0 and rem(tick - 1, rates.critical) < 40
-      incoming = rates.steady + rates.external + if(recent, do: rates.recent, else: 0)
-      gain = incoming / 10 + Map.get(rates.pickups, tick, 0)
+      gain = gain(rates, tick, recent)
       next = step(state, rates, tick, gain, mode)
 
       if mode == :once and is_nil(next.active) do
@@ -137,6 +156,10 @@ defmodule Yap.Calculations.Interactions.Darkness do
     charges = if ambush && rates.shroud, do: Timing.consume(rates.shroud, state.charges, tick / 10)
     gain = if charges, do: gain + rates.conceal, else: gain
     state = if charges, do: %{state | charges: charges}, else: state
+    charge(state, rates, tick, gain, overflow, ambush, true)
+  end
+
+  defp charge(state, rates, tick, gain, overflow, ambush, ready) do
     stored = min(rates.max, state.stored + gain)
     credit = if overflow, do: gain, else: stored - state.stored
     passive = if rem(tick, 20) == 0, do: rates.passive, else: 0
@@ -148,7 +171,7 @@ defmodule Yap.Calculations.Interactions.Darkness do
     glory = min(limit * 1.0, max(0.0, state.glory - decay) + gained)
 
     cond do
-      glory >= limit - 1.0e-6 and stored > 0 ->
+      ready and glory >= limit - 1.0e-6 and stored > 0 ->
         %{
           state
           | stored: stored,

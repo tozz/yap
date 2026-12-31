@@ -45,7 +45,7 @@ defmodule Yap.Calculations.Interactions.Assassin do
   def evaluate(ctx, values) do
     rates = Darkness.rates(ctx, values)
 
-    [eclipse(ctx, rates), blades(ctx, rates), Poison.evaluate(ctx, values), blood(ctx, values), shadows(ctx)]
+    [eclipse(ctx, rates, values), blades(ctx, rates), Poison.evaluate(ctx, values), blood(ctx, values), shadows(ctx)]
     |> Enum.reject(&is_nil/1)
   end
 
@@ -75,7 +75,7 @@ defmodule Yap.Calculations.Interactions.Assassin do
     end
   end
 
-  defp eclipse(ctx, rates) do
+  defp eclipse(ctx, rates, values) do
     if row = ctx.skills[@eclipse] do
       cond do
         row.reason ->
@@ -91,7 +91,7 @@ defmodule Yap.Calculations.Interactions.Assassin do
           )
 
         true ->
-          case Darkness.eclipse(ctx, rates) do
+          case Darkness.eclipse(ctx, rates, values) do
             %{} = projection -> charge(ctx, projection, rates)
             {:error, reason} -> unavailable(:eclipse, "Eclipse", reason)
             nil -> unavailable(:eclipse, "Eclipse", "The pinned skill data cannot establish the drain or cost.")
@@ -205,10 +205,11 @@ defmodule Yap.Calculations.Interactions.Assassin do
 
   defp blood(ctx, values) do
     if effect = source(ctx, @blood) do
-      if Encounters.bloodstalker?(effect) and is_integer(mana(effect, ctx.rank)) do
+      with true <- Encounters.bloodstalker?(effect),
+           {%{} = cost, _} <- Resources.granted_payment(ctx, effect, ctx.rank, values),
+           :ok <- Resources.payable(ctx, cost) do
         count = min(Map.get(values, :kills, 0) * 30, Map.get(values, :prey, 0))
         recovery = div(Resources.life(ctx, values) * 15, 100)
-        cost = Resources.cost(ctx, %{links: []}, mana(effect, ctx.rank))
 
         summary =
           case count do
@@ -226,8 +227,11 @@ defmodule Yap.Calculations.Interactions.Assassin do
             "Allow #{Resources.describe(cost)} per mark at rank #{ctx.rank}. The base mark lasts 8 s.",
             "A kill outside Stealth can reset an empty cooldown. More than four marks in 30 s needs resets or faster recovery."
           ],
-          %{prey: count, recovery: recovery * count}
+          %{prey: count, recovery: recovery * count, cost: cost}
         )
+      else
+        {:error, reason} -> unavailable(:bloodstalker, "Bloodstalker", reason)
+        _ -> nil
       end
     end
   end

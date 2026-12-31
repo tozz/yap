@@ -109,6 +109,7 @@ defmodule YapWeb.FinderTest do
     review_set(view, "Load", "Endurance")
     assert has_element?(view, "#goal-sets", "Primary goal · Maximum life")
     apply_set(view)
+    assert has_element?(view, "#route_attack_speed option[value='10'][selected]")
     view |> element("#reset-weights") |> render_click()
 
     {:ok, again, _} = live(log_in_user(conn, scope.user), ~p"/builds/#{ws.plan["id"]}/explore?view=routes")
@@ -408,11 +409,13 @@ defmodule YapWeb.FinderTest do
     %{scope: scope, ws: ws, conn: conn, view: view} = ctx
     assert ws.plan["allocated"]["22050"]
     assert projection(view)["required"] == []
-    refute has_element?(view, "#poison-example")
+    refute has_element?(view, "#route-required")
     assert has_element?(view, "#generate-routes[disabled]")
     choose_targets(view, :lethal)
+    assert has_element?(view, "#route-required #required-22050", "Lethal Venom")
     view |> element("#plan-tree") |> render_click()
     view |> element("#clear-route") |> render_click()
+    assert projection(view)["required"] == []
     view |> settings_form(%{poison: "7", life_percent: "3", level: "65"}) |> render_change()
     view |> element("#travel-int") |> render_click()
     generate(view)

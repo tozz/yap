@@ -1,5 +1,7 @@
 defmodule Yap.Calculations.MechanicsValidationTest do
-  use Yap.DataCase, async: false
+  # The refresh tests own their synthetic revision IDs. The end-to-end
+  # Titan check also needs the foreground route lock.
+  use Yap.DataCase, async: true, group: :foreground_routes
 
   alias Yap.{Calculations, Explore, Gear, Gems, Repo, Trees}
   alias Yap.Builds.Plan
@@ -11,13 +13,7 @@ defmodule Yap.Calculations.MechanicsValidationTest do
   import Yap.ExploreFixtures, only: [item: 1, item: 2, ring: 0, workspace: 2]
   import Yap.UsersFixtures
 
-  defp sample do
-    pin = Enum.find(Catalogue.pins(), &(&1.version == "1.0.1"))
-    {:ok, tree} = Trees.fetch(pin.tree)
-    {:ok, gear} = Gear.fetch(pin.gear)
-    {:ok, %{"gems" => gems}} = Gems.fetch(pin.gems)
-    {pin, tree, gems, gear, Scaling.snapshot(pin.gems)}
-  end
+  import Yap.MechanicsFixtures, only: [baseline: 0, baseline: 1, sample: 0]
 
   defp candidate({pin, tree, gems, gear, scaling}, patch \\ "1.0.2") do
     pin = %{
@@ -81,8 +77,8 @@ defmodule Yap.Calculations.MechanicsValidationTest do
   end
 
   test "Ascendancy variants and supplemental purchases retain only reviewed recommendation evidence" do
-    {pin, tree, gems, gear, scaling} = fixture = sample()
-    base = build(fixture)
+    {pin, tree, gems, gear, scaling} = sample()
+    base = baseline(pin)
 
     for key <- ~w(30726 34566 57008 52121 42416) do
       effects = Knowledge.effects(base.knowledge, {:ascendancy, key})
@@ -124,7 +120,7 @@ defmodule Yap.Calculations.MechanicsValidationTest do
   end
 
   test "a verified stat is credited only to the part and provider that consumed it" do
-    base = build(sample())
+    base = baseline()
 
     assert base.records[{:skill, "SkillGemArchmage"}].untraced == []
     assert base.records[{:skill, "SkillGemGrimBargain"}].untraced == []
@@ -162,7 +158,7 @@ defmodule Yap.Calculations.MechanicsValidationTest do
   end
 
   test "similar item lines and spectral timers retain their actual scope" do
-    base = build(sample())
+    base = baseline()
 
     for key <- ~w(unique:55 unique:18 unique:135) do
       refute Enum.any?(Knowledge.effects(base.knowledge, {:unique, key}), &(&1.subject == :energy_shield))
@@ -180,7 +176,7 @@ defmodule Yap.Calculations.MechanicsValidationTest do
   end
 
   test "lost effects preserve distinct part numbers without exposing their private IDs" do
-    base = build(sample())
+    base = baseline()
     id = {:skill, "SkillGemPerforate"}
     removed = %{base | records: Map.delete(base.records, id)}
     assert [%{key: "SkillGemPerforate", lost_effects: lost}] = Coverage.compare(removed, base).regressions
@@ -198,7 +194,7 @@ defmodule Yap.Calculations.MechanicsValidationTest do
 
   test "all stat observations stay scoped and partial records remain in the queue" do
     {p, tree, gems, gear, scaling} = sample()
-    base = Catalogue.scan(p, tree, gems, gear, scaling)
+    base = baseline(p)
     report = Coverage.compare(base, nil, queue: true, details: true)
     assert report.inputs.passive.partial > 0
     assert report.inputs.support.partial > 0
@@ -309,7 +305,7 @@ defmodule Yap.Calculations.MechanicsValidationTest do
 
   test "a fresh patch is checked without a release-name exception and retains the actual revisions" do
     data = sample()
-    original = build(data)
+    original = baseline(elem(data, 0))
 
     for version <- ~w(1.0.1 1.0.2 1.1.0) do
       {pin, _, _, _, _} = next = candidate(data, version)
@@ -328,7 +324,7 @@ defmodule Yap.Calculations.MechanicsValidationTest do
 
   test "rechecks signed amounts and payment ranks but refuses a changed condition, unit, trigger, or linked grant" do
     data = sample()
-    prior = build(data)
+    prior = baseline(elem(data, 0))
     {pin, tree, gems, gear, scaling} = candidate(data)
     gear = put_in(gear["passives"]["58170"]["stats"]["spell_damage_+%"], 14)
     tree = put_in(tree.nodes["58170"]["stats"], ["14% increased [Spell] Damage"])
@@ -390,7 +386,7 @@ defmodule Yap.Calculations.MechanicsValidationTest do
 
   test "another unchanged release cannot restore a hold, including a changed choice, implicit or ground support" do
     data = sample()
-    base = build(data)
+    base = baseline(elem(data, 0))
     {pin, tree, gems, gear, scaling} = candidate(data)
     wisdom = tree.choices["wisdom"]["key"]
     tree = put_in(tree.choices["wisdom"]["effects"]["damage"], "Only with a bow")
@@ -480,7 +476,7 @@ defmodule Yap.Calculations.MechanicsValidationTest do
   end
 
   test "the review queue accounts for distinct grant parts, unpriced choices, known lines and primary conversions" do
-    result = build(sample())
+    result = baseline()
 
     for key <- ["18158", "60287"] do
       assert result.records[{:ascendancy, key}].inputs.pending.choice == 3
@@ -519,7 +515,7 @@ defmodule Yap.Calculations.MechanicsValidationTest do
       {"210", "Metadata/Items/Gem/SkillGemUniqueDuskVigilTriggeredBlazingCluster", "triggered_on_spell_cast_%"}
     ]
 
-    base = Catalogue.scan(pin, tree, gems, gear, scaling)
+    base = baseline(pin)
 
     for {_, origin, stat} <- targets do
       # Only the primary grant is bound. A repeated stat on a secondary
@@ -810,7 +806,14 @@ defmodule Yap.Calculations.MechanicsValidationTest do
     assert :error = Release.fetch(t, p.gear, p.gems)
     Scaling.install!(p.gems, s)
 
-    assert {:ok, _} = Coverage.after_sync([base])
+    log =
+      ExUnit.CaptureLog.capture_log([level: :warning], fn ->
+        assert {:ok, _} = Coverage.after_sync([base])
+      end)
+
+    assert log =~ "SkillGemShroud"
+    assert log =~ "SupportGemAcceleration"
+    assert log =~ "missing interactions"
     assert {:ok, tree} = Trees.fetch(p.tree)
     assert {:ok, gear} = Release.fetch(tree, p.gear, p.gems)
     assert Character.supported?(%{gear: gear})

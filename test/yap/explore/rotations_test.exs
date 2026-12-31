@@ -36,7 +36,7 @@ defmodule Yap.Explore.RotationsTest do
   end
 
   test "Whirling Blades feeds a same-set Blade Vortex before the Herald consumes Decay", %{scope: s} do
-    for v <- Trees.versions(), v.version in ["1.0.0c", "1.0.1"] do
+    for v <- Yap.MechanicsFixtures.versions() do
       {:ok, tree} = Trees.fetch(v.revision)
       ws = monk(s, tree)
       p = propose(s, ws, {:orbit, "1"})
@@ -316,7 +316,7 @@ defmodule Yap.Explore.RotationsTest do
   end
 
   test "the earliest Blade Vortex uses the durability on its own export", %{scope: s} do
-    for v <- Trees.versions(), v.version in ["1.0.0c", "1.0.1"] do
+    for v <- Yap.MechanicsFixtures.versions() do
       {:ok, tree} = Trees.fetch(v.revision)
       {:ok, ws} = Explore.change(s, monk(s, tree), {:level, 41})
       p = propose(s, ws, {:orbit, "1"})

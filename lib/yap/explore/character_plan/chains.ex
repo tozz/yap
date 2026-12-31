@@ -257,7 +257,7 @@ defmodule Yap.Explore.CharacterPlan.Chains do
 
     actions =
       if is_nil(via) do
-        primary.steps ++ [trigger]
+        primary.steps ++ [%{trigger | skill: extra.id}]
       else
         List.update_at(primary.steps, via, fn step ->
           %{step | instruction: step.instruction <> " " <> trigger.instruction}

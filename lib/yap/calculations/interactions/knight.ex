@@ -103,8 +103,9 @@ defmodule Yap.Calculations.Interactions.Knight do
            %{player_life_percent: percent} <- Parameters.read(effect),
            {low, high} when is_integer(low) and low > 0 and is_integer(high) <- Values.range(effect, :linked_fire, rank),
            taken when is_integer(taken) <- Values.ranked(effect, :minion_damage_taken_percent, rank),
-           per_minute when is_integer(per_minute) <- Values.single_cost(effect, rank, "ManaPerMinute"),
-           cost = Resources.continuous(ctx, per_minute, active),
+           {%{} = cast, %{} = rate} <- Resources.granted_payment(ctx, effect, rank, values),
+           :ok <- Resources.payable(ctx, cast),
+           cost = Map.new(rate, fn {pool, amount} -> {pool, amount * active / 60} end),
            :ok <- Resources.payable(ctx, cost) do
         life_bonus = div(life * percent, 100)
 
@@ -121,6 +122,7 @@ defmodule Yap.Calculations.Interactions.Knight do
           summary,
           [
             "The Hallowed Monarch grants the link. At rank #{rank}, its base is #{low}–#{high}. #{percent}% of #{life} player Life adds #{life_bonus} while linked.",
+            if(cast.life > 0 or cast.mana > 0, do: "The initial cast costs #{Resources.describe(cast)}."),
             "Allow #{Resources.describe(cost)} over the linked period before recovery. The player gains no added Fire. Linked minions take #{abs(taken)}% less damage while linked.",
             if(cost.life >= life, do: "This much Life requires recovery to maintain the link."),
             if(not has?(ctx, :fixed_life) and ctx.report.ratings.status.life != :known,
@@ -130,6 +132,7 @@ defmodule Yap.Calculations.Interactions.Knight do
           ],
           %{
             seconds: active,
+            cast: cast,
             life: life,
             base: {low, high},
             per_hit: if(active > 0, do: life_bonus, else: 0),

@@ -284,7 +284,8 @@ defmodule Yap.Calculations.DetoursTest do
       goal = %Objective{pins: %{target => true}, level: level, campaign: 0, weights: %{stat => 10}}
       [best | _] = search(tree, plan, goal)
       assert best.tree["allocated"][via]
-      assert best.insights.benefits[stat] > 0
+      assert [{^stat, bonus}] = best.insights.benefits
+      assert is_number(bonus) and bonus > 0
       assert best.budget.passive == level - 1
     end
   end

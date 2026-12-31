@@ -129,19 +129,21 @@ defmodule Yap.Explore do
 
   def character(_, _, _, _), do: {:error, :unavailable}
 
-  def encounter(%Scope{user: %{id: owner}} = scope, %__MODULE__{owner: owner} = ws, at, set, params)
+  def encounter(scope, workspace, at, set, params, focus \\ nil)
+
+  def encounter(%Scope{user: %{id: owner}} = scope, %__MODULE__{owner: owner} = ws, at, set, params, focus)
       when is_binary(owner) and is_map(params) do
     with :ok <- inventory_version(scope, ws),
          true <- set in sets(ws, at),
          {:ok, input} <- Calculations.prepare_saved(ws, at, set) do
-      {:ok, project_encounter(ws, at, input, Calculations.evaluate(input), params)}
+      {:ok, project_encounter(ws, at, input, Calculations.evaluate(input), params, focus)}
     else
       {:error, :stale} = stale -> stale
       _ -> {:error, :unavailable}
     end
   end
 
-  def encounter(_, _, _, _, _), do: {:error, :unavailable}
+  def encounter(_, _, _, _, _, _), do: {:error, :unavailable}
 
   # Generated previews have no saved revision. CharacterPlan verifies
   # their inventory separately before projecting the proposed loadout.
@@ -166,11 +168,18 @@ defmodule Yap.Explore do
     end
   end
 
-  defp project_encounter(ws, at, input, report, params) do
+  defp project_encounter(ws, at, input, report, params, focus \\ nil) do
     case Gems.fetch(input.scaling_revision) do
       {:ok, %{"gems" => gems}} ->
         rows = snapshot(ws, at)["skills"] || []
-        opts = [scenario: Interactions.scenario(params["scenario"]), params: params, squire: ws.squire_skill]
+
+        opts = [
+          scenario: Interactions.scenario(params["scenario"]),
+          params: params,
+          squire: ws.squire_skill,
+          fight: focus
+        ]
+
         Interactions.project(input, report, rows, gems, opts)
 
       _ ->

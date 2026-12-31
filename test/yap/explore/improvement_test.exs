@@ -90,15 +90,22 @@ defmodule Yap.Explore.ImprovementTest do
   end
 
   test "a life upgrade keeps the only source of poison on a different set", %{scope: scope} do
-    ws = workspace(scope, path(["55149"], "str"))
+    # Leave travel points that can be changed to Strength for a real Life gain.
+    ws = workspace(scope, path(["55149"], "dex"))
     weapon = Map.put(measured_dagger(fire: {50, 100}), "rolls", %{"str" => 0, "life" => 0})
     {:ok, ws} = Explore.change(scope, ws, {:viper_level, 15})
     {:ok, ws} = Explore.change(scope, ws, {:save, nil, weapon, "main1", :current, "1"})
     {:ok, report} = Explore.report(scope, ws, :current, "1")
-    assert Target.measure(report, :viper_opening).value > 0
+    poison = Target.measure(report, :viper_opening)
+    assert is_number(poison.value) and poison.value > 0
     assert {:ok, result} = Explore.improve(scope, ws, :current, "2", settings(:life, 1))
     assert Map.has_key?(result.blocked, {:weapon, "1"})
-    assert Enum.all?(result.options, & &1.route.tree["allocated"]["55149"])
+    assert [_ | _] = result.options
+
+    for option <- result.options do
+      assert option.route.tree["allocated"]["55149"]
+      assert Target.score(option.route) > result.baseline.value
+    end
   end
 
   test "Plaguefinger blocks shock as a tiebreaker between identical poison estimates", %{scope: scope} do

@@ -10,6 +10,13 @@ defmodule Yap.ExploreFixtures do
 
   def dagger, do: @dagger
 
+  # The same initial survey and verification as the supervised character
+  # search. Stop before refinement when testing the choices it produces.
+  # This path is independent of the foreground route generation lock.
+  def initial_search(scope, draft) do
+    Yap.Explore.CharacterPlan.search(scope, draft, :latest, 0, fn _, _ -> :ok end)
+  end
+
   def another_catalogue(ws, offset) do
     alias Yap.{Gear, Repo}
     original = Repo.get!(Gear.Snapshot, ws.revision)

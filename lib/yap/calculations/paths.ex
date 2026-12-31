@@ -29,7 +29,7 @@ defmodule Yap.Calculations.Paths do
   defp join(_, _, start, []), do: {:ok, start}
 
   defp join(links, weights, start, wanted) do
-    from_start = distances(links, weights, start)
+    from_start = distances(links, weights, start, wanted)
 
     case Enum.find(wanted, &(not Map.has_key?(from_start, &1))) do
       nil -> {:ok, plan(links, weights, start, wanted, from_start)}
@@ -132,31 +132,35 @@ defmodule Yap.Calculations.Paths do
     trace(field, previous, MapSet.put(nodes, key))
   end
 
-  defp distances(links, weights, roots) do
+  defp distances(links, weights, roots, targets \\ []) do
     field = Map.new(roots, &{&1, {Map.fetch!(weights, &1), nil}})
     queue = :gb_sets.from_list(for {key, {cost, _}} <- field, do: {cost, key})
-    visit(links, weights, queue, field)
+    visit(links, weights, queue, field, targets)
   end
 
   # Cost of entering a vertex is independent of its predecessor. Visiting
   # the cheapest predecessor first makes the first discovered cost final.
-  defp visit(links, weights, queue, field) do
+  # A single destination can stop there. Multiple pins need the complete
+  # field to compare junctions, even after reaching every pin.
+  defp visit(_, _, _, field, [key]) when is_map_key(field, key), do: field
+
+  defp visit(links, weights, queue, field, targets) do
     if :gb_sets.is_empty(queue) do
       field
     else
       {{cost, key}, queue} = :gb_sets.take_smallest(queue)
 
       {queue, field} =
-        for id <- Map.get(links, key, []),
-            Map.has_key?(weights, id),
-            not Map.has_key?(field, id),
-            reduce: {queue, field} do
-          {q, f} ->
-            distance = cost + weights[id]
-            {:gb_sets.add({distance, id}, q), Map.put(f, id, {distance, key})}
-        end
+        Enum.reduce(Map.get(links, key, []), {queue, field}, fn
+          id, {_, seen} = acc when is_map_key(seen, id) or not is_map_key(weights, id) ->
+            acc
 
-      visit(links, weights, queue, field)
+          id, {pending, seen} ->
+            distance = cost + Map.fetch!(weights, id)
+            {:gb_sets.insert({distance, id}, pending), Map.put(seen, id, {distance, key})}
+        end)
+
+      visit(links, weights, queue, field, targets)
     end
   end
 end

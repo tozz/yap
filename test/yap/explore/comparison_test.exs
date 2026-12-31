@@ -283,7 +283,7 @@ defmodule Yap.Explore.ComparisonTest do
   end
 
   test "an Effigy can free a point, at the cost of the other set and reservation efficiency", %{scope: scope} do
-    for tree <- Trees.versions(), tree.version in ["1.0.0c", "1.0.1"] do
+    for tree <- Yap.MechanicsFixtures.versions() do
       ws = walker(scope, spirit_walker(tree.revision))
       rows = compare(scope, ws, :two, :effigy, "1-main1")
       current = best(rows.current)

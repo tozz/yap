@@ -6,7 +6,7 @@ import { nodeAt } from "./ascendancies.js";
 import { parseEffect, readEffects } from "./effects.js";
 import { gameFile } from "./game_file.js";
 import { History } from "./history.js";
-import { illustrationPath, medallionBounds, medallionRadius, rimWidth, rosettePath } from "./medallion.js";
+import { illustrationPath, medallionBounds, medallionRadius, paintMedallion, paintStart, rimWidth, rosettePath } from "./medallion.js";
 import { radius } from "./renderer.js";
 import { totals } from "./stats.js";
 import { applyRoute, branchScale, compare, exampleBuild, findNodes, makeTree, points, preview, validPlan, visibleTree } from "./tree.js";
@@ -179,6 +179,58 @@ test("every starting ring has local art and shared starts take the selected clas
     }
     assert.equal(art.size, graph.classes.length);
   }
+});
+
+test("each painted class emblem follows its own clasp and dims during a search", () => {
+  const tree = makeTree(latest, "Duelist");
+  const active = new Set([tree.character.start]);
+  const images = Object.fromEntries(tree.gates.map((gate) => [gate.startClass, { naturalWidth: 40 }]));
+  const camera = { height: 600, position: () => ({ x: 400, y: 300 }), scale: 0.1, width: 800 };
+  const stack = [];
+  const painted = new Map();
+  const ctx = {
+    angle: 0,
+    arc() {},
+    beginPath() {},
+    clip() {},
+    createRadialGradient: () => ({ addColorStop() {} }),
+    drawImage(image) {
+      painted.set(image, { angle: this.angle, opacity: this.globalAlpha });
+    },
+    fill() {},
+    globalAlpha: 1,
+    restore() {
+      Object.assign(this, stack.pop());
+    },
+    rotate(angle) {
+      this.angle += angle;
+    },
+    save() {
+      stack.push({ angle: this.angle, globalAlpha: this.globalAlpha });
+    },
+    scale() {},
+    stroke() {},
+    translate() {},
+  };
+  const map = { active, camera, ctx, images, tree };
+  paintMedallion(map, {});
+  assert.equal(painted.size, tree.gates.length);
+  const selected = painted.get(images.Duelist);
+  assert.ok(Math.cos(selected.angle) < -0.99);
+  const clasp = { naturalHeight: 40, naturalWidth: 80 };
+  for (const node of tree.gates) {
+    const emblem = painted.get(images[node.startClass]);
+    paintStart(ctx, { node, r: 4, x: node.x, y: node.y }, {}, false, clasp);
+    assert.equal(emblem.angle, node.startAngle);
+    assert.equal(painted.get(clasp).angle, emblem.angle);
+    if (!active.has(node.key)) assert.ok(emblem.opacity < selected.opacity);
+  }
+  painted.clear();
+  paintMedallion({ ...map, marks: new Set() }, {});
+  assert.ok(painted.get(images.Duelist).opacity < selected.opacity);
+  assert.equal(ctx.angle, 0);
+  assert.equal(ctx.globalAlpha, 1);
+  assert.equal(stack.length, 0);
 });
 
 test("each playable ascendancy has local art and its own centred, undistorted branch", () => {

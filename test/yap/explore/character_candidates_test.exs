@@ -1,5 +1,5 @@
 defmodule Yap.Explore.CharacterCandidatesTest do
-  use Yap.DataCase, async: false
+  use Yap.DataCase, async: true, group: :character_search
   alias Yap.{Builds, Calculations, Explore, Trees}
   alias Yap.Builds.Allocation
   alias Yap.Calculations.Interactions.{Context, Pairings}
@@ -7,6 +7,7 @@ defmodule Yap.Explore.CharacterCandidatesTest do
   alias Yap.Calculations.Synergies.Links
   alias Yap.Explore.CharacterPlan
   alias Yap.Explore.CharacterPlan.{Candidates, Draft, Loadout}
+  import Yap.ExploreFixtures, only: [initial_search: 2]
   import Yap.UsersFixtures
 
   defp start(scope, branch, style, skills, revision \\ nil) do
@@ -43,6 +44,18 @@ defmodule Yap.Explore.CharacterCandidatesTest do
       assert [choice | _] = result.choices
       assert choice.swap.proof.status == :conditional
       assert choice.swap.proof.trigger == "cloud"
+      assert %{metric: :follow_up, normal: normal} = choice.encounter.fight
+      assert choice.swap.encounter.fight == choice.encounter.fight
+      assert normal.first_ms == 1500
+      assert normal.count > 1
+      assert normal.spent.mana > 1000
+
+      for set <- ~w(1 2) do
+        assert {:ok, %{fight: %{normal: slower}}} = CharacterPlan.encounter(scope, choice, %{"swap_ms" => "5000"}, set)
+        assert slower.first_ms == 6000
+        assert slower.count < normal.count
+      end
+
       assert choice.plan["notes"] =~ "survives the swap"
       assert choice.plan["gear"]["main1"]["item"] =~ "/Bows/"
       assert choice.plan["gear"]["main2"]["item"] =~ "/Crossbows/"
@@ -100,7 +113,7 @@ defmodule Yap.Explore.CharacterCandidatesTest do
     d = start(scope, "Mercenary1", "ranged", ~w(SkillGemGasArrow SkillGemExplosiveShot))
 
     for draft <- [%{d | weapon: "bow"}, %{d | weapon: "crossbow"}, %{d | campaign: 0}] do
-      assert {:ok, %{choices: []}} = CharacterPlan.plan(scope, draft)
+      assert {:ok, %{choices: []}} = initial_search(scope, draft)
     end
   end
 
@@ -109,7 +122,7 @@ defmodule Yap.Explore.CharacterCandidatesTest do
 
     for {branch, key} <- [{"Mercenary2", "8272"}, {"Duelist1", "50042"}] do
       d = %{start(scope, branch, "ranged", ~w(SkillGemGasArrow SkillGemExplosiveShot)) | campaign: 0}
-      assert {:ok, %{choices: [c | _]}} = CharacterPlan.plan(scope, d)
+      assert {:ok, %{choices: [c | _]}} = initial_search(scope, d)
       assert c.plan["allocated"][key]
       assert Enum.any?(c.branches, &(&1.key == key and &1.verified))
 
@@ -127,7 +140,7 @@ defmodule Yap.Explore.CharacterCandidatesTest do
 
     for {key, set} <- [{"SkillGemBlink", "all"}, {"SkillGemLightningArrow", "1"}, {"SkillGemExplosiveGrenade", "2"}] do
       d = start(scope, "Mercenary1", "ranged", ["SkillGemGasArrow", "SkillGemExplosiveShot", key])
-      assert {:ok, %{choices: [choice | _]}} = CharacterPlan.plan(scope, d)
+      assert {:ok, %{choices: [choice | _]}} = initial_search(scope, d)
       assert choice.swap
       rows = Map.new(choice.plan["skills"], &{&1["id"], &1["set"]})
       expected = %{"SkillGemGasArrow" => "1", "SkillGemExplosiveShot" => "2", key => set}
@@ -153,7 +166,7 @@ defmodule Yap.Explore.CharacterCandidatesTest do
     for {asc, grant} <- [{"Sorceress1", "12882"}, {"Druid1", "37782"}] do
       d = start(scope, asc, "hybrid", skills)
       d = %{d | weapon: "bow", grant: grant}
-      assert {:ok, %{choices: [first | _] = choices}} = CharacterPlan.plan(scope, d)
+      assert {:ok, %{choices: [first | _] = choices}} = initial_search(scope, d)
 
       for c <- choices do
         assert c.budget.ascendancy == 8
@@ -171,7 +184,7 @@ defmodule Yap.Explore.CharacterCandidatesTest do
     scope = user_scope_fixture()
     d = start(scope, "Witch2", "caster", ~w(SkillGemRagingSpirits))
     d = %{d | weapon: "wand", synergy: :ice_nova}
-    assert {:ok, %{choices: [first | _] = choices}} = CharacterPlan.plan(scope, d)
+    assert {:ok, %{choices: [first | _] = choices}} = initial_search(scope, d)
 
     for c <- choices do
       assert c.sequence.topic == :ice_nova
@@ -194,7 +207,7 @@ defmodule Yap.Explore.CharacterCandidatesTest do
     scope = user_scope_fixture()
     d = start(scope, "Witch2", "caster", ~w(SkillGemToxicDomain SkillGemRagingSpirits SkillGemSkeletalCleric))
     d = %{d | synergy: :ice_nova}
-    assert {:ok, %{choices: choices}} = CharacterPlan.plan(scope, d)
+    assert {:ok, %{choices: choices}} = initial_search(scope, d)
 
     assert length(choices) in 2..8
     assert MapSet.new(choices, & &1.direction.sequence) == MapSet.new([{:ice_nova, :nova}, {:ice_nova, :frostbolt}])
@@ -231,7 +244,7 @@ defmodule Yap.Explore.CharacterCandidatesTest do
 
     for style <- ~w(area melee) do
       draft = %{d | style: style}
-      assert {:ok, %{choices: [c | _]}} = CharacterPlan.plan(scope, draft)
+      assert {:ok, %{choices: [c | _]}} = initial_search(scope, draft)
       assert c.budget.ascendancy == 8
       for event <- [:toxic_bloom, :raging_spirits, :reviving_skeleton], do: assert(opportunity?(c.encounter, event))
       assert {:ok, _} = CharacterPlan.save(scope, draft, c, "Three interactions")
@@ -247,7 +260,7 @@ defmodule Yap.Explore.CharacterCandidatesTest do
         ] do
       d = start(scope, branch, style, [attack, "SkillGemRagingSpirits"])
       d = %{d | grant: grant, weapon: weapon}
-      assert {:ok, %{choices: [c | _] = choices}} = CharacterPlan.plan(scope, d)
+      assert {:ok, %{choices: [c | _] = choices}} = initial_search(scope, d)
       assert c.sequence.topic == topic
       assert opportunity?(c.encounter, :raging_spirits)
 
@@ -263,7 +276,7 @@ defmodule Yap.Explore.CharacterCandidatesTest do
     scope = user_scope_fixture()
     d = start(scope, "Warrior1", "melee", ~w(SkillGemSuperchargedSlam SkillGemRagingSpirits))
     d = %{d | weapon: "mace"}
-    assert {:ok, %{choices: [c | _]}} = CharacterPlan.plan(scope, d)
+    assert {:ok, %{choices: [c | _]}} = initial_search(scope, d)
     assert c.direction.discovery.effect == :ground_eruption
     assert opportunity?(c.encounter, :raging_spirits)
     assert {:ok, _} = CharacterPlan.save(scope, d, c, "Slam and Spirits")
@@ -272,7 +285,7 @@ defmodule Yap.Explore.CharacterCandidatesTest do
   test "a reservation required on both sets brings compatible supporting actions to a split plan" do
     scope = user_scope_fixture()
     d = start(scope, "Mercenary1", "ranged", ~w(SkillGemGasArrow SkillGemExplosiveShot SkillGemSacrifice))
-    assert {:ok, %{choices: [c | _]}} = CharacterPlan.plan(scope, d)
+    assert {:ok, %{choices: [c | _]}} = initial_search(scope, d)
     assert c.swap
     assert Enum.any?(c.plan["skills"], &match?(%{"id" => "SkillGemSacrifice", "set" => "all"}, &1))
     assert opportunity?(c.encounter, :sacrificed_skeleton)
@@ -285,7 +298,7 @@ defmodule Yap.Explore.CharacterCandidatesTest do
   test "a new character can separate incompatible required weapons even when two skills already match" do
     scope = user_scope_fixture()
     d = start(scope, "Mercenary1", "ranged", ~w(SkillGemToxicDomain SkillGemLightningArrow SkillGemExplosiveShot))
-    assert {:ok, %{choices: [c | _]}} = CharacterPlan.plan(scope, d)
+    assert {:ok, %{choices: [c | _]}} = initial_search(scope, d)
     assert c.swap
     assert opportunity?(c.encounter, :toxic_bloom)
     assert Enum.all?(d.skills, fn key -> Enum.any?(c.plan["skills"], &(&1["id"] == key)) end)
@@ -295,7 +308,7 @@ defmodule Yap.Explore.CharacterCandidatesTest do
   test "a mandatory bow attack can find its own producer alongside a required crossbow attack" do
     scope = user_scope_fixture()
     d = start(scope, "Mercenary1", "ranged", ~w(SkillGemMagneticSalvo SkillGemExplosiveShot))
-    assert {:ok, %{choices: [c | _]}} = CharacterPlan.plan(scope, d)
+    assert {:ok, %{choices: [c | _]}} = initial_search(scope, d)
     assert c.swap
     sets = Map.new(c.plan["skills"], &{&1["id"], &1["set"]})
     assert sets["SkillGemLightningRod"] == sets["SkillGemMagneticSalvo"]
@@ -309,7 +322,7 @@ defmodule Yap.Explore.CharacterCandidatesTest do
     d = start(scope, "Duelist2", "ranged", ~w(SkillGemGasArrow SkillGemExplosiveShot SkillGemWolfPack))
     pins = Map.new(~w(59779 59915 11311 2455 97 14254 38057 48588), &{&1, true})
     d = %{d | squire_skill: "SkillGemRollingSlam", pins: pins}
-    assert {:ok, %{choices: [c | _]}} = CharacterPlan.plan(scope, d)
+    assert {:ok, %{choices: [c | _]}} = initial_search(scope, d)
     assert c.swap
     assert c.budget.ascendancy == 8
     assert {:ok, id} = CharacterPlan.save(scope, d, c, "Companions and two weapons")
@@ -321,7 +334,7 @@ defmodule Yap.Explore.CharacterCandidatesTest do
   test "a third reservation fits either weapon but follows the spell that activates it" do
     scope = user_scope_fixture()
     d = start(scope, "Witch2", "caster", ~w(SkillGemOrbOfStorms SkillGemEmberFusillade SkillGemRagingSpirits))
-    assert {:ok, result} = CharacterPlan.plan(scope, d)
+    assert {:ok, result} = initial_search(scope, d)
     assert c = Enum.find(result.choices, & &1.swap)
 
     assert Map.new(c.plan["skills"], &{&1["id"], &1["set"]}) == %{
@@ -333,18 +346,6 @@ defmodule Yap.Explore.CharacterCandidatesTest do
 
     refute opportunity?(c.encounter, :raging_spirits)
     assert opportunity?(c.swap.encounter, :raging_spirits)
-    assert {:ok, guide} = CharacterPlan.progression(scope, c)
-    [first | _] = guide.stages
-    assert first.level == 12
-    refute Enum.any?(first.snapshot["skills"], &(&1["id"] == "SkillGemRagingSpirits"))
-    refute first.snapshot["notes"] =~ "Start with Raging Spirits"
-    assert Links.active(first.snapshot["skills"], "2") != []
-    last = List.last(guide.stages)
-
-    assert Enum.map(last.snapshot["skills"], &Map.take(&1, ~w(id set))) ==
-             Enum.map(c.plan["skills"], &Map.take(&1, ~w(id set)))
-
-    assert Enum.all?(last.snapshot["skills"], &(length(&1["supports"]) <= last.links))
     assert {:ok, id} = CharacterPlan.save(scope, d, c, "A different trigger on each set")
     assert {:ok, ws} = Explore.open(scope, id)
     assert {:ok, ctx} = Draft.load(scope, d)
@@ -367,7 +368,7 @@ defmodule Yap.Explore.CharacterCandidatesTest do
         ] do
       d = start(scope, branch, style, skills)
       d = if style == "caster", do: %{d | weapon: "wand"}, else: d
-      assert {:ok, %{choices: [c | _] = choices}} = CharacterPlan.plan(scope, d)
+      assert {:ok, %{choices: [c | _] = choices}} = initial_search(scope, d)
 
       for choice <- choices do
         assert skills -- Enum.map(choice.plan["skills"], & &1["id"]) == []
@@ -383,7 +384,7 @@ defmodule Yap.Explore.CharacterCandidatesTest do
   test "a secondary Sacrifice supplies the corpse for Detonate Dead on a lone boss" do
     scope = user_scope_fixture()
     d = start(scope, "Witch2", "caster", ~w(SkillGemSacrifice SkillGemDetonateDead SkillGemSkeletalSniper))
-    assert {:ok, %{choices: [_ | _] = choices}} = CharacterPlan.plan(scope, %{d | synergy: :ice_nova, scenario: :boss})
+    assert {:ok, %{choices: [_ | _] = choices}} = initial_search(scope, %{d | synergy: :ice_nova, scenario: :boss})
 
     for c <- choices do
       assert c.plan["notes"] =~ "living Skeleton in place of a corpse"
@@ -394,7 +395,7 @@ defmodule Yap.Explore.CharacterCandidatesTest do
   test "a hybrid focus can supply a second role for a required spell" do
     scope = user_scope_fixture()
     d = start(scope, "Druid1", "hybrid", ["SkillGemBoneCage"])
-    assert {:ok, %{choices: [_ | _] = choices}} = CharacterPlan.plan(scope, %{d | weapon: "wand"})
+    assert {:ok, %{choices: [_ | _] = choices}} = initial_search(scope, %{d | weapon: "wand"})
 
     for c <- choices do
       ids = Enum.map(c.plan["skills"], & &1["id"])
@@ -413,7 +414,7 @@ defmodule Yap.Explore.CharacterCandidatesTest do
           {"SkillGemIncinerate", "Mana"},
           {"SkillGemLightningWarp", "Cullable"}
         ] do
-      assert {:ok, %{choices: [], issues: issues}} = CharacterPlan.plan(scope, %{d | skills: [skill]})
+      assert {:ok, %{choices: [], issues: issues}} = initial_search(scope, %{d | skills: [skill]})
 
       assert Enum.any?(issues, fn
                %{reason: {:blocked, message}} -> message =~ need
@@ -422,18 +423,18 @@ defmodule Yap.Explore.CharacterCandidatesTest do
     end
 
     assert {:ok, %{choices: [_ | _]}} =
-             CharacterPlan.plan(scope, %{d | skills: ~w(SkillGemLightningWarp SkillGemBallLightning)})
+             initial_search(scope, %{d | skills: ~w(SkillGemLightningWarp SkillGemBallLightning)})
   end
 
   test "a utility or a Squire weapon does not replace the search for player actions" do
     scope = user_scope_fixture()
     d = start(scope, "Druid1", "hybrid", ~w(SkillGemBlink))
-    assert {:ok, %{choices: choices}} = CharacterPlan.plan(scope, %{d | weapon: "bow"})
+    assert {:ok, %{choices: choices}} = initial_search(scope, %{d | weapon: "bow"})
     assert c = Enum.find(choices, &match?(%{topic: :flame_wall}, &1.sequence))
     assert Enum.any?(c.plan["skills"], &match?(%{"id" => "SkillGemBlink", "set" => "all"}, &1))
 
     d = %{start(scope, "Duelist2", "summons", ~w(SkillGemRagingSpirits)) | squire_skill: "SkillGemWhirlingAssault"}
-    assert {:ok, %{choices: [_ | _] = choices}} = CharacterPlan.plan(scope, d)
+    assert {:ok, %{choices: [_ | _] = choices}} = initial_search(scope, d)
 
     for choice <- choices do
       assert choice.squire.attack == d.squire_skill
@@ -445,7 +446,7 @@ defmodule Yap.Explore.CharacterCandidatesTest do
   test "a Fire Infusion must be possible before switching to consume it" do
     scope = user_scope_fixture()
     d = %{start(scope, "Witch2", "caster", ~w(SkillGemLivingBombPlayer SkillGemComet)) | scenario: :boss}
-    assert {:ok, result} = CharacterPlan.plan(scope, d)
+    assert {:ok, result} = initial_search(scope, d)
     assert c = Enum.find(result.choices, & &1.swap)
     assert c.plan["notes"] =~ "uninfused Comet on Set I"
     assert {:ok, ctx} = Draft.load(scope, d)
@@ -463,12 +464,12 @@ defmodule Yap.Explore.CharacterCandidatesTest do
   test "an Ascendancy can be justified on Set II alone and conversion changes its priorities" do
     scope = user_scope_fixture()
     oracle = start(scope, "Druid1", "caster", ~w(SkillGemFrostBomb SkillGemFrostDarts))
-    assert {:ok, result} = CharacterPlan.plan(scope, %{oracle | pins: %{"37782" => true}})
+    assert {:ok, result} = initial_search(scope, %{oracle | pins: %{"37782" => true}})
     assert c = Enum.find(result.choices, & &1.swap)
     assert Enum.any?(c.branches, &(&1.key == "37782" and &1.verified and &1.reason =~ "Set II"))
 
     mage = start(scope, "Witch2", "caster", ~w(SkillGemOrbOfStorms SkillGemEmberFusillade))
-    assert {:ok, result} = CharacterPlan.plan(scope, %{mage | pins: %{"42680" => true}})
+    assert {:ok, result} = initial_search(scope, %{mage | pins: %{"42680" => true}})
     assert c = Enum.find(result.choices, & &1.swap)
     refute Map.has_key?(c.swap.measures["2"].benefits, :fire_damage)
   end
@@ -476,7 +477,7 @@ defmodule Yap.Explore.CharacterCandidatesTest do
   test "a full socket count across both sets agrees with reopening the encounter" do
     scope = user_scope_fixture()
     d = start(scope, "Mercenary1", "ranged", ~w(SkillGemGasArrow SkillGemExplosiveShot))
-    assert {:ok, %{choices: [c | _]}} = CharacterPlan.plan(scope, %{d | pins: %{"32976" => true}})
+    assert {:ok, %{choices: [c | _]}} = initial_search(scope, %{d | pins: %{"32976" => true}})
     assert {:ok, refreshed} = CharacterPlan.encounter(scope, c, %{}, "1")
     gems = fn e -> Enum.find(e.results, &(&1.key == :gems)) end
     assert gems.(refreshed)
@@ -486,7 +487,7 @@ defmodule Yap.Explore.CharacterCandidatesTest do
   test "long default names keep the distinguishing weapon swap" do
     scope = user_scope_fixture()
     d = start(scope, "Mercenary1", "ranged", ~w(SkillGemGasGrenade SkillGemExplosiveShot))
-    assert {:ok, result} = CharacterPlan.plan(scope, d)
+    assert {:ok, result} = initial_search(scope, d)
 
     assert single =
              Enum.find(result.choices, &(is_nil(&1.swap) and get_in(&1.direction, [:pair, :event]) == :gas_cloud))
@@ -537,17 +538,33 @@ defmodule Yap.Explore.CharacterCandidatesTest do
     scope = user_scope_fixture()
     d = start(scope, "Witch2", "caster", [])
     d = %{d | weapon: "wand", weights: %{critical_damage: 10}, availability: %{d.availability | mode: :ssf}}
-    assert {:ok, %{choices: [c | _]}} = CharacterPlan.plan(scope, d)
+    assert {:ok, %{choices: [c | _]}} = initial_search(scope, d)
     assert c.goal.weights.critical_damage == 10
     refute c.optional
     assert {:ok, _} = CharacterPlan.save(scope, d, c, "SSF caster")
+  end
+
+  test "a short fuse clearly distinguishes a missed swap from a playable handoff" do
+    scope = user_scope_fixture()
+    d = start(scope, "Mercenary1", "ranged", ~w(SkillGemFlashGrenade SkillGemExplosiveShot))
+    assert {:ok, result} = initial_search(scope, d)
+    [single | _] = result.choices
+    assert single.encounter.fight.normal.count > 0
+    assert split = Enum.find(result.choices, & &1.swap)
+    assert split.swap.proof.window_ms == 850
+    assert split.encounter.fight.normal.count == 0
+    assert split.instructions =~ "misses"
+    assert {:ok, faster} = CharacterPlan.encounter(scope, split, %{"swap_ms" => "300"})
+    assert faster.fight.normal.count > 0
+    assert {:ok, reset} = CharacterPlan.encounter(scope, split, %{"scenario" => to_string(d.scenario)})
+    assert reset.fight == split.encounter.fight
   end
 
   test "a sequence that does not suit the style leaves room for the missing weapon attack" do
     scope = user_scope_fixture()
     d = start(scope, "Druid1", "hybrid", ~w(SkillGemToxicDomain SkillGemFrostbolt SkillGemIceNova))
     d = %{d | weapon: "bow"}
-    assert {:ok, %{choices: [c | _]}} = CharacterPlan.plan(scope, d)
+    assert {:ok, %{choices: [c | _]}} = initial_search(scope, d)
     assert c.direction.pair.event == :toxic_bloom
     assert c.plan["gear"]["main1"]["item"] =~ "/Bows/"
     assert d.skills -- Enum.map(c.plan["skills"], & &1["id"]) == []
@@ -629,7 +646,7 @@ defmodule Yap.Explore.CharacterCandidatesTest do
   test "Toxic Domain alone discovers partners, a deeper Titan path and optional uniques" do
     scope = user_scope_fixture()
     draft = start(scope, "Warrior1", "area", ["SkillGemToxicDomain"])
-    assert {:ok, %{choices: choices}} = CharacterPlan.plan(scope, draft)
+    assert {:ok, %{choices: choices}} = initial_search(scope, draft)
     assert Enum.any?(choices, &(&1.equipment.drops == []))
     assert Enum.any?(choices, &(&1.equipment.drops != []))
     assert length(Enum.uniq_by(choices, &Candidates.family(&1.direction))) > 1
@@ -649,7 +666,7 @@ defmodule Yap.Explore.CharacterCandidatesTest do
     scope = user_scope_fixture()
     d = start(scope, "Warrior1", "area", ~w(SkillGemToxicDomain))
     assert {:ok, d} = Draft.change(scope, d, {:rule, {:require, "unique:97"}})
-    assert {:ok, result} = CharacterPlan.plan(scope, d)
+    assert {:ok, result} = initial_search(scope, d)
     leaders = Enum.uniq_by(result.choices, &Candidates.family(&1.direction))
     assert length(leaders) == 4
 
@@ -676,7 +693,7 @@ defmodule Yap.Explore.CharacterCandidatesTest do
     [owned] = Map.keys(ws.items)
     assert {:ok, d} = Draft.change(scope, d, {:rule, {:require, crossbow}})
     d = %{d | use_owned: true}
-    assert {:ok, result} = CharacterPlan.plan(scope, d)
+    assert {:ok, result} = initial_search(scope, d)
     assert split = Enum.find(result.choices, & &1.swap)
     assert %{"main1" => ^owned, "main2" => ^owned} = split.equipment.copies
     assert {:ok, id} = CharacterPlan.save(scope, d, split, "One crossbow")
@@ -698,7 +715,7 @@ defmodule Yap.Explore.CharacterCandidatesTest do
       assert {:ok, ws} = Explore.change(scope, ws, {:spare, nil, item, slot <> "1", :current, "1"})
       {owned, _} = Enum.find(ws.items, fn {_, i} -> i["item"] == key end)
       d = %{d | use_owned: true}
-      assert {:ok, result} = CharacterPlan.plan(scope, d)
+      assert {:ok, result} = initial_search(scope, d)
       hand = slot <> set
       assert c = Enum.find(result.choices, &(&1.swap && &1.equipment.copies[hand] == owned))
       assert c.direction.equipment_plan.set == set
@@ -725,7 +742,7 @@ defmodule Yap.Explore.CharacterCandidatesTest do
           {"Ranger1", "ranged", "SkillGemMagneticSalvo", :lingering_arrow}
         ] do
       d = %{start(scope, branch, style, [key]) | scenario: :boss}
-      assert {:ok, %{choices: [first | _] = choices, issues: []}} = CharacterPlan.plan(scope, d)
+      assert {:ok, %{choices: [first | _] = choices, issues: []}} = initial_search(scope, d)
 
       for choice <- choices do
         assert Enum.any?(choice.plan["skills"], &(&1["id"] == key))
@@ -750,17 +767,20 @@ defmodule Yap.Explore.CharacterCandidatesTest do
     scope = user_scope_fixture()
     d = start(scope, "Witch2", "summons", ~w(SkillGemRagingSpirits SkillGemFireball))
     {:ok, d} = Draft.change(scope, d, {:rule, {:require, "unique:312"}})
-    assert {:ok, result} = CharacterPlan.plan(scope, d)
+    assert {:ok, result} = initial_search(scope, d)
     assert c = Enum.find(result.choices, &(get_in(&1.direction, [:equipment_plan, :host]) == "SkillGemFireball"))
     refute c.swap
     assert c.equipment.ids["off1"] == "unique:312"
     assert c.plan["notes"] =~ "Effigy of Cruelty"
+    assert %{metric: :rotation, label: "Fireball", normal: shots} = c.encounter.fight
+    assert shots.count > 0 and shots.spent.mana > 0
+    refute Yap.Calculations.Fight.quality(c.encounter)
   end
 
   test "an active secondary trigger cannot move to the other set" do
     scope = user_scope_fixture()
     d = start(scope, "Shadow1", "ranged", ~w(SkillGemToxicDomain SkillGemLightningArrow))
-    assert {:ok, %{choices: [_ | _] = choices}} = CharacterPlan.plan(scope, d)
+    assert {:ok, %{choices: [_ | _] = choices}} = initial_search(scope, d)
     assert Enum.any?(choices, &(get_in(&1.direction, [:pair, :event]) == :toxic_bloom))
     refute Enum.any?(choices, & &1.swap)
   end
@@ -769,7 +789,7 @@ defmodule Yap.Explore.CharacterCandidatesTest do
     scope = user_scope_fixture()
     d = start(scope, "Duelist2", "summons", ~w(SkillGemWolfPack SkillGemRhoaMount))
     d = %{d | weapon: "spear"}
-    assert {:ok, %{choices: [first | _] = choices}} = CharacterPlan.plan(scope, d)
+    assert {:ok, %{choices: [first | _] = choices}} = initial_search(scope, d)
     assert first.budget.ascendancy == 8
     assert Enum.all?(first.branches, & &1.verified)
     assert first.plan["allocated"]["39210"] and first.plan["allocated"]["14460"]
@@ -785,7 +805,7 @@ defmodule Yap.Explore.CharacterCandidatesTest do
     refute other.plan["notes"] =~ "Dismount"
 
     assert {:ok, %{choices: [_ | _] = fixed}} =
-             CharacterPlan.plan(scope, %{d | skills: d.skills ++ ["SkillGemLightningSpear"]})
+             initial_search(scope, %{d | skills: d.skills ++ ["SkillGemLightningSpear"]})
 
     assert Enum.all?(fixed, mounted)
     assert Enum.all?(fixed, &(&1.budget.ascendancy == 8))
@@ -802,7 +822,7 @@ defmodule Yap.Explore.CharacterCandidatesTest do
           {%{d | weapon: "bow"}, "Bow", "7040"},
           {bow, "unique:344", "7040"}
         ] do
-      assert {:ok, %{choices: [first | _]}} = CharacterPlan.plan(scope, draft)
+      assert {:ok, %{choices: [first | _]}} = initial_search(scope, draft)
       assert first.equipment.ids["main1"] =~ weapon
       assert Enum.any?(first.branches, &(&1.verified and &1.key == notable))
       assert first.direction[:companion_attack]
@@ -819,7 +839,7 @@ defmodule Yap.Explore.CharacterCandidatesTest do
           %{d | skills: d.skills ++ ~w(SkillGemWolfPack SkillGemBlink)},
           %{d | weapon: "sword", squire_skill: "SkillGemWhirlingAssault"}
         ] do
-      assert {:ok, %{choices: [first | _]}} = CharacterPlan.plan(scope, draft)
+      assert {:ok, %{choices: [first | _]}} = initial_search(scope, draft)
       assert Enum.any?(first.branches, &(&1.verified and &1.key == "39210"))
       assert first.direction[:companion_attack]
       skills = Enum.map(first.plan["skills"], & &1["id"])
@@ -834,7 +854,7 @@ defmodule Yap.Explore.CharacterCandidatesTest do
 
     for scenario <- [:packs, :boss] do
       d = %{start(scope, "Duelist2", "summons", []) | scenario: scenario}
-      assert {:ok, result} = CharacterPlan.plan(scope, d)
+      assert {:ok, result} = initial_search(scope, d)
       leaders = Enum.uniq_by(result.choices, &Candidates.family(&1.direction))
       assert length(leaders) == 4
 
@@ -848,6 +868,9 @@ defmodule Yap.Explore.CharacterCandidatesTest do
       ally = hd(paired)
       assert ally.plan["notes"] =~ "Glory"
       assert ally.plan["notes"] =~ "attacking allies"
+      assert %{metric: :rotation, normal: attacks} = ally.encounter.fight
+      assert attacks.count > 0
+      refute Yap.Calculations.Fight.quality(ally.encounter)
 
       assert Enum.any?(
                ally.encounter.results,

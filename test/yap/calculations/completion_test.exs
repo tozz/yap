@@ -198,8 +198,10 @@ defmodule Yap.Calculations.CompletionTest do
       goal = %Objective{kind: :tree, level: level, campaign: 0, weights: %{evasion_percent: 4}}
       [earlier | _] = run(tree, ws, goal)
       [later | _] = run(tree, ws, %{goal | level: level + 1})
-      assert earlier.insights.benefits[:evasion_percent] >= minimum
-      assert later.insights.benefits[:evasion_percent] >= earlier.insights.benefits[:evasion_percent]
+      assert [evasion_percent: before] = earlier.insights.benefits
+      assert [evasion_percent: after_gain] = later.insights.benefits
+      assert is_number(before) and before >= minimum
+      assert is_number(after_gain) and after_gain >= before
     end
   end
 

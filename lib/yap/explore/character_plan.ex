@@ -27,7 +27,8 @@ defmodule Yap.Explore.CharacterPlan do
     Search,
     Sequences,
     Style,
-    Swaps
+    Swaps,
+    Utility
   }
 
   @derive {Inspect, only: [:budget]}
@@ -55,9 +56,56 @@ defmodule Yap.Explore.CharacterPlan do
   @doc "Re-evaluate a generated preview without applying it or saving encounter settings."
   def encounter(scope, preview, params, set \\ "1") do
     with :ok <- active_set(preview, set) do
-      with_preview(scope, preview, &Explore.encounter(scope, &1, :current, set, params))
+      with_preview(scope, preview, fn ws ->
+        if preview.swap do
+          Swaps.encounter(ws, preview.direction, params, set)
+        else
+          focus = fight(preview.draft, preview.direction, preview.sequence)
+          Explore.encounter(scope, ws, :current, set, params, focus)
+        end
+      end)
     end
   end
+
+  defp fight(draft, %{pair: pair} = dir, _) do
+    %{
+      effect: pair.event,
+      skills: dir.skills,
+      pair: pair,
+      extra: Composition.extra(dir),
+      spirit: Utility.allowance(draft.level)
+    }
+  end
+
+  defp fight(draft, %{discovery: discovery} = dir, _) do
+    %{
+      effect: discovery.effect,
+      skills: dir.skills,
+      extra: Composition.extra(dir),
+      spirit: Utility.allowance(draft.level)
+    }
+  end
+
+  defp fight(draft, %{skills: [_ | _] = skills} = dir, sequence) do
+    order =
+      if dir[:sequence] && sequence do
+        # Combined sequences also carry instructions for granted skills.
+        # Time only the actual socketed steps in their verified order.
+        for step <- sequence.steps, step.skill in skills, do: step.skill
+      else
+        []
+      end
+
+    %{
+      effect: :lead,
+      skills: skills,
+      order: order,
+      extra: Composition.extra(dir) -- order,
+      spirit: Utility.allowance(draft.level)
+    }
+  end
+
+  defp fight(_, _, _), do: nil
 
   def combat(scope, preview, params, set \\ "1") do
     with :ok <- active_set(preview, set) do
@@ -424,7 +472,7 @@ defmodule Yap.Explore.CharacterPlan do
          {:ok, first} <- measure(ctx, setup, ws, "1"),
          {:ok, proof} <- prove(setup.direction.mechanic, tree, first.input, first.report),
          {:ok, encounter} <- forecast(ctx, setup, first),
-         {:ok, instructions, gear, swap} <- finish(ctx, setup, first, ws, encounter),
+         {:ok, instructions, gear, swap, encounter} <- finish(ctx, setup, first, ws, encounter),
          branches = Swaps.branches(Granted.confirm(first.branches, encounter), swap, ctx),
          {:ok, benefits} <- Enablers.verify(Map.put(setup, :budget, budget), first.input, branches, first.report),
          :ok <- Granted.check_focus(draft, branches),
@@ -457,10 +505,13 @@ defmodule Yap.Explore.CharacterPlan do
     end
   end
 
+  defp forecast(_, %{direction: %{swap: _}}, _), do: {:ok, nil}
+
   defp forecast(ctx, setup, first) do
     encounter =
       Interactions.project(first.input, first.report, setup.skills, ctx.gems,
         scenario: ctx.draft.scenario,
+        fight: fight(ctx.draft, setup.direction, first.sequence),
         squire: setup.squire && setup.squire.attack
       )
 
@@ -478,7 +529,7 @@ defmodule Yap.Explore.CharacterPlan do
   defp finish(ctx, setup, first, ws, encounter) do
     with {:ok, instructions} <- Partnerships.verify(setup.direction, encounter) do
       gear = Loadout.adjust(ws.plan["gear"], first.input, first.report, ctx.picker)
-      {:ok, instructions, gear, nil}
+      {:ok, instructions, gear, nil, encounter}
     end
   end
 

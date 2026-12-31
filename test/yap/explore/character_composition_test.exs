@@ -1,9 +1,10 @@
 defmodule Yap.Explore.CharacterCompositionTest do
-  use Yap.DataCase, async: false
+  use Yap.DataCase, async: true, group: :foreground_routes
 
   alias Yap.{Builds, Explore, Trees}
   alias Yap.Builds.Skills
   alias Yap.Calculations.Mechanics.{Support, SupportSets, SupportStats}
+  alias Yap.Calculations.Synergies.Links
   alias Yap.Explore.CharacterPlan
   alias Yap.ExploreFixtures, as: Fixture
   alias Yap.Explore.CharacterPlan.{Candidates, Draft, EquipmentPlans, Partnerships, Utility}
@@ -30,8 +31,13 @@ defmodule Yap.Explore.CharacterCompositionTest do
       assert {:ok, result} = CharacterPlan.plan(scope, d)
       leads = Enum.uniq_by(result.choices, &Candidates.family(&1.direction))
       assert length(leads) == 4
-      assert Enum.any?(leads, &(&1.direction[:sequence] != nil))
       assert Enum.any?(leads, &(&1.direction[:chain] == :decay))
+
+      assert thunder = Enum.find(leads, &(&1.direction[:sequence] == {:falling_thunder, :power}))
+      assert %{metric: :rotation, normal: normal} = thunder.encounter.fight
+      assert thunder.encounter.fight.label == "Tempest Flurry → Siphoning Strike → Falling Thunder"
+      assert normal.first_ms == 2000
+      refute Yap.Calculations.Fight.quality(thunder.encounter)
 
       for pick <- leads do
         skills = pick.plan["skills"]
@@ -344,6 +350,28 @@ defmodule Yap.Explore.CharacterCompositionTest do
     assert attack["id"] == "SkillGemLightningSpear"
     assert length(attack["supports"]) == stage.links
     assert Enum.all?(rest, &(&1["supports"] != []))
+  end
+
+  test "a reservation on Set II stays with its trigger as the character levels", %{scope: scope} do
+    {:ok, base} = Draft.open(scope, "Witch")
+    {:ok, draft} = Draft.change(scope, base, {:settings, %{"ascendancy" => "Witch2", "style" => "caster"}})
+    draft = %{draft | skills: ~w(SkillGemOrbOfStorms SkillGemEmberFusillade SkillGemRagingSpirits)}
+
+    assert {:ok, result} = CharacterPlan.plan(scope, draft)
+    assert choice = Enum.find(result.choices, & &1.swap)
+    assert Enum.any?(choice.plan["skills"], &(&1["id"] == "SkillGemRagingSpirits" and &1["set"] == "2"))
+    assert {:ok, guide} = CharacterPlan.progression(scope, choice)
+    [first | _] = guide.stages
+    assert first.level == 12
+    refute Enum.any?(first.snapshot["skills"], &(&1["id"] == "SkillGemRagingSpirits"))
+    refute first.snapshot["notes"] =~ "Start with Raging Spirits"
+    assert Links.active(first.snapshot["skills"], "2") != []
+    last = List.last(guide.stages)
+
+    assert Enum.map(last.snapshot["skills"], &Map.take(&1, ~w(id set))) ==
+             Enum.map(choice.plan["skills"], &Map.take(&1, ~w(id set)))
+
+    assert Enum.all?(last.snapshot["skills"], &(length(&1["supports"]) <= last.links))
   end
 
   test "a staged plan rechecks the available source and the cap before saving", %{scope: scope, draft: draft} do

@@ -286,7 +286,9 @@ defmodule Yap.Explore.RoutingTest do
     best = hd(routes)
     cheaper = Enum.find(routes, &(&1.mode == :economical))
     assert cheaper.delta.totals.refunded < best.delta.totals.refunded
-    assert cheaper.insights.benefits[:poison] < best.insights.benefits[:poison]
+    low = Keyword.fetch!(cheaper.insights.benefits, :poison)
+    high = Keyword.fetch!(best.insights.benefits, :poison)
+    assert is_number(low) and is_number(high) and low < high
     refute Enum.any?(routes, &(&1.mode == :trade))
   end
 

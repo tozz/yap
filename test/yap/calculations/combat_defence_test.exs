@@ -1,13 +1,12 @@
 defmodule Yap.Calculations.CombatDefenceTest do
   use Yap.DataCase, async: true
+  import Yap.MechanicsFixtures, only: [versions: 0]
 
   alias Yap.{Calculations, Gear, Gems, Trees}
   alias Yap.Builds.Plan
   alias Yap.Calculations.{Combat, Passives}
   alias Yap.Calculations.Interactions.Context
   import Yap.ExploreFixtures
-
-  defp versions, do: Enum.filter(Trees.versions(), &(&1.version in ["1.0.0c", "1.0.1"]))
 
   defp load(tree, class, asc, nodes, items \\ %{}, extra \\ []) do
     plan =

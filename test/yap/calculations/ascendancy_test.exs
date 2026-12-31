@@ -1,5 +1,5 @@
 defmodule Yap.Calculations.AscendancyTest do
-  use Yap.DataCase, async: false
+  use Yap.DataCase, async: true
 
   alias Yap.{Calculations, Trees}
   alias Yap.Builds.Plan
@@ -17,7 +17,7 @@ defmodule Yap.Calculations.AscendancyTest do
   end
 
   test "every installed branch spends the selected allowance independently of ordinary points" do
-    for v <- Trees.versions(), v.version in ["1.0.0c", "1.0.1"] do
+    for v <- Yap.MechanicsFixtures.versions() do
       {:ok, tree} = Trees.fetch(v.revision)
 
       for {class, character} <- tree.classes, %{"id" => asc} <- character["ascendancies"] do
@@ -209,7 +209,7 @@ defmodule Yap.Calculations.AscendancyTest do
   end
 
   test "both Lich variants can use a self-cast curse beyond their distinct kill effects" do
-    for v <- Trees.versions(), v.version in ["1.0.0c", "1.0.1"], asc <- ~w(Witch3 Witch3b) do
+    for v <- Yap.MechanicsFixtures.versions(), asc <- ~w(Witch3 Witch3b) do
       {:ok, tree} = Trees.fetch(v.revision)
       {nodes, _, choices, _} = sample(tree, "Witch", asc, ["SkillGemDespair"])
       assert nodes["23352"] and nodes["59"]

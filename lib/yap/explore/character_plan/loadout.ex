@@ -4,7 +4,7 @@ defmodule Yap.Explore.CharacterPlan.Loadout do
   targets stay separate. Generic stat priorities are guide instructions,
   never numerical bonuses used to solve requirements.
   """
-  alias Yap.Calculations.{Equipment, Mechanics, Requirements, SkillRole}
+  alias Yap.Calculations.{Equipment, Mechanics, Progression, Requirements, SkillRole}
   alias Yap.Explore.Availability
   alias Yap.Calculations.Synergies.{Checks, Hit, Links}
   alias Yap.Explore.CharacterPlan.{EquipmentPlans, Hands}
@@ -223,6 +223,9 @@ defmodule Yap.Explore.CharacterPlan.Loadout do
       revision: ctx.draft.gear_revision,
       version: ctx.inventory.version,
       level: ctx.draft.level,
+      # Use the same estimate as the detailed combat comparison. It
+      # belongs to this generated preview, never to the saved equipment.
+      viper_level: Progression.rank(ctx.draft.level),
       availability: ctx.draft.availability,
       slots: Map.new(items, fn {slot, _} -> {slot, slot} end),
       items: items

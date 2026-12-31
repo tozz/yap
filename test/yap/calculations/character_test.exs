@@ -60,7 +60,7 @@ defmodule Yap.Calculations.CharacterTest do
   end
 
   test "the pinned stab, triggered attack and Deadly Poison II scale eligible damage once on each export" do
-    for tree <- Trees.versions(), tree.version in ["1.0.0c", "1.0.1"] do
+    for tree <- Yap.MechanicsFixtures.versions() do
       plan = assassin(tree.revision)
       plain = report(plan, %{"main1" => mixed()})
       assert %{status: :calculated, duration: 4.0, limit: 1, hands: [hand]} = plain.viper
@@ -117,7 +117,7 @@ defmodule Yap.Calculations.CharacterTest do
   end
 
   test "all twenty damage rows include the implicit level seven multiplier on both exports" do
-    for tree <- Trees.versions(), tree.version in ["1.0.0c", "1.0.1"] do
+    for tree <- Yap.MechanicsFixtures.versions() do
       plan = assassin(tree.revision) |> put_in(["skills", Access.at(0), "supports"], [])
       expected = [60, 66, 73, 79, 86, 93, 100, 106, 112, 119, 125, 133, 141, 150, 159, 169, 180, 191, 204, 217]
 
@@ -228,7 +228,7 @@ defmodule Yap.Calculations.CharacterTest do
   end
 
   test "life-derived shield survives Eldritch Battery and a confirmed blocker outranks an unverified off hand" do
-    for tree <- Trees.versions(), tree.version in ["1.0.0c", "1.0.1"] do
+    for tree <- Yap.MechanicsFixtures.versions() do
       {:ok, tree} = Trees.fetch(tree.revision)
       plan = assassin(tree.revision)
 
@@ -351,7 +351,7 @@ defmodule Yap.Calculations.CharacterTest do
   end
 
   test "a Spirit Walker's equipment, attributes and defences stay independent of Viper on each set" do
-    for tree <- Trees.versions(), tree.version in ["1.0.0c", "1.0.1"] do
+    for tree <- Yap.MechanicsFixtures.versions() do
       plan = spirit_walker(tree.revision)
 
       gear = %{
@@ -399,7 +399,7 @@ defmodule Yap.Calculations.CharacterTest do
   end
 
   test "active ring conversions precede Viper hit scaling and ordinary poison eligibility" do
-    for tree <- Trees.versions(), tree.version in ~w(1.0.0c 1.0.1) do
+    for tree <- Yap.MechanicsFixtures.versions() do
       plan = put_in(assassin(tree.revision), ["skills", Access.at(0), "supports"], [])
       main = measured_dagger(lightning: {100, 100})
       equipped = %{"main1" => main, "ring1" => item("unique:171")}

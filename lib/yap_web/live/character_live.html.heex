@@ -192,6 +192,10 @@
           </p>
           <details :if={@differences} class="sequence" id="version-changes">
             <summary>Changes from {GameTips.inline(@differences.title, @differences.references)}</summary>
+            <div :if={@differences.combat != []} id="version-combat">
+              <strong>30 seconds with the original assumptions</strong>
+              <p :for={change <- @differences.combat}>{GameTips.inline(change, @differences.references)}</p>
+            </div>
             <p :if={@differences.swap_changed}>
               {if @selected.swap,
                 do: "Uses separate weapon trees for setup and follow-up.",
@@ -298,7 +302,7 @@
           <.live_component
             :if={@active_encounter}
             module={Encounter}
-            id={"plan-combat-#{@ticket}-#{@weapon_set}"}
+            id={"plan-combat-#{@ticket}"}
             weapon_set={@weapon_set}
             current_scope={@current_scope}
             source={@selected}

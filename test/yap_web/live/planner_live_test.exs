@@ -225,13 +225,15 @@ defmodule YapWeb.PlannerLiveTest do
     assert has_element?(view, "#build-name[pattern][required]")
     refute has_element?(view, "#milestone-title[maxlength], #build-name[maxlength]")
     assert has_element?(view, "#preview-actions[hidden] #use-milestone")
-    refute has_element?(view, "#level-range, #budget, #edit-budget")
+    assert has_element?(view, "#build-inspector progress#passive-meter")
+    assert has_element?(view, "#build-inspector span#available")
+    assert has_element?(view, "#build-inspector span#asc-available")
     assert has_element?(view, "#node-choices")
     assert has_element?(view, "#set-shared[aria-pressed=true]")
     assert has_element?(view, "#set-3[hidden]")
     assert has_element?(view, "#passive-map[tabindex='-1'][aria-describedby=map-hint]")
     assert has_element?(view, "#build-inspector [role=group][aria-label='Travel attribute for new nodes']")
-    refute has_element?(view, "#build-inspector select#travel-attribute")
+    refute has_element?(view, "#travel-options select")
 
     for key <- ~w(damage defences efficiency) do
       assert has_element?(view, "#wisdom-options[hidden] button#travel-#{key} #bonus-#{key}")

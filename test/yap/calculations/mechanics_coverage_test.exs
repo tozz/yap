@@ -3,10 +3,10 @@ defmodule Yap.Calculations.MechanicsCoverageTest do
   alias Yap.Calculations.Mechanics.{Catalogue, Coverage}
   alias Yap.{Gear, Gems, Trees}
 
-  defp pin(version \\ "1.0.1"), do: Enum.find(Catalogue.pins(), &(&1.version == version))
+  import Yap.MechanicsFixtures
 
   test "every installed gem and unique has a planning role or a reason, including held sources" do
-    current = Catalogue.load(pin())
+    current = baseline(pin())
     report = Coverage.compare(current, nil, recommendations: true)
     assert Enum.frequencies_by(report.recommendations, & &1.kind) == %{skill: 291, support: 578, unique: 518}
 
@@ -44,8 +44,8 @@ defmodule Yap.Calculations.MechanicsCoverageTest do
   end
 
   test "installed exports expose coverage without exporting the calculation inputs" do
-    current = Catalogue.load(pin())
-    previous = Catalogue.load(pin("1.0.0c"))
+    current = baseline(pin())
+    previous = baseline(pin("1.0.0c"))
     assert current.pending == []
     assert previous.pending == []
 
@@ -143,10 +143,10 @@ defmodule Yap.Calculations.MechanicsCoverageTest do
     {:ok, tree} = Trees.fetch(current.tree)
     {:ok, gear} = Gear.fetch(current.gear)
     {:ok, %{"gems" => gems}} = Gems.fetch(current.gems)
-    original = Catalogue.load(current)
+    original = baseline(current)
 
     gear = put_in(gear, ["uniques", "97", "effects"], [])
-    scaling = Gems.Scaling.snapshot(current.gems)
+    scaling = scaling(current)
     id = gems["SupportGemImpendingDoomTwo"]["id"]
     link = "Metadata/Items/Gem/SkillGemHolyflameLink"
 
@@ -188,7 +188,7 @@ defmodule Yap.Calculations.MechanicsCoverageTest do
     gear = put_in(gear, ["uniques", "307", "effects"], [])
     gems = Map.delete(gems, "SkillGemShroud")
     tree = %{tree | nodes: Map.delete(tree.nodes, "8415")}
-    checked = Catalogue.scan(current, tree, gems, gear, Gems.Scaling.snapshot(current.gems))
+    checked = Catalogue.scan(current, tree, gems, gear, scaling(current))
     report = Coverage.compare(checked)
     assert report.changes == []
     assert Enum.any?(report.drift, &(&1.name == "Gloomform"))
@@ -197,14 +197,6 @@ defmodule Yap.Calculations.MechanicsCoverageTest do
     assert Enum.any?(report.drift, &(&1.key == "SkillGemShroud" and &1.status == :missing))
     assert Coverage.summary(report) =~ "to review"
     refute Coverage.summary(report) =~ "no failed rules"
-  end
-
-  defp sample do
-    current = pin()
-    {:ok, tree} = Trees.fetch(current.tree)
-    {:ok, gear} = Gear.fetch(current.gear)
-    {:ok, %{"gems" => gems}} = Gems.fetch(current.gems)
-    {current, tree, gems, gear, Gems.Scaling.snapshot(current.gems)}
   end
 
   test "item eligibility is tied to the complete modifiers, requirements, base and patch approval" do
@@ -262,7 +254,7 @@ defmodule Yap.Calculations.MechanicsCoverageTest do
 
   test "an inventory number can move between releases, even when reused for another unique" do
     {p, tree, gems, gear, scaling} = sample()
-    base = Catalogue.scan(p, tree, gems, gear, scaling)
+    base = baseline(p)
     {item, items} = Map.pop!(gear["uniques"], "38")
 
     for next <- [Map.put(items, "900", item), Map.merge(items, %{"38" => items["510"], "510" => item})] do
@@ -283,7 +275,7 @@ defmodule Yap.Calculations.MechanicsCoverageTest do
 
   test "an unreviewed patch requires validation without fabricating source edits" do
     {p, tree, gems, gear, scaling} = sample()
-    base = Catalogue.scan(p, tree, gems, gear, scaling)
+    base = baseline(p)
     next = %{p | patch: "1.0.2", version: "1.0.2"}
     gear = Map.put(gear, "patch", next.patch)
     current = Catalogue.scan(next, tree, gems, gear, scaling)
@@ -453,7 +445,7 @@ defmodule Yap.Calculations.MechanicsCoverageTest do
 
   test "an Ascendancy review checks the same stats, grants and substitutions as the planner" do
     {p, tree, gems, gear, scaling} = sample()
-    base = Catalogue.scan(p, tree, gems, gear, scaling)
+    base = baseline(p)
 
     for key <- ~w(19530 12799 7040 37046 62804) do
       assert base.records[{:ascendancy, key}].status == :reviewed, key
@@ -479,7 +471,7 @@ defmodule Yap.Calculations.MechanicsCoverageTest do
 
   test "mechanical changes to node availability and point cost are detected independently of their artwork" do
     {p, tree, gems, gear, scaling} = sample()
-    base = Catalogue.scan(p, tree, gems, gear, scaling)
+    base = baseline(p)
 
     tree =
       tree
@@ -496,7 +488,7 @@ defmodule Yap.Calculations.MechanicsCoverageTest do
 
   test "the dagger's physical damage restriction and maximum Darkness implicits are checked" do
     {p, tree, gems, gear, scaling} = sample()
-    base = Catalogue.scan(p, tree, gems, gear, scaling)
+    base = baseline(p)
     dagger = "Metadata/Items/Weapons/OneHandWeapons/Daggers/FourDagger10"
     assert base.records[{:unique, "unique:471"}].status == :reviewed
     assert base.records[{:dagger, dagger}].status == :reviewed
@@ -594,7 +586,7 @@ defmodule Yap.Calculations.MechanicsCoverageTest do
 
   test "losing one effect matters even when another effect still provides every use" do
     {pin, tree, gems, gear, scaling} = sample()
-    prior = Catalogue.scan(pin, tree, gems, gear, scaling)
+    prior = baseline(pin)
 
     revised = update_in(gear, ["passives", "10824", "stats"], &Map.delete(&1, "energy_shield_delay_-%"))
     link = gems["SupportGemSecondWind"]["id"]
@@ -626,7 +618,7 @@ defmodule Yap.Calculations.MechanicsCoverageTest do
 
   test "changes include starter order, allocation eligibility and newly conditional modifiers" do
     {pin, tree, gems, gear, scaling} = sample()
-    base = Catalogue.scan(pin, tree, gems, gear, scaling)
+    base = baseline(pin)
     reorder = update_in(gems, ["SkillGemArc", "recommended"], &Enum.reverse/1)
     gear = put_in(gear, ["passives", "5936", "stats"], %{"elemental_damage_with_attack_skills_+%" => 10})
 
@@ -688,7 +680,7 @@ defmodule Yap.Calculations.MechanicsCoverageTest do
 
   test "changes in point conversions, third set access and allocation radius are tracked on their sources" do
     {pin, tree, gems, gear, scaling} = sample()
-    old = Catalogue.scan(pin, tree, gems, gear, scaling)
+    old = baseline(pin)
 
     choices =
       tree.choices
@@ -703,7 +695,7 @@ defmodule Yap.Calculations.MechanicsCoverageTest do
 
   test "replacing a grant or changing a conversion destination loses the old effect without disclosing raw values" do
     {pin, tree, gems, gear, scaling} = sample()
-    old = Catalogue.scan(pin, tree, gems, gear, scaling)
+    old = baseline(pin)
     first = gear["passives"]["10561"]["granted_skill"]
     second = gear["passives"]["45602"]["granted_skill"]
 

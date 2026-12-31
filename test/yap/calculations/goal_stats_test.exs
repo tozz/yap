@@ -292,7 +292,9 @@ defmodule Yap.Calculations.GoalStatsTest do
     weights = %{reservation: 10, companion_efficiency: 10, herald_efficiency: 10, attack_damage: 1}
     assert {:ok, %{routes: [best | _]}} = Routing.run(ws, :current, %{goal | weights: weights})
     assert Routing.issues(best) == {0, 0}
-    assert best.insights.benefits[:attack_damage] >= baseline.insights.benefits[:attack_damage]
+    original = Keyword.fetch!(baseline.insights.benefits, :attack_damage)
+    improved = Keyword.fetch!(best.insights.benefits, :attack_damage)
+    assert is_number(original) and is_number(improved) and improved >= original
     refute best.insights.benefits[:reservation]
     assert Enum.any?(best.insights.warnings, &String.contains?(&1, "without Spirit"))
   end
@@ -397,7 +399,8 @@ defmodule Yap.Calculations.GoalStatsTest do
     assert {:ok, %{routes: [one | _]}} = Routing.run(ws, :current, goal)
     assert one.changes["1"].blockers[:attack_damage]
     refute one.changes["2"].blockers[:attack_damage]
-    assert one.insights.benefits[:attack_damage] > 0
+    damage = Keyword.fetch!(one.insights.benefits, :attack_damage)
+    assert is_number(damage) and damage > 0
 
     both = %{ws | slots: Map.put(ws.slots, "main2", "b"), items: Map.put(ws.items, "b", item("unique:336"))}
     assert {:ok, %{routes: [two | _]}} = Routing.run(both, :current, goal)
@@ -509,7 +512,8 @@ defmodule Yap.Calculations.GoalStatsTest do
     ws = equipped("main1", "unique:336")
     goal = %Objective{kind: :tree, ascendancy: "Shadow1", level: 45, weights: %{elemental_damage: 10}}
     assert {:ok, %{routes: [route | _]}} = Routing.run(ws, :current, goal)
-    assert route.insights.benefits[:elemental_damage] > 0
+    assert [elemental_damage: damage] = route.insights.benefits
+    assert is_number(damage) and damage > 0
     assert route.changes["1"].blockers[:elemental_damage]
     refute route.changes["2"].blockers[:elemental_damage]
 
@@ -520,7 +524,8 @@ defmodule Yap.Calculations.GoalStatsTest do
         assert option.insights.benefits == []
         assert Enum.any?(option.insights.warnings, &String.contains?(&1, "Splinter"))
       else
-        assert option.insights.benefits[:elemental_damage] > 0
+        assert [elemental_damage: bonus] = option.insights.benefits
+        assert is_number(bonus) and bonus > 0
       end
     end
   end

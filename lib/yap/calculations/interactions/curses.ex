@@ -53,10 +53,8 @@ defmodule Yap.Calculations.Interactions.Curses do
             multiplier(row, "support_impending_doom_curse_duration_+%_final")
         end
 
-      zones =
-        if zone?(row),
-          do: min(burst.paid, support(row, "maximum_curse_zones_allowed") + support(row, :extra_limit)),
-          else: 0
+      limit = if zone?(row), do: support(row, "maximum_curse_zones_allowed") + support(row, :extra_limit), else: 0
+      zones = min(burst.paid, limit)
 
       ground = Parameters.read(linked(row, @ground))
       toads = if ground, do: zones * ground.toads_per_zone, else: 0
@@ -101,6 +99,7 @@ defmodule Yap.Calculations.Interactions.Curses do
         trigger: trigger,
         events: events,
         zones: zones,
+        zone_limit: limit,
         toads: toads,
         burst: burst
       })

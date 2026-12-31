@@ -43,6 +43,35 @@ function renderer() {
   };
 }
 
+test("leaving a route cancels its pending map loads without showing an error on the next preview", async (t) => {
+  const requests = [];
+  t.mock.method(globalThis, "fetch", (url, { signal }) => {
+    return new Promise((resolve) => requests.push({ fail: () => resolve({ ok: false }), signal, url }));
+  });
+  const status = { textContent: "Loading" };
+  const revision = "a".repeat(40);
+  const el = { dataset: { class: "Shadow", revision }, querySelector: (selector) => (selector === ".loading" ? status : null) };
+
+  const hook = { el };
+  const loading = RouteMap.mounted.call(hook);
+  const prior = requests.splice(0);
+  RouteMap.destroyed.call(hook);
+  const replacement = RouteMap.mounted.call(hook);
+  assert.ok(prior.some(({ url }) => url === `/trees/${revision}/passives.json`));
+  assert.ok(prior.every(({ signal }) => signal.aborted));
+  assert.ok(requests.some(({ url, signal }) => url === `/trees/${revision}/passives.json` && !signal.aborted));
+
+  // The old failures arrive after the hook already has a new controller.
+  for (const request of prior) request.fail();
+  await loading;
+  assert.equal(status.textContent, "Loading");
+
+  for (const request of requests) request.fail();
+  await replacement;
+  assert.match(status.textContent, /Map unavailable/);
+  RouteMap.destroyed.call(hook);
+});
+
 test("inspection targets the exact character and weapon set on screen", () => {
   const map = renderer();
   const events = [];

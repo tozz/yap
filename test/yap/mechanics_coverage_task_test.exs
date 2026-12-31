@@ -50,15 +50,16 @@ defmodule Yap.MechanicsCoverageTaskTest do
       assert counts["total"] - counts["traced"] == Enum.sum_by(rows, &Enum.sum(Map.values(&1["pending"])))
     end
 
-    assert Enum.any?(report["families"], &(&1["kind"] == "skill" and &1["count"] > 1))
+    assert Enum.any?(report["families"], &(&1["kind"] == "skill" and is_integer(&1["count"]) and &1["count"] > 1))
     refute Enum.any?(report["families"], &(&1["kind"] == "internal"))
   end
 
   test "details name effects and their conditions while gaps expose only stat identifiers and representative sources" do
     output = capture_io(fn -> Coverage.run(["--version", "1.0.1", "--json", "--details", "--gaps"]) end)
     report = JSON.decode!(output)
-    assert report["capabilities"]["passive"]["recognize"] > report["capabilities"]["passive"]["calculate"]
-    assert Enum.any?(report["gaps"], &(&1["kind"] == "support" and &1["count"] > 1))
+    assert %{"recognize" => recognized, "calculate" => calculated} = report["capabilities"]["passive"]
+    assert is_integer(recognized) and is_integer(calculated) and recognized > calculated
+    assert Enum.any?(report["gaps"], &(&1["kind"] == "support" and is_integer(&1["count"]) and &1["count"] > 1))
     assert Enum.any?(report["gaps"], &(&1["kind"] == "passive" and length(&1["samples"]) == 3))
 
     records = Map.new(report["records"], &{&1["key"], &1})

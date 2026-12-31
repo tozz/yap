@@ -341,8 +341,18 @@ test("a search preview survives a map resize and returns to the original build v
 
 // Mount the real planner hook and exercise its listeners without depending on
 // a browser's LiveView connection, animation clock or canvas hit positions.
+const treeRevision = "1a72b08b75823aae3110523a81f164a99511e7e7";
 const gemRevision = "a81cb43314612d1f577f0ad08f413cc8a6f92f64";
-const gemData = JSON.parse(gunzipSync(readFileSync(new URL(`../../../priv/gems/${gemRevision}.json.gz`, import.meta.url))));
+const treeData = fixture(`trees/${treeRevision}.json.gz`);
+const choicesData = fixture(`trees/${treeRevision}-choices.json`);
+const gemData = fixture(`gems/${gemRevision}.json.gz`);
+
+// Freeze the export as it is parsed. Each mount still loads the choices
+// separately and builds its own character, nodes, links and editor state.
+function fixture(path) {
+  const file = readFileSync(new URL(`../../../priv/${path}`, import.meta.url));
+  return JSON.parse(path.endsWith(".gz") ? gunzipSync(file) : file, (_, value) => Object.freeze(value));
+}
 
 function rowControl(container, id) {
   for (const child of container.children ?? []) {
@@ -378,9 +388,7 @@ async function mountPlanner(
   } = {},
 ) {
   const $ = detailControls();
-  const revision = "1a72b08b75823aae3110523a81f164a99511e7e7";
-  const snapshot = new URL(`../../../priv/trees/${revision}.json.gz`, import.meta.url);
-  const data = JSON.parse(gunzipSync(readFileSync(snapshot)));
+  const revision = treeRevision;
   const plan = {
     allocated: {},
     ascendancy,
@@ -470,13 +478,12 @@ async function mountPlanner(
   };
   Object.assign(globalThis, globals);
   $("attribute").replaceChildren(new Option("Strength", "str"), new Option("Dexterity", "dex"), new Option("Intelligence", "int"));
-  const extra = JSON.parse(readFileSync(new URL(`${revision}-choices.json`, snapshot)));
   t.mock.method(globalThis, "fetch", async (url) => ({
     json: async () =>
       url.endsWith("passives.json")
-        ? data
+        ? { ...treeData }
         : url.endsWith("choices.json?v=3")
-          ? extra
+          ? choicesData
           : url === `/gems/${gemRevision}`
             ? gemData
             : (extraGems[url] ?? {}),
@@ -1863,7 +1870,7 @@ test("closing and reopening the upgrade dialog ignores late results from an olde
   const first = pendingReply();
   const data = editor.hook.el.dataset;
   const revision = editor.plan.revision;
-  const graph = JSON.parse(gunzipSync(readFileSync(new URL(`../../../priv/trees/${revision}.json.gz`, import.meta.url))));
+  const graph = { ...treeData };
   t.mock.method(globalThis, "fetch", async (url) => {
     if (url.endsWith(`${revision}/passives.json`)) return first.promise;
     return { ok: false };

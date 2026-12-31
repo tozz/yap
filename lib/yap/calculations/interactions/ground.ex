@@ -111,8 +111,8 @@ defmodule Yap.Calculations.Interactions.Ground do
     end
   end
 
-  defp event(%{link: %{source: {:unique, _}}}), do: :conditional_eruption
-  defp event(_), do: :ground_eruption
+  def event(%{link: %{source: {:unique, _}}}), do: :conditional_eruption
+  def event(_), do: :ground_eruption
 
   defp trigger(ctx, attack) do
     cond do

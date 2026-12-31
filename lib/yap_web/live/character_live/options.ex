@@ -4,7 +4,7 @@ defmodule YapWeb.CharacterLive.Options do
   alias Yap.Calculations.{Grants, Mechanics, Objective}
   alias Yap.Calculations.Synergies.Recipes
   alias Yap.Explore.CharacterPlan.{Candidates, Composition, Directions, Draft, Sequences, Style, Utility}
-  alias YapWeb.ExploreLive.{ItemRules, Passives, Results}
+  alias YapWeb.ExploreLive.{FightReport, ItemRules, Passives, Results}
   alias YapWeb.GameTips
 
   @limit 6
@@ -487,6 +487,7 @@ defmodule YapWeb.CharacterLive.Options do
         enabler: ctx.tree.nodes[dir[:enabler]]["name"],
         points: choice.budget.ascendancy,
         branches: branches,
+        combat: FightReport.comparison(choice.encounter),
         skills: for(row <- choice.plan["skills"] || [], do: ctx.gems[row["id"]]["name"]),
         supports: support_names(choice, ctx.gems),
         swap: not is_nil(choice.swap),
@@ -560,9 +561,13 @@ defmodule YapWeb.CharacterLive.Options do
     added = MapSet.size(MapSet.difference(selected.passives, first.passives))
     removed = MapSet.size(MapSet.difference(first.passives, selected.passives))
 
-    if lines != [] or selected.swap != first.swap or first.points != selected.points or added + removed > 0 do
+    combat = changes(first[:combat], selected[:combat])
+
+    if combat != [] or lines != [] or selected.swap != first.swap or first.points != selected.points or
+         added + removed > 0 do
       %{
         title: first.label,
+        combat: combat,
         added: added,
         removed: removed,
         references: Map.merge(first.references, selected.references),
@@ -572,6 +577,14 @@ defmodule YapWeb.CharacterLive.Options do
       }
     end
   end
+
+  defp changes(%{key: key, rows: first}, %{key: key, rows: second}) do
+    for {{label, item, old}, {label, item, new}} <- Enum.zip(first, second),
+        old != new and not is_nil(old) and not is_nil(new),
+        do: "#{label} · #{old} → #{new}"
+  end
+
+  defp changes(_, _), do: []
 
   defp labels([_]), do: []
 

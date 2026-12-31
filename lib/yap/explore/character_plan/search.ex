@@ -27,7 +27,7 @@ defmodule Yap.Explore.CharacterPlan.Search do
             changes: %{}
 
   def run(ctx, rounds, publish, steps) do
-    {progress, results} = compare(ctx, steps[:generate], publish, rounds)
+    {progress, results, lookup} = compare(ctx, steps[:generate], publish, rounds)
 
     fallback =
       case alternative(ctx.draft, results.choices) do
@@ -45,7 +45,7 @@ defmodule Yap.Explore.CharacterPlan.Search do
     publish.(progress, results)
 
     if rounds != 0 and results.choices != [] do
-      improve(results, progress, rounds, steps[:refine], publish)
+      improve(results, progress, rounds, steps[:refine], publish, lookup)
     else
       results
     end
@@ -78,7 +78,7 @@ defmodule Yap.Explore.CharacterPlan.Search do
     cond do
       directions == [] and draft.style != nil ->
         issue = %{title: Style.summary(draft), reason: :style_conflict}
-        {progress, %{initial | issues: [issue]}}
+        {progress, %{initial | issues: [issue]}, nil}
 
       automatic or Enum.any?(directions, &Map.has_key?(&1, :partners)) ->
         # A focused plan can have thousands of combinations of inferred
@@ -90,13 +90,16 @@ defmodule Yap.Explore.CharacterPlan.Search do
         survey(pool, state, generate, checkpoint, rounds, draft.skills)
 
       true ->
-        Enum.reduce(directions, {progress, initial}, fn dir, {progress, result} ->
+        lookup = if match?([_, _ | _], directions), do: elem(Candidates.pool(ctx, directions, &Candidates.family/1), 1)
+
+        Enum.reduce(directions, {progress, initial, lookup}, fn dir, {progress, result, lookup} ->
           result = record(result, dir, generate.(dir), false)
+          result = %{result | choices: Candidates.replay_order(result.choices, lookup)}
           progress = %{progress | compared: progress.compared + 1, fitted: length(result.choices)}
 
           checkpoint.(progress, result)
 
-          {progress, result}
+          {progress, result, lookup}
         end)
     end
   end
@@ -175,7 +178,7 @@ defmodule Yap.Explore.CharacterPlan.Search do
         compared
       end
 
-    {final.progress, final.result}
+    {final.progress, final.result, final.lookup}
   end
 
   defp expired?(deadline), do: System.monotonic_time(:millisecond) >= deadline
@@ -256,30 +259,40 @@ defmodule Yap.Explore.CharacterPlan.Search do
   defp speculative?({:blocked, _}), do: false
   defp speculative?(_), do: true
 
-  defp improve(results, progress, rounds, prepare, publish) do
+  defp improve(results, progress, rounds, prepare, publish, lookup) do
     searches =
       for {choice, index} <- Enum.with_index(results.choices),
           {:ok, search, verify} <- [prepare.(choice)],
-          do: %{index: index, search: search, verify: verify, quiet: 0, round: 0}
+          do: %{order: index, id: choice.plan["id"], search: search, verify: verify, quiet: 0, round: 0}
 
-    iterate(searches, results, progress, rounds, publish)
+    iterate(searches, results, progress, rounds, publish, lookup)
   end
 
-  defp iterate([], results, _, _, _), do: results
+  defp iterate([], results, _, _, _, _), do: results
 
-  defp iterate([%{round: round} | _] = searches, results, progress, limit, publish) do
+  defp iterate([%{round: round} | _] = searches, results, progress, limit, publish, lookup) do
     {ready, later} = Enum.split_while(searches, &(&1.round == round))
     stage = Completion.strategy(round)
     if stage != progress.stage, do: publish.(%{progress | stage: stage}, results)
 
     {next, results, progress} =
       Enum.reduce(ready, {later, results, %{progress | stage: stage}}, fn entry, {next, results, progress} ->
-        %{index: index, search: search, verify: verify, quiet: quiet} = entry
+        %{search: search, verify: verify, quiet: quiet} = entry
+        index = Enum.find_index(results.choices, &(&1.plan["id"] == entry.id))
         best = Enum.fetch!(results.choices, index)
         trial = Routing.challenge(search, round)
         {updated, results, progress} = accept(trial, best, index, search, verify, results, progress)
+        improved = search.best != updated.best
+
+        results =
+          if improved do
+            %{results | choices: Candidates.replay_order(results.choices, lookup)}
+          else
+            results
+          end
+
         publish.(progress, results)
-        quiet = if search.best == updated.best, do: quiet + 1, else: 0
+        quiet = if improved, do: 0, else: quiet + 1
 
         at = Completion.next_round(round, trial.attempts)
 
@@ -293,7 +306,7 @@ defmodule Yap.Explore.CharacterPlan.Search do
         {next, results, progress}
       end)
 
-    iterate(Enum.sort_by(next, &{&1.round, &1.index}), results, progress, limit, publish)
+    iterate(Enum.sort_by(next, &{&1.round, &1.order}), results, progress, limit, publish, lookup)
   end
 
   # Payment notes contain the new Life total and price. They are

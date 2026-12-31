@@ -682,6 +682,10 @@ defmodule YapWeb.CharacterLiveTest do
     assert has_element?(view, "#suggested-skills [data-game-tip]", "Blink · Both sets")
     assert has_element?(view, "#suggested-gear", "Main hand · Set II")
     assert has_element?(view, "#preview-set-1[aria-pressed=true]")
+    click(view, "#combat-boss")
+    view |> form("#combat-inputs-boss-0", swap_ms: "300") |> render_change()
+    assert has_element?(view, "#combat-swap_ms[value='300']")
+    generation = attribute(view, "#combat-generation", "value")
 
     assert %{"plan" => %{"sets" => %{"1" => left, "2" => right}} = tree, "set" => "1", "direction" => id} =
              preview(view)
@@ -694,6 +698,9 @@ defmodule YapWeb.CharacterLiveTest do
     click(view, "#preview-set-2")
     assert %{"plan" => ^tree, "set" => "2"} = preview(view)
     assert has_element?(view, "#preview-set-2[aria-pressed=true]")
+    assert has_element?(view, "#combat-boss[aria-pressed=true]")
+    assert has_element?(view, "#combat-swap_ms[value='300']")
+    refute has_element?(view, "#combat-generation[value='#{generation}']")
     assert has_element?(view, "#allocated-passive-#{second}")
     refute has_element?(view, "#allocated-passive-#{first}")
     assert has_element?(view, "#show-allocated[phx-value-id='#{id}'][phx-value-set='2']")
@@ -706,6 +713,7 @@ defmodule YapWeb.CharacterLiveTest do
     render_click(view, "show-set", %{"id" => id, "set" => "2"})
     assert %{"set" => "1", "direction" => other} = preview(view)
     refute id == other
+    assert has_element?(view, "#combat-swap_ms[value='500']")
     refute has_element?(view, "#route-socket")
     click(view, "#preview-set-2")
     chosen = preview(view)["plan"]
@@ -844,15 +852,28 @@ defmodule YapWeb.CharacterLiveTest do
     refute has_element?(view, ".directions > button:nth-child(1) strong [data-game-tip^='Eclipse']")
     click(view, ".directions > button:nth-child(2)")
     assert has_element?(view, "#check-eclipse", "Ready at")
+    assert has_element?(view, "#fight-normal")
+    assert has_element?(view, "#fight-stress")
+    assert has_element?(view, "#fight-other", "Boss without adds")
+    assert has_element?(view, "#fight-costs")
+    original = preview(view)["plan"]
     assert has_element?(view, "#combat-packs[aria-pressed=true]")
     click(view, "#combat-opening")
     assert has_element?(view, "#check-eclipse", "0 of 100 Glory")
+    refute has_element?(view, "#fight-replay")
+    refute has_element?(view, "#fight-summary")
     assert has_element?(view, "#combat-assumptions #combat-mana")
     refute has_element?(view, "#combat-kills")
     refute has_element?(view, "#combat-critical")
     refute has_element?(view, "#combat-ambush")
     click(view, "#combat-boss")
     assert has_element?(view, "#check-bloodstalker", "No Prey kills")
+    assert has_element?(view, "#fight-other", "Packs")
+    view |> form("#combat-inputs-boss-0", spirit: "0") |> render_change()
+    assert has_element?(view, "#fight-normal .limit", "Spirit")
+    assert has_element?(view, "#fight-summary", "0 volleys")
+    assert has_element?(view, "#fight-stress .limit", "Spirit")
+    assert preview(view)["plan"] == original
     refute has_element?(view, "#combat-kills")
     view |> form("#combat-inputs-boss-0", critical: "0", ambush: "0") |> render_change()
     assert has_element?(view, "#check-eclipse", "no Eclipse")
@@ -860,11 +881,27 @@ defmodule YapWeb.CharacterLiveTest do
     assert has_element?(view, "#check-kalguur", "No verified provider")
     click(view, "#combat-reset")
     refute has_element?(view, "#check-kalguur")
+    refute has_element?(view, "#fight-normal .limit", "Spirit")
+    assert has_element?(view, "#fight-heading", "Eclipse")
     assert has_element?(view, "#combat-inputs-boss-1 #combat-critical[value='2']")
     assert has_element?(view, "#character-sequence", "How to play · Packs")
     click(view, ".directions > button:nth-child(1)")
     refute has_element?(view, "#check-eclipse")
     assert has_element?(view, "#combat-packs[aria-pressed=true]")
+  end
+
+  test "changing replay inputs keeps the original version comparison", ctx do
+    {:ok, view, _} = live(ctx.conn, ~p"/builds/plan?class=Shadow")
+    run(view, ascendancy: "Shadow1", style: "ranged")
+    click(view, "#compare-versions button:nth-of-type(2)")
+    assert has_element?(view, "#version-combat p", "volleys")
+    assert has_element?(view, "#fight-replay p", "Open with")
+    comparison = fn -> view |> element("#version-combat") |> render() |> LazyHTML.from_fragment() |> LazyHTML.text() end
+    original = comparison.()
+    view |> form("#combat-inputs-packs-0", spirit: "0") |> render_change()
+    assert has_element?(view, "#fight-normal .limit", "Spirit")
+    refute has_element?(view, "#fight-replay p", "Open with")
+    assert comparison.() == original
   end
 
   test "skill search accepts the passive label as well as the scaling name", ctx do

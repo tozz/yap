@@ -1,12 +1,11 @@
 defmodule Yap.Explore.CharacterSequencesTest do
-  use Yap.DataCase, async: false
-  alias Yap.{Builds, Explore, Trees}
+  use Yap.DataCase, async: true, group: :foreground_routes
+  alias Yap.{Builds, Explore}
   alias Yap.Explore.CharacterPlan
   alias Yap.Explore.CharacterPlan.Draft
   alias Yap.Calculations.Synergies.{Combinations, Recipes}
   import Yap.UsersFixtures
-
-  defp versions, do: Enum.filter(Trees.versions(), &(&1.version in ["1.0.0c", "1.0.1"]))
+  import Yap.MechanicsFixtures, only: [versions: 0]
 
   defp run(scope, draft) do
     assert {:ok, result} = CharacterPlan.generate(scope, draft)
