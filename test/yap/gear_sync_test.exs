@@ -1,6 +1,8 @@
 defmodule Yap.GearSyncTest do
-  use Yap.DataCase, async: true
-  alias Yap.Gear
+  # A catalog broadcast reaches live editors outside the SQL sandbox.
+  # Run these tests serially like the tree and gem sync tests.
+  use Yap.DataCase
+  alias Yap.{Gear, Trees}
   alias Yap.Gear.{Importer, Snapshot}
 
   def releases!, do: Process.get(:gear_releases, [])
@@ -39,15 +41,19 @@ defmodule Yap.GearSyncTest do
     pa = Map.put(release("1.0.1", "a", 9), :message, "Export from 1.0.1")
     pb = Map.put(release("1.0.1", "b", 9), :message, "Export from 1.0.1")
     assert Importer.supplements([pa, pb]) == Importer.supplements([pb, pa])
+    :ok = Trees.subscribe()
     Process.put(:gear_releases, [a])
     Process.put(:gear_supplements, %{"1.0.1" => pa})
     assert [_] = Gear.sync!(__MODULE__)
+    assert_received :trees_changed
     Process.put(:gear_releases, [a, b])
     Process.put(:gear_supplements, %{"1.0.1" => pb})
     assert [%{revision: updated}] = Gear.sync!(__MODULE__)
+    assert_received :trees_changed
     assert Snapshot.new(b, pb).revision == updated
     assert Gear.latest()["1.0.1"] == updated
     assert [] == Gear.sync!(__MODULE__)
+    refute_received :trees_changed
   end
 
   test "a late supplement creates a new revision without another RePoE release" do

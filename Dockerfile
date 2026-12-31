@@ -3,12 +3,14 @@
 ARG ELIXIR_VERSION=1.20.5
 ARG OTP_VERSION=29.2.1
 ARG DEBIAN_VERSION=trixie-20261218-slim
+ARG RUST_VERSION=1.101.0
 
 ARG BUILDER_IMAGE="hexpm/elixir:${ELIXIR_VERSION}-erlang-${OTP_VERSION}-debian-${DEBIAN_VERSION}"
 ARG RUNNER_IMAGE="debian:${DEBIAN_VERSION}"
 
-# Fetch node as a separate image to use for binaries
+# Build tools are only used by the builder.
 FROM node:24-slim AS node
+FROM rust:${RUST_VERSION}-slim-trixie AS rust
 
 # =============================================================================
 # Stage 1: Builder — compile Elixir deps, install JS deps, build assets & release
@@ -33,8 +35,19 @@ RUN apt-get update \
   && apt-get install -y --no-install-recommends build-essential git curl \
   && rm -rf /var/lib/apt/lists/*
 
+# Rustler compiles for the builder's platform. The Mix release packages
+# the shared library in priv/native.
+ENV CARGO_HOME=/usr/local/cargo \
+    RUSTUP_HOME=/usr/local/rustup \
+    PATH="/usr/local/cargo/bin:${PATH}"
+COPY --from=rust /usr/local/cargo /usr/local/cargo
+COPY --from=rust /usr/local/rustup /usr/local/rustup
+
 WORKDIR /app
 
+# For local cross-architecture builds, e.g. --build-arg ERL_FLAGS="+JMsingle true".
+# Native builds and the runtime keep the VM defaults.
+ARG ERL_FLAGS
 RUN mix local.hex --force \
   && mix local.rebar --force
 
@@ -51,13 +64,15 @@ RUN mix deps.compile
 
 COPY priv priv
 COPY lib lib
+COPY native native
 COPY assets assets
 
 RUN --mount=type=cache,target=/root/.local/share/pnpm/store,sharing=locked \
     cd assets && pnpm install --frozen-lockfile
 
 RUN mix assets.setup
-RUN mix compile
+RUN --mount=type=cache,target=/usr/local/cargo/registry,sharing=locked \
+    cargo fetch --manifest-path native/yap_graph/Cargo.toml --locked && mix compile
 RUN mix assets.deploy
 
 # ── Release ──
@@ -90,6 +105,12 @@ COPY --from=builder --chown=nobody:root /app/_build/${MIX_ENV}/rel/yap ./
 COPY .iex.exs ./bin
 
 USER nobody
+
+# Check the library in the actual release before CI can publish it.
+# eval reads the runtime config without starting the app or using a database.
+ARG ERL_FLAGS
+RUN --network=none DATABASE_URL=ecto://localhost/unused SECRET_KEY_BASE="$(openssl rand -hex 64)" \
+    ./bin/yap eval 'Code.ensure_loaded!(Yap.Trees.Native.NIF)'
 
 # tini reaps zombie processes and forwards signals properly —
 # important on a self-hosted VPS where Docker is PID 1

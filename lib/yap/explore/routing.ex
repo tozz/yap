@@ -72,7 +72,7 @@ defmodule Yap.Explore.Routing do
 
   @doc false
   def exclusive(fun) do
-    run = fn -> Yap.Gems.Scaling.with_cache(fun) end
+    run = fn -> Calculations.with_search_cache(fun) end
 
     case :global.trans({__MODULE__, self()}, run, [node()], 0) do
       :aborted -> {:error, :busy}

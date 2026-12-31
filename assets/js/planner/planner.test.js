@@ -352,6 +352,16 @@ function rowControl(container, id) {
   }
 }
 
+// Node retains after hooks until the file finishes. Drop the callback
+// so the full tree and mock DOM can be collected after each test.
+function onTeardown(t, cleanup) {
+  t.after(() => {
+    const run = cleanup;
+    cleanup = undefined;
+    return run();
+  });
+}
+
 async function mountPlanner(
   t,
   {
@@ -477,7 +487,7 @@ async function mountPlanner(
     el,
     pushEvent: (name, draft) => (name.startsWith("gear_") ? gearEvents(name, draft) : { sequence: draft.sequence + 1 }),
   };
-  t.after(() => {
+  onTeardown(t, () => {
     hook.destroyed();
     for (const key of Object.keys(globals)) delete globalThis[key];
   });
@@ -512,7 +522,7 @@ function driveDialog(t, dialog) {
   };
   const driver = { ...DialogHook, el: dialog };
   driver.mounted();
-  t.after(() => driver.destroyed());
+  onTeardown(t, () => driver.destroyed());
 }
 
 const gearRevision = "a".repeat(64);

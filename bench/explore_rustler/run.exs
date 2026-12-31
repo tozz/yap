@@ -6,7 +6,7 @@ defmodule ExploreBench do
   alias Yap.Explore.CharacterPlan
   alias Yap.Explore.CharacterPlan.Draft
 
-  @variants [:branches, :graph, :batch, :native]
+  @variants [:branches, :connectivity, :graph]
   @cases [
     {"Monk", "Monk3", "melee"},
     {"Warrior", "Warrior1", "area"},
@@ -21,7 +21,7 @@ defmodule ExploreBench do
 
     default_runs =
       case task do
-        "parts" -> "5"
+        "parts" -> "4"
         task when task in ["budget", "wide", "check"] -> "1"
         _ -> "4"
       end
@@ -29,7 +29,7 @@ defmodule ExploreBench do
     repeats = String.to_integer(Enum.at(args, 1, default_runs))
     version = Enum.at(args, 2, "1.0.1")
 
-    requested = Enum.at(args, 3, "native")
+    requested = Enum.at(args, 3, "graph")
     variant = Enum.find(@variants, &(Atom.to_string(&1) == requested))
     max_args = if task == "parts", do: 3, else: 4
 
@@ -74,8 +74,8 @@ defmodule ExploreBench do
           %{d | ascendancy: asc, style: style, pins: pins, ritual_unlocked: asc == "Huntress3"}
         end
 
-      # Check the result before wrapping anything. In the parts comparison
-      # also time warm runs to see whether wrapping distorts the baseline.
+      # Run the production code before instrumentation. In the parts
+      # comparison also time warm production runs to check overhead.
       first = hd(drafts)
       cold = measure(scope, first, 0)
 
@@ -83,14 +83,14 @@ defmodule ExploreBench do
         for i <- 1..repeats do
           original = measure(scope, first, 0)
           match!(cold, original)
-          report(task, first, :original, i, original)
+          report(task, first, :production, i, original)
         end
       end
 
       Bridge.install(tree)
       Bridge.mode(:verify)
       match!(cold, measure(scope, first, 0))
-      IO.puts("Original first page #{cold.us} us (cold)")
+      IO.puts("Production first page #{cold.us} us (cold)")
       for draft <- drafts, do: benchmark(scope, draft, task, repeats, variant)
       Bridge.audit!()
     after

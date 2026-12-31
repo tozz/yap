@@ -1,6 +1,10 @@
 # The directory Mix will write compiled artifacts to.
 /_build/
 
+# Compiled Rustler libraries and local Cargo builds.
+/priv/native/
+/native/*/target/
+
 # If you run "mix test --cover", coverage assets end up here.
 /cover/
 

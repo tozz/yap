@@ -7,7 +7,8 @@ defmodule Yap.Calculations.Branches do
 
   alias Yap.Builds.Allocation
   alias Yap.Calculations.{Passives, Priorities, Routes, Travel}
-  alias Yap.Trees.Graph
+  alias Yap.Trees
+  alias Yap.Trees.{Graph, Native}
 
   def prepare(tree, request, profile) do
     available =
@@ -38,6 +39,11 @@ defmodule Yap.Calculations.Branches do
   def options(_, _, %{scores: scores}, _, _) when map_size(scores) == 0, do: []
 
   def options(tree, request, profile, nodes, limit) do
+    Native.rank(Trees.native_graph(tree, nodes), request.roots, profile, nodes, limit) ||
+      walk_options(tree, request, profile, nodes, limit)
+  end
+
+  defp walk_options(tree, request, profile, nodes, limit) do
     connected = Graph.reachable(tree.links, request.roots, nodes)
     roots = Map.new(connected, &{&1, {0, []}})
 

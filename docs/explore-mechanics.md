@@ -135,7 +135,7 @@ All 4,212 allocations passed the tree rules. Of those, 4,188 spent eight points.
 
 ### Five-minute searches on 1.0.1
 
-The [Rustler experiment](../bench/explore_rustler/README.md) measures search speed separately. It checks matching results at equal work before counting how many extra proposals or alternative trees the same time allows. YAP continues to use the Elixir solver.
+YAP uses [Rustler](../native/yap_graph/src/lib.rs) to rank optional paths and check ordinary purchase connectivity. The server shares an immutable graph for each tree revision. Each search worker can reuse its last eligibility mask and scores. Elixir still prices bonuses, selects clusters, makes purchases and validates the build. It also handles gated connectivity, extra starts and Entwined Realities. The [solver benchmark](../bench/explore_rustler/README.md) compares ordered results with the Elixir walks before measuring how much additional work fits in the same time.
 
 For a separate check of the player-facing search, run **Plan a character** with the styles below, packs, level 90, 24 campaign points, eight Ascendancy points, trade and an empty stash. Leave skills, weapons, item rules, pins and weights blank. Confirm the Ritual unlock only for Ritualist. Let the search finish before inspecting the versions.
 

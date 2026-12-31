@@ -1182,7 +1182,7 @@ defmodule YapWeb.CharacterLiveTest do
     snapshot = Yap.Repo.get!(Trees.Snapshot, latest.revision)
     {:ok, tree} = Trees.fetch(latest.revision)
     next = String.duplicate("b", 40)
-    on_exit(fn -> :persistent_term.erase({Trees, :planner, 3, next}) end)
+    on_exit(fn -> Trees.clear_cache(next) end)
 
     graph =
       snapshot.graph

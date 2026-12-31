@@ -53,6 +53,7 @@ defmodule Yap.MixProject do
       {:esbuild, "~> 0.10", runtime: Mix.env() == :dev},
       {:swoosh, "~> 1.16"},
       {:req, "~> 0.5"},
+      {:rustler, "~> 0.38.0", runtime: false},
       {:telemetry_metrics, "~> 1.0"},
       {:telemetry_poller, "~> 1.0"},
       {:gettext, "~> 1.0"},
@@ -88,6 +89,8 @@ defmodule Yap.MixProject do
         "phx.digest"
       ],
       precommit: [
+        "cmd --cd native/yap_graph cargo fmt --check",
+        "cmd --cd native/yap_graph cargo clippy --locked --all-targets -- -D warnings",
         "compile --warnings-as-errors",
         "deps.unlock --unused",
         "format",

@@ -874,7 +874,7 @@ defmodule Yap.Calculations.MechanicsValidationTest do
       skills: <<1>>
     })
 
-    on_exit(fn -> :persistent_term.erase({Trees, :planner, 3, p.tree}) end)
+    on_exit(fn -> Trees.clear_cache(p.tree) end)
   end
 
   defp install_pair(p, g, i, at) do

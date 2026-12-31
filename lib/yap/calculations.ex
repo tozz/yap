@@ -161,6 +161,11 @@ defmodule Yap.Calculations do
     end
   end
 
+  @doc "Keep only the current search's scaling data and passive prices in its calling process."
+  def with_search_cache(fun) do
+    Scaling.with_cache(fn -> Trees.Native.with_cache(fun) end)
+  end
+
   @doc """
   Price independent characters in parallel after the initial preview.
   Leave one scheduler available when possible. Each fit can itself
@@ -222,7 +227,7 @@ defmodule Yap.Calculations do
   # stops its outstanding work. Isolate individual calculation failures
   # here, without logging private inputs or taking down the other workers.
   defp candidate(evaluate, value) do
-    {:ok, evaluate.(value)}
+    {:ok, Trees.Native.with_cache(fn -> evaluate.(value) end)}
   catch
     _, _ -> {:error, :calculation_failed}
   end

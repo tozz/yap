@@ -117,7 +117,7 @@ defmodule Yap.Explore.CharacterPlan do
   @doc "Run a supervised search outside the foreground route lock."
   def search(scope, draft, expected, rounds, publish) do
     with :ok <- Style.ready(draft), {:ok, ctx} <- context(scope, draft) do
-      Yap.Gems.Scaling.with_cache(fn -> evaluate(scope, ctx, expected, rounds, publish) end)
+      Calculations.with_search_cache(fn -> evaluate(scope, ctx, expected, rounds, publish) end)
     end
   end
 

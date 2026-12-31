@@ -63,6 +63,37 @@ defmodule Yap.TreesTest do
     end
   end
 
+  test "concurrent first searches share a graph and replace expired handles without replacing the tree" do
+    [next] = Trees.sync!(source: Source)
+    on_exit(fn -> Trees.clear_cache(next.revision) end)
+
+    workers =
+      for _ <- 1..6 do
+        Task.async(fn ->
+          {:ok, tree} = Trees.fetch(next.revision)
+          Trees.native_graph(tree)
+        end)
+      end
+
+    assert [graph] = workers |> Task.await_many() |> Enum.uniq()
+    assert is_reference(graph)
+    {:ok, tree} = Trees.fetch(next.revision)
+    assert Trees.native_graph(tree) === graph
+    {:ok, snapshot} = Trees.snapshot(next.revision)
+    refute Trees.native_graph(snapshot)
+
+    # A handle from a previous library load is no longer a Graph.
+    # Simulate that without unloading the library in the suite's VM.
+    expired = make_ref()
+    :persistent_term.put(tree.graph_key, expired)
+    refute Trees.Native.connected(expired, [], %{})
+    refute Trees.Native.rank(expired, [], %{available: MapSet.new(), scores: %{}}, %{}, 1)
+    fresh = Trees.native_graph(tree)
+    assert is_reference(fresh) and fresh not in [expired, graph]
+    assert Trees.native_graph(tree) === fresh
+    assert Trees.Native.connected(fresh, [], %{}) == MapSet.new()
+  end
+
   defmodule ReleaseBoundary do
     def commits! do
       first = Enum.find(Trees.versions(), &(&1.version == "1.0.0c"))

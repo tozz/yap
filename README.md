@@ -366,10 +366,11 @@ The planner includes the main passive tree and all 27 playable ascendancies. Mul
 
 ## Development
 
+- Install Elixir, Node, pnpm and a Rust toolchain with Cargo, rustfmt and Clippy. The [native graph](native/yap_graph) uses Rustler and requires Rust 1.91 or newer. CI and the [Docker builder](Dockerfile) use Rust 1.101.0. The release includes the compiled library and runs without Rust installed.
 - Start PostgreSQL with `docker compose up -d postgres`.
-- Run `mix setup` with Elixir, Node and pnpm installed. For an existing checkout, run `mix ecto.migrate` and restart the Phoenix server to load the refresh and comparison workers.
+- Run `mix setup`. For an existing checkout, run `mix deps.get` and `mix ecto.migrate`, then restart the Phoenix server. Mix builds the native library automatically.
 - Start the app with `mix phx.server` or `iex -S mix phx.server` and open [YAP](http://localhost:4001).
-- Run `mix precommit` for compilation, formatting, ExUnit, Biome and the JavaScript tests. The tests use frozen snapshots and do not call GitHub.
+- Run `mix precommit` for Rust formatting and lint checks, compilation, Elixir formatting, ExUnit, Biome and the JavaScript tests. The tests use frozen snapshots and do not call GitHub.
 
 Development builds include a [UI lab](http://localhost:4001/dev/ui) with palette and theme selectors, form controls, dialogs and navigation examples.
 

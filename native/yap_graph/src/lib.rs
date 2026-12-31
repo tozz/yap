@@ -1,6 +1,6 @@
-//! Isolated timing experiment for the ordinary passive tree. All calls are made
-//! by the benchmark VM. Eligibility, reviewed effects and the final character
-//! checks stay in YAP. An unsupported input returns nil for the Elixir path.
+//! Operations on an immutable passive tree. All IDs, masks and scores are
+//! local to their graph. An unsupported input returns nil to use the original
+//! Elixir traversal, never a partial set of paths or connected purchases.
 use rustler::{types::map::MapIterator, Encoder, Env, Resource, ResourceArc, Term};
 use std::collections::HashMap;
 
@@ -14,6 +14,7 @@ struct Graph {
     links: Vec<Vec<Id>>,
     gates: Vec<Vec<(Id, Option<String>)>>,
     special: Vec<bool>,
+    radius: Option<Id>,
 }
 
 #[rustler::resource_impl]
@@ -36,7 +37,9 @@ struct Profile {
 impl Resource for Profile {}
 
 #[rustler::nif(schedule = "DirtyCpu")]
-fn graph(rows: Vec<InputNode>) -> Option<ResourceArc<Graph>> {
+fn graph(rows: Vec<InputNode>, radius: Option<&str>) -> Option<ResourceArc<Graph>> {
+    let mut rows = rows;
+    rows.sort_unstable_by(|a, b| a.0.cmp(&b.0));
     let names: Vec<_> = rows.iter().map(|r| r.0.clone()).collect();
     if !names.windows(2).all(|p| p[0] < p[1]) {
         return None;
@@ -47,6 +50,10 @@ fn graph(rows: Vec<InputNode>) -> Option<ResourceArc<Graph>> {
         .enumerate()
         .map(|(i, k)| (k, i))
         .collect();
+    let radius = match radius {
+        Some(key) => Some(*ids.get(key)?),
+        None => None,
+    };
     let mut links = vec![];
     let mut gates = vec![];
     let mut special = vec![];
@@ -71,28 +78,35 @@ fn graph(rows: Vec<InputNode>) -> Option<ResourceArc<Graph>> {
         links,
         gates,
         special,
+        radius,
     }))
 }
 
+// A constant-time type check. Native resources from a previous library
+// load are opaque to this one. Decode again at each boundary in case
+// the library changed between lookup and use.
+#[rustler::nif]
+fn current(graph: Term) -> bool {
+    graph.decode::<ResourceArc<Graph>>().is_ok()
+}
+
 #[rustler::nif(schedule = "DirtyCpu")]
-fn allowed(graph: ResourceArc<Graph>, keys: Vec<&str>) -> Option<ResourceArc<Allowed>> {
+fn allowed(graph: Term, keys: Vec<Term>) -> Option<ResourceArc<Allowed>> {
+    let graph = graph.decode::<ResourceArc<Graph>>().ok()?;
     let mut flags = vec![false; graph.names.len()];
     for k in keys {
-        flags[*graph.ids.get(k)?] = true;
+        flags[*graph.ids.get(k.decode::<&str>().ok()?)?] = true;
     }
     Some(ResourceArc::new(Allowed { graph, flags }))
 }
 
 #[rustler::nif(schedule = "DirtyCpu")]
-fn profile(allowed: ResourceArc<Allowed>, weights: MapIterator) -> Option<ResourceArc<Profile>> {
+fn profile(allowed: Term, weights: MapIterator) -> Option<ResourceArc<Profile>> {
+    let allowed = allowed.decode::<ResourceArc<Allowed>>().ok()?;
     let graph = &allowed.graph;
     let mut scores = vec![0; graph.names.len()];
     for (key, value) in weights {
         let n = value.decode::<i64>().ok()?;
-        // Even a simple path spanning every socket must fit in i64.
-        if n.unsigned_abs() > i64::MAX as u64 / graph.names.len().max(1) as u64 {
-            return None;
-        }
         scores[*graph.ids.get(key.decode::<&str>().ok()?)?] = n;
     }
     Some(ResourceArc::new(Profile { allowed, scores }))
@@ -107,7 +121,7 @@ struct State<'a> {
 impl Graph {
     fn state<'a>(
         &self,
-        roots: Vec<&str>,
+        roots: Vec<Term>,
         nodes: MapIterator<'a>,
         plain: bool,
     ) -> Option<State<'a>> {
@@ -115,7 +129,7 @@ impl Graph {
         let mut choices = HashMap::new();
         for (key, value) in nodes {
             let id = *self.ids.get(key.decode::<&str>().ok()?)?;
-            if plain && self.special[id] {
+            if self.radius == Some(id) || (plain && self.special[id]) {
                 return None;
             }
             paid[id] = true;
@@ -125,12 +139,16 @@ impl Graph {
                 }
             }
         }
-        let roots = roots
-            .iter()
-            .map(|&k| self.ids.get(k).copied())
-            .collect::<Option<_>>()?;
+        let mut starts = Vec::with_capacity(roots.len());
+        for key in roots {
+            let id = *self.ids.get(key.decode::<&str>().ok()?)?;
+            if self.radius == Some(id) {
+                return None;
+            }
+            starts.push(id);
+        }
         Some(State {
-            roots,
+            roots: starts,
             paid,
             choices,
         })
@@ -176,10 +194,11 @@ impl Graph {
 #[rustler::nif(schedule = "DirtyCpu")]
 fn reachable<'a>(
     env: Env<'a>,
-    graph: ResourceArc<Graph>,
-    roots: Vec<&str>,
+    graph: Term,
+    roots: Vec<Term>,
     nodes: MapIterator<'a>,
 ) -> Option<Vec<Term<'a>>> {
+    let graph = graph.decode::<ResourceArc<Graph>>().ok()?;
     let state = graph.state(roots, nodes, true)?;
     let mut seen = vec![usize::MAX; graph.names.len()];
     let mut result = graph.connected(&state, &mut seen);
@@ -202,11 +221,11 @@ impl Branch {
 impl Profile {
     // Each wave purchases one point. Equal-distance paths share the same
     // endpoint, so comparing their immediate parents breaks a score tie.
-    fn options(&self, state: &State, limit: usize) -> Vec<Branch> {
+    fn options(&self, state: &State, limit: usize) -> Option<Vec<Branch>> {
         let graph = &self.allowed.graph;
         let size = graph.names.len();
         let mut depth = vec![usize::MAX; size];
-        let mut gain = vec![0; size];
+        let mut gain = vec![0i64; size];
         let mut parent = vec![0; size];
         let mut front = graph.connected(state, &mut depth);
         let mut found = Vec::new();
@@ -221,7 +240,12 @@ impl Profile {
                     {
                         continue;
                     }
-                    let sum = gain[from] + self.scores[id];
+                    let sum = gain[from].checked_add(self.scores[id])?;
+                    // Elixir ranks by a floating-point ratio, then exact gain.
+                    // Defer to it when converting the dividend could lose bits.
+                    if sum.unsigned_abs() > (1 << f64::MANTISSA_DIGITS) {
+                        return None;
+                    }
                     if depth[id] != step {
                         next.push(id);
                         depth[id] = step;
@@ -258,42 +282,7 @@ impl Profile {
                 .then(b.score.cmp(&a.score))
                 .then(a.key.cmp(&b.key))
         });
-        found
-    }
-
-    // Match Completion.cluster/4. Two targets may share paid travel
-    // sockets. Score their union once and keep the original path order.
-    fn cluster(&self, options: &[Branch], room: usize, width: usize) -> Vec<Id> {
-        let mut pool: Vec<_> = options.iter().take(2 * width).collect();
-        let mut by_score: Vec<_> = options.iter().collect();
-        by_score.sort_by_key(|b| -b.score);
-        for b in by_score.into_iter().take(width) {
-            if !pool.iter().any(|a| a.key == b.key) {
-                pool.push(b);
-            }
-        }
-        let mut best = options[0].path.clone();
-        let mut gain = options[0].score;
-        for left in &pool {
-            for right in &pool {
-                if left.key >= right.key || left.path.last() != right.path.last() {
-                    continue;
-                }
-                let mut path = left.path.clone();
-                path.extend(right.path.iter().filter(|id| !left.path.contains(id)));
-                if path.len() > room {
-                    continue;
-                }
-                let score: i64 = path.iter().map(|&id| self.scores[id]).sum();
-                let rate = score as f64 / path.len() as f64;
-                let old = gain as f64 / best.len() as f64;
-                if rate > old || (rate == old && (-score, &path) < (-gain, &best)) {
-                    best = path;
-                    gain = score;
-                }
-            }
-        }
-        best
+        Some(found)
     }
 }
 
@@ -302,14 +291,15 @@ type Output<'a> = (i64, Vec<Term<'a>>);
 #[rustler::nif(schedule = "DirtyCpu")]
 fn branches<'a>(
     env: Env<'a>,
-    profile: ResourceArc<Profile>,
-    roots: Vec<&str>,
+    profile: Term,
+    roots: Vec<Term>,
     nodes: MapIterator<'a>,
-    limit: usize,
+    limit: Term,
 ) -> Option<Vec<Output<'a>>> {
+    let profile = profile.decode::<ResourceArc<Profile>>().ok()?;
     let graph = &profile.allowed.graph;
     let state = graph.state(roots, nodes, false)?;
-    let options = profile.options(&state, limit);
+    let options = profile.options(&state, limit.decode::<usize>().ok()?)?;
     Some(
         options
             .into_iter()
@@ -318,40 +308,4 @@ fn branches<'a>(
     )
 }
 
-// Batch fixed-weight purchases into one call. Dynamic repricing remains
-// in Elixir, where it can take a fresh step with the updated weights.
-#[rustler::nif(schedule = "DirtyCpu")]
-fn grow<'a>(
-    env: Env<'a>,
-    profile: ResourceArc<Profile>,
-    roots: Vec<&str>,
-    nodes: MapIterator<'a>,
-    bounds: (usize, usize, usize),
-) -> Option<Vec<Term<'a>>> {
-    let (mut room, depth, width) = bounds;
-    let graph = &profile.allowed.graph;
-    let mut state = graph.state(roots, nodes, false)?;
-    let mut purchases = Vec::new();
-    while room > 0 {
-        let mut options = profile.options(&state, room.min(depth));
-        if options.is_empty() && room > depth {
-            options = profile.options(&state, room);
-        }
-        if options.is_empty() {
-            break;
-        }
-        let path = if width == 0 {
-            options.swap_remove(0).path
-        } else {
-            profile.cluster(&options, room, width)
-        };
-        room -= path.len();
-        for &id in &path {
-            state.paid[id] = true;
-        }
-        purchases.extend(path);
-    }
-    Some(graph.keys(env, purchases))
-}
-
-rustler::init!("Elixir.ExploreBench.Native");
+rustler::init!("Elixir.Yap.Trees.Native.NIF");

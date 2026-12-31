@@ -1,5 +1,7 @@
 # Build artifacts
 /_build/
+/priv/native/
+/native/*/target/
 /deps/
 .expert/
 .impeccable/

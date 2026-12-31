@@ -4,7 +4,8 @@ defmodule Yap.Builds.Allocation do
   Each weapon set can then extend that tree independently.
   """
 
-  alias Yap.Trees.Graph
+  alias Yap.Trees
+  alias Yap.Trees.{Graph, Native}
 
   @blocked ~w(classStartIndex isAscendancyStart isMastery isBlighted isMultipleChoiceOption)
   @attributes ~w(str dex int)
@@ -134,6 +135,10 @@ defmodule Yap.Builds.Allocation do
   branch cannot unlock its own only path.
   """
   def reachable(tree, roots, nodes, asc) do
+    Native.connected(Trees.native_graph(tree, nodes), roots, nodes) || walk(tree, roots, nodes, asc)
+  end
+
+  defp walk(tree, roots, nodes, asc) do
     {gated, open} = Map.split_with(nodes, fn {key, _} -> tree.nodes[key]["unlockConstraint"] != nil end)
     starts = for {key, value} <- nodes, start = option(tree, key, value)["start"], do: start
     roots = Enum.uniq(starts ++ roots)
