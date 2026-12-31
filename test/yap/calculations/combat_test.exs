@@ -161,13 +161,47 @@ defmodule Yap.Calculations.CombatTest do
     assert defence(sample(%{}, %{}, %{leech_only: 1}), %{recovery: 100}).healed == 0
   end
 
-  test "Ghost Dance recovers over time, consumes only available shrouds and needs a usable skill" do
-    rows = [%{"id" => "SkillGemGhostDance", "supports" => [], "set" => "all"}]
+  defp ghost_context(links \\ [], extra \\ []) do
+    rows = [%{"id" => "SkillGemGhostDance", "supports" => links, "set" => "all"} | extra]
     plan = Map.put(shadow([]), "skills", rows)
     {:ok, input} = Calculations.prepare(plan, Gear.latest()["1.0.1"], equipment: %{level: 100, items: %{}})
     {:ok, %{"gems" => gems}} = Gems.fetch(input.scaling_revision)
     ctx = Context.build(input, Calculations.evaluate(input), rows, gems, [])
-    ctx = put_in(ctx.report.ratings, %{ctx.report.ratings | evasion: 500, shield: 1000})
+    put_in(ctx.report.ratings, %{ctx.report.ratings | evasion: 500, shield: 1000})
+  end
+
+  test "Ghost Dance cannot recover Shield below its Spirit cost under Limit spending" do
+    ctx = put_in(ghost_context().report.ratings.life, 1000)
+
+    params = %{
+      "goal" => "survival",
+      "resources" => "limited",
+      "shrouds" => "3",
+      "interval" => "2",
+      "hit" => "150",
+      "spirit" => "29",
+      "other_spirit" => "30"
+    }
+
+    assert {:ok, %{left: short, right: paid}} = Calculations.Combat.compare(ctx, ctx, :change, params)
+    assert short.reservations == 30
+    refute short.defence.ghost_active
+    assert short.defence.ghost == 0
+    assert paid.defence.ghost_active
+    assert paid.defence.ghost == 160
+    assert paid.defence.survived > short.defence.survived
+
+    # Wind Dancer still needs Spirit. Atziri's Communion moves only
+    # Ghost Dance's reservation to Life.
+    extra = [%{"id" => "SkillGemWindDancer", "supports" => [], "set" => "all"}]
+    reserved = ghost_context(["SupportGemAtzirisCommunion"], extra)
+    params = Map.merge(params, %{"reserved" => "150", "other_reserved" => "150"})
+    assert {:ok, result} = Calculations.Combat.compare(reserved, reserved, :change, params)
+    assert result.left.defence.ghost_active and result.left.defence.ghost > 0
+  end
+
+  test "Ghost Dance recovers over time, consumes only available shrouds and needs a usable skill" do
+    ctx = ghost_context()
     empty = defence(ctx)
     assert empty.ghost_active and empty.shrouds == 2
     assert empty.ghost == 80

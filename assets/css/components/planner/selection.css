@@ -367,6 +367,10 @@
         max-width: 48rem;
         padding: 3rem 1rem;
         margin: 0 auto;
+        &:is(#build-library) {
+          max-width: var(--workspace-width);
+          padding-inline: max(1.5rem, env(safe-area-inset-left)) max(1.5rem, env(safe-area-inset-right));
+        }
       }
     }
     @layer elements {
@@ -397,6 +401,9 @@
         color: var(--color-text-muted);
       }
       ul {
+        display: grid;
+        grid-template-columns: repeat(auto-fit, minmax(min(100%, 33rem), 1fr));
+        column-gap: 2rem;
         padding-inline-start: 0;
       }
       li {

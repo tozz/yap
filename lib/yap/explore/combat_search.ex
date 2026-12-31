@@ -72,6 +72,14 @@ defmodule Yap.Explore.CombatSearch do
         %{goal: "survival"} ->
           {:life, protection(spec.inputs["type"])}
 
+        %{goal: "combined", skill: skill} ->
+          allies = %{minion_damage: 10, companion_damage: 10}
+
+          alternate =
+            if skill, do: Map.merge(weapon(spec), %{minion_damage: 6}), else: Map.put(allies, :life_percent, 5)
+
+          {allies, alternate}
+
         %{mechanic: :viper} ->
           key = if spec.goal == "opening", do: :viper_opening, else: :viper_limit
           {key, %{attack_speed: 9, skill_speed: 8, attack_damage: 8, physical_damage: 5, poison: 5, faster: 4}}

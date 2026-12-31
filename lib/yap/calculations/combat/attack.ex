@@ -5,7 +5,7 @@ defmodule Yap.Calculations.Combat.Attack do
   """
   alias Yap.Calculations.{Chains, Grants, Mechanics, SkillRole}
   alias Yap.Calculations.Chains.{Mirage, Orbit, Validation}
-  alias Yap.Calculations.Combat.Thunder
+  alias Yap.Calculations.Combat.{Roster, Thunder}
   alias Yap.Calculations.Interactions.{Context, Resources, Timing}
 
   # Retain an unsupported proposal in the selector. A different attack
@@ -71,7 +71,9 @@ defmodule Yap.Calculations.Combat.Attack do
       end
 
     mirage = if row, do: Mirage.target(ctx, key)
+    roster = Roster.active(ctx)
     {allies, missing} = allies(ctx)
+    minions = for actor <- roster, not actor.companion, do: actor.name
 
     {blades, reason} =
       if mode == :decay and key == Orbit.producer() and is_map(ctx.skills["BladeVortexPlayer"]) do
@@ -93,8 +95,10 @@ defmodule Yap.Calculations.Combat.Attack do
       repeat?: not is_nil(row) and Chains.repeated?(row.main),
       condition: chain && chain.condition,
       mirage: mirage,
-      allies: allies,
+      allies: allies ++ minions,
+      roster: roster,
       missing: missing,
+      missing_attack: is_binary(key) and key != "idle" and is_nil(row),
       unavailable: if(is_nil(row) and key != "idle", do: reason(ctx, selected))
     }
   end

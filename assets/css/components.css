@@ -22,6 +22,7 @@
 @import "components/tables.css";
 @import "components/tabs.css";
 @import "components/tooltips.css";
+@import "components/planner/account.css";
 @import "components/planner/selection.css";
 @import "components/planner/inspector.css";
 @import "components/planner/tree.css";
@@ -33,6 +34,7 @@
 @import "components/planner/explore.css";
 @import "components/planner/stash.css";
 @import "components/planner/combat-check.css";
+@import "components/planner/damage-sources.css";
 @import "components/planner/item-rules.css";
 @import "components/planner/improve.css";
 @import "components/planner/discover.css";

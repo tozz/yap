@@ -25,6 +25,12 @@ defmodule Yap.Calculations.Mechanics.Support do
          "number_of_additional_poison_stacks" => {:extra, 1},
          "support_multi_poison_poison_duration_+%_final" => {:duration, -20}
        }},
+    "SupportElementalArmamentPlayer" =>
+      {"SupportGemPrimalArmament", "Elemental Armament I", 120,
+       %{"support_attack_skills_elemental_damage_+%_final" => {:elemental, 20}}},
+    "SupportElementalArmamentPlayerTwo" =>
+      {"SupportGemPrimalArmamentTwo", "Elemental Armament II", 120,
+       %{"support_attack_skills_elemental_damage_+%_final" => {:elemental, 25}}},
     "SupportHeftPlayer" =>
       {"SupportGemHeft", "Heft", 120, %{"support_heft_maximum_physical_damage_+%_final" => {:max_phys, 30}}},
     "SupportSwiftAfflictionPlayer" =>
@@ -107,13 +113,31 @@ defmodule Yap.Calculations.Mechanics.Support do
 
   @physical ~w(SupportGemHeft SupportGemBrutalityTwo SupportGemBrutality)
   @poison ~w(SupportGemDeadlyPoisonTwo SupportGemDeadlyPoison SupportGemComorbidity SupportGemSwiftAfflictionTwo SupportGemSwiftAffliction)
-  def combat_links("SkillGemViperStrike"), do: @poison ++ @physical
+  @elemental ~w(SupportGemPrimalArmamentTwo SupportGemPrimalArmament)
+  @cost_links ~w(SupportGemInspirationTwo SupportGemInspiration)
+  @break_links ~w(SupportGemDemolisherTwo SupportGemDemolisher)
+  def combat_links("SkillGemViperStrike"), do: @poison ++ @physical ++ @elemental ++ @cost_links
+  def combat_links("SkillGemArmourBreaker"), do: @break_links ++ @cost_links
 
   def combat_links("SkillGem" <> name) when name in ~w(WhirlingBlades EtherealKnives IceShot LightningArrow),
-    do: @physical
+    do: @physical ++ @cost_links
 
   def combat_links(_), do: []
-  def combat_candidates, do: @poison ++ @physical
+  # Minion intervals are entered before modifiers. This permits testing
+  # attack speed on the minion even when the player measured a final time.
+  # Leave links affecting minion survival and conditional hits untouched.
+  def ally_links do
+    ~w(SupportGemMartialTempoTwo SupportGemMartialTempo SupportGemBrutalityTwo SupportGemBrutality) ++ @elemental
+  end
+
+  def combat_candidates,
+    do: Enum.uniq(@poison ++ @physical ++ @elemental ++ @cost_links ++ @break_links ++ ally_links())
+
+  # Replacing two supports can disguise a wasted socket. Lethal Venom
+  # blocks the extra ordinary poison but leaves the duration penalty.
+  # Exclude it from suggestions, never from a player's existing links.
+  def conflicts(%{lethal: n}) when is_number(n) and n > 0, do: ["SupportGemComorbidity"]
+  def conflicts(_), do: []
 
   def keys, do: @keys
 

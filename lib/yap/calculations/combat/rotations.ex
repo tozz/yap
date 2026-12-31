@@ -5,7 +5,7 @@ defmodule Yap.Calculations.Combat.Rotations do
   known subtotal can illustrate a threshold but cannot win a damage search.
   """
   alias Yap.Calculations.Combat
-  alias Yap.Calculations.Combat.{Attack, Findings, Settings, Timeline}
+  alias Yap.Calculations.Combat.{Allies, Attack, Findings, Settings, Timeline}
   import Yap.Calculations.Interactions.Context, only: [number: 1]
 
   def find(attack, values) do
@@ -26,6 +26,10 @@ defmodule Yap.Calculations.Combat.Rotations do
     winner = choose(eligible, values.goal)
     preview = alternative(possible, values.goal)
     %{baseline: baseline, winner: winner, preview: preview, tried: length(candidates)}
+  end
+
+  defp baseline(%{row: nil} = attack, %{goal: "combined"} = values) do
+    simulate(attack, values, :allies, "Keep allies attacking", :full, %{})
   end
 
   defp baseline(%{mechanic: :thunder} = attack, values) do
@@ -153,6 +157,7 @@ defmodule Yap.Calculations.Combat.Rotations do
   defp feasible?(%{kind: :thunder, side: side}, _), do: side.output.charged > 0
   defp feasible?(_, _), do: true
 
+  defp measured?(side, "combined"), do: not is_nil(Allies.combined(side))
   defp measured?(%{output: %{attacks: 0}}, _), do: false
   defp measured?(side, "survival"), do: is_nil(side.defence.provisional) and is_nil(side.timeline.stopped)
   defp measured?(side, "opening"), do: side.accountable and side.output.opening > 0
@@ -173,6 +178,7 @@ defmodule Yap.Calculations.Combat.Rotations do
       case goal do
         "survival" -> {side.defence.survived, side.defence.warning || 30_001, side.defence.low, -side.output.actions}
         "opening" -> {side.output.opening, side.output.total, -side.output.actions}
+        "combined" -> {Allies.combined(side).total, -side.output.actions, side.output.opening}
         "sustain" -> {side.output.total, -side.output.actions, side.output.opening}
       end
     end)
@@ -194,14 +200,14 @@ defmodule Yap.Calculations.Combat.Rotations do
 
   defp describe(r, attack, values) do
     base = r.baseline.side
-    selected = if r.winner && r.winner.kind != :direct, do: r.winner, else: r.preview
+    selected = if r.winner && r.winner != r.baseline, do: r.winner, else: r.preview
 
     %{
       scenario: values.scenario,
       baseline: summary(r.baseline),
       best: summary(r.winner),
       preview: summary(selected),
-      threshold: threshold(attack.mechanic, base, selected, values),
+      threshold: if(values.goal != "combined", do: threshold(attack.mechanic, base, selected, values)),
       speed: sensitivity(attack, selected, values),
       tried: r.tried,
       allies: base.output.allies,
@@ -250,6 +256,7 @@ defmodule Yap.Calculations.Combat.Rotations do
       blades: x.blade_contacts,
       bursts: x.bursts,
       measured: side.accountable,
+      combined: get_in(Allies.combined(side), [:sustain]),
       stopped: side.timeline.stopped,
       incoming: side.defence.survived,
       interruption: side.defence.warning || side.defence.lethal
@@ -276,6 +283,30 @@ defmodule Yap.Calculations.Combat.Rotations do
   defp threshold(_, _, _, _), do: nil
 
   defp note(%{winner: nil, baseline: %{side: %{timeline: %{stopped: why}}}}, _, _) when is_binary(why), do: why
+
+  defp note(%{winner: nil}, _, %{goal: "combined", ally: rate}) when rate > 0,
+    do: "Clear observed party damage to rank rotations from individual hits."
+
+  defp note(%{winner: nil}, _, %{goal: "combined"}) do
+    "Provide each member’s base hit and verify all sockets, attack ranges and reservations before ranking combined damage."
+  end
+
+  defp note(%{winner: %{kind: :allies}}, _, _), do: "There is no player attack to retime."
+
+  defp note(
+         %{baseline: %{side: %{output: %{breakdown: %{formation: %{budget: %{blocked: true, issue: issue}}}}}}},
+         %{row: nil},
+         _
+       ),
+       do: issue
+
+  defp note(
+         %{baseline: %{side: %{output: %{breakdown: %{total: %{} = total, formation: %{}, override: false}}}}},
+         %{row: nil},
+         _
+       ) do
+    "Ally subtotal · #{number(total.sustain)}/s over 30 s. There is no player attack to retime."
+  end
 
   defp note(_, %{row: nil, allies: [_ | _]}, values) do
     if values.ally > 0 do

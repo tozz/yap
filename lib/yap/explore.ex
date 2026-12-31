@@ -107,8 +107,9 @@ defmodule Yap.Explore do
   end
 
   def equipment(workspace, set) do
-    items = for slot <- Equipment.slots(set), id = workspace.slots[slot], into: %{}, do: {slot, workspace.items[id]}
-    %{level: workspace.level, items: items}
+    instances = Map.take(workspace.slots, Equipment.slots(set))
+    items = Map.new(instances, fn {slot, id} -> {slot, workspace.items[id]} end)
+    %{level: workspace.level, items: items, instances: instances}
   end
 
   def report(%Scope{user: %{id: owner}}, %__MODULE__{owner: owner} = workspace, at, set) when is_binary(owner) do
@@ -177,7 +178,7 @@ defmodule Yap.Explore do
           scenario: Interactions.scenario(params["scenario"]),
           params: params,
           squire: ws.squire_skill,
-          fight: focus
+          fight: if(is_nil(focus) and ws.plan["sequence"] != 0, do: :equipped, else: focus)
         ]
 
         Interactions.project(input, report, rows, gems, opts)

@@ -165,7 +165,7 @@ defmodule Yap.Explore.CombatTest do
     assert swap.right.issues |> hd() =~ "equipped weapon"
   end
 
-  test "Spirit Walker and Squire report only explicitly observed ally damage", ctx do
+  test "Spirit Walker and Squire allow an observed party rate without changing the player total", ctx do
     s = ctx.scope
     ws = workspace(s, spirit_walker())
     team = compare(s, ws, :equipped, %{"ally" => "120", "uptime" => "15"})

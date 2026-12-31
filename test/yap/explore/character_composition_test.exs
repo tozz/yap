@@ -171,6 +171,21 @@ defmodule Yap.Explore.CharacterCompositionTest do
     end
   end
 
+  test "whole link groups may stack ordinary Viper poison but never offer the same trade with Lethal", %{scope: scope} do
+    {:ok, d} = Draft.open(scope, "Shadow")
+    {:ok, ctx} = Draft.load(scope, d)
+    key = "SkillGemViperStrike"
+    opts = %{alternatives: true, elemental: true, all_hits: true}
+    {:ok, %{^key => groups}} = SupportSets.fit(ctx, [row(key)], opts)
+    assert links = Enum.find(groups, &("SupportGemComorbidity" in &1))
+    selected = opts |> Map.delete(:alternatives) |> Map.put(:selected, %{key => links})
+    assert {:ok, [%{"supports" => ^links}]} = SupportSets.fit(ctx, [row(key)], selected)
+    blocked = Map.put(opts, :effects, %{lethal: 1})
+    {:ok, other} = SupportSets.fit(ctx, [row(key)], blocked)
+    refute Enum.any?(other[key] || [], &("SupportGemComorbidity" in &1))
+    assert {:error, :skills} = SupportSets.fit(ctx, [row(key)], Map.put(selected, :effects, blocked.effects))
+  end
+
   test "elemental tags cannot justify halving a different element on the fitted bow", %{scope: scope, draft: d} do
     {:ok, ctx} = Draft.load(scope, d)
 

@@ -37,7 +37,7 @@ defmodule Yap.Calculations.Fight.Clock do
       cond do
         pool.max_life < 1 -> "No Life remains after reservations."
         Enum.any?(contexts, &(&1.cost.base > 0 and Context.has?(&1, :no_spirit))) -> "This setup removes Spirit."
-        spirit > Map.get(values, :spirit, 0) -> "The listed base reservations exceed the Spirit allowance."
+        spirit > Map.get(values, :spirit, 0) -> "The known reservations need #{spirit} Spirit."
         true -> nil
       end
 
@@ -137,12 +137,18 @@ defmodule Yap.Calculations.Fight.Clock do
         mana: min(pool.max_mana, max(0, pool.mana + pool.mana_rate * ms / 1000 - cost.mana))
     }
 
-    %{clock | pool: left, now: left.time, minimum_life: min(clock.minimum_life, left.life)}
+    put_pool(clock, left)
   end
 
   defp deliver(clock, action) do
     {:ok, paid} = Pool.pay(clock.pool, action.cost)
-    advance(%{clock | pool: paid, minimum_life: min(clock.minimum_life, paid.life)}, paid.time + action.duration)
+    advance(put_pool(clock, paid), paid.time + action.duration)
+  end
+
+  # Snapshot the cost before any recovery during the action, including
+  # attacks made while a link is draining the same pool.
+  defp put_pool(clock, pool) do
+    %{clock | pool: pool, now: pool.time, minimum_life: min(clock.minimum_life, pool.life)}
   end
 
   defp record(clock, action, start) do
@@ -194,7 +200,7 @@ defmodule Yap.Calculations.Fight.Clock do
 
     case next_action(clock, attack, mana, life, stop, attack_limit) do
       {:pay, paid} ->
-        charged = record(%{clock | pool: paid}, attack, clock.now)
+        charged = record(put_pool(clock, paid), attack, clock.now)
         finish = clock.now + attack.duration
         active = drain(charged, rate, mana, life, min(finish, stop))
 
@@ -297,6 +303,6 @@ defmodule Yap.Calculations.Fight.Clock do
     }
 
     cost = %{mana: rate.mana * seconds, life: rate.life * seconds}
-    %{clock | now: stop, pool: left, spent: add(clock.spent, cost)}
+    %{put_pool(clock, left) | spent: add(clock.spent, cost)}
   end
 end

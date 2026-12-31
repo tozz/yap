@@ -32,6 +32,9 @@ defmodule Yap.Explore.CharacterPlan.Draft do
     :level,
     :campaign,
     :ascendancy_points,
+    :spirit,
+    beast_spirit: 0,
+    target_armour: 0,
     support_limit: 5,
     mana: 1000,
     recovery: 20,
@@ -152,6 +155,10 @@ defmodule Yap.Explore.CharacterPlan.Draft do
 
       d.mana not in 1..999_999 or d.recovery not in 0..99_999 ->
         {:error, :mana}
+
+      (d.spirit != nil and d.spirit not in 0..9999) or d.beast_spirit not in 0..9999 or
+          d.target_armour not in 0..1_000_000 ->
+        {:error, :conditions}
 
       not is_boolean(d.use_owned) or d.availability.mode not in [:ssf, :trade] ->
         {:error, :invalid}
@@ -316,6 +323,9 @@ defmodule Yap.Explore.CharacterPlan.Draft do
            support_limit: number(fields, "support_limit", draft.support_limit),
            mana: number(fields, "mana", draft.mana),
            recovery: number(fields, "recovery", draft.recovery),
+           spirit: if(fields["spirit"] == "", do: nil, else: number(fields, "spirit", draft.spirit)),
+           beast_spirit: number(fields, "beast_spirit", draft.beast_spirit),
+           target_armour: number(fields, "target_armour", draft.target_armour),
            level: number(fields, "level", draft.level),
            campaign: number(fields, "campaign", draft.campaign),
            ascendancy_points: number(fields, "ascendancy_points", draft.ascendancy_points)
@@ -366,7 +376,13 @@ defmodule Yap.Explore.CharacterPlan.Draft do
   defp edit(_, _, _), do: {:error, :invalid}
 
   def resources(draft, params \\ %{}) do
-    Map.merge(%{"mana" => to_string(draft.mana), "recovery" => to_string(draft.recovery)}, params)
+    for(
+      key <- [:mana, :recovery, :spirit, :beast_spirit, :target_armour],
+      value = Map.get(draft, key),
+      into: %{},
+      do: {to_string(key), to_string(value)}
+    )
+    |> Map.merge(params)
   end
 
   defp number(fields, key, default) do
@@ -374,14 +390,14 @@ defmodule Yap.Explore.CharacterPlan.Draft do
       :error ->
         default
 
-      {:ok, text} when is_binary(text) and byte_size(text) in 1..6 ->
+      {:ok, text} when is_binary(text) and byte_size(text) in 1..7 ->
         case Integer.parse(text) do
           {n, ""} -> n
-          _ -> nil
+          _ -> :invalid
         end
 
       _ ->
-        nil
+        :invalid
     end
   end
 end

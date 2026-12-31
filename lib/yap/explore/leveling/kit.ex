@@ -6,6 +6,7 @@ defmodule Yap.Explore.Leveling.Kit do
   alias Yap.{Calculations, Explore}
   alias Yap.Calculations.Chains.{Orbit, Validation}
   alias Yap.Calculations.Interactions.Context
+  alias Yap.Calculations.Mechanics.Support
   alias Yap.Calculations.Synergies.Links
   alias Yap.Explore.CharacterPlan.{Composition, Draft, Loadout, Partnerships}
   alias Yap.Explore.Leveling.Sockets
@@ -19,10 +20,9 @@ defmodule Yap.Explore.Leveling.Kit do
     candidates = Composition.stage(ctx, state, Sockets.candidates(ctx, state, stage), effects)
 
     candidates =
-      if effects[:lethal] == 1 do
-        Enum.map(candidates, fn row -> Map.update!(row, "supports", &List.delete(&1, "SupportGemComorbidity")) end)
-      else
-        candidates
+      case Support.conflicts(effects) do
+        [] -> candidates
+        keys -> Enum.map(candidates, fn row -> Map.update!(row, "supports", &(&1 -- keys)) end)
       end
 
     rows = Sockets.plan(ctx, state, candidates, stage, effects)

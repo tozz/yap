@@ -27,11 +27,37 @@ defmodule Yap.Calculations.Squire do
          types = active["types"] || [],
          true <- ~w(Attack Melee Hit) -- types == [],
          false <- Enum.any?(~w(InbuiltTrigger SummonsTotem), &(&1 in types)) do
-      Enum.sort(active["weapon_restrictions"] || []) == weapons
+      Enum.sort(active["weapon_restrictions"] || []) == weapons and not is_nil(cold_conversion(parts))
     else
       _ -> false
     end
   end
+
+  # The observed average is per connected hit, before conversion.
+  # Every stage of a combo must convert the same fraction for that
+  # single input to remain meaningful.
+  defp cold_conversion([%{"id" => effect, "stat_sets" => stages}]) when is_list(stages) and stages != [] do
+    conversions =
+      for stage <- stages do
+        for %{"id" => "active_skill_base_physical_damage_%_to_convert_to_" <> _} = stat <-
+              stage["static"]["stats"] || [],
+            do: Map.take(stat, ["id", "type", "value"])
+      end
+
+    case {effect, Enum.uniq(conversions)} do
+      {"IceStrikePlayer",
+       [[%{"id" => "active_skill_base_physical_damage_%_to_convert_to_cold", "type" => "constant", "value" => 80}]]} ->
+        if Enum.map(stages, & &1["id"]) == ["IceStrikePlayer", "IceStrikeThirdAttackPlayer"], do: 80
+
+      {physical, [[]]} when physical in ["WhirlingAssaultPlayer", "RollingSlamPlayer"] ->
+        0
+
+      _ ->
+        nil
+    end
+  end
+
+  defp cold_conversion(_), do: nil
 
   def options(gems) do
     for {key, _, weapon, _, _} <- @attacks, gem = gems[key], do: {"#{gem["name"]} · #{weapon}", key}
@@ -60,6 +86,7 @@ defmodule Yap.Calculations.Squire do
       {:ok,
        %{
          attack: key,
+         cold_conversion: cold_conversion(data[id]["effects"]),
          name: gem["name"],
          weapon: weapon,
          level: level,

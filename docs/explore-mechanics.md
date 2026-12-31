@@ -54,6 +54,27 @@ For a supported attack with measured weapon ranges, compare the first three seco
 
 For interactions with verified actions but unknown trigger timing, the replay shows which manual actions the player can afford. For example, with Raging Spirits and Fireball it accounts for the reservation and Fireball casts. It makes no prediction about how many minions hit the enemy.
 
+### Comparing whole builds
+
+The [server search](../lib/yap/explore/character_plan/refit.ex) checks duplicate owned copies before the first passive exchange. Exhausting the passive paths still leaves scheduled comparisons of skills and gear, even with a fully pinned tree. Later passes can try other providers, support groups, complementary skills, full-depth Ascendancy alternatives and pairs of changes. A different weapon can require a new path and different supports. A pair can enter the comparison even if neither change would have won alone. Each trial must keep the original direction, required purchases, availability, spending and any verified grants. Weapon swaps have to keep the separate scores for both sets and pass the handoff check again.
+
+A proposal must improve a measured result without lowering the performance of any of the four replays. Check both packs and a lone boss, each under normal and harder conditions. Keep the same known damage sources and any working opening curse. Its cast can cost Mana even when the enemy resistance change remains unpriced. If the opening fails in all four runs, try cheaper sockets first. The planner can omit an optional curse only if it never cast. Compare completed actions after a repair, since an ally-only subtotal can hide an unpaid player attack. Keep the same ally measurements and unpriced effects. A restored Holyflame Link must reach a Squire hit in each normal replay, and the player must pay for any planned attacks in all four. A link can end before the Squire’s first hit even if the player already attacked. Extending it can establish a first Fire contribution while the Squire’s base hit remains unknown. Falling Thunder must land charged slams normally and can land uncharged slams when Shock fails. The [comparison](../lib/yap/calculations/fight/delivery.ex) keeps unmeasured hits out of the totals and distinguishes an ordinary attack from a trigger or time in link range. Protect the explicit priorities, measured defences and minimum Life while the search revisits the tree. Rebuild the proposed setup from the pinned exports again before saving.
+
+To isolate a support change, hold the final tree, equipment and resources constant and restore one socket group at a time. Here is a controlled five-pass test on the 1.0.1 Poison Assassin. It uses Viper Strike, Plaguefinger, a projected unmodified dagger, level 90, five support sockets per skill, 1,000 Mana, 20 Mana/s, 240 Spirit and 1,800 enemy armour. The figures are 30-second subtotals rounded to whole damage. They exclude the resistance benefit of Despair. The price of a passive uses the Mana and time remaining after the opener. A saved combat goal uses the winning attack cadence from the rotation search.
+
+| Changed support groups | Attacks against packs | Wait for recovery | Packs | Lone boss |
+| --- | ---: | ---: | ---: | ---: |
+| Neither | 24 | 18.75 s | 25,648 | 42,308 |
+| Despair | 28 | 16.90 s | 30,774 | 44,101 |
+| Viper Strike | 51 | 6.60 s | 49,114 | 73,601 |
+| Both | 59 | 3.07 s | 54,999 | 79,290 |
+
+Compare each row across the two builds. The harder replay adds 250 ms between Viper Strikes. With the original supports the player still pays for 24 attacks, but the pack subtotal rises from 25,648 to 28,607. Spreading out the hits changes how long each poison deals damage before a stronger stack or a fresh target replaces it. With both support changes, the delay cuts the attack count from 59 to 42 and the subtotal drops to 48,849.
+
+On that tree, Viper Strike exchanged Elemental Armament II and Chaos Mastery for Escalating Poison and Efficiency II. Despair exchanged Magnified Area II for Efficiency II. The in-app comparison starts with the original tree as well as the original sockets, so its first column includes the cost of the old passive path.
+
+For a separate [Zoo Huntress check](../test/yap/explore/character_refit_test.exs), fund 240 Spirit including a 50-Spirit beast and keep Armour Breaker. Compare transferred damage and the player attack against 1,800 armour. Unentered base hits remain unknown. For Knight, verify that the Squire retains Holyflame Link, that the opening curse remains in the sequence and that separation still removes the Fire bonus. A cheaper player attack by itself cannot justify dropping the curse.
+
 ### Comparing passive branches
 
 Start with Warrior → Titan, Melee, level 90. Leave the other preferences blank for discovery. To repeat the comparison quickly, focus on Falling Thunder and compare the Power Charge and uncharged versions separately. Under **Combat resources**, vary available Mana and recovery. Both are player estimates held fixed across the tree comparisons. The recovery input includes regeneration from the player's expected gear and passives, before Mind over Matter.
@@ -120,9 +141,9 @@ The level 90 searches on 1.0.1 kept two ways to get the same 312 average. Treefi
 | Empty self-found stash | A plain Giant Maul can contribute 62.4–93.6 physical. Unowned uniques stay out of the playable equipment. |
 | Change weapon sets | Recheck the hands, prerequisites and displayed ranges on the new set. Shared gloves can grant the permission in both sets. Weapon damage stays on its own set. |
 
-Armour Breaker can lower enemy Armour for physical hits. Sylvan’s Effigy increases damage against targets you Mark by 50–100% depending on its roll. Neither effect enters the flat range. The planner makes no assumption about Mark uptime, enemy mitigation, attack frequency or the beast’s damage effectiveness. Capturing the beast and reserving enough Spirit for every type are still required. The result gives added damage per attack, with no total companion DPS estimate.
+Armour Breaker can lower enemy Armour for physical hits. Sylvan’s Effigy increases damage against targets you Mark by 50–100% depending on its roll. Neither effect enters the flat range. The transfer describes added damage per attack. The separate [combat estimate](explore-combat.md#damage-by-source) uses editable intervals, added damage effectiveness, time in contact and target defences to show a subtotal. Mark time starts at zero. Capturing the beast and reserving enough Spirit for every type are still required.
 
-The combat check repeats the player’s attack. Tame Beast represents a capture. Known base reservations are listed before efficiency, and the captured beast’s reservation remains unknown. If verified sources such as an owned sceptre supply more Spirit than the planning allowance, the check starts at that amount. A swap uses the lower amount across the sets. Set your actual total in **Adjust assumptions → Available Spirit**. When choosing between copies of Sylvan’s Effigy, the planner checks Spirit from the rest of the equipment first. If several copies cover the known cost and the setup includes a Mark, the stronger Mark roll takes priority.
+The combat check repeats the player’s attack. Tame Beast represents a capture. The guide lists base reservations. The combat estimate applies verified efficiency to the active sockets and accepts the captured beast’s displayed final reservation. If verified sources such as an owned sceptre supply more Spirit than the planning allowance, the check starts at that amount. A swap uses the lower amount across the sets. Set your actual total in **Adjust assumptions → Available Spirit**. When choosing between copies of Sylvan’s Effigy, the planner checks Spirit from the rest of the equipment first. If several copies cover the known cost and the setup includes a Mark, the stronger Mark roll takes priority.
 
 Run `mix test test/yap/calculations/companion_damage_test.exs test/yap/explore/companion_arms_test.exs` for the item and attribute checks. The patch check needs the paired permission and a reviewed two-handed weapon. A different working weapon can keep that check connected when a specific item changes.
 
@@ -232,6 +253,26 @@ An earlier Assassin search kept a Flash Grenade and Explosive Shot swap. It fell
 A second Titan check required **Toxic Domain** alone. The search compared all 574 combinations it proposed, fitted 526 and kept four versions each for Cluster Grenade, Detonating Arrow, Electrocuting Arrow and Explosive Grenade. Each attack had one version with no unique requirement and three with an item target. Both grenade families included a Plaguefinger variant. All 16 versions reopened with 113 ordinary points and eight Ascendancy points. They reached Hulking Form through Colossal Capacity and also took Mysterious Lineage and Crushing Impacts.
 
 This setup still needs a projectile hit while the player stands in Toxic Bloom. A unique version is a way to use that item. The comparison does not establish that it deals more damage. The search limit applies to the options YAP can assemble from its current rules.
+
+### Background checks for whole builds on 1.0.1
+
+Use the normal five-minute limit with four schedulers and an empty stash. Start at level 90 with 24 campaign points and eight Ascendancy points. Use trade, packs, 1,000 Mana, 20 Mana/s, 240 Spirit, a 50-Spirit beast and 1,800 enemy armour. Choose summons for the first two characters and melee with a Poison preference for the last. Leave the weapon, skills, sockets, passives, items and weights to the search.
+
+| Ascendancy | Initial combinations checked | Versions reopened | Comparable versions | Versions improved by changing the setup |
+| --- | ---: | ---: | ---: | ---: |
+| Spirit Walker | 1,718 of 3,243 | 13 | 5 | 4 |
+| Knight | 1,926 of 6,506 | 14 | 1 | 1 |
+| Assassin | 463 of 463 | 16 | 6 | 6 |
+
+These figures describe one run. The server returned the first preview within a second for each character. It used the remaining time to test more combinations and improve the finalists. All 43 versions spent eight Ascendancy points and filled the lead skill’s five sockets. Reopening kept the passives, weapon sets, skills, gear targets and notes intact. The planned items stayed out of the stash.
+
+A comparable version needs consistent evidence against packs and a lone boss under both ordinary and harder conditions. Damage can still be partial.
+
+For Spirit Walker, YAP found the three-companion setup with The Hammer of Faith. It counted transferred damage while leaving the companions’ unknown base hits out. The Treefingers and Giant’s Blood versions use different reservation bonuses. Confirm the beast’s final cost on each tree before comparing the two.
+
+The Knight used The Hallowed Monarch. Of 143 proposals for this setup, 102 reached a comparable replay. The winning changes raised the Squire’s measured Fire contribution from 2,794 to 3,170 over 30 seconds. The player paid for 32 attacks, up from 23. When the Squire stayed out of link range, the Fire bonus disappeared and its own base damage remained unknown.
+
+The Assassin found Lethal Venom, ordinary stacking and Plaguefinger independently. Six versions improved when the planner changed the setup. The Necrotic Poison comparison includes the hit and ordinary poison only. It cannot say which poison type does the most damage overall.
 
 ### Two weapons, two jobs
 
@@ -352,20 +393,20 @@ The comparison with 1.0.0c found 33 added sources, 147 changes and one removal. 
 | Source | Recognize | Calculate | Recommend | Combat | Unmapped | Missing | Total |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
 | Active and Spirit skills | 283 | 32 | 194 | 162 | 8 | 0 | 291 |
-| Support gems | 289 | 74 | 118 | 76 | 289 | 0 | 578 |
-| Ascendancy nodes | 405 | 207 | 332 | 53 | 76 | 0 | 481 |
-| Passive nodes | 3,225 | 2,288 | 2,095 | 326 | 1,212 | 0 | 4,437 |
-| Class overrides | 184 | 176 | 182 | 0 | 52 | 0 | 236 |
+| Support gems | 290 | 80 | 118 | 82 | 288 | 0 | 578 |
+| Ascendancy nodes | 405 | 211 | 332 | 57 | 76 | 0 | 481 |
+| Passive nodes | 3,242 | 2,316 | 2,098 | 381 | 1,195 | 0 | 4,437 |
+| Class overrides | 185 | 178 | 182 | 2 | 51 | 0 | 236 |
 | Unique items | 345 | 47 | 34 | 10 | 116 | 57 | 518 |
 | Dagger bases | 2 | 2 | 0 | 2 | 24 | 0 | 26 |
 | Internal grants | 77 | 15 | 0 | 15 | 548 | 0 | 625 |
-| **All sources** | **4,810** | **2,841** | **2,955** | **644** | **2,325** | **57** | **7,192** |
+| **All sources** | **4,829** | **2,881** | **2,958** | **711** | **2,306** | **57** | **7,192** |
 
-The input review traces 9,218 of 26,305 inputs and still finds outstanding work on 1,632 sources with at least one identified effect. Of the 194 skills with at least one recommendation role, 159 can lead a build independently. On this export, 282 uniques need more modifier checks, 122 have unbound grants, 22 have ambiguous grants and one lacks a planning rule. Another 57 have unresolved bases.
+The input review traces 9,258 of 26,305 inputs and still finds outstanding work on 1,620 sources with at least one identified effect. Of the 194 skills with at least one recommendation role, 159 can lead a build independently. On this export, 282 uniques need more modifier checks, 122 have unbound grants, 22 have ambiguous grants and one lacks a planning rule. Another 57 have unresolved bases.
 
 The previous selector counted 163 supports as recommendable on this same export. The current count of 118 reflects stricter effect checks and the groups that won the catalogue trials. It counts distinct gems across the export. A single skill can use more supports even when this count falls. The manual Skills editor still accepts legal links outside the automatic suggestions.
 
-The number of unmapped passive sockets dropped from 1,788 to 1,212. [Extraction](../lib/yap/calculations/mechanics/extraction.ex) separates the bonuses on each socket. [Recurring](../lib/yap/calculations/mechanics/recurring.ex) checks the signed amount against the displayed line as well as the structured stat ID. These observations carry no automatic score.
+The number of unmapped passive sockets dropped from 1,788 to 1,195. [Extraction](../lib/yap/calculations/mechanics/extraction.ex) separates the bonuses on each socket. [Recurring](../lib/yap/calculations/mechanics/recurring.ex) checks the signed amount against the displayed line as well as the structured stat ID. These observations carry no automatic score.
 
 The 57 missing unique items have no verified base match in this export. The importer found multiple possible matches for 39 and no match for 18. The planner leaves them unresolved.
 

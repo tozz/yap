@@ -51,6 +51,7 @@ defmodule Yap.Explore.Comparison do
                :combat_speed,
                :combat_resources,
                :combat_defence,
+               :combat_allies,
                :combat_damage
              ] ->
           {:error, reason}

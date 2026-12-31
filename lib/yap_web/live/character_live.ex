@@ -417,8 +417,15 @@ defmodule YapWeb.CharacterLive do
   end
 
   defp refresh_collection(%{assigns: s} = socket) do
-    {version, levels, stash} = collection(s.current_scope, s.draft)
-    assign(socket, inventory_version: version, stash: stash, levels: levels, owned: MapSet.new(Map.keys(levels)))
+    {version, levels, stash, copy_labels} = collection(s.current_scope, s.draft)
+
+    assign(socket,
+      inventory_version: version,
+      stash: stash,
+      levels: levels,
+      owned: MapSet.new(Map.keys(levels)),
+      copy_labels: copy_labels
+    )
   end
 
   defp collection(scope, draft) do
@@ -431,10 +438,10 @@ defmodule YapWeb.CharacterLive do
           Map.update(levels, item["item"], level, &min(&1, level))
       end
 
-    {Draft.version(draft, inventory), levels, inventory.stash}
+    {Draft.version(draft, inventory), levels, inventory.stash, Yap.Explore.Collection.labels(inventory.items)}
   rescue
     # Keep a recovered draft intact if the ownership labels can't load.
-    _ in [DBConnection.ConnectionError, Postgrex.Error] -> {:unavailable, %{}, nil}
+    _ in [DBConnection.ConnectionError, Postgrex.Error] -> {:unavailable, %{}, nil, %{}}
   end
 
   defp settings_form(draft) do
@@ -449,6 +456,9 @@ defmodule YapWeb.CharacterLive do
         "scenario" => to_string(draft.scenario),
         "mana" => draft.mana,
         "recovery" => draft.recovery,
+        "spirit" => draft.spirit,
+        "beast_spirit" => draft.beast_spirit,
+        "target_armour" => draft.target_armour,
         "squire_skill" => draft.squire_skill || "",
         "ritual_unlocked" => draft.ritual_unlocked,
         "level" => draft.level,
@@ -464,7 +474,7 @@ defmodule YapWeb.CharacterLive do
   defp configure(socket, %{draft: d} = ctx) do
     branches = ctx.tree.classes[d.class]["ascendancies"]
     {skills, pins} = Options.selections(ctx)
-    {version, levels, stash} = collection(socket.assigns.current_scope, d)
+    {version, levels, stash, copy_labels} = collection(socket.assigns.current_scope, d)
 
     previous = socket.assigns[:draft]
 
@@ -509,6 +519,7 @@ defmodule YapWeb.CharacterLive do
       skills: skills,
       pins: pins,
       inventory_version: version,
+      copy_labels: copy_labels,
       stash: stash,
       owned: MapSet.new(Map.keys(levels)),
       levels: levels,
@@ -531,6 +542,7 @@ defmodule YapWeb.CharacterLive do
     assign(socket,
       selected: nil,
       exchange: nil,
+      package: nil,
       picked: false,
       report: nil,
       resume: nil,
@@ -739,7 +751,13 @@ defmodule YapWeb.CharacterLive do
       socket
     else
       directions = Options.directions(context(socket), choices)
-      socket = assign(socket, choices: choices, directions: directions)
+
+      socket =
+        assign(socket,
+          choices: choices,
+          directions: directions,
+          stage_edits: default_names(s.stage_edits, s.choices, choices)
+        )
 
       index =
         cond do
@@ -780,6 +798,22 @@ defmodule YapWeb.CharacterLive do
     end
   end
 
+  # A stronger provider can change the suggested title while retaining
+  # the selected preview ID. Never overwrite the player's own title.
+  defp default_names(edits, prior, choices) do
+    names = Map.new(prior, &{&1.plan["id"], &1.plan["name"]})
+
+    Enum.reduce(choices, edits, fn choice, edits ->
+      id = choice.plan["id"]
+      previous = names[id]
+
+      case edits[id] do
+        %{name: ^previous} -> put_in(edits[id].name, choice.plan["name"])
+        _ -> edits
+      end
+    end)
+  end
+
   defp group_versions(socket, index) do
     {groups, versions, differences} = Options.groups(socket.assigns.directions, index)
     assign(socket, groups: groups, versions: versions, differences: differences)
@@ -806,6 +840,7 @@ defmodule YapWeb.CharacterLive do
       stage_edits: Map.put_new(socket.assigns.stage_edits, choice.plan["id"], %{name: choice.plan["name"]}),
       branch_tips: direction.branch_tips,
       exchange: Options.exchange(ctx, socket.assigns.report, choice),
+      package: Options.package(ctx, socket.assigns.report, choice, socket.assigns.copy_labels),
       references: direction.references,
       ticket: Ecto.UUID.generate(),
       targets: Options.targets(ctx, choice),
@@ -825,7 +860,7 @@ defmodule YapWeb.CharacterLive do
       weapon_set: set,
       active_encounter: view.encounter,
       active_branches: view.branches,
-      reservation: Options.reservation(view.reservation),
+      reservation: Options.reservation(view.reservation, view.encounter),
       allocated: nodes
     )
   end

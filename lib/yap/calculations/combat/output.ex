@@ -4,13 +4,12 @@ defmodule Yap.Calculations.Combat.Output do
   Preserve missing damage as unknown. Report a subtotal when only an
   explosion, a hit or an observed ally is available.
   """
-  alias Yap.Calculations.Combat.{Blades, Poison, Timeline}
+  alias Yap.Calculations.Combat.{Allies, ArmourBreak, Blades, Poison, Sources, Timeline}
   alias Yap.Calculations.Interactions.Timing
 
   @window Timeline.window()
-  @bucket Timeline.bucket()
 
-  def evaluate(attack, damage, timeline, values) do
+  def evaluate(attack, damage, timeline, values, scope \\ :setup) do
     actions = timeline.actions
     strikes = Enum.filter(actions, &(&1.kind in [:attack, :copy]))
     poison = Poison.run(damage.viper, strikes, values)
@@ -27,16 +26,42 @@ defmodule Yap.Calculations.Combat.Output do
     copies = if damage.vortex, do: intercepted * damage.vortex.copies, else: 0
 
     measured = is_number(damage.hit)
-    {hits, copied} = direct(strikes, damage)
+    breaks = ArmourBreak.timeline(damage[:breaker], strikes)
+    {hits, copied} = direct(strikes, damage, breaks)
 
     detonations = for {at, amount} <- bursts, amount > 0, do: {at, amount}
 
-    dots = if poison, do: poison.periods, else: []
-    player = hits ++ copied ++ detonations ++ blade_hits
-    priced = measured or (attack.use? and not is_nil(damage.decay))
-    buckets = if priced, do: buckets(player, dots)
-    total = if priced, do: Enum.sum(buckets)
-    allies = allies(attack, values, strikes)
+    ailment = if poison, do: Sources.periods(:poison, "Ordinary poison", poison.periods)
+
+    sources =
+      [
+        if(measured, do: Sources.hits(:direct, "Direct hits", hits)),
+        if(measured && damage.vortex, do: Sources.hits(:copies, "Blazing Vortex copies", copied)),
+        if(attack.use? && damage.decay, do: Sources.hits(:wrath, "Dreamer’s Wrath", detonations)),
+        if(blade_hits != [], do: Sources.hits(:blades, "Blade Vortex", blade_hits)),
+        if(poison && poison.bursts != [], do: Sources.hits(:virulent, "Virulent Burst", poison.bursts)),
+        ailment
+      ]
+      |> Enum.reject(&is_nil/1)
+
+    player = Sources.combine(sources)
+
+    include_allies =
+      attack.mode in [:full, :refresh] or
+        (values[:goal] == "combined" and attack.mechanic in [:thunder, :decay, :vortex])
+
+    formation =
+      if scope == :setup and include_allies and attack[:roster] not in [nil, []] do
+        Allies.run(Allies.prepare(attack.ctx, attack.roster, values), nil, breaks)
+      end
+
+    allies = if scope == :setup and include_allies, do: allies(attack, values, strikes, formation), else: []
+
+    breakdown =
+      if scope == :setup do
+        Sources.breakdown(sources, formation, for(a <- allies, a.source, do: a.source))
+      end
+
     attacks = length(strikes)
     charged = for %{charged: true} = action <- strikes, do: action.at
 
@@ -49,8 +74,14 @@ defmodule Yap.Calculations.Combat.Output do
 
     %{
       direct: if(measured, do: sum(hits)),
-      ordinary: if(poison, do: integral(dots, 0, @window)),
-      poison: poison && Map.delete(poison, :periods),
+      ordinary: ailment && ailment.total,
+      virulent: if(poison && poison.bursts != [], do: sum(poison.bursts)),
+      poison:
+        poison &&
+          poison
+          |> Map.drop([:periods, :bursts, :burst_periods])
+          |> Map.put(:triggered, length(poison.bursts))
+          |> Map.put(:burst_poison, Sources.periods(:burst_poison, "Poison from burst", poison.burst_periods).total),
       bursts: length(detonations),
       detonated: sum(detonations),
       peak_decay: peak,
@@ -72,20 +103,34 @@ defmodule Yap.Calculations.Combat.Output do
       first_charged: List.first(charged),
       charges: Enum.count(strikes, & &1[:gained]),
       slams: Enum.count(strikes, &(&1[:phase] == 5)),
-      buckets: buckets,
-      total: total,
-      opening: if(priced, do: hd(buckets)),
-      sustain: if(priced, do: total * 1000 / @window),
+      sources: sources,
+      breaks: if(scope == :player, do: breaks, else: []),
+      armour_broken: breaks != [],
+      breakdown: breakdown,
+      buckets: player && player.buckets,
+      total: player && player.total,
+      opening: player && player.opening,
+      sustain: player && player.sustain,
       measured: measured,
       allies: allies
     }
   end
 
-  defp direct(_, %{hit: nil}), do: {[], []}
+  defp direct(_, %{hit: nil}, _), do: {[], []}
 
-  defp direct(strikes, %{thunder: %{}}), do: {Enum.map(strikes, &{&1.at, &1.amount}), []}
+  defp direct(strikes, %{breaker: %{parts: {_, _}} = model}, breaks) do
+    hits =
+      for %{at: at} <- strikes do
+        armour = ArmourBreak.at(breaks, at, model.armour)
+        {at, ArmourBreak.hit(model, armour)}
+      end
 
-  defp direct(strikes, damage) do
+    {hits, []}
+  end
+
+  defp direct(strikes, %{thunder: %{}}, _), do: {Enum.map(strikes, &{&1.at, &1.amount}), []}
+
+  defp direct(strikes, damage, _) do
     hits = for a <- strikes, a.kind == :attack, do: {a.at, damage.hit * damage.contacts}
     {hits, copies(strikes, damage.hit, damage.vortex)}
   end
@@ -133,35 +178,23 @@ defmodule Yap.Calculations.Combat.Output do
     {Enum.reverse(bursts), peak}
   end
 
-  defp buckets(hits, periods) do
-    # A hit at the exact boundary belongs to the interval just completed.
-    # Accumulate once, preserving the original order of floating point adds.
-    damage =
-      for {at, n} <- hits, at > 0 and at <= @window, reduce: :erlang.make_tuple(div(@window, @bucket), 0) do
-        totals ->
-          index = div(at - 1, @bucket)
-          put_elem(totals, index, elem(totals, index) + n)
+  defp allies(attack, values, strikes, formation) do
+    # A measured rate can fill in missing damage, but it cannot revive
+    # a disabled actor or pay a reservation.
+    eligible =
+      case formation do
+        nil -> attack.allies
+        %{budget: %{blocked: true}} -> []
+        %{actors: actors} -> attack.allies -- for actor <- actors, not actor.observable, do: actor.name
       end
 
-    for {amount, index} <- Enum.with_index(Tuple.to_list(damage)) do
-      start = index * @bucket
-      amount + integral(periods, start, start + @bucket)
-    end
-  end
-
-  defp integral(periods, start, finish) do
-    Enum.sum(
-      for {from, to, rate} <- periods,
-          do: rate * max(0, min(finish, to) - max(start, from)) / 1000
-    )
-  end
-
-  defp allies(%{mode: mode}, _, _) when mode not in [:full, :refresh], do: []
-
-  defp allies(attack, values, strikes) do
     companions =
-      if attack.allies != [] do
-        [actor(Enum.join(attack.allies, ", "), values.uptime, values.ally, nil)]
+      if eligible != [] do
+        [
+          actor(:observed, Enum.join(eligible, ", "), values.uptime, values.ally, nil, [
+            {0, values.uptime * 1000, values.ally}
+          ])
+        ]
       else
         []
       end
@@ -175,21 +208,23 @@ defmodule Yap.Calculations.Combat.Output do
 
         # A new trigger can refresh the active interval. Never count the
         # same second twice when pricing a single observed ally rate.
-        {ms, _, _, count} =
-          Enum.reduce(strikes, {0, 0, 0, 0}, fn
-            %{at: at}, {total, ready, until, n} when at >= ready and at < @window ->
+        {periods, _, _, count} =
+          Enum.reduce(strikes, {[], 0, 0, 0}, fn
+            %{at: at}, {periods, ready, until, n} when at >= ready and at < @window ->
               expires = min(@window, at + timer.duration_ms)
-              {total + expires - max(at, until), at + timer.cooldown_ms, expires, n + 1}
+              {[{max(at, until), expires, values.clone} | periods], at + timer.cooldown_ms, expires, n + 1}
 
             _, acc ->
               acc
           end)
 
-        companions ++ [actor("Mirage · #{clone.attack}", ms / 1000, values.clone, count)]
+        ms = Enum.sum_by(periods, fn {from, to, _} -> to - from end)
+        companions ++ [actor(:mirage, "Mirage · #{clone.attack}", ms / 1000, values.clone, count, periods)]
     end
   end
 
-  defp actor(label, seconds, rate, count) do
-    %{label: label, seconds: seconds, triggers: count, total: if(rate > 0, do: seconds * rate)}
+  defp actor(key, label, seconds, rate, count, periods) do
+    source = if rate > 0, do: Sources.periods(key, label <> " · observed", periods)
+    %{label: label, seconds: seconds, triggers: count, total: if(rate > 0, do: seconds * rate), source: source}
   end
 end

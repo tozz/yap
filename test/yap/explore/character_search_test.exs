@@ -161,7 +161,19 @@ defmodule Yap.Explore.CharacterSearchTest do
           assert final_score == initial_score
           refute Map.has_key?(progress.changes, best.plan["id"])
         else
-          assert final_score < initial_score
+          case progress.exchanges[best.plan["id"]] do
+            %{kind: :changed} ->
+              assert Fight.preserves?(first.encounter, best.encounter)
+              assert Fight.quality(best.encounter) > Fight.quality(first.encounter) or final_score < initial_score
+
+              assert Enum.all?(first.encounter.fight.defences, fn {key, amount} ->
+                       best.encounter.fight.defences[key] >= amount
+                     end)
+
+            _ ->
+              assert final_score < initial_score
+          end
+
           assert progress.changes[best.plan["id"]] == Routing.priority_changes(before, after_search.best)
           assert progress.changes[best.plan["id"]] != []
         end
@@ -318,6 +330,7 @@ defmodule Yap.Explore.CharacterSearchTest do
       | ascendancy: "Druid1",
         style: "summons",
         skills: ["SkillGemTameBeast"],
+        weights: %{armour_percent: 5},
         level: 36,
         campaign: 8,
         ascendancy_points: 2
@@ -332,11 +345,12 @@ defmodule Yap.Explore.CharacterSearchTest do
     assert {:ok, %{choices: choices}} = CharacterPlan.search(scope, draft, :latest, 56, report)
     assert_received {^key, before, %{choices: initial}}
     {progress, %{choices: ^choices}} = latest(key)
-    # A two-companion interaction can rank ahead of this solo tree.
-    # Follow the same proposal from the start of cluster replacement.
-    assert first = Enum.find(initial, &(&1.direction.skills == ["SkillGemTameBeast"]))
-    assert best = Enum.find(choices, &(&1.plan["id"] == first.plan["id"]))
-    assert best.direction == first.direction
+    # A swap that scores better by giving up Life, Armour or Energy
+    # Shield is no longer an improvement. Check every retained version.
+    pairs = refinements(initial, choices)
+    assert {first, best} = Enum.find(pairs, fn {a, b} -> a.plan["allocated"] != b.plan["allocated"] end)
+    assert Enum.any?(best.plan["skills"], &(&1["id"] == "SkillGemTameBeast"))
+    assert best.goal.weights.armour_percent == 5
     assert progress.improved > before.improved
     assert progress.failures == 0
     assert first.goal == best.goal
@@ -411,7 +425,7 @@ defmodule Yap.Explore.CharacterSearchTest do
   test "a rechecked Life total does not veto an otherwise better Blood Mage route" do
     scope = user_scope_fixture()
     {:ok, base} = Draft.open(scope, "Witch")
-    draft = %{base | ascendancy: "Witch2", style: "caster", weapon: "wand", skills: ["SkillGemBoneCage"], level: 30}
+    draft = %{base | ascendancy: "Witch2", style: "caster", weapon: "wand", skills: ["SkillGemBoneCage"], level: 35}
     key = make_ref()
 
     report = fn progress, results ->
@@ -421,6 +435,7 @@ defmodule Yap.Explore.CharacterSearchTest do
     assert {:ok, result} = CharacterPlan.search(scope, draft, :latest, 8, report)
     assert_receive {^key, initial}
     assert {first, best} = Enum.find(refinements(initial, result.choices), fn {a, b} -> a.payments != b.payments end)
+    assert best.encounter.fight.defences.life > first.encounter.fight.defences.life
     assert first.warnings -- first.payments == best.warnings -- best.payments
     assert best.plan["notes"] =~ hd(best.payments)
     assert {:ok, _} = CharacterPlan.save(scope, draft, best, "Refined Blood Mage")

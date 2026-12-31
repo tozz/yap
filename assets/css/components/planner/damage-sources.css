@@ -1,0 +1,74 @@
+@layer components {
+  @scope (.damage-sources) {
+    @layer defaults {
+      :scope {
+        min-width: 0;
+        font-variant-numeric: tabular-nums;
+        line-height: 1.4;
+        overflow-wrap: anywhere;
+      }
+    }
+
+    @layer elements {
+      summary {
+        padding-block: 0.5rem;
+        font-weight: var(--font-weight-semibold);
+        color: var(--color-primary);
+        cursor: pointer;
+
+        span:not([data-game-tip]) {
+          color: var(--color-stat-value);
+        }
+      }
+
+      p {
+        margin-block: 0.25rem 0.5rem;
+        color: var(--color-text-muted);
+      }
+
+      strong,
+      .limit {
+        color: var(--color-text);
+      }
+
+      table {
+        width: 100%;
+        margin-block: 0.5rem;
+        table-layout: fixed;
+        border-collapse: collapse;
+      }
+
+      th,
+      td {
+        padding: 0.375rem 0.25rem;
+        text-align: end;
+        border-bottom: 1px solid var(--color-border);
+      }
+
+      tbody th {
+        font-weight: normal;
+      }
+
+      th:first-child {
+        width: 34%;
+        padding-inline-start: 0;
+        text-align: start;
+      }
+
+      thead {
+        color: var(--color-primary);
+      }
+
+      tfoot {
+        color: var(--color-stat-value);
+      }
+    }
+
+    @layer states {
+      summary:is(:hover, :focus-visible) {
+        color: var(--color-primary-hover);
+        background-color: var(--color-primary-soft);
+      }
+    }
+  }
+}

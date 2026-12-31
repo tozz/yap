@@ -108,8 +108,15 @@ defmodule Yap.Explore.Upgrades do
   def equip(inputs, swaps) do
     Map.new(inputs, fn {set, input} ->
       slots = Equipment.slots(set)
-      items = for swap <- swaps, swap.slot in slots, into: input.equipment.items, do: {swap.slot, swap.resolved}
-      {set, put_in(input.equipment.items, items)}
+
+      equipped =
+        for swap <- swaps, swap.slot in slots, reduce: input.equipment do
+          acc ->
+            instances = Map.put(acc[:instances] || %{}, swap.slot, swap[:instance] || :hypothetical)
+            acc |> put_in([:items, swap.slot], swap.resolved) |> Map.put(:instances, instances)
+        end
+
+      {set, Calculations.with_grants(%{input | equipment: equipped})}
     end)
   end
 

@@ -163,7 +163,12 @@ defmodule YapWeb.ExploreLive.Improve do
     equipment = Enum.find_value(equipment_options(), fn {_, key} -> if to_string(key) == selection, do: key end)
 
     if key not in [nil, :weighted] and refunds in 0..Respec.max_refunds() and not is_nil(equipment) do
-      supports = key == :combat and fields["supports"] == "true"
+      supports =
+        case {key, fields["supports"]} do
+          {:combat, "true"} -> true
+          {:combat, "refit"} -> :refit
+          _ -> false
+        end
 
       {:ok,
        %{primary: key, refunds: refunds, minimum_life: minimum_life(life), equipment: equipment, supports: supports}}
@@ -250,6 +255,7 @@ defmodule YapWeb.ExploreLive.Improve do
   defp blocked(:weapon), do: "A skill would lose its usable weapon or verified damage."
   defp blocked(:grant), do: "A granted skill would be lost."
   defp blocked(:life), do: "Minimum life could not be verified or met."
+  defp blocked(:combat), do: "This set’s saved player and ally damage could no longer be verified."
   defp blocked(:spirit), do: "Spirit would be disabled."
   defp blocked(:unknown), do: "The new value could not be verified."
   defp blocked(outcome), do: "Lost mechanic · " <> Mechanics.label(outcome)
@@ -264,7 +270,13 @@ defmodule YapWeb.ExploreLive.Improve do
 
   defp title(%{kind: :equipment}, _), do: "Owned items only"
   defp title(%{kind: :combined}, _), do: "Owned items + passives"
-  defp title(%{kind: :support, route: route}, _), do: "With " <> route.trial.support.name
+
+  defp title(%{kind: :support, route: route}, _) do
+    case route.trial.support.additions do
+      [one] -> "With " <> one.name
+      [_, _] -> "Two support changes"
+    end
+  end
 
   defp title(%{kind: :upgrade, route: route}, _) do
     new = Enum.find(route.trial.swaps, &is_nil(&1.instance))
@@ -291,10 +303,11 @@ defmodule YapWeb.ExploreLive.Improve do
   defp count(1, name), do: "1 #{name}"
   defp count(n, name), do: "#{n} #{name}s"
 
+  defp part(:without_support, %{route: %{trial: %{support: %{removed: [_ | _]}}}}), do: "Original supports"
   defp part(:without_support, _), do: "Without support"
-  defp part(:support_only, _), do: "Support alone"
-  defp part(:gear, %{kind: :support}), do: "Support and items"
-  defp part(:passives, %{kind: :support}), do: "Support and passives"
+  defp part(:support_only, _), do: "Socket changes only"
+  defp part(:gear, %{kind: :support}), do: "Socket changes and items"
+  defp part(:passives, %{kind: :support}), do: "Socket changes and passives"
   defp part(:gear, _), do: "Items on starting tree"
   defp part(:passives, _), do: "New tree with current items"
 
@@ -308,6 +321,19 @@ defmodule YapWeb.ExploreLive.Improve do
       name <> " only" <> suffix
     end
   end
+
+  defp socket_options(profile) do
+    single = if profile.room, do: [{"Try one open socket", "true"}], else: []
+    [{"Keep existing links", "false"}] ++ single ++ [{"Try up to two changes, including replacements", "refit"}]
+  end
+
+  defp move(:tree), do: "Adjust passives"
+  defp move({:add, _, name}), do: "Link " <> name
+  defp move({:remove, _, name}), do: "Unlink " <> name
+  defp move(slot), do: "Change " <> String.downcase(Results.full_slot_name(slot))
+
+  defp move_tip({_, id, _}, revision), do: GameTips.gem(revision, id)
+  defp move_tip(_, _), do: nil
 
   defp part_value(_, {:blocked, {reason, set}}), do: "Set #{Results.numeral(set)} · " <> blocked(reason)
 
@@ -327,16 +353,29 @@ defmodule YapWeb.ExploreLive.Improve do
   attr :sets, :list, required: true
   attr :title, :string, required: true
 
+  attr :set, :string, required: true
+  attr :allowance, :any, required: true
+  attr :spent, :integer, default: nil
+
   defp companions(assigns) do
     ~H"""
-    <div :if={Enum.any?(@sets, & &1.companions)}>
+    <div :if={@allowance || Enum.any?(@sets, & &1.companions)} id="improve-companions">
       <strong>{@title}</strong>
-      <p :for={row <- @sets} :if={row.companions} class="hint">
-        Set {Results.numeral(row.set)} · Allows {if row.companions == :distinct,
-          do: "one companion of each type",
-          else: "two different companion types"}. {Experiment.spirit(row.spirit)}.
+      <p :for={row <- @sets} :if={row.companions || (@allowance && row.set == @set)} class="hint">
+        Set {Results.numeral(row.set)}
+        <span :if={row.companions}>
+          · Allows {if row.companions == :distinct, do: "one companion of each type", else: "two different companion types"}
+        </span>
+        <%= if @allowance && row.set == @set do %>
+          <%= if @spent do %>
+            · {@spent} of {@allowance} Spirit reserved in the replay
+          <% else %>
+            · {@allowance} available Spirit in saved Combat
+          <% end %>
+        <% else %>
+          · {Experiment.spirit(row.spirit)} · Reservations unverified
+        <% end %>
       </p>
-      <p class="hint">Final reservation costs are unverified.</p>
     </div>
     """
   end

@@ -116,6 +116,7 @@
     --control-radius: 0.375rem;
     --panel-radius: 0.5rem;
     --bar-height: 3.75rem;
+    --workspace-width: 120rem;
     --inspector-width: clamp(20rem, 22.25vw, 24rem);
     --map-inset: 1.25rem;
     --duration-feedback: 120ms;

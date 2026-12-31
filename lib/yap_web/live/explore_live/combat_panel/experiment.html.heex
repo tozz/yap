@@ -40,7 +40,11 @@
         id={"#{@id}-group-#{group}"}
         phx-mounted={JS.ignore_attributes("open")}
       >
-        <summary>{name}</summary>
+        <summary>{GameTips.inline(name, @source_tips)}</summary>
+        <p :if={group == :formation} class="muted">
+          Enter each member’s average base Physical hit and interval before bonuses. Added damage uses the effectiveness you enter.
+          Leave the party rate at zero in Ally observations.
+        </p>
         <fieldset disabled={@job != nil} id={"#{@id}-fields-#{group}-#{@nonce}"}>
           <.assumption :for={f <- @fields[group]} field={f} pending={@pending} id={@id} />
         </fieldset>
@@ -98,6 +102,7 @@
           <.rotation
             :for={row <- @report.recommendations}
             row={row}
+            references={@source_tips}
             id={@id}
             nonce={@nonce}
             target={@myself}
@@ -116,11 +121,11 @@
       >
         {if @dirty, do: "Choose Compare to apply your changes.", else: @report.summary}
       </p>
-      <p :for={note <- Enum.take(@report.notes, 1)} class="context">{note}</p>
-      <p :for={line <- @shared_issues} class="caution">{line}</p>
+      <p :for={note <- Enum.take(@report.notes, 1)} class="context">{GameTips.inline(note, @source_tips)}</p>
+      <p :for={line <- @shared_issues} class="caution">{GameTips.inline(line, @source_tips)}</p>
       <div class="pair">
         <article :for={s <- @sides}>
-          <h3>{s.title}</h3>
+          <h3>{GameTips.inline(s.title, @source_tips)}</h3>
           <p :if={s.skill}>
             <strong data-game-tip={GameTips.gem(@gem_revision, s.skill)}>{s.skill}</strong>{if s.level,
               do: " · Rank #{s.level}"}
@@ -128,19 +133,19 @@
           <p :if={s.links != []} class="links"><GameTips.names names={s.links} revision={@gem_revision} /></p>
           <p class="muted">{s.set} · {s.weapon || "No active weapon"}</p>
           <p :for={item <- s.items} class="muted">{item}</p>
-          <p :if={s.rotation}>{s.rotation}</p>
+          <p :if={s.rotation}>{GameTips.inline(s.rotation, @source_tips)}</p>
           <p :if={s.model == :observed} class="muted">Uses your observed hit.</p>
           <p :if={!s.output.measured && s.output.total} class="caution">
             {if s.output.blade_damage, do: "Excludes unmeasured attack hits", else: "Explosion damage only"}
           </p>
-          <p :for={line <- s.issues -- @shared_issues} class="caution">{line}</p>
+          <p :for={line <- s.issues -- @shared_issues} class="caution">{GameTips.inline(line, @source_tips)}</p>
         </article>
       </div>
       <table :for={{title, rows} <- @rows} :if={rows != []}>
         <thead>
           <tr>
             <th scope="col">{title}</th>
-            <th :for={s <- @sides} scope="col">{s.title}</th>
+            <th :for={s <- @sides} scope="col">{GameTips.inline(s.title, @source_tips)}</th>
           </tr>
         </thead>
         <tbody>
@@ -149,7 +154,7 @@
             data-measure={key}
             data-goal={to_string(Atom.to_string(key) == @report.goal)}
           >
-            <th scope="row">{label}</th>
+            <th scope="row">{GameTips.inline(label, @source_tips)}</th>
             <td :for={cell <- cells}>{display(cell)}</td>
           </tr>
           <tr :if={title == "Player damage" && Enum.any?(@sides, & &1.output.buckets)}>
@@ -166,18 +171,27 @@
           </tr>
         </tbody>
       </table>
-      <section :if={Enum.any?(@sides, &(&1.output.allies != []))}>
+      <DamageSources.report
+        :for={{s, index} <- Enum.with_index(@sides)}
+        :if={s.output.breakdown}
+        data={s.output.breakdown}
+        poison={s.output.poison}
+        id={"#{@id}-sources-#{index}"}
+        label={s.title <> " · damage by source"}
+        references={@source_tips}
+      />
+      <section :if={Enum.any?(@sides, &(ally_notes(&1) != []))}>
         <h3>Allies</h3>
         <div class="pair">
           <div :for={s <- @sides}>
-            <strong>{s.title}</strong>
-            <p :if={s.output.allies == []} class="muted">No ally included</p>
-            <div :for={actor <- s.output.allies}>
+            <strong>{GameTips.inline(s.title, @source_tips)}</strong>
+            <p :if={ally_notes(s) == []} class="muted">No observed rate</p>
+            <div :for={actor <- ally_notes(s)}>
               <p>
-                <span data-game-tip={GameTips.gem(@gem_revision, String.replace_prefix(actor.label, "Squire · ", ""))}>{actor.label}</span>
-                · {number(actor.seconds)} s{if actor.triggers, do: " · #{actor.triggers} triggers"}
+                {GameTips.inline(actor.label, @source_tips)} · {number(actor.seconds)} s
+                <span :if={actor.triggers}> · {ngettext("1 trigger", "%{count} triggers", actor.triggers)}</span>
               </p>
-              <p :if={actor.total}>{display(actor.total)} damage</p>
+              <p :if={actor.total}>Observed · {display(actor.total)} damage</p>
               <p :if={!actor.total} class="muted">Unmeasured. Enter a rate in Ally observations.</p>
             </div>
           </div>
@@ -188,7 +202,7 @@
         <p :if={Enum.any?(@sides, & &1.skill)}>
           Damage assumes connected non-critical hits on one enemy.
           <%= if Enum.any?(@sides, & &1.weapon_interval) do %>
-            For Falling Thunder, enter the weapon’s base interval. YAP applies skill and character speed separately.
+            For {GameTips.inline("Falling Thunder", @source_tips)}, enter the weapon’s base interval. YAP applies skill and character speed separately.
           <% else %>
             Enter the time per attack after speed modifiers.
           <% end %>
@@ -197,7 +211,7 @@
         <p>
           The maximum hit starts with full resources. Repeated hits all land. Evasion is shown separately for a nearby attack. No block, deflection or flasks.
         </p>
-        <p :for={note <- Enum.drop(@report.notes, 1)}>{note}</p>
+        <p :for={note <- Enum.drop(@report.notes, 1)}>{GameTips.inline(note, @source_tips)}</p>
       </section>
     </div>
   </div>

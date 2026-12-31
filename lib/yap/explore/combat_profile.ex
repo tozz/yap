@@ -44,7 +44,8 @@ defmodule Yap.Explore.CombatProfile do
 
   defp validated(_, _, _, _, :forget), do: {:ok, nil}
 
-  defp validated(ws, at, set, state, params) when is_map(params) and map_size(params) <= 64 do
+  @max_fields Yap.Calculations.Combat.Settings.max_fields()
+  defp validated(ws, at, set, state, params) when is_map(params) and map_size(params) <= @max_fields do
     with true <- Map.get(params, "against", "rotation") == "rotation" or {:error, :invalid},
          {:ok, report} <- Combat.run(ws, at, set, :equipped, Map.delete(params, "recommend")) do
       inputs = Combat.inputs(report)
@@ -58,8 +59,7 @@ defmodule Yap.Explore.CombatProfile do
   defp key(_, state, set), do: hash(selection(state)) <> "/" <> set
 
   defp source(ws, state, set, inputs) do
-    equipped = Explore.equipment(ws, set)
-    identities = Map.take(ws.slots, Map.keys(equipped.items))
+    {identities, equipped} = Map.pop!(Explore.equipment(ws, set), :instances)
 
     setup =
       {Map.take(ws.plan, ~w(revision gem_revision class)), ws.revision, selection(state), set, equipped, identities,

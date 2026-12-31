@@ -18,7 +18,17 @@ The first trees appear as soon as they pass the character checks. Inspecting a p
 
 When YAP can price an attack, open **Compare passive paths** to see how a branch pays for its travel. Check the first three seconds, the 30-second average, time spent waiting for Mana and known defences. For example, a [Falling Thunder Titan](explore-mechanics.md#comparing-passive-branches) can get more charged hits by reducing costs, even if the opening hits become weaker. To plan around a different Mana supply, change **Combat resources** in the draft and search again.
 
-Under **Compare versions**, choose another version and open **Changes from…** to see how it differs from the first. Two versions can wear the same required unique. For example, **Standard** can keep the original tree priorities while the **Blackbraid** version gives Armour more weight.
+**Combat resources** also accepts available Spirit, the displayed cost of a captured beast and enemy armour. An empty Spirit field uses the planner’s estimate. Enter 0 to model no available Spirit. A beast cost of 0 means you still need to check the price. With an unknown cost, YAP can explain the setup but cannot use its damage to choose a winner.
+
+The search revisits whole builds. If you have different copies of a weapon, the planner can try them before choosing the first damage clusters. It then tests other support groups, items and connected Ascendancy branches and revisits the tree with promising combinations. Even when pins leave no room to move a passive, the search can still compare supports and equipment. Check **What improved this build?** to see how the first build and selected result performed in four 30-second replays. The report lists only the changed sockets, purchases and items. A result without a verified gain keeps its existing setup.
+
+If a proposed curse consumes too much Mana to start the fight, YAP first tries cheaper supports. If the curse still prevents every attack, YAP can try the same build without that optional opener. The comparison explains the change and reports how many attacks became possible. Required skills stay in the plan.
+
+For a new Poison Assassin, an eligible target dagger can supply its unmodified Physical range and base attack interval. The estimate uses the minimum attack speed roll on target equipment and excludes conditional Ambush armour breaks. These assumptions stay in the preview. Owned gear uses your actual entries. Check the displayed ranges and attack time in Combat once the character has the weapon.
+
+Under **Compare versions**, choose another version and open **Changes from…** to see how it differs from the first. When allies contribute, **Damage subtotal** includes the sources measured on both versions. **Player damage** isolates your contribution. A change to an option on the same Ascendancy node shows both choices.
+
+Two versions can wear the same required unique. For example, **Standard** can keep the original tree priorities while the **Blackbraid** version gives Armour more weight.
 
 - **Use results so far** stops the calculation and opens the verified results. Review the build before deciding whether to save. An SSF direction that needs an unowned drop stays preview-only.
 - **Cancel search** discards the results and keeps the draft open. **Change plan** returns to editing after the search finishes.
@@ -93,7 +103,7 @@ The preview uses proposed gear and any matching owned copies you included. Savin
 
 For each direction the solver tries different branches, then compares sets of clusters sharing travel. Short trees can move straight to cluster comparisons once the local options run out. The [cluster calculation](../lib/yap/calculations/cluster_budget.ex) finds the highest-scoring combination among the paths under consideration. Other paths through the passive tree can still be better. Periodically YAP keeps a sample of valuable nodes, adds new destinations and rebuilds the connections from the class start. This lets several clusters change together.
 
-Each replacement keeps the skills, equipment and Ascendancy purchases and must pass the character checks again. Ordinarily it must improve the weighted priorities. For a supported attack on one set, a better replay can outweigh a lower score on automatically suggested priorities. It must preserve the weighted score of your explicit choices, the passive point spend and the measured defences. The tree check counter includes repeat evaluations in different passes.
+Each replacement keeps the skills, equipment and Ascendancy purchases and must pass the character checks again. Ordinarily it must improve the weighted priorities. For a supported attack on one set, a better replay can outweigh a lower score on automatically suggested priorities. It must preserve the weighted score of your explicit choices, the passive point spend and the measured defences. When a spell costs Life, YAP protects the lowest Life reached during the fight even if the spell’s damage is unknown. The tree check counter includes repeat evaluations in different passes.
 
 - **Poison Assassin** can stack ordinary poison, plan around Plaguefinger and elemental hits, or convert to Necrotic Poison. Conversion is conditional. Plaguefinger changes damage eligibility. It does not add elemental damage to a weapon.
 - **Spirit Walker** can plan two types with Trusted Kinship or three with Sylvan’s Effigy. Type permission is distinct from reservation and from the number of creatures summoned. Tame Beast can have an unknown cost. An optional Ascendancy purchase must give way to a requested path.
@@ -115,7 +125,7 @@ Ordinary supports can change too. Against packs on 1.0.1, Siege Ballista with th
 
 Choosing a weapon can change both the curse and the supports. For example, a dagger with only fire damage needs a way to make that damage count toward poison before YAP will choose poison supports. An effect such as Plaguefinger can make that possible. A support that favours fire at the expense of cold or lightning also needs a suitable damage mix.
 
-Required links come first. The planner checks the other sockets for useful effects on that skill, including how the group changes its cost. A curse or a persistent buff can have fewer useful options than an attack. YAP skips optional supports that reserve extra Spirit and leaves sockets open when it cannot justify another link. Check your actual unlocks, gem attributes, Spirit and ability to sustain the cost in game. The ranking cannot predict total damage.
+Required links come first. The planner checks the other sockets for useful effects on that skill, including how the group changes its cost. A curse or a persistent buff can have fewer useful options than an attack. YAP skips optional supports that reserve extra Spirit and leaves sockets open when it cannot justify another link. Check your actual unlocks, gem attributes, Spirit and ability to sustain the cost in game. The comparison covers only the sources described in [Damage by source](explore-combat.md).
 
 ## Plan progression
 

@@ -39,6 +39,8 @@ defmodule Yap.Calculations.Mechanics.SupportStats do
            dodge_reload: {"crossbow_load_x_bolts_on_dodge", :add, :dodge_roll},
            minion_immunity: {"minions_cannot_be_damaged", :prevent, :damage_taken},
            harmless_minions: {"minions_deal_no_damage", :prevent, :damage_dealt},
+           feeding_frenzy: {"feeding_frenzy_minion_damage_+%_final", :multiply, :minion_hit},
+           meat_shield: {"support_meat_shield_minion_damage_+%_final", :multiply, :minion_hit},
            longer: {"support_more_duration_skill_effect_duration_+%_final", :multiply, :skill_duration},
            shorter: {"support_reduced_duration_skill_effect_duration_+%_final", :multiply, :skill_duration},
            limit_duration: {"support_limit_skill_effect_duration_+%_final", :multiply, :skill_duration},
@@ -114,6 +116,21 @@ defmodule Yap.Calculations.Mechanics.SupportStats do
   end
 
   def separate_from_hit?(_), do: false
+
+  # Encounter readers that price an entire support need every stat on
+  # its single primary and cannot ignore secondary effects or rank changes.
+  def constant_effect?([%{"id" => id, "stat_sets" => [%{"id" => id} = set]} = main], accepted) do
+    stats = Values.constants(main)
+
+    map_size(stats) > 0 and length(set["static"]["stats"]) == map_size(stats) and
+      Map.keys(stats) -- accepted == [] and
+      main["support_gem"]["added_types"] in [nil, []] and
+      main["support_gem"]["added_minion_types"] in [nil, []] and
+      Enum.all?(main["per_level"], fn {_, rank} -> Map.delete(rank, "cost_multiplier") == %{} end) and
+      Enum.all?(set["per_level"], fn {_, rank} -> rank == %{} end)
+  end
+
+  def constant_effect?(_, _), do: false
 
   def timer(%{"static" => %{"cooldown" => ms, "stored_uses" => stock}} = effect)
       when is_integer(ms) and ms > 0 and is_integer(stock) and stock > 0 do
@@ -199,7 +216,7 @@ defmodule Yap.Calculations.Mechanics.SupportStats do
   def effects(_, _, _), do: []
 
   defp owner(:remnant_to_allies), do: :allies
-  defp owner(field) when field in [:minion_immunity, :harmless_minions], do: :minion
+  defp owner(field) when field in [:minion_immunity, :harmless_minions, :feeding_frenzy, :meat_shield], do: :minion
   defp owner(_), do: :player
 
   defp compatible?(gem, link) do

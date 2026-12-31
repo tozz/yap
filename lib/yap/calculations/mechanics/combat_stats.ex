@@ -86,6 +86,24 @@ defmodule Yap.Calculations.Mechanics.CombatStats do
     duplicate_pickup: {"created_remnants_have_%_chance_to_duplicate_pick_up_results", :chance, :remnant_pickup},
     darkguard_stacks: {"darkness_remnants_you_create_grant_X_darkguard_stacks", :add, :darkness_remnant},
     companion_strength: {"companions_gain_your_strength", :transfer, :player_strength},
+    skeleton_buffs: {"ascendancy_lich_skeletons_are_buffs_instead_of_minions", :permission, :skeletons},
+    buff_reservation: {"tactician_spirit_reservation_+%_final_for_permanent_buffs", :more, :persistent_buff},
+    armour_break_duration: {"armour_break_and_sundered_armour_duration_+%", :increase, :armour_break},
+    damage_fully_broken: {"damage_+%_against_enemies_with_fully_broken_armour", :increase, :fully_broken_armour},
+    share_companion_damage:
+      {"companion_damage_increases_and_reductions_also_affects_you", :permission, :companion_damage},
+    minion_physical: {"minion_physical_damage_+%", :increase, :minion_physical},
+    minion_physical_as_chaos: {"minions_deal_%_of_physical_damage_as_additional_chaos_damage", :gain, :minion_attack},
+    minion_elemental_as_chaos: {"minion_non_skill_base_elemental_damage_%_to_gain_as_chaos", :gain, :minion_attack},
+    companion_extra_cold: {"companion_%_damage_as_cold", :gain, :companion_attack},
+    companion_extra_chaos: {"companion_%_damage_as_chaos", :gain, :companion_attack},
+    armour_break_amount: {"armour_break_amount_+%", :increase, :armour_break},
+    companion_speed: {"companion_attack_speed_+%", :increase, :companion_attack},
+    minion_speed: {"minion_attack_and_cast_speed_+%", :increase, :minion_attack},
+    minion_attack_speed: {"minion_attack_speed_+%", :increase, :minion_attack},
+    minion_efficiency: {"reservation_efficiency_+%_of_minion_skills", :increase, :minion_skill},
+    non_minion_efficiency: {"reservation_efficiency_+%_of_non_minion_skills", :increase, :non_minion_skill},
+    meta_efficiency: {"reservation_efficiency_+%_of_meta_skills", :increase, :meta_skill},
     red_support_life: {"maximum_life_+%_if_10_red_supports_socketed", :increase, :ten_red_supports},
     blue_support_mana: {"maximum_mana_+%_if_10_blue_supports_socketed", :increase, :ten_blue_supports},
     green_support_speed: {"movement_speed_+%_if_10_green_supports_socketed", :increase, :ten_green_supports}
@@ -99,7 +117,7 @@ defmodule Yap.Calculations.Mechanics.CombatStats do
   # as Life is tracked separately to avoid mistaking it for efficiency.
   @priced ~w(quarterstaff_speed two_handed_damage two_handed_melee_damage charge_duration
     power_duration quarterstaff_charges power_mana mana_cost_efficiency attack_cost_efficiency
-    cost_efficiency mana_cost_reduction)a
+    cost_efficiency mana_cost_reduction companion_speed minion_speed minion_attack_speed)a
   @replay for field <- [:cost_as_life | @priced], into: %{}, do: {elem(Map.fetch!(@fields, field), 0), field}
 
   def replay_field(id), do: @replay[id]
@@ -142,7 +160,7 @@ defmodule Yap.Calculations.Mechanics.CombatStats do
       name: node.name,
       effect: node.id,
       category: :combat_stat,
-      owner: if(stat == :companion_strength, do: :companion, else: :player),
+      owner: owner(stat),
       subject: stat,
       operation: operation,
       modifies: %{stat => amount(stat, n)},
@@ -150,4 +168,19 @@ defmodule Yap.Calculations.Mechanics.CombatStats do
       capabilities: Yap.Calculations.Mechanics.Uses.capabilities(true, optional and stat in @priced and n > 0, true)
     }
   end
+
+  defp owner(stat) when stat in [:companion_strength, :companion_speed, :companion_extra_cold, :companion_extra_chaos],
+    do: :companion
+
+  defp owner(stat)
+       when stat in [
+              :minion_speed,
+              :minion_attack_speed,
+              :minion_physical,
+              :minion_physical_as_chaos,
+              :minion_elemental_as_chaos
+            ],
+       do: :minion
+
+  defp owner(_), do: :player
 end

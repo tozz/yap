@@ -6,6 +6,7 @@ defmodule Yap.Calculations.Interactions do
   """
 
   alias Yap.Calculations.{Character, Fight}
+  alias Yap.Calculations.Combat.Roster
 
   alias Yap.Calculations.Interactions.{
     Anchor,
@@ -32,8 +33,11 @@ defmodule Yap.Calculations.Interactions do
 
   def project(input, report, rows, gems, opts \\ []) do
     if Character.supported?(input) and Keyword.get(opts, :scenario, :packs) in Keyword.keys(@scenarios) do
+      {input, report, projection} = Yap.Calculations.Fight.Projection.prepare(input, report, opts[:fight])
+
       input
       |> Context.build(report, rows, gems, opts)
+      |> Map.put(:projection, projection)
       |> run(Keyword.get(opts, :params, %{}), opts[:fight])
     end
   end
@@ -74,11 +78,11 @@ defmodule Yap.Calculations.Interactions do
     result && result.fight
   end
 
-  defp project_one(ctx, params, focus) do
+  defp project_one(ctx, params, request) do
     ctx = Remnants.consider(ctx, params)
     ctx = Map.put(ctx, :ground, Ground.find(ctx))
     ctx = Map.put(ctx, :pairs, Pairings.find(ctx))
-    focus = Fight.focus(ctx, focus)
+    focus = Fight.focus(ctx, request)
     modules = Enum.filter(@modules, & &1.applies?(ctx))
 
     if modules != [] or focus != nil do
@@ -97,7 +101,7 @@ defmodule Yap.Calculations.Interactions do
         is_nil(fight) and rotation != [] ->
           # An unpriced sequence must not change the default recovery or
           # expose unused controls on individual interactions.
-          project_one(ctx, params, nil)
+          project_one(ctx, params, fallback(ctx, request, focus))
 
         results != [] or fight != nil or focus != nil ->
           %{
@@ -108,7 +112,7 @@ defmodule Yap.Calculations.Interactions do
             viper_rank: if(Enum.any?(results, &(&1.key == :poison)), do: ctx.viper_rank),
             fields: fields,
             results: results,
-            limits: limits(ctx)
+            limits: limits(ctx, fight)
           }
 
         true ->
@@ -116,6 +120,18 @@ defmodule Yap.Calculations.Interactions do
       end
     end
   end
+
+  # A channel can be outside the model even when the party's attacks
+  # are known. Keep their subtotal separate from a complete replay.
+  defp fallback(ctx, request, %{effect: effect} = focus)
+       when effect == :attack or (request == :equipped and effect != :companions) do
+    if Roster.active(ctx) != [] do
+      name = get_in(ctx.gems, [List.first(focus.skills), "name"])
+      Map.merge(focus, %{effect: :companions, skills: [], unpriced_attack: name})
+    end
+  end
+
+  defp fallback(_, _, _), do: nil
 
   defp observations(fields, params) do
     fields
@@ -143,14 +159,16 @@ defmodule Yap.Calculations.Interactions do
     Enum.reject([critical, kills, ward], &is_nil/1)
   end
 
-  defp limits(ctx) do
+  defp limits(ctx, fight) do
+    budget = get_in(fight, [:reservation])
+
     Enum.reject(
       [
-        spirit(ctx),
-        if(ctx.cost.unknown != [],
+        if(!budget, do: spirit(ctx)),
+        if(!budget && ctx.cost.unknown != [],
           do: "Additional reservations need checking for #{Enum.join(ctx.cost.unknown, ", ")}."
         ),
-        if(ctx.cost.life != [], do: "Life reservation on #{Enum.join(ctx.cost.life, ", ")} is excluded."),
+        if(!budget && ctx.cost.life != [], do: "Life reservation on #{Enum.join(ctx.cost.life, ", ")} is excluded."),
         if(map_size(ctx.report.blocked) > 0, do: "Equipment that fails its requirements cannot supply an effect.")
       ],
       &is_nil/1

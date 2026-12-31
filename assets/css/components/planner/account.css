@@ -1,0 +1,112 @@
+@layer components {
+  @scope (.account-page) {
+    @layer defaults {
+      :scope {
+        position: relative;
+        display: grid;
+        grid-template-columns: minmax(0, 27rem);
+        align-content: center;
+        min-height: calc(100dvh - var(--bar-height) - env(safe-area-inset-top));
+        padding: 2.5rem max(env(safe-area-inset-right), 2rem) max(2.5rem, env(safe-area-inset-bottom))
+          max(env(safe-area-inset-left), 6vw, (100% - 88rem) / 2);
+        background:
+          linear-gradient(90deg, var(--color-wash), var(--color-scrim)),
+          url("/images/yap/mural.webp") center / cover;
+        isolation: isolate;
+        &::before {
+          position: absolute;
+          inset: 0 0 0 auto;
+          z-index: -1;
+          width: min(68%, 100% - 19rem);
+          content: "";
+          background:
+            linear-gradient(0deg, var(--color-map-ground), var(--color-clear) 36%),
+            url("/images/yap/ranger.webp") center 25% / cover;
+          mask-image: linear-gradient(90deg, var(--color-clear), var(--color-text) max(34%, 14rem));
+        }
+      }
+    }
+
+    @layer elements {
+      .panel {
+        display: grid;
+        gap: 1.5rem;
+        min-width: 0;
+        overflow-wrap: anywhere;
+      }
+      .panel:has(.tabs) {
+        align-content: start;
+        min-height: min(28rem, 100dvh - var(--bar-height) - 5rem);
+      }
+      #login_form_magic,
+      #login_form_password {
+        display: grid;
+        gap: 1rem;
+      }
+      .form-element:has(> input[type="hidden"]) {
+        display: none;
+      }
+      header {
+        display: grid;
+        gap: 0.5rem;
+      }
+      h1 {
+        font-size: clamp(2.25rem, 3.5vw, 3rem);
+        line-height: 1.12;
+        text-wrap: balance;
+      }
+      h2 {
+        font-size: 1.375rem;
+      }
+      p {
+        color: var(--color-text-muted);
+      }
+      a {
+        font-weight: 600;
+        color: var(--color-primary);
+        text-underline-offset: 0.2em;
+      }
+      .tab {
+        min-height: 2.75rem;
+        font-size: 1.0625rem;
+      }
+      .mailbox {
+        font-size: 0.9375rem;
+      }
+      #password_form,
+      .devices {
+        padding-top: 1.25rem;
+        border-top: 1px solid var(--color-border-strong);
+      }
+      .devices p {
+        margin-block: 0.375rem 1rem;
+      }
+    }
+
+    @layer variants {
+      :scope.settings {
+        grid-template-columns: minmax(0, 32rem);
+        &::before {
+          width: min(62%, 100% - 25rem);
+        }
+      }
+    }
+
+    @layer states {
+      :scope:has(#method-email[aria-pressed="true"]) #login_form_password,
+      :scope:has(#method-password[aria-pressed="true"]) #login_form_magic {
+        display: none;
+      }
+      a:hover {
+        color: var(--color-primary-hover);
+      }
+      @container planner (width < 64rem) {
+        :scope,
+        :scope.settings {
+          grid-template-columns: minmax(0, 23rem);
+          padding-left: max(2rem, env(safe-area-inset-left));
+        }
+      }
+    }
+  }
+}

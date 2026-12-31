@@ -102,6 +102,15 @@ defmodule Yap.Calculations.FightTest do
     assert last.now == 11_000 and last.pool.life == 1
     assert last.stopped =~ "drain"
     assert last.spent.life == 99
+    assert last.minimum_life == 1
+  end
+
+  test "a linked attack records its lowest Life before recovery during the swing" do
+    attack = %{action(0, 1000) | cost: %{mana: 0, life: 15}}
+    start = Clock.new([side()], %{life_recovery: 10})
+    {last, 2000} = Clock.maintain(start, %{mana: 0, life: 0}, 2000, attack)
+    assert last.actions == 2 and last.pool.life == 90
+    assert last.minimum_life == 80
   end
 
   test "a shared cooldown with fewer stored uses after swapping must clear the excess charges" do
@@ -404,6 +413,43 @@ defmodule Yap.Calculations.FightTest do
     more = options.(full ++ [entry(7, 1, 0, 1)])
     assert [still_first | _] = Candidates.best(%{one: more, two: options.([b])}, 2)
     assert still_first == hd(full).choice
+  end
+
+  test "unpriced rotations and ally hits still protect the character's measured defences" do
+    for metric <- [:rotation, :companions] do
+      base = %{life: 519, armour: 10, evasion: 7, shield: 5}
+      fight = Map.merge(entry(1, 0, 0, 0).choice.encounter.fight, %{metric: metric, defences: base})
+      current = %{fight: fight}
+      refute Fight.quality(current)
+      refute Fight.preserves?(current, nil)
+      assert Fight.preserves?(current, put_in(current.fight.defences.life, 549))
+
+      for {stat, value} <- base do
+        lower = put_in(current.fight.defences[stat], value - 1)
+        refute Fight.preserves?(current, lower)
+      end
+    end
+  end
+
+  test "an unpriced rotation cannot trade the lowest Life balance for another cast" do
+    fight = entry(1, 5, 5, 5).choice.encounter.fight
+    fight = Map.merge(fight, %{metric: :rotation, defences: %{life: 488}})
+    current = put_in(%{fight: fight}, [:fight, :normal, :minimum_life], 31)
+    refute Fight.quality(current)
+
+    stronger = put_in(current.fight.defences.life, 519)
+    extra = put_in(stronger.fight.normal.count, 6)
+    assert Fight.preserves?(current, extra)
+    refute Fight.preserves?(current, put_in(extra.fight.normal.minimum_life, 9))
+    refute Fight.preserves?(current, put_in(extra, [:fight, :other, :conservative, :stopped], "Cannot pay"))
+  end
+
+  test "an additional payoff cannot erase a newly blocked action or lost Life" do
+    start = entry(1, 4, 0, 1).choice.encounter |> put_in([:fight, :normal, :minimum_life], 300)
+    gained = put_in(start.fight.normal.count, 5)
+    assert Fight.preserves?(start, gained)
+    refute Fight.preserves?(start, put_in(gained, [:fight, :normal, :minimum_life], 299))
+    refute Fight.preserves?(start, put_in(gained, [:fight, :normal, :stopped], "Cannot pay"))
   end
 
   test "a measured hit alone cannot satisfy a missing burst or copy" do

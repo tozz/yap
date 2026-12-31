@@ -2,7 +2,7 @@
   @scope (.character-planner) to (.item-rules, .character-preferences, .combat-check, .combat-panel, .build-progression) {
     @layer defaults {
       :scope {
-        width: min(100%, 83rem);
+        width: min(100%, var(--workspace-width));
         padding: 1.5rem max(1.5rem, env(safe-area-inset-right)) 3rem max(1.5rem, env(safe-area-inset-left));
         margin: 0 auto;
         overflow-wrap: anywhere;
@@ -13,7 +13,7 @@
       .draft {
         position: relative;
         display: grid;
-        grid-template-columns: minmax(0, 34rem) minmax(0, 1fr);
+        grid-template-columns: minmax(0, clamp(34rem, 42%, 46rem)) minmax(0, 1fr);
         gap: 2rem;
         align-items: start;
         min-height: calc(100dvh - var(--bar-height) - 4.5rem);
@@ -106,7 +106,7 @@
         color: var(--color-primary-text);
         text-align: start;
       }
-      #passive-comparison table {
+      :is(#passive-comparison, #build-comparison) table {
         width: 100%;
         margin-top: 0.75rem;
         font-variant-numeric: tabular-nums;

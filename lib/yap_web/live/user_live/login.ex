@@ -6,34 +6,63 @@ defmodule YapWeb.UserLive.Login do
   @impl true
   def render(assigns) do
     ~H"""
-    <Layouts.app flash={@flash} current_scope={@current_scope}>
-      <div class="container py-12">
-        <div class="card stack mx-auto max-w-md">
-          <h1>
-            Log in
-            <span :if={@current_scope || @mail_adapter} class="subtitle">
-              <%= if @current_scope do %>
-                You need to reauthenticate to perform sensitive actions on your account.
-              <% else %>
-                Don't have an account? <.link navigate={~p"/users/register"}>Sign up</.link> for an account now.
-              <% end %>
-            </span>
-          </h1>
+    <Layouts.app flash={@flash} current_scope={@current_scope} account>
+      <div class="account-page">
+        <section class="panel" aria-labelledby="account-title">
+          <header>
+            <h1 id="account-title">{if @current_scope, do: "Confirm your identity", else: "Log in"}</h1>
+            <p :if={@current_scope}>You need to reauthenticate to make changes to your account.</p>
+            <p :if={!@current_scope && @mail_adapter}>
+              New to YAP? <.link navigate={~p"/users/register"}>Sign up</.link>
+            </p>
+          </header>
 
           <p :if={!@mail_adapter} id="login-email-unavailable">
             Email login and registration are unavailable. Use your password to log in.
           </p>
-
-          <div :if={@mail_adapter == Swoosh.Adapters.Local} class="alert info">
-            <span class="icon fa-light-circle-info" aria-hidden="true" />
-            <div class="body">
-              <p class="title">You are running the local mail adapter.</p>
-              <p class="message">
-                To see sent emails, visit <.link href="/dev/mailbox">the mailbox page</.link>.
-              </p>
-            </div>
+          <div
+            :if={@mail_adapter}
+            id="login-methods"
+            class="tabs"
+            role="group"
+            aria-label="Login method"
+            phx-hook=".LoginMethods"
+          >
+            <button
+              type="button"
+              class="tab"
+              id="method-email"
+              aria-controls="login_form_magic"
+              aria-pressed={to_string(!@password?)}
+              phx-click={choose("email", "password")}
+            >Email link</button>
+            <button
+              type="button"
+              class="tab"
+              id="method-password"
+              aria-controls="login_form_password"
+              aria-pressed={to_string(@password?)}
+              phx-click={choose("password", "email")}
+            >Password</button>
           </div>
-
+          <script :type={Phoenix.LiveView.ColocatedHook} name=".LoginMethods">
+            export default {
+              mounted() {
+                // Both forms submit independently. Copy even an empty value
+                // before the pressed tab changes, including browser autofill.
+                const email = tab => document.getElementById(tab.getAttribute("aria-controls")).elements["user[email]"];
+                this.switchMethod = event => {
+                  const next = event.target.closest("button[aria-controls]");
+                  const active = this.el.querySelector('[aria-pressed="true"]');
+                  if (next && active && next !== active) email(next).value = email(active).value;
+                };
+                this.el.addEventListener("click", this.switchMethod);
+              },
+              destroyed() {
+                this.el.removeEventListener("click", this.switchMethod);
+              },
+            };
+          </script>
           <.form
             :let={f}
             :if={@mail_adapter}
@@ -41,7 +70,6 @@ defmodule YapWeb.UserLive.Login do
             id="login_form_magic"
             action={~p"/users/log-in"}
             phx-submit="submit_magic"
-            class="stack sm"
           >
             <.input
               readonly={!!@current_scope}
@@ -51,25 +79,20 @@ defmodule YapWeb.UserLive.Login do
               autocomplete="username"
               spellcheck="false"
               required
-              phx-mounted={JS.focus()}
+              phx-mounted={!@password? && JS.focus()}
             />
             <div class="form-actions">
-              <button class="btn primary block">Log in with email</button>
+              <button class="btn primary block" phx-disable-with="Sending link…">Log in with email</button>
             </div>
+            <p :if={@mail_adapter == Swoosh.Adapters.Local} class="mailbox">
+              Local mail is enabled. <.link href="/dev/mailbox">Open the mailbox</.link>
+            </p>
           </.form>
-
-          <div :if={@mail_adapter} class="divider">
-            <span class="line"></span>
-            <span class="text">or</span>
-            <span class="line"></span>
-          </div>
-
           <.form
             :let={f}
             for={@form}
             id="login_form_password"
             action={~p"/users/log-in"}
-            class="stack sm"
           >
             <.input
               readonly={!!@current_scope}
@@ -79,25 +102,35 @@ defmodule YapWeb.UserLive.Login do
               autocomplete="username"
               spellcheck="false"
               required
+              phx-mounted={!@mail_adapter && JS.focus()}
             />
             <.input
-              field={@form[:password]}
+              field={f[:password]}
               type="password"
               label="Password"
               autocomplete="current-password"
               spellcheck="false"
+              required
+              phx-mounted={@password? && JS.focus()}
             />
-            <button class="btn primary block" name={@form[:remember_me].name} value="true">
-              Log in and stay logged in
-            </button>
-            <button class="btn soft block" name={@form[:remember_me].name} value="false">
-              Log in only this time
-            </button>
+            <div class="form-actions">
+              <button class="btn primary block" name={f[:remember_me].name} value="true">
+                Log in and stay logged in
+              </button>
+              <button class="btn soft block" name={f[:remember_me].name} value="false">
+                Log in only this time
+              </button>
+            </div>
           </.form>
-        </div>
+        </section>
       </div>
     </Layouts.app>
     """
+  end
+
+  defp choose(active, other) do
+    JS.set_attribute({"aria-pressed", "true"}, to: "#method-#{active}")
+    |> JS.set_attribute({"aria-pressed", "false"}, to: "#method-#{other}")
   end
 
   @impl true
@@ -108,7 +141,8 @@ defmodule YapWeb.UserLive.Login do
 
     form = to_form(%{"email" => email}, as: "user")
 
-    {:ok, assign(socket, form: form, mail_adapter: Mailer.adapter())}
+    retry? = is_binary(Phoenix.Flash.get(socket.assigns.flash, :email))
+    {:ok, assign(socket, page_title: "Log in", form: form, password?: retry?, mail_adapter: Mailer.adapter())}
   end
 
   @impl true
@@ -123,7 +157,8 @@ defmodule YapWeb.UserLive.Login do
          |> push_navigate(to: ~p"/users/log-in")}
 
       {:error, :email_unavailable} ->
-        {:noreply, assign(socket, :mail_adapter, nil)}
+        form = to_form(%{"email" => email}, as: "user")
+        {:noreply, assign(socket, mail_adapter: nil, form: form)}
     end
   end
 end

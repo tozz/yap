@@ -7,11 +7,14 @@ defmodule Yap.Calculations.Combat do
   alias Yap.Calculations.{Character, Loadout}
   alias Yap.Calculations.Combat.{Attack, Damage, Defence, Findings, Output, Pool, Rotations, Settings, Speed, Timeline}
   alias Yap.Calculations.Interactions.{Context, Resources}
+  alias Yap.Calculations.Combat.Reservations
+
+  @max_fields Settings.max_fields()
 
   def compare(before, proposed, mode, params, preferred \\ nil, replay? \\ false)
 
   def compare(before, proposed, mode, params, preferred, replay?)
-      when mode in [:rotation, :sets, :change] and is_map(params) and map_size(params) <= 64 do
+      when mode in [:rotation, :sets, :change] and is_map(params) and map_size(params) <= @max_fields do
     shared = mode == :rotation
     left = if shared, do: proposed, else: before
 
@@ -56,7 +59,7 @@ defmodule Yap.Calculations.Combat do
   defp parse(%{ctx: %{estimated_rank: true} = ctx, mechanic: mechanic, row: row}, fields, params)
        when not is_nil(row) and mechanic not in [:slam, :thunder] do
     if params["attack_ms"] in [nil, ""] and not Speed.known?(ctx) do
-      estimate = Map.put(params, "attack_ms", to_string(Speed.default_interval(ctx)))
+      estimate = Map.put(params, "attack_ms", to_string(Yap.Calculations.Fight.Projection.interval(ctx, row.key)))
 
       with {:ok, values} <- Settings.parse(fields, estimate) do
         {:ok, Map.put(values, :assumed_speed, true)}
@@ -151,7 +154,12 @@ defmodule Yap.Calculations.Combat do
   defp titles(:rotation, _, %{mechanic: :decay}), do: {:plain, "Attacks only", "With Dreamer’s Wrath"}
   defp titles(:rotation, _, %{mechanic: :vortex}), do: {:plain, "Direct shots", "With Blazing Vortex"}
   defp titles(:rotation, _, %{mechanic: :thunder}), do: {:plain, "Uncharged slams", "Build and spend Power Charges"}
-  defp titles(:rotation, _, %{allies: [_ | _]}), do: {:plain, "Player only", "With companions"}
+
+  defp titles(:rotation, _, %{allies: [_ | _], roster: roster}) do
+    label = if Enum.any?(roster, &(not &1.companion)), do: "With minions", else: "With companions"
+    {:plain, "Player only", label}
+  end
+
   defp titles(:rotation, _, %{mirage: %{}}), do: {:plain, "Player only", "With Mirage"}
 
   defp titles(:rotation, _, %{mechanic: :viper} = attack) do
@@ -195,9 +203,17 @@ defmodule Yap.Calculations.Combat do
     verified = supported_effect?(attack, damage)
     timeline = Timeline.run(attack, damage, values)
     output = Output.evaluate(attack, damage, timeline, values)
-    defence = shared || Defence.evaluate(ctx, timeline, values)
     warning = rank_warning(attack, values)
+
+    budget =
+      case get_in(output, [:breakdown, :formation, :budget]) do
+        nil when attack.roster != [] or ctx.cost.base > 0 -> Reservations.assess(ctx, values, attack.roster)
+        value -> value
+      end
+
     missed = attack.use? and attack.mechanic == :thunder and output.charged == 0
+    funded = values.resources == "open" or not match?(%{blocked: true}, budget)
+    defence = shared || Defence.evaluate(ctx, timeline, values, funded)
 
     unverified =
       (values[:assumed_speed] == true or
@@ -213,6 +229,7 @@ defmodule Yap.Calculations.Combat do
       set: set(attack),
       weapon: weapon(ctx),
       skill: attack.row && attack.row.name,
+      missing_attack: attack.missing_attack,
       links: if(attack.row, do: Enum.map(attack.row.checked.links, &ctx.gems[&1]["name"]), else: []),
       level: if(attack.row && attack.row.main["id"] == "ViperStrikePlayer", do: ctx.viper_rank, else: attack.rank),
       contacts: damage.contacts,
@@ -226,13 +243,14 @@ defmodule Yap.Calculations.Combat do
       flurry_cost: if(damage[:thunder], do: Resources.describe(attack.proof.flurry_cost)),
       siphon_cost: if(damage[:thunder], do: Resources.describe(attack.proof.siphon_cost)),
       setup: if((attack.use? and attack.setup) && damage.vortex, do: Resources.describe(attack.setup)),
-      reservations: ctx.cost.base,
+      reservations: if(budget, do: budget.spent, else: ctx.cost.base),
       timeline: Map.drop(timeline, [:actions]),
       output: output,
       defence: defence,
       rank_warning: warning,
-      issues: issues(attack, damage, timeline, values, output, warning),
-      accountable: verified and not missed and not is_nil(damage.hit) and is_nil(timeline.stopped) and !unverified
+      issues: issues(attack, damage, timeline, values, output, warning, budget),
+      accountable:
+        verified and funded and not missed and not is_nil(damage.hit) and is_nil(timeline.stopped) and !unverified
     }
   end
 
@@ -305,17 +323,27 @@ defmodule Yap.Calculations.Combat do
 
   defp rank_warning(_, _, _), do: nil
 
-  defp issues(a, d, t, values, output, warning) do
+  defp issues(a, d, t, values, output, warning, budget) do
     ctx = a.ctx
     affected = for {slot, item} <- ctx.input.equipment.items, not is_map_key(ctx.items, slot), do: item.name
     over = a.repeat? and values.contacts > d.ceiling
+    unknown = if budget, do: budget.unknown, else: ctx.cost.unknown
 
     [
       d.reason,
+      if(ctx[:projection], do: Yap.Calculations.Fight.Projection.note(ctx)),
       if values[:assumed_speed] do
         "Assuming #{values.attack_ms} ms per attack. Check speed rolls or enter your measured time under Timing and hits."
       end,
-      if(d.model == :base, do: "Projected from an unmodified weapon."),
+      if d.model == :base do
+        case ctx.items["main" <> ctx.input.weapon_set] do
+          %{id: "unique:" <> _, name: name} when is_map(d.breaker) ->
+            "Projected from #{name} with minimum local rolls and no quality."
+
+          _ ->
+            "Projected from an unmodified weapon."
+        end
+      end,
       if(ctx[:opening_cast], do: "This attack comparison skips the opening cast of #{ctx.opening_cast}."),
       if a.mechanic in [:thunder, :slam] do
         "Base weapon interval includes local speed. Conditional bonuses, Rage and random charge effects are excluded."
@@ -361,7 +389,8 @@ defmodule Yap.Calculations.Combat do
         do: "Check linked damage modifiers separately. Timing and cost use the supported attack."
       ),
       if(d.viper && d.viper.unverified > 0, do: "Some support modifiers are outside the Viper Strike estimate."),
-      if(ctx.cost.unknown != [], do: "Check variable reservation for #{Enum.join(ctx.cost.unknown, ", ")}."),
+      if(budget && budget.blocked, do: budget.issue),
+      if(unknown != [], do: "Check variable reservation for #{Enum.join(unknown, ", ")}."),
       if(ctx.cost.life != [], do: "Check the Life reservation for #{Enum.join(ctx.cost.life, ", ")}."),
       if(affected != [], do: "Inactive or uncertain gear · #{Enum.join(Enum.sort(affected), ", ")}."),
       if(ctx.skills["GhostDancePlayer"] && ctx.report.blockers[:reservation],

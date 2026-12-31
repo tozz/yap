@@ -12,7 +12,11 @@ defmodule Yap.Calculations.Fight.Attack do
          fields = Settings.fields(selected, selected, true),
          {:ok, defaults} <- Settings.parse(fields, %{}),
          options =
-           Map.merge(defaults, %{
+           defaults
+           |> Map.merge(
+             Map.take(values, [:target_armour, :target_elemental, :target_chaos, :dash_burst, :empowered, :burst_hand])
+           )
+           |> Map.merge(%{
              scenario: to_string(ctx.scenario),
              resources: "limited",
              attack_ms: values[:weapon_ms] || values.action_ms,
@@ -71,7 +75,7 @@ defmodule Yap.Calculations.Fight.Attack do
       end
 
     (damage.reason || source) <>
-      " " <> cycle <> "No enemy mitigation, critical hits, Rage, distance bonuses or random charge effects."
+      " " <> cycle <> "Excludes critical hits, Rage, distance bonuses and random charge effects."
   end
 
   defp limit(attack, damage, options) do
@@ -98,9 +102,14 @@ defmodule Yap.Calculations.Fight.Attack do
 
     contacts = if damage.contacts == 1, do: "one contact", else: "#{damage.contacts} contacts"
 
-    timing <>
+    Yap.Calculations.Fight.Projection.note(attack.ctx) <>
+      timing <>
       action <>
-      "Player attacks only, with #{contacts} per attack and no enemy mitigation. Check other skills and allies separately."
+      "Count #{contacts} per attack. " <>
+      if(damage[:breaker],
+        do: "Armour Break applies after contact. Proximity and Rage bonuses are excluded.",
+        else: "Only listed sources enter the damage subtotal."
+      )
   end
 
   def run(spec, clock, mode) do
@@ -112,7 +121,7 @@ defmodule Yap.Calculations.Fight.Attack do
       end
 
     timeline = Timeline.run(attack, damage, spec.options, clock)
-    out = Output.evaluate(attack, damage, timeline, spec.options)
+    out = Output.evaluate(attack, damage, timeline, spec.options, :player)
     spent = Map.merge(clock.spent, timeline.cost, fn _, n, m -> n + m end)
 
     final = %{
@@ -144,13 +153,30 @@ defmodule Yap.Calculations.Fight.Attack do
 
     measured =
       if known do
-        %{damage: out.total, opening_damage: out.opening, sustained: out.sustain, basis: damage.model}
+        %{
+          damage: out.total,
+          opening_damage: out.opening,
+          sustained: out.sustain,
+          basis: if(get_in(attack.ctx, [:projection, :hand]), do: :base, else: damage.model),
+          sources: out.sources,
+          poison: out.poison
+        }
       else
         %{}
       end
 
+    # The opening action may have spent Mana and delayed the first
+    # attack. Preserve that starting pool for marginal poison prices.
+    measured =
+      if mode == :normal and attack.mechanic == :viper and known do
+        Map.put(measured, :after_setup, Map.take(clock, [:pool, :now]))
+      else
+        measured
+      end
+
     resources = %{
       attacks: out.attacks,
+      breaks: out.breaks,
       minimum_life: floor(timeline.minimum_life),
       mana_shortfall_ms: timeline.mana_shortfall_ms
     }

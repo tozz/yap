@@ -9,7 +9,7 @@ defmodule Yap.Calculations.Rules do
   alias Yap.Calculations.PassiveText
 
   import Yap.Calculations.Mechanics.Release, only: [checked: 1]
-  @version 16
+  @version 17
   # A converted stat cannot be counted towards its original goal. We
   # retain its source in the report without pricing the conversion.
   @poison_damage ~w(poison opening duration slowed_duration faster extra_poison double_poison poison_chance opening_chance final_poison_duration reapply)a
@@ -283,15 +283,18 @@ defmodule Yap.Calculations.Rules do
   def applies?(_, :spirit, %{no_spirit: n}) when n > 0, do: false
   def applies?(item, _, totals), do: not transformed?(item.slot, totals)
 
+  def item_factor(item, passives) do
+    cond do
+      item.type == "Focus" -> 100 + Map.get(passives, :focus_effect, 0)
+      item.type == "Quiver" -> 100 + Map.get(passives, :quiver_effect, 0)
+      item.type in ~w(Ring Amulet) -> 100 + Map.get(passives, :jewellery_effect, 0)
+      item.type == "Wand" and passives[:arcane_archery] == 1 -> 50
+      true -> 100
+    end
+  end
+
   def item(item, passives) do
-    factor =
-      cond do
-        item.type == "Focus" -> 100 + Map.get(passives, :focus_effect, 0)
-        item.type == "Quiver" -> 100 + Map.get(passives, :quiver_effect, 0)
-        item.type in ~w(Ring Amulet) -> 100 + Map.get(passives, :jewellery_effect, 0)
-        item.type == "Wand" and passives[:arcane_archery] == 1 -> 50
-        true -> 100
-      end
+    factor = item_factor(item, passives)
 
     values =
       for {key, amount} <- item.values, applies?(item, key, passives), into: %{} do

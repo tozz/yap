@@ -24,11 +24,69 @@ defmodule YapWeb.CombatPanelTest do
     %{ws: ws, path: path, scope: scope, anonymous: conn, conn: log_in_user(conn, scope.user)}
   end
 
+  test "leaving a set with allies restores a valid rotation goal", ctx do
+    wolf = Map.put(hd(spirit_walker()["skills"]), "set", "2")
+    ws = workspace(ctx.scope, update_in(shadow([])["skills"], &(&1 ++ [wolf])))
+    {:ok, view, _} = live(ctx.conn, ~p"/builds/#{ws.plan["id"]}/explore?view=combat")
+    view |> form("#combat-main-form", combat: %{goal: "opening"}) |> render_submit()
+    view |> form("#combat-main-form", combat: %{against: "2"}) |> render_submit()
+    view |> form("#combat-main-form", combat: %{goal: "combined"}) |> render_submit()
+    assert has_element?(view, "#combat-main-goal option[selected][value=combined]")
+    view |> form("#combat-main-form", combat: %{against: "rotation"}) |> render_submit()
+    assert has_element?(view, "#combat-main-goal option[selected][value=opening]")
+    refute has_element?(view, "#combat-main-goal option[value=combined]")
+  end
+
+  test "switching to a third weapon set drops an unavailable ally goal", ctx do
+    base = %{shadow([]) | "class" => "Duelist", "ascendancy" => nil}
+    wolf = Map.put(hd(spirit_walker()["skills"]), "set", "2")
+    ws = workspace(ctx.scope, Map.put(base, "milestones", [%{duelist_milestone() | "skills" => [wolf]}]))
+    {:ok, view, _} = live(ctx.conn, ~p"/builds/#{ws.plan["id"]}/explore?view=combat&milestone=0&set=1")
+    submit = fn params -> view |> form("#combat-main-form", combat: params) |> render_submit() end
+    submit.(%{against: "3", goal: "opening"})
+    submit.(%{against: "2"})
+    submit.(%{goal: "combined"})
+    assert has_element?(view, "#combat-main-goal option[selected][value=combined]")
+    submit.(%{against: "3"})
+    assert has_element?(view, "#combat-main-goal option[selected][value=opening]")
+    refute has_element?(view, "#combat-main-goal option[value=combined]")
+  end
+
+  test "a granted ally without a Spirit payment keeps the combined goal on returning to rotation", ctx do
+    mark = %{"id" => "SkillGemSnipersMark", "set" => "all", "supports" => []}
+    ws = workspace(ctx.scope, %{spirit_walker() | "skills" => [mark]})
+    body = item("base:Metadata/Items/Armours/BodyArmours/FourBodyInt1", %{"int" => 40})
+    {:ok, ws} = Explore.change(ctx.scope, ws, {:save, nil, body, "body", :current, "1"})
+    {:ok, ws} = Explore.change(ctx.scope, ws, {:save, nil, item("unique:443"), "main1", :current, "1"})
+    {:ok, view, _} = live(ctx.conn, ~p"/builds/#{ws.plan["id"]}/explore?view=combat")
+    submit = fn params -> view |> form("#combat-main-form", combat: params) |> render_submit() end
+    refute has_element?(view, "#combat-main-spirit")
+    assert has_element?(view, "#combat-main-azmerian_base")
+    submit.(%{against: "2"})
+    submit.(%{goal: "combined"})
+    submit.(%{against: "rotation"})
+    assert has_element?(view, "#combat-main-goal option[selected][value=combined]")
+  end
+
+  test "an ally-only rotation shows the sole baseline once without a timing action", ctx do
+    ws = workspace(ctx.scope, spirit_walker())
+    {:ok, view, _} = live(ctx.conn, ~p"/builds/#{ws.plan["id"]}/explore?view=combat")
+    inputs = %{spirit: "200", wolves_base: "110", beast_base: "65", beast_spirit: "40", goal: "combined"}
+    view |> form("#combat-main-form", combat: inputs) |> render_submit(%{"action" => "recommend"})
+    render_async(view)
+    assert has_element?(view, "#combat-main-boss .choice", "Keep allies attacking")
+    refute has_element?(view, "#combat-main-boss .muted", "Keep allies attacking")
+    refute has_element?(view, "#combat-main-use-boss")
+  end
+
   test "changes stay in the form until submission and reset restores all assumptions", ctx do
     {:ok, view, _} = live(ctx.conn, ctx.path)
     assert has_element?(view, "#show-combat[aria-pressed=true]")
     assert has_element?(view, "#combat-main [data-measure=sustain][data-goal=true]")
     assert has_element?(view, "#combat-main [data-measure=wrath]", "2.1 s")
+    assert has_element?(view, "#combat-main [data-source=wrath] [data-game-tip*='Consume Decay']", "Dreamer’s Wrath")
+    assert has_element?(view, "#combat-main h3 [data-game-tip*='Consume Decay']", "Dreamer’s Wrath")
+    assert has_element?(view, "#combat-main-sources-1 summary [data-game-tip]", "Dreamer’s Wrath")
     assert has_element?(view, "#combat-main .context", "17 direct")
     assert has_element?(view, "#combat-main-group-resources select#combat-main-resources")
     params = %{combat: %{contacts: "4", goal: "opening", scenario: "boss"}}
@@ -268,6 +326,61 @@ defmodule YapWeb.CombatPanelTest do
     assert has_element?(view, "#combat-sets-other_ms[value='500']")
   end
 
+  test "member inputs persist with the current set and vanish from the subtotal under a party override", ctx do
+    ws = workspace(ctx.scope, spirit_walker())
+    path = ~p"/builds/#{ws.plan["id"]}/explore?view=combat"
+    {:ok, view, _} = live(ctx.conn, path)
+    assert has_element?(view, "#combat-main-group-formation")
+
+    view
+    |> form("#combat-main-form", combat: %{spirit: "200", wolves_base: "110", beast_base: "65", beast_spirit: "40"})
+    |> render_submit()
+
+    assert has_element?(view, "#combat-main [data-source=wolves]", "Wolf Pack")
+    assert has_element?(view, "#combat-main [data-source=beast]", "Tame Beast")
+    refute has_element?(view, "#combat-main", "Check variable reservation for Tame Beast")
+    view |> element("#combat-main-save") |> render_click()
+    {:ok, view, _} = live(ctx.conn, path)
+    assert has_element?(view, "#combat-main-wolves_base[value='110']")
+    assert has_element?(view, "#combat-main-beast_spirit[value='40']")
+    view |> form("#combat-main-form", combat: %{against: "2"}) |> render_submit()
+    assert has_element?(view, "#combat-main-other_wolves_base[value='0']")
+    refute has_element?(view, "#combat-main-other_beast_base")
+    view |> form("#combat-main-form", combat: %{ally: "150", other_wolves_base: "45"}) |> render_submit()
+    assert has_element?(view, "#combat-main-sources-0 [data-source=observed]")
+    assert has_element?(view, "#combat-main .pair p [data-game-tip]", "Wolf Pack")
+    assert has_element?(view, "#combat-main .pair p [data-game-tip]", "Tame Beast")
+    refute has_element?(view, "#combat-main-sources-0 [data-source=wolves]")
+    assert has_element?(view, "#combat-main-sources-1 [data-source=wolves]")
+    view |> form("#combat-main-form", combat: %{against: "rotation", ally: "0"}) |> render_submit()
+    assert has_element?(view, "#combat-main [data-source=beast]")
+    view |> form("#combat-main-form", combat: %{against: "2"}) |> render_submit()
+    assert has_element?(view, "#combat-main-other_wolves_base[value='45']")
+  end
+
+  test "Virulent Burst hits appear in the player total and in its source table on an equipped Assassin", ctx do
+    ws = workspace(ctx.scope)
+
+    {:ok, ws} =
+      Explore.change(ctx.scope, ws, {:save, nil, measured_dagger(physical: {25, 100}), "main1", :current, "1"})
+
+    {:ok, ws} = Explore.change(ctx.scope, ws, {:viper_level, 15})
+    {:ok, view, _} = live(ctx.conn, ~p"/builds/#{ws.plan["id"]}/explore?view=combat")
+    refute has_element?(view, "#combat-main [data-measure=virulent]")
+    view |> form("#combat-main-form", combat: %{dash_burst: "1"}) |> render_submit()
+    assert has_element?(view, "#combat-main [data-measure=virulent]", "Virulent Burst hits")
+
+    assert has_element?(
+             view,
+             "#combat-main [data-source=virulent] [data-game-tip*='applying Poison']",
+             "Virulent Burst"
+           )
+
+    assert has_element?(view, "#combat-main [data-measure=virulent] [data-game-tip]", "Virulent Burst")
+    assert has_element?(view, "#combat-main .damage-sources p [data-game-tip]", "Virulent Burst")
+    assert has_element?(view, "#combat-main-sources-1", "triggered once")
+  end
+
   test "an ally observation stays on its equipped set when switching comparisons", ctx do
     ws = workspace(ctx.scope, spirit_walker())
     {:ok, view, _} = live(ctx.conn, ~p"/builds/#{ws.plan["id"]}/explore?view=combat")
@@ -402,6 +515,7 @@ defmodule YapWeb.CombatPanelTest do
     submit = fn params -> view |> form("#combat-main-form", combat: params) |> render_submit() end
     submit.(%{against: "2"})
     submit.(%{other_vortex: "20", other_placement: "925", other_copies: "5", distance: "3"})
+    assert has_element?(view, "#combat-main-sources-1 [data-source=copies] [data-game-tip]", "Blazing Vortex")
     submit.(%{against: "3"})
     assert has_element?(view, "#combat-main-other_vortex[value='1']")
     assert has_element?(view, "#combat-main-distance[value='3']")

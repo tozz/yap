@@ -2,14 +2,23 @@ defmodule YapWeb.ExploreLive.FightReport do
   use YapWeb, :html
 
   alias Yap.Calculations.Fight
+  alias Yap.Calculations.Fight.Delivery
+  alias YapWeb.ExploreLive.DamageSources
   alias Yap.Calculations.Interactions.{Context, Resources}
 
   attr :fight, :map, required: true
   attr :references, :map, required: true
+  attr :revision, :string, required: true
 
   def report(assigns) do
     fight = assigns.fight
-    assigns = assign(assigns, :timing_only, fight.metric == :attack and not is_number(fight.normal[:damage]))
+    tips = DamageSources.references(assigns.revision, [fight.normal[:breakdown], fight.conservative[:breakdown]])
+
+    assigns =
+      assign(assigns,
+        references: Map.merge(tips, assigns.references),
+        timing_only: fight.metric == :attack and not is_number(fight.normal[:damage])
+      )
 
     ~H"""
     <section class="replay" id="fight-replay" aria-labelledby="fight-heading" aria-live="polite">
@@ -38,6 +47,20 @@ defmodule YapWeb.ExploreLive.FightReport do
           </div>
         <% end %>
       </dl>
+      <DamageSources.report
+        :for={
+          {id, label, run} <- [
+            {"normal", "Damage by source", @fight.normal},
+            {"stress", "Under harder conditions", @fight.conservative}
+          ]
+        }
+        :if={run[:breakdown] && (id == "normal" || run.breakdown != @fight.normal[:breakdown])}
+        data={run.breakdown}
+        id={"fight-sources-#{id}"}
+        label={label}
+        references={@references}
+        poison={run[:poison]}
+      />
       <p :if={@fight.other} id="fight-other">
         {scenario(@fight.other)} · {GameTips.inline(summary(@fight.other, :normal), @references)}
       </p>
@@ -48,14 +71,19 @@ defmodule YapWeb.ExploreLive.FightReport do
       <p :if={@fight.spirit > 0 && @fight.spirit > @fight.assumptions.spirit}>
         To try a different Spirit budget, change <strong>Available Spirit</strong> under Adjust assumptions.
       </p>
-      <p :if={@fight.uncertain || @timing_only}>
-        {if @timing_only, do: "Only timing and costs are available. "}
+      <p :if={@fight.uncertain || @timing_only || @fight[:unpriced_attack]}>
+        <span :if={@fight[:unpriced_attack]}>
+          Only ally damage is shown. YAP can’t verify {GameTips.inline(@fight.unpriced_attack, @references)} on this setup.
+        </span>
+        {if @timing_only, do: "Player damage is unconfirmed. "}
         {if @fight.uncertain, do: "Check the actual reservation costs in game. "} This result does not affect the order of the builds.
       </p>
       <details id="fight-costs" phx-mounted={JS.ignore_attributes("open")}>
         <summary>Time and resources</summary>
         <p>
           <%= cond do %>
+            <% @fight.metric == :companions -> %>
+              The player gives no commands during the fight.
             <% @fight.assumptions[:weapon_ms] -> %>
               Base weapon interval · {seconds(@fight.assumptions.weapon_ms)} before skill and attack speed modifiers.
             <% @fight.metric == :attack -> %>
@@ -73,7 +101,11 @@ defmodule YapWeb.ExploreLive.FightReport do
           Start with {Context.number(@fight.pools.max_life)} Life and {Context.number(@fight.pools.max_mana)} Mana.
           Recover {Context.number(@fight.pools.life_rate)} Life and {Context.number(@fight.pools.mana_rate)} Mana per second.
           <%= if @fight.spirit > 0 do %>
-            Base reservations use {@fight.spirit} Spirit before efficiency and unknown costs.
+            <%= if @fight[:reservation] do %>
+              Known reservations use {@fight.spirit} Spirit. Estimates round each reservation up.
+            <% else %>
+              Base reservations use {@fight.spirit} Spirit before efficiency and unknown costs.
+            <% end %>
             The allowance is {@fight.assumptions.spirit}.
           <% end %>
         </p>
@@ -92,6 +124,7 @@ defmodule YapWeb.ExploreLive.FightReport do
   def outcome(:eruption, run), do: count(run.count, "possible eruption")
   def outcome(:eclipse, run), do: "#{seconds(run.uptime_ms)} active · #{count(run.count, "volley")}"
   def outcome(:removal, run), do: count(run.count, "possible Doom Blast")
+  def outcome(:companions, run), do: count(run.count, "ally hit")
   def outcome(:self_hits, run), do: count(run.count, "possible self-hit")
   def outcome(:linked, run), do: "#{seconds(run.uptime_ms)} linked to the active Squire"
   def outcome(:follow_up, run), do: count(run.count, "possible follow-up")
@@ -114,7 +147,14 @@ defmodule YapWeb.ExploreLive.FightReport do
     run = fight[mode]
     outcome = outcome(fight.metric, run)
     time = if run.first_ms, do: " · first at #{seconds(run.first_ms)}", else: ""
-    rate = if is_number(run[:damage]), do: " · #{Context.number(run.sustained)}/s", else: ""
+
+    rate =
+      cond do
+        subtotal = ally_subtotal(fight.metric, run) -> " · damage subtotal #{subtotal}"
+        is_number(run[:damage]) -> " · player #{Context.number(run.sustained)}/s"
+        true -> ""
+      end
+
     outcome <> time <> rate
   end
 
@@ -134,6 +174,16 @@ defmodule YapWeb.ExploreLive.FightReport do
     end
   end
 
+  # Solo play already shows the player rate. Once allies contribute,
+  # include the same subtotal that the planner evaluates.
+  defp ally_subtotal(metric, run) when metric in [:attack, :companions, :linked] do
+    if get_in(run, [:breakdown, :formation, :total]) do
+      "#{Context.number(Delivery.subtotal(run).sustain)}/s"
+    end
+  end
+
+  defp ally_subtotal(_, _), do: nil
+
   defp measures(metric, run) do
     payoff =
       case metric do
@@ -149,6 +199,7 @@ defmodule YapWeb.ExploreLive.FightReport do
       {:ally, if(metric == :linked, do: "+#{run[:per_hit] || 0} Fire per ally hit")},
       {:attacks, if(metric == :linked, do: count(run[:attacks] || 0, "player attack"))},
       {:spawns, if(metric == :removal, do: count(run[:toads] || 0, "possible Witchtoad spawn"))},
+      {:subtotal, ally_subtotal(metric, run)},
       {:damage, if(is_number(run[:damage]), do: "#{Context.number(run.sustained)}/s")}
     ]
   end

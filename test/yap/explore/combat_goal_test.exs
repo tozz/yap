@@ -147,6 +147,24 @@ defmodule Yap.Explore.CombatGoalTest do
     assert {:error, :combat_resources} = CombatGoal.prepare(new, :current, "1")
   end
 
+  test "poison passive prices use the winning cadence rather than the manually entered pause", %{s: s} do
+    params = %{"goal" => "sustain", "attack_ms" => "500", "pause_ms" => "30000", "scenario" => "boss"}
+
+    ws =
+      workspace(s, shadow([]))
+      |> change(s, {:viper_level, 15})
+      |> equip(s, "main1", measured_dagger(physical: {25, 50}))
+      |> save(s, params)
+
+    assert {:ok, saved} = CombatGoal.prepare(ws, :current, "1")
+    assert saved.baseline.inputs["pause_ms"] == "0"
+    assert saved.prices.extra_poison > 0
+
+    continuous = save(ws, s, Map.put(params, "pause_ms", "0"))
+    assert {:ok, same} = CombatGoal.prepare(continuous, :current, "1")
+    assert saved.prices == same.prices
+  end
+
   test "a companion setup can improve survival without inventing outgoing player or ally damage", %{s: s} do
     ws = workspace(s, spirit_walker()) |> save(s, %{"ally" => "140", "uptime" => "24"})
     assert {:error, :combat_attack} = CombatGoal.prepare(ws, :current, "1")
@@ -471,6 +489,544 @@ defmodule Yap.Explore.CombatGoalTest do
     assert {:ok, copy} = Explore.open(s, id)
     assert hd(copy.plan["skills"])["supports"] == ["SupportGemDeadlyPoisonTwo", route.trial.support.id]
     assert Target.score(route) > result.baseline.value
+  end
+
+  test "a two-socket gain cannot hide a support that conflicts with Lethal Venom", %{s: s} do
+    links =
+      ~w(SupportGemDeadlyPoisonTwo SupportGemSwiftAfflictionTwo SupportGemHeft SupportGemInspirationTwo SupportGemPrimalArmamentTwo)
+
+    for {passives, stacks?} <- [{~w(42596 22050), false}, {~w(42596), true}] do
+      plan = put_in(shadow(passives), ["skills", Access.at(0), "supports"], links)
+
+      ws =
+        workspace(s, plan)
+        |> change(s, {:viper_level, 15})
+        |> equip(s, "main1", measured_dagger(physical: {10, 20}, chaos: {120, 180}))
+        |> save(s, %{
+          "goal" => "sustain",
+          "attack_ms" => "450",
+          "resources" => "limited",
+          "mana" => "140",
+          "regen" => "10"
+        })
+
+      params = Map.merge(@settings, %{equipment: :passives, refunds: 0, supports: :refit})
+      assert {:ok, result} = Explore.improve(s, ws, :current, "1", params)
+      assert [%{kind: :support, route: route}] = result.options
+      assert Enum.any?(route.trial.support.additions, &(&1.id == "SupportGemComorbidity")) == stacks?
+      assert Target.score(route) > result.baseline.value
+      assert {:ok, id} = Explore.apply_route(s, ws, route, {:copy, "Keep Ascendancy"})
+      assert {:ok, copy} = Explore.open(s, id)
+      assert copy.plan["allocated"] == plan["allocated"]
+      assert "SupportGemComorbidity" in hd(copy.plan["skills"])["supports"] == stacks?
+      assert {:ok, original} = Explore.open(s, plan["id"])
+      assert original.plan["skills"] == plan["skills"]
+    end
+  end
+
+  test "a saved formation reprices individual allies and rejects unknown or removed members", %{s: s} do
+    inputs = %{
+      "goal" => "combined",
+      "wolves_base" => "110",
+      "beast_base" => "65",
+      "spirit" => "200",
+      "beast_spirit" => "40"
+    }
+
+    ws = workspace(s, spirit_walker())
+    partial = save(ws, s, Map.delete(inputs, "beast_base"))
+    assert {:error, :combat_allies} = CombatGoal.prepare(partial, :current, "1")
+    unfunded = save(partial, s, %{inputs | "spirit" => "1"})
+    assert {:error, :combat_allies} = CombatGoal.prepare(unfunded, :current, "1")
+    observed = save(unfunded, s, Map.put(inputs, "ally", "1234"))
+    assert {:error, :combat_allies} = CombatGoal.prepare(observed, :current, "1")
+    ws = save(observed, s, inputs)
+    assert {:ok, spec} = CombatGoal.prepare(ws, :current, "1")
+    assert spec.baseline.player == 0
+    assert spec.baseline.reservation.allowance == 200
+    assert spec.baseline.reservation.spent in 41..200
+    assert spec.baseline.value > 0
+    assert spec.prices.companion_damage > 0 and spec.prices.minion_speed > 0
+    assert {:ok, x} = Explore.combat(s, ws, :current, "1", :equipped, Map.put(inputs, "recommend", "true"))
+    assert_in_delta spec.baseline.value, x.right.output.breakdown.total.sustain, 0.0001
+    assert Enum.all?(x.recommendations, &(&1.best.combined > 0))
+    assert {:ok, input} = Calculations.prepare_saved(ws, :current, "1")
+    report = Calculations.evaluate(input)
+    assert CombatGoal.measure(spec, input, report) == spec.baseline
+    # A proposal losing Spirit cannot fund itself with a stale amount.
+    reduced = put_in(spec.supply.flat, spec.supply.flat + 180)
+    assert %{status: :combat_allies} = CombatGoal.measure(reduced, input, report)
+    altered = %{spec | rows: Enum.take(spec.rows, 1)}
+    assert %{status: :combat_attack} = CombatGoal.measure(altered, input, report)
+
+    assert {:ok, result} = Explore.improve(s, ws, :current, "1", %{@settings | equipment: :passives})
+    assert result.baseline == spec.baseline
+
+    for option <- result.options do
+      assert Target.score(option.route) > spec.baseline.value
+    end
+  end
+
+  test "replay and privately copy two ally links with no player attack", %{s: s} do
+    inputs = %{
+      "goal" => "combined",
+      "wolves_base" => "110",
+      "beast_base" => "65",
+      "spirit" => "200",
+      "beast_spirit" => "40"
+    }
+
+    ws = workspace(s, spirit_walker()) |> save(s, inputs)
+    settings = Map.merge(@settings, %{equipment: :passives, refunds: 0, supports: :refit})
+
+    assert {:ok, %{options: [%{kind: :support, route: route, steps: steps}]}} =
+             Explore.improve(s, ws, :current, "1", settings)
+
+    assert route.trial.support.skill == "SkillGemWolfPack"
+    assert length(route.trial.support.additions) == 2
+    assert [%{result: intermediate}, %{result: :final}] = steps
+    assert %{before: original, after: measured} = Target.result(route)
+    assert measured.value > intermediate.value and intermediate.value > original.value
+    assert measured.reservation == original.reservation
+    assert {:ok, comparison} = Explore.combat(s, ws, :current, "1", route, %{})
+    assert_in_delta comparison.left.output.breakdown.total.sustain, original.value, 0.001
+    assert_in_delta comparison.right.output.breakdown.total.sustain, measured.value, 0.001
+    assert {:ok, id} = Explore.apply_route(s, ws, route, {:copy, "Wolf Pack"})
+    assert {:ok, saved} = Explore.open(s, id)
+    assert length(hd(saved.plan["skills"])["supports"]) == 2
+    assert {:ok, unchanged} = Explore.open(s, ws.plan["id"])
+    assert hd(unchanged.plan["skills"])["supports"] == []
+  end
+
+  test "a measured party rate rules out both direct and charged combined rotations", %{s: s} do
+    plan = thunder_plan()
+    wolf = hd(spirit_walker()["skills"])
+    ws = workspace(s, %{plan | "skills" => plan["skills"] ++ [wolf]}) |> equip(s, "main1", staff(1, 100))
+
+    params = %{
+      "attack" => "SkillGemFallingThunder",
+      "goal" => "combined",
+      "spirit" => "250",
+      "wolves_base" => "100",
+      "recommend" => "true"
+    }
+
+    assert {:ok, measured} = Explore.combat(s, ws, :current, "1", :equipped, Map.put(params, "ally", "12000"))
+    assert measured.right.output.breakdown.override
+    assert measured.left.output.breakdown.override
+    assert Enum.all?(measured.recommendations, &is_nil(&1.best))
+    assert {:ok, model} = Explore.combat(s, ws, :current, "1", :equipped, params)
+    assert Enum.all?(model.recommendations, &(&1.best.combined > 0))
+    refute Enum.any?(model.notes, &String.contains?(&1, "Only player damage"))
+  end
+
+  test "changing level rechecks the Spirit supplied by gear even when the pack keeps its rank", %{s: s} do
+    plan = %{shadow([]) | "skills" => [hd(spirit_walker()["skills"])]}
+    body = item("base:Metadata/Items/Armours/BodyArmours/FourBodyInt1", %{"spirit" => 40})
+    body = Map.put(body, "required_level", 95)
+    inputs = %{"goal" => "combined", "wolves_base" => "100", "spirit" => "60"}
+
+    ws =
+      workspace(s, plan)
+      |> change(s, {:level, 95})
+      |> equip(s, "body", body)
+      |> save(s, inputs)
+
+    assert {:ok, _} = CombatGoal.prepare(ws, :current, "1")
+    assert {:error, :combat_allies} = CombatGoal.prepare(ws, :current, "1", 90)
+    funded = save(ws, s, %{inputs | "spirit" => "100"})
+    assert {:ok, spec} = CombatGoal.prepare(funded, :current, "1", 90)
+    assert spec.baseline.inputs["spirit"] == "60"
+  end
+
+  test "a survival upgrade keeps its own Spirit budget in the side-by-side replay", %{s: s} do
+    plan = %{shadow([]) | "skills" => [hd(spirit_walker()["skills"])]}
+
+    body = fn hp, spirit ->
+      item("base:Metadata/Items/Armours/BodyArmours/FourBodyInt1", %{
+        "life" => hp,
+        "spirit" => spirit,
+        "str" => 0,
+        "shield" => 20
+      })
+    end
+
+    ws =
+      workspace(s, plan)
+      |> equip(s, "body", body.(10, 40))
+      |> spare(s, "body", body.(100, 0))
+      |> save(s, %{"goal" => "survival", "wolves_base" => "100", "spirit" => "60"})
+
+    assert {:ok, %{options: [%{route: best} | _]}} = Explore.improve(s, ws, :current, "1", %{@settings | refunds: 0})
+    assert {:ok, report} = Explore.combat(s, ws, :current, "1", best, %{})
+    assert report.left.output.breakdown.formation.total.total > 0
+    assert report.right.output.breakdown.formation.budget.allowance == 20
+    assert report.right.output.breakdown.formation.budget.blocked
+    refute report.right.output.breakdown.formation.total
+  end
+
+  test "a combined goal binds base hits to the original rank and beast cost to its efficiency", %{s: s} do
+    inputs = %{
+      "goal" => "combined",
+      "wolves_base" => "110",
+      "beast_base" => "65",
+      "spirit" => "88",
+      "beast_spirit" => "40"
+    }
+
+    plan = spirit_walker()
+    ws = workspace(s, plan) |> save(s, inputs)
+    assert {:ok, spec} = CombatGoal.prepare(ws, :current, "1")
+    assert spec.baseline.reservation.spent == 77
+    assert {:ok, _} = CombatGoal.prepare(ws, :current, "1", 100)
+
+    # Replacing Easy Going removes companion efficiency. Wolf Pack alone
+    # now costs 47 Spirit. The original 40 Spirit price is stale too.
+    next = update_in(plan["allocated"], &(&1 |> Map.delete("10315") |> Map.put("46386", true)))
+    {:ok, tree} = Trees.fetch(plan["revision"])
+    assert {:ok, _} = Plan.validate(tree, next)
+    assert {:ok, input} = Calculations.prepare_saved(%{ws | plan: next}, :current, "1")
+    assert %{status: :combat_allies} = CombatGoal.measure(spec, input, Calculations.evaluate(input))
+    assert {:error, :combat_allies} = CombatGoal.prepare(ws, :current, "1", 65)
+  end
+
+  test "a sceptre with an unknown Spirit roll cannot fund a swap twice", %{s: s} do
+    plan = spirit_walker()
+    mark = %{"id" => "SkillGemSnipersMark", "set" => "all", "supports" => []}
+    first = item("unique:443", %{"all" => 12, "marked_companion_damage" => 50})
+    second = item("unique:443", %{"all" => 12, "marked_companion_damage" => 100, "spirit" => 150})
+
+    inputs = %{
+      "goal" => "combined",
+      "wolves_base" => "100",
+      "azmerian_base" => "80",
+      "beast_base" => "60",
+      "spirit" => "250",
+      "beast_spirit" => "185",
+      "marked_seconds" => "30"
+    }
+
+    ws =
+      workspace(s, %{plan | "skills" => plan["skills"] ++ [mark]})
+      |> equip(s, "body", item("base:Metadata/Items/Armours/BodyArmours/FourBodyInt1", %{"int" => 5}))
+      |> equip(s, "main1", first)
+      |> save(s, inputs)
+
+    assert {:ok, spec} = CombatGoal.prepare(ws, :current, "1")
+    assert Enum.any?(spec.baseline.members, &(&1.id == :azmerian))
+    assert {:ok, input} = Calculations.prepare_saved(ws, :current, "1")
+    assert CombatGoal.measure(spec, input, Calculations.evaluate(input)) == spec.baseline
+    gear = Explore.equipment(ws, "1")
+    assert {:ok, next} = Calculations.with_equipment(input, put_in(gear.items["main1"], second))
+    assert %{status: :combat_allies} = CombatGoal.measure(spec, next, Calculations.evaluate(next))
+  end
+
+  test "a granted ally cannot carry a measured hit to a different source or level", %{s: s, tree: tree} do
+    plan =
+      Map.merge(Plan.new(tree, "Duelist", false), %{
+        "ascendancy" => "Duelist2",
+        "allocated" => %{"15395" => true, "52006" => true},
+        "gem_revision" => shadow()["gem_revision"],
+        "skills" => [%{"id" => "SkillGemWarBanner", "supports" => [], "set" => "all"}]
+      })
+
+    ws = %{workspace(s, plan) | squire_skill: "SkillGemWhirlingAssault"}
+
+    {:ok, data} =
+      Explore.CombatProfile.change(ws, :current, "1", %{"goal" => "combined", "squire_base" => "100", "spirit" => "200"})
+
+    ws = put_in(ws.goals.data, data)
+    assert {:ok, _} = CombatGoal.prepare(ws, :current, "1")
+    knight = ws
+
+    wolf = hd(spirit_walker()["skills"])
+    mark = %{"id" => "SkillGemSnipersMark", "set" => "all", "supports" => []}
+    first = item("unique:443", %{"all" => 12, "spirit" => 150, "marked_companion_damage" => 50})
+    second = put_in(first["rolls"]["marked_companion_damage"], 100)
+
+    ws =
+      workspace(s, %{shadow([]) | "skills" => [wolf, mark]})
+      |> equip(s, "body", item("base:Metadata/Items/Armours/BodyArmours/FourBodyInt1", %{"int" => 5}))
+      |> equip(s, "main1", first)
+      |> save(s, %{
+        "goal" => "combined",
+        "wolves_base" => "100",
+        "azmerian_base" => "80",
+        "spirit" => "250",
+        "marked_seconds" => "30"
+      })
+
+    assert {:ok, spec} = CombatGoal.prepare(ws, :current, "1")
+    assert Enum.any?(spec.baseline.members, &(&1.id == :azmerian))
+    assert {:ok, input} = Calculations.prepare_saved(ws, :current, "1")
+    gear = Explore.equipment(ws, "1")
+    assert {:ok, next} = Calculations.with_equipment(input, put_in(gear.items["main1"], second))
+    assert %{status: :combat_allies} = CombatGoal.measure(spec, next, Calculations.evaluate(next))
+    assert {:error, :combat_allies} = CombatGoal.prepare(knight, :current, "1", 65)
+
+    # A second physical copy with identical entered rolls can still
+    # grant a different Wolf level.
+    ws = spare(ws, s, "main1", first)
+    [other] = Map.keys(ws.items) -- Map.values(ws.slots)
+    trial = Explore.Trial.swap(ws, %{slot: "main1", instance: other})
+    assert {:ok, next} = Calculations.prepare_saved(trial, :current, "1")
+    assert %{status: :combat_allies} = CombatGoal.measure(spec, next, Calculations.evaluate(next))
+  end
+
+  test "a swap losing Spirit shows the adjusted allowance even when it cannot fund the pack", %{s: s} do
+    wolf = hd(spirit_walker()["skills"])
+    body = item("base:Metadata/Items/Armours/BodyArmours/FourBodyInt1", %{"life" => 10, "spirit" => 40})
+    spare = item("unique:283", %{"spirit" => 10, "life" => 100})
+    goal = %Objective{ascendancy: "Shadow1", kind: :tree, primary: :combat, level: 90, campaign: 24}
+
+    ws =
+      workspace(s, %{shadow([]) | "skills" => [wolf]})
+      |> equip(s, "boots", item("base:Metadata/Items/Armours/Boots/FourBootsInt1", %{"dex" => 90}))
+      |> equip(s, "body", body)
+      |> spare(s, "body", spare)
+      |> save(s, %{"goal" => "combined", "wolves_base" => "100", "spirit" => "60"})
+
+    {:ok, ws} = Explore.save_goal(s, ws, :current, goal)
+    assert {:ok, %{rows: rows}} = Explore.compare_item(s, ws, :current, "1", :two, :fostering, "1-body")
+    route = hd(rows.direct.options).route
+    assert Target.result(route).after.status == :combat_allies
+    assert {:ok, report} = Explore.combat(s, ws, :current, "1", route, %{})
+    assert %{"other_spirit" => "30", "other_wolves_base" => "100"} = Explore.Combat.inputs(report)
+    assert report.right.output.breakdown.formation.budget.blocked
+    refute report.right.output.breakdown.total
+  end
+
+  test "a lost dagger keeps independently measured wolves and no combined score", %{s: s} do
+    wolf = hd(spirit_walker()["skills"])
+    dagger = Map.put(measured_dagger(physical: {20, 50}), "rolls", %{"spirit" => 0})
+    goal = %Objective{ascendancy: "Shadow1", kind: :tree, primary: :combat, level: 90, campaign: 24}
+
+    ws =
+      workspace(s, update_in(shadow([])["skills"], &(&1 ++ [wolf])))
+      |> change(s, {:viper_level, 20})
+      |> equip(s, "main1", dagger)
+      |> save(s, %{"goal" => "combined", "attack" => "SkillGemViperStrike", "wolves_base" => "100", "spirit" => "250"})
+
+    {:ok, ws} = Explore.save_goal(s, ws, :current, goal)
+    assert {:ok, %{rows: rows}} = Explore.compare_item(s, ws, :current, "1", :necrotic, :splinter, "1-main1")
+    route = hd(rows.direct.options).route
+    assert Target.result(route).after.status == :combat_attack
+    assert {:ok, report} = Explore.combat(s, ws, :current, "1", route, %{})
+    assert %{"other_wolves_base" => "100"} = Explore.Combat.inputs(report)
+    assert report.right.output.breakdown.formation.total.total > 0
+    refute Yap.Calculations.Combat.Allies.combined(report.right)
+  end
+
+  test "a direct swap to a different Effigy cannot reuse the original wolf's measured hit", %{s: s} do
+    wolf = hd(spirit_walker()["skills"])
+    mark = %{"id" => "SkillGemSnipersMark", "set" => "all", "supports" => []}
+    first = item("unique:443", %{"all" => 12, "spirit" => 150, "marked_companion_damage" => 50})
+    second = put_in(first["rolls"]["marked_companion_damage"], 100)
+    goal = %Objective{ascendancy: "Shadow1", kind: :tree, primary: :combat, level: 90, campaign: 24}
+
+    ws =
+      workspace(s, %{shadow([]) | "skills" => [wolf, mark]})
+      |> equip(s, "body", item("base:Metadata/Items/Armours/BodyArmours/FourBodyInt1", %{"int" => 5}))
+      |> equip(s, "main1", first)
+      |> spare(s, "main1", second)
+      |> save(s, %{
+        "goal" => "combined",
+        "wolves_base" => "100",
+        "azmerian_base" => "80",
+        "spirit" => "250",
+        "marked_seconds" => "30"
+      })
+
+    {:ok, ws} = Explore.save_goal(s, ws, :current, goal)
+    assert {:ok, %{rows: rows}} = Explore.compare_item(s, ws, :current, "1", :two, :effigy, "2-main1")
+    route = hd(rows.direct.options).route
+    assert Target.result(route).after.status == :combat_allies
+    assert {:ok, report} = Explore.combat(s, ws, :current, "1", route, %{})
+    inputs = Explore.Combat.inputs(report)
+    assert inputs["azmerian_base"] == "80"
+    assert inputs["other_azmerian_base"] == "0"
+    assert inputs["other_spirit"] == "250"
+    assert inputs["other_wolves_base"] == "100"
+    assert inputs["other_marked_seconds"] == "30"
+    refute report.right.output.breakdown.formation.budget.blocked
+    assert report.right.output.breakdown.formation.total.total > 0
+    refute report.right.output.breakdown.formation.complete
+    refute Yap.Calculations.Combat.Allies.combined(report.right)
+  end
+
+  test "changing only an ally grant keeps a funded player attack measurable", %{s: s} do
+    wolf = hd(spirit_walker()["skills"])
+
+    dagger =
+      Map.put(measured_dagger(physical: {25, 100}), "rolls", %{"str" => 0, "dex" => 0, "int" => 0, "spirit" => 0})
+
+    effigy = item("unique:443", %{"all" => 12, "spirit" => 150, "marked_companion_damage" => 50})
+
+    ws =
+      workspace(s, update_in(shadow([])["skills"], &(&1 ++ [wolf])))
+      |> change(s, {:viper_level, 20})
+      |> equip(s, "body", item("base:Metadata/Items/Armours/BodyArmours/FourBodyInt1", %{"int" => 5}))
+      |> equip(s, "main1", dagger)
+      |> equip(s, "off1", effigy)
+      |> spare(s, "off1", effigy)
+      |> save(s, %{
+        "goal" => "sustain",
+        "attack" => "SkillGemViperStrike",
+        "attack_ms" => "500",
+        "resources" => "limited",
+        "mana" => "1000",
+        "regen" => "500",
+        "wolves_base" => "100",
+        "azmerian_base" => "80",
+        "spirit" => "250"
+      })
+
+    assert {:ok, spec} = CombatGoal.prepare(ws, :current, "1")
+    [other] = Map.keys(ws.items) -- Map.values(ws.slots)
+    trial = Explore.Trial.swap(ws, %{slot: "off1", instance: other})
+    assert {:ok, input} = Calculations.prepare_saved(trial, :current, "1")
+    assert %{status: :known} = result = CombatGoal.measure(spec, input, Calculations.evaluate(input))
+    assert result.value == spec.baseline.value
+    assert result.inputs["spirit"] == "250"
+    assert result.inputs["wolves_base"] == "100"
+    refute Map.has_key?(result.inputs, "azmerian_base")
+  end
+
+  test "an unpriced grant in the stash leaves valid dagger upgrades available", %{s: s} do
+    wolf = hd(spirit_walker()["skills"])
+
+    dagger = fn amount, life ->
+      measured_dagger(physical: {amount, amount})
+      |> Map.put("rolls", %{"life" => life, "str" => 0, "int" => 0, "dex" => 0, "spirit" => 0})
+    end
+
+    ws =
+      workspace(s, update_in(shadow([])["skills"], &(&1 ++ [wolf])))
+      |> change(s, {:viper_level, 20})
+      |> equip(
+        s,
+        "body",
+        item("base:Metadata/Items/Armours/BodyArmours/FourBodyInt1", %{"int" => 5, "str" => 0, "life" => 0})
+      )
+      |> equip(s, "main1", dagger.(50, 0))
+      |> change(s, {:save, nil, dagger.(30, 20), "main2", :current, "2"})
+      |> spare(s, "main1", dagger.(100, 0))
+      |> spare(s, "main1", dagger.(200, 0))
+      |> save(s, %{"goal" => "combined", "wolves_base" => "100", "spirit" => "250", "attack_ms" => "500"})
+
+    settings = %{@settings | refunds: 0, minimum_life: 1240}
+    assert {:ok, %{options: [%{route: best}]}} = Explore.improve(s, ws, :current, "1", settings)
+    effigy = item("unique:443", %{"all" => 12, "spirit" => 150, "marked_companion_damage" => 80})
+    more = spare(ws, s, "off1", effigy)
+    assert {:ok, %{options: [%{route: still_best}]}} = Explore.improve(s, more, :current, "1", settings)
+    assert Target.score(best) == Target.score(still_best)
+    assert still_best.trial.swaps == best.trial.swaps
+    assert {:ok, input} = Calculations.prepare_saved(ws, :current, "1")
+    gear = Explore.equipment(ws, "1")
+    assert {:ok, proposed} = Calculations.with_equipment(input, put_in(gear.items["off1"], effigy))
+    swap = %{slot: "off1", resolved: proposed.equipment.items["off1"]}
+    assert Explore.Upgrades.equip(%{"1" => input}, [swap])["1"].scaling == proposed.scaling
+  end
+
+  test "a shared upgrade must still fund saved allies on the other weapon set", %{s: s} do
+    wolf = Map.put(hd(spirit_walker()["skills"]), "set", "2")
+    plan = %{shadow([]) | "skills" => [wolf]}
+
+    body = fn hp, spirit ->
+      item("base:Metadata/Items/Armours/BodyArmours/FourBodyInt1", %{"life" => hp, "spirit" => spirit, "str" => 0})
+    end
+
+    ws =
+      workspace(s, plan)
+      |> equip(s, "body", body.(10, 20))
+      |> spare(s, "body", body.(100, 0))
+      |> spare(s, "body", body.(50, 20))
+
+    settings = %{@settings | primary: :life, refunds: 0}
+    assert {:ok, %{options: [%{route: best}]}} = Explore.improve(s, ws, :current, "1", settings)
+    params = %{"goal" => "combined", "wolves_base" => "100", "spirit" => "60"}
+    assert {:ok, saved} = Explore.save_combat(s, ws, :current, "2", params)
+    assert {:ok, _} = CombatGoal.prepare(saved, :current, "2")
+    assert {:ok, result} = Explore.improve(s, saved, :current, "1", settings)
+    assert [%{route: safe}] = result.options
+    assert Target.score(best) - Target.score(safe) == 50
+    assert result.blocked[{:combat, "2"}] > 0
+  end
+
+  test "a paid summon can miss its contact window and gain a first attack through speed", %{s: s} do
+    wolf = hd(spirit_walker()["skills"])
+    ws = workspace(s, %{shadow([]) | "skills" => [wolf]})
+
+    params = %{
+      "spirit" => "80",
+      "goal" => "combined",
+      "wolves_base" => "110",
+      "wolves_ms" => "1100",
+      "wolves_seconds" => "1"
+    }
+
+    ws = save(ws, s, params)
+    assert {:ok, spec} = CombatGoal.prepare(ws, :current, "1")
+    assert spec.baseline.value == 0
+    settings = Map.merge(@settings, %{equipment: :passives, refunds: 0, supports: :refit})
+    assert {:ok, result} = Explore.improve(s, ws, :current, "1", settings)
+    assert [%{kind: :support, route: route}] = result.options
+    assert Target.score(route) > 0
+    assert Enum.any?(route.trial.support.additions, &(&1.id == "SupportGemMartialTempoTwo"))
+  end
+
+  test "a Spirit change keeps outside sources and reprices only verified changes" do
+    alias Yap.Calculations.Combat.Reservations
+    base = %{flat: 20, factor: 100, divisor: 100, blocked: false, excluded: false}
+    assert Reservations.allowance(123, base, base) == 123
+    assert Reservations.allowance(123, base, %{base | flat: 0}) == 103
+    assert Reservations.allowance(123, base, %{base | divisor: 200}) == 61
+    assert Reservations.allowance(123, base, %{base | factor: 150}) == 184
+    assert Reservations.allowance(123, base, %{base | excluded: true}) == :unknown
+    assert Reservations.allowance(123, base, %{base | blocked: true}) == 0
+  end
+
+  test "a fully linked attack can change two priced gems without removing a speed or rank support", %{s: s} do
+    fixed = ~w(SupportGemMartialTempoTwo SupportGemChaosMastery)
+    links = fixed ++ ~w(SupportGemDeadlyPoison SupportGemPrimalArmament SupportGemSwiftAffliction)
+    plan = put_in(shadow(), ["skills", Access.at(0), "supports"], links)
+
+    ws =
+      workspace(s, plan)
+      |> change(s, {:viper_level, 15})
+      |> equip(s, "main1", measured_dagger(physical: {100, 200}))
+      |> save(s, %{"goal" => "sustain", "attack_ms" => "450"})
+
+    params = Map.merge(@settings, %{refunds: 0, supports: true})
+    assert {:ok, %{supports: 0, options: []}} = Explore.improve(s, ws, :current, "1", params)
+    assert {:ok, result} = Explore.improve(s, ws, :current, "1", %{params | supports: :refit})
+    assert [%{kind: :support, route: route, steps: steps}] = result.options
+    assert %{additions: [_, _], removed: [_, _], set: "all"} = support = route.trial.support
+    assert Enum.all?(support.removed, &(&1.id in links and &1.id not in fixed))
+    assert [%{result: first}, %{result: :final}] = steps
+    assert first.value >= result.baseline.value and first.value <= Target.score(route)
+    assert {:ok, replay} = Explore.combat(s, ws, :current, "1", route, %{})
+    assert replay.right.output.sustain == Target.score(route)
+    assert {:error, :invalid} = Explore.apply_route(s, ws, route, :replace)
+    assert {:ok, id} = Explore.apply_route(s, ws, route, {:copy, "Socket pair"})
+    assert {:ok, copy} = Explore.open(s, id)
+    assert [%{"supports" => updated, "set" => "all"}] = copy.plan["skills"]
+    assert length(updated) == 5 and fixed -- updated == []
+    assert Enum.sort(updated -- links) == Enum.sort(Enum.map(support.additions, & &1.id))
+    assert {:ok, original} = Explore.open(s, ws.plan["id"])
+    assert original.plan["skills"] == plan["skills"]
+  end
+
+  test "when an item and passive are codependent only their joint step is recommended" do
+    alias Yap.Explore.Improvement.Steps
+    moves = ["main1", :tree, {:add, "id", "Support"}]
+    socket = List.last(moves)
+    states = [{[socket], %{value: 23}}, {["main1", :tree], %{value: 25}}]
+
+    assert [%{moves: ["main1", :tree], result: %{value: 25}}, %{moves: [^socket], result: :final}] =
+             Steps.rank(states, moves)
+
+    assert [%{moves: ^moves, result: :final}] = Steps.rank([], moves)
   end
 
   test "rebuilding the Monk retains the verified Herald provider and respects its exclusion", %{s: s, tree: t} do

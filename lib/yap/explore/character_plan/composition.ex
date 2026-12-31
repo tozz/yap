@@ -7,7 +7,7 @@ defmodule Yap.Explore.CharacterPlan.Composition do
   alias Yap.Calculations.SkillRole
   alias Yap.Explore.CharacterPlan.{Chains, Draft, Enablers, EquipmentPlans, Loadout, Sequences, Utility}
 
-  def base(dir), do: Map.delete(dir, :composition)
+  def base(dir), do: Map.drop(dir, [:composition, :refit])
 
   def core(ctx, dir) do
     skills =
@@ -45,6 +45,7 @@ defmodule Yap.Explore.CharacterPlan.Composition do
         {keys, minimal} <- [
           {extra, false},
           {Enum.filter(extra, &(ctx.gems[&1]["kind"] == "skill")), false},
+          {Enum.filter(extra, &(ctx.gems[&1]["kind"] == "spirit")), false},
           {[], false},
           {[], true}
         ],
@@ -66,12 +67,8 @@ defmodule Yap.Explore.CharacterPlan.Composition do
   def equip(ctx, %{composition: %{extra: [_ | _] = keys, grant: grant}} = dir, effects) do
     available = Utility.suggest(ctx, dir, core(ctx, dir), grant, effects)
 
-    fitted =
-      if Enum.any?(keys, &(ctx.gems[&1]["kind"] == "spirit")) do
-        available
-      else
-        Enum.filter(available, &(ctx.gems[&1]["kind"] == "skill"))
-      end
+    kinds = Enum.map(keys, &ctx.gems[&1]["kind"])
+    fitted = Enum.filter(available, &(ctx.gems[&1]["kind"] in kinds))
 
     if fitted == keys, do: dir, else: put_in(dir.composition[:equipped], fitted)
   end
@@ -111,7 +108,7 @@ defmodule Yap.Explore.CharacterPlan.Composition do
       more == [] ->
         :ok
 
-      buff and (cost.unknown != [] or cost.base > Utility.allowance(ctx.draft.level)) ->
+      buff and (cost.unknown != [] or cost.base > Utility.budget(ctx.draft)) ->
         {:error, :reservation}
 
       true ->

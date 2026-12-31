@@ -60,6 +60,7 @@ defmodule Yap.Calculations.Fight.Sustain do
       cost: cost,
       duration: link.seconds * 1000,
       used: used,
+      base: Map.get(link, :base, {0, 0}),
       per_hit: link.per_hit
     }
   end

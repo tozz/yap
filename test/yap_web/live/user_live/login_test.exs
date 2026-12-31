@@ -6,12 +6,15 @@ defmodule YapWeb.UserLive.LoginTest do
 
   describe "login page" do
     test "renders login page", %{conn: conn} do
-      {:ok, lv, html} = live(conn, ~p"/users/log-in")
+      {:ok, lv, _html} = live(conn, ~p"/users/log-in")
 
-      assert html =~ "Log in"
+      assert has_element?(lv, ".app.yap #account-title", "Log in")
+      assert has_element?(lv, "#method-email[aria-pressed=true][aria-controls=login_form_magic]")
+      assert has_element?(lv, "#method-password[aria-pressed=false][aria-controls=login_form_password]")
+      refute has_element?(lv, "#planner-login")
       assert has_element?(lv, "#login_form_password button[name='user[remember_me]'][value=false]", "only this time")
-      assert html =~ "Sign up"
-      assert html =~ "Log in with email"
+      assert has_element?(lv, "main a[href='/users/register']", "Sign up")
+      assert has_element?(lv, "#login_form_magic button", "Log in with email")
     end
   end
 
@@ -77,6 +80,9 @@ defmodule YapWeb.UserLive.LoginTest do
       conn = submit_form(form, conn)
       assert Phoenix.Flash.get(conn.assigns.flash, :error) == "Invalid email or password"
       assert redirected_to(conn) == ~p"/users/log-in"
+      {:ok, retry, _} = live(recycle(conn), ~p"/users/log-in")
+      assert has_element?(retry, "#method-password[aria-pressed=true]")
+      assert has_element?(retry, "#login_form_password_email[value='test@email.com']")
     end
   end
 

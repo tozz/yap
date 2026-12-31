@@ -57,6 +57,34 @@ defmodule Yap.Explore.UpgradePairsTest do
     assert copy.slots == preview.slots
   end
 
+  test "moving the measured Effigy to the other hand keeps its grant and Spirit observation" do
+    scope = user_scope_fixture()
+    ws = workspace(scope, put_in(spirit_walker(), ["allocated", "1140"], "int"))
+    {:ok, ws} = Explore.change(scope, ws, {:level, 62})
+    effigy = item("unique:443", %{"all" => 12})
+    {:ok, ws} = Explore.change(scope, ws, {:save, nil, effigy, "main1", :current, "1"})
+    spare = item(dagger(), %{"life" => 40, "str" => 0, "spirit" => 0})
+    {:ok, ws} = Explore.change(scope, ws, {:spare, nil, spare, "main1", :current, "1"})
+
+    inputs = %{
+      "goal" => "combined",
+      "wolves_base" => "100",
+      "azmerian_base" => "80",
+      "beast_base" => "60",
+      "beast_spirit" => "40",
+      "spirit" => "250"
+    }
+
+    assert {:ok, ws} = Explore.save_combat(scope, ws, :current, "1", inputs)
+    assert {:ok, spec} = Explore.CombatGoal.prepare(ws, :current, "1")
+    assert spec.baseline.value > 0
+    opts = %{primary: :life, refunds: 0, minimum_life: nil, equipment: :owned}
+    assert {:ok, result} = Explore.improve(scope, ws, :current, "1", opts)
+    assert [%{kind: :equipment, route: route}] = result.options
+    assert Target.score(route) == result.baseline.value + 40
+    assert Trial.preview(ws, route.trial).slots["off1"] == ws.slots["main1"]
+  end
+
   test "two hypothetical placements cannot fill the same set" do
     swaps = [%{slot: "main1", instance: nil}, %{slot: "gloves", instance: nil}]
     refute Upgrades.distinct?(%{ws: %{slots: %{}}}, swaps)

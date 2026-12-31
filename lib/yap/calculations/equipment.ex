@@ -35,6 +35,15 @@ defmodule Yap.Calculations.Equipment do
   def slots(set) when set in ~w(1 2 3), do: ["main" <> set, "off" <> set | @shared]
   def slots(_), do: []
 
+  # A measured roll or grant moves with the private copy, including a
+  # legal hand swap. Anonymous targets only have their original slot.
+  def source(equipment, slot) do
+    case get_in(equipment, [:instances, slot]) do
+      instance when is_binary(instance) -> instance
+      kind -> {slot, kind}
+    end
+  end
+
   # A physical item can be shared across sets but never worn twice in
   # the same set. Include stored hands even if a milestone hides set III.
   def distinct?(loadout) do
@@ -295,10 +304,14 @@ defmodule Yap.Calculations.Equipment do
 
   def resolve(_, _, _, nil), do: {:ok, %{level: 100, items: %{}}}
 
-  def resolve(gear, version, set, %{level: level, items: items})
+  def resolve(gear, version, set, %{level: level, items: items} = selection)
       when level in 1..100 and is_map(items) and map_size(items) <= 10 do
     with {:ok, picker} <- Picker.fetch(version, gear["revision"]) do
-      Enum.reduce_while(items, {:ok, %{level: level, items: %{}}}, fn {slot, raw}, {:ok, acc} ->
+      # Keep private copy identity separate from measured item values.
+      # Two otherwise identical items can grant different skill ranks.
+      loadout = Map.merge(%{level: level, items: %{}}, Map.take(selection, [:instances]))
+
+      Enum.reduce_while(items, {:ok, loadout}, fn {slot, raw}, {:ok, acc} ->
         with true <- slot in slots(set),
              {:ok, %{"item" => id, "rolls" => rolls, "required_level" => level} = entry} <- validate(gear, raw),
              %{slots: permitted, class: class} <- catalogue_item(picker, id),

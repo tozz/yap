@@ -18,6 +18,25 @@ defmodule YapWeb.CombatGoalTest do
 
   defp click(view, id), do: view |> element("#" <> id) |> render_click()
 
+  test "Improve uses the saved allowance on the set with calculated ally attacks", %{s: s, conn: conn} do
+    ws = workspace(s, spirit_walker())
+    {:ok, view, _} = live(conn, ~p"/builds/#{ws.plan["id"]}/explore?view=combat")
+    inputs = %{goal: "combined", wolves_base: 100, beast_base: 200, beast_spirit: 20, spirit: 200}
+    view |> form("#combat-main-form", combat: inputs) |> render_submit()
+    assert has_element?(view, "[data-measure=combined]")
+    click(view, "combat-main-save")
+    click(view, "show-improve")
+    view |> form("#improve-settings", improve: %{primary: "combat"}) |> render_change()
+    assert has_element?(view, "#improve-companions", "200 available Spirit in saved Combat")
+    view |> form("#improve-settings", improve: %{primary: "combat", supports: "refit", refunds: 0}) |> render_submit()
+    render_async(view, 30_000)
+    assert has_element?(view, "#improve-support", "Wolf Pack")
+    assert has_element?(view, "#improve-steps")
+    assert has_element?(view, "#improve-result #improve-companions", "of 200 Spirit reserved in the replay")
+    click(view, "combat-route-open")
+    assert has_element?(view, "#combat-route-dialog [data-measure=combined]")
+  end
+
   test "Improve points to missing inputs, accepts a saved pack fight, and explains the private socket copy", %{
     ws: ws,
     conn: conn
@@ -49,6 +68,33 @@ defmodule YapWeb.CombatGoalTest do
     click(view, "route-copy")
     assert has_element?(view, "#confirm-route", "Viper Strike")
     assert has_element?(view, "#confirm-route", "open socket")
+  end
+
+  test "a full socket group can opt into replacements and the copy confirms the removed gems", %{conn: conn, s: s} do
+    links =
+      ~w(SupportGemMartialTempoTwo SupportGemChaosMastery SupportGemDeadlyPoison SupportGemPrimalArmament SupportGemSwiftAffliction)
+
+    plan = put_in(shadow(), ["skills", Access.at(0), "supports"], links)
+    ws = workspace(s, plan)
+    {:ok, ws} = Explore.change(s, ws, {:viper_level, 15})
+    {:ok, ws} = Explore.change(s, ws, {:save, nil, measured_dagger(physical: {100, 200}), "main1", :current, "1"})
+    {:ok, ws} = Explore.save_combat(s, ws, :current, "1", %{"goal" => "sustain", "attack_ms" => "450"})
+    {:ok, view, _} = live(conn, ~p"/builds/#{ws.plan["id"]}/explore?view=improve")
+
+    view
+    |> form("#improve-settings", improve: %{primary: "combat", refunds: 0, equipment: "passives"})
+    |> render_change()
+
+    refute has_element?(view, "#improve-socket option[value=true]")
+    assert has_element?(view, "#improve-socket option[value=refit]")
+    view |> form("#improve-settings", improve: %{supports: "refit"}) |> render_submit()
+    render_async(view, 30_000)
+    assert has_element?(view, "#improve-support", "No extra sockets needed")
+    assert has_element?(view, "#improve-steps li [data-game-tip]")
+    refute has_element?(view, "#route-replace")
+    click(view, "route-copy")
+    assert has_element?(view, "#confirm-route", "Unlink")
+    refute has_element?(view, "#confirm-route", "open socket")
   end
 
   test "Routes gives an actionable explanation for a stale combat goal", %{ws: ws, s: s, conn: conn} do

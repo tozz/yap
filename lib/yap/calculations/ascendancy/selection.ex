@@ -93,7 +93,13 @@ defmodule Yap.Calculations.Ascendancy.Selection do
   # Every state at the same depth costs the same number of paid points.
   # Score the deepest reachable layer. A connector with no direct benefit
   # (including a free entry) must not hide a valuable descendant.
-  def spend(tree, %{selection: selection} = request, profile, nodes) do
+  def spend(tree, %{selection: _} = request, profile, nodes) do
+    hd(allocations(tree, request, profile, nodes, 1))
+  end
+
+  def spend(_, _, _, nodes), do: nodes
+
+  defp allocations(tree, %{selection: selection} = request, profile, nodes, limit) do
     choices = choices(selection, nodes)
     seed = seed(tree, request, choices, nodes)
     room = request.limits["ascendancy"] - Yap.Builds.Allocation.set_cost(tree, seed)
@@ -130,14 +136,31 @@ defmodule Yap.Calculations.Ascendancy.Selection do
         end
       end
 
-      selected = search(tree, request, eligible, rank, [seed], room)
-      if selected == seed, do: nodes, else: Map.merge(nodes, selected)
+      options = search(tree, request, eligible, [seed], room)
+      ranked = if limit == 1, do: [Enum.min_by(options, rank)], else: Enum.take(Enum.sort_by(options, rank), limit)
+      for selected <- ranked, do: if(selected == seed, do: nodes, else: Map.merge(nodes, selected))
     else
-      nodes
+      [nodes]
     end
   end
 
-  def spend(_, _, _, nodes), do: nodes
+  # Re-open optional Ascendancy purchases against the fitted character.
+  # Keep the player's pins and their connectors. Enumerate only reviewed
+  # choices at the maximum reachable depth, even for early characters.
+  def alternatives(tree, %{selection: _} = request, profile, nodes, limit) do
+    with {:ok, %{tree: %{"allocated" => required}}} <- Routes.generate(tree, request, :fresh) do
+      original = Map.drop(nodes, request.asc ++ request.asc_choices)
+      seed = Map.merge(original, Map.take(required, request.asc ++ request.asc_choices))
+
+      allocations(tree, request, profile, seed, limit + 1)
+      |> Enum.reject(&(&1 == nodes))
+      |> Enum.take(limit)
+    else
+      _ -> []
+    end
+  end
+
+  def alternatives(_, _, _, _, _), do: []
 
   # Direct, reviewed point grants can fund the last required ordinary
   # purchase before a route is eligible for the completion search.
@@ -170,9 +193,9 @@ defmodule Yap.Calculations.Ascendancy.Selection do
 
   defp retained?(selection, nodes), do: Enum.any?(selection.retained, &is_map_key(nodes, &1))
 
-  defp search(_, _, _, rank, current, 0), do: Enum.min_by(current, rank)
+  defp search(_, _, _, current, 0), do: current
 
-  defp search(tree, request, eligible, rank, current, room) do
+  defp search(tree, request, eligible, current, room) do
     next =
       for nodes <- current,
           root <- [request.branch | Map.keys(nodes)],
@@ -184,8 +207,8 @@ defmodule Yap.Calculations.Ascendancy.Selection do
           do: Map.put(nodes, key, value)
 
     case next do
-      [] -> Enum.min_by(current, rank)
-      _ -> search(tree, request, eligible, rank, next, room - 1)
+      [] -> current
+      _ -> search(tree, request, eligible, next, room - 1)
     end
   end
 

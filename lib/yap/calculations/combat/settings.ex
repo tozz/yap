@@ -3,7 +3,7 @@ defmodule Yap.Calculations.Combat.Settings do
   Only fields meaningful for this comparison are interpreted. Conditions
   are shared between the two runs. Socket choices may differ between sets.
   """
-  alias Yap.Calculations.Combat.{Damage, Pool, Thunder}
+  alias Yap.Calculations.Combat.{Damage, Pool, Roster, Thunder, VirulentBurst}
   alias Yap.Calculations.Interactions.Context
 
   @encounters [{"Boss without adds", "boss"}, {"Fresh pack targets", "packs"}]
@@ -17,28 +17,35 @@ defmodule Yap.Calculations.Combat.Settings do
   @modes [{"Assume costs are paid", "open"}, {"Limit spending", "limited"}]
 
   @observations [
-    strategy: :other_strategy,
-    cycle: :other_cycle,
-    hit_left: :hit_right,
-    contacts: :other_contacts,
-    clone: :other_clone,
-    ally: :other_ally,
-    reserved: :other_reserved,
-    vortex: :other_vortex,
-    placement: :other_placement,
-    copies: :other_copies,
-    placement_mode: :other_placement_mode,
-    pause_ms: :other_pause_ms,
-    rhythm: :other_rhythm,
-    extract: :other_extract,
-    blade_hits: :other_blade_hits,
-    blade_source: :other_blade_source,
-    blade_ms: :other_blade_ms,
-    blade_hit: :other_blade_hit,
-    blade_mana: :other_blade_mana,
-    blade_life: :other_blade_life
-  ]
+                  strategy: :other_strategy,
+                  cycle: :other_cycle,
+                  hit_left: :hit_right,
+                  contacts: :other_contacts,
+                  clone: :other_clone,
+                  ally: :other_ally,
+                  reserved: :other_reserved,
+                  vortex: :other_vortex,
+                  placement: :other_placement,
+                  copies: :other_copies,
+                  placement_mode: :other_placement_mode,
+                  pause_ms: :other_pause_ms,
+                  rhythm: :other_rhythm,
+                  dash_burst: :other_dash_burst,
+                  empowered: :other_empowered,
+                  burst_hand: :other_burst_hand,
+                  extract: :other_extract,
+                  blade_hits: :other_blade_hits,
+                  blade_source: :other_blade_source,
+                  blade_ms: :other_blade_ms,
+                  blade_hit: :other_blade_hit,
+                  blade_mana: :other_blade_mana,
+                  blade_life: :other_blade_life
+                ] ++ Roster.sides()
 
+  # Two independently measured setups, each with up to nine socket rows
+  # plus granted companions. LiveView also sends unused-field markers.
+  @max_fields 144
+  def max_fields, do: @max_fields
   def observations, do: @observations
 
   # A rotation reuses one setup. For two setups never carry a left
@@ -74,6 +81,8 @@ defmodule Yap.Calculations.Combat.Settings do
     decay = :decay in roles
     vortex = :vortex in roles
     lead = if left.row, do: left, else: right
+    summoned = Enum.any?(attacks, &(Map.get(&1, :roster, []) != []))
+    goals = if summoned, do: List.insert_at(@preferences, 1, {"Player and ally damage", "combined"}), else: @preferences
     allies = Enum.any?(attacks, &(&1.allies != []))
     used = Enum.map(attacks, & &1.ctx)
     ghost = Enum.any?(used, & &1.skills["GhostDancePlayer"])
@@ -89,7 +98,7 @@ defmodule Yap.Calculations.Combat.Settings do
       {true,
        [
          menu(:scenario, "Encounter", @encounters, "boss", :main),
-         menu(:goal, "What matters most", @preferences, "sustain", :main),
+         menu(:goal, "What matters most", goals, "sustain", :main),
          menu(:type, "Incoming hit", @types, "physical", :main),
          n(:hit, "Damage before mitigation", 600, 1..1_000_000, :main),
          n(:interval, "Seconds between hits", 2, 1..30, :defence),
@@ -104,9 +113,9 @@ defmodule Yap.Calculations.Combat.Settings do
       {true, reservation(left.ctx, :reserved, reserved)},
       {not shared?, reservation(right.ctx, :other_reserved, "Right · reserved Life")},
       {ghost, [n(:shrouds, "Starting Ghost Shrouds", 0, 0..3, :defence)]},
-      {attacks?,
+      {attacks?, [timing(:attack_ms, lead, interval)]},
+      {attacks? or summoned,
        [
-         timing(:attack_ms, lead, interval),
          n(:target_armour, "Enemy armour", 0, 0..1_000_000, :enemy),
          n(:target_elemental, "Enemy elemental resistance (%)", 0, -200..90, :enemy),
          n(:target_chaos, "Enemy chaos resistance (%)", 0, -200..90, :enemy)
@@ -131,6 +140,8 @@ defmodule Yap.Calculations.Combat.Settings do
        ]},
       {not shared? and right.mechanic == :viper,
        [n(:other_pause_ms, "Right · pause after a stab (ms)", 0, 0..30000, :play)]},
+      {true, observations(VirulentBurst.fields(left), :play, if(shared?, do: :rotation, else: :left))},
+      {not shared?, observations(VirulentBurst.fields(right), :play, :right)},
       {left.mechanic == :decay,
        [
          n(
@@ -157,13 +168,28 @@ defmodule Yap.Calculations.Combat.Settings do
       {not shared? and right.mirage, [n(:other_clone, "Right · Mirage damage/s", 0, 0..99_999_999, :allies)]},
       {left.allies != [], [n(:ally, left_ally, 0, 0..99_999_999, :allies)]},
       {not shared? and right.allies != [], [n(:other_ally, "Right · ally damage/s", 0, 0..99_999_999, :allies)]},
-      {allies, [n(:uptime, "Seconds allies attack", 30, 0..30, :allies)]},
+      {allies, [n(:uptime, "Seconds in observed rate", 30, 0..30, :allies)]},
+      {true, formation(left, if(shared?, do: :rotation, else: :left))},
+      {not shared?, formation(right, :right)},
       {attacks?, [n(:start, "Seconds before acting", 0, 0..10, :play)]},
       {observable?(left), [n(:hit_left, left_hit, 0, 0..99_999_999, :play)]},
       {not shared? and observable?(right), [n(:hit_right, "Right · observed damage per hit", 0, 0..99_999_999, :play)]}
     ]
 
     for {show, fields} <- controls, show, field <- fields, do: Map.put_new(field, :help, help(field.key, chaos))
+  end
+
+  defp formation(%{roster: roster, ctx: ctx}, side) do
+    group = if roster == [], do: :resources, else: :formation
+    observations(Roster.fields(ctx, roster, Roster.allowance(ctx.level)), group, side)
+  end
+
+  defp formation(_, _), do: []
+
+  defp observations(fields, group, side) do
+    fields
+    |> Enum.map(&Map.merge(&1, %{group: group, options: nil, value: &1.default}))
+    |> sided(side)
   end
 
   defp timing(key, attack, interval, left \\ nil) do
@@ -264,6 +290,12 @@ defmodule Yap.Calculations.Combat.Settings do
   defp observable?(%{mechanic: type}) when type in [:thunder, :slam], do: false
   defp observable?(%{row: row}), do: row.main["id"] != "ViperStrikePlayer"
 
+  defp help(key, _) when key in [:dash_burst, :other_dash_burst],
+    do: "One Virulent Burst on the first stab per target. Include only if you dash and connect."
+
+  defp help(key, _) when key in [:empowered, :other_empowered],
+    do: "Count only confirmed follow-ups. A dash and an empowered hit trigger a single burst."
+
   defp help(:shock_ms, _), do: "Milliseconds. Siphoning Strike must hit the same enemy before Shock ends."
 
   defp help(key, _) when key in [:contacts, :other_contacts],
@@ -308,7 +340,7 @@ defmodule Yap.Calculations.Combat.Settings do
     do: "Observed after mitigation with the separate socket installed. Zero leaves it unmeasured."
 
   defp help(key, _) when key in [:ally, :other_ally],
-    do: "Observed after mitigation. Use zero to leave ally damage unmeasured."
+    do: "Observed after mitigation. Overrides individual ally attacks. Use zero for the calculated breakdown."
 
   defp help(_, _), do: nil
 
@@ -325,6 +357,10 @@ defmodule Yap.Calculations.Combat.Settings do
         value -> {:cont, {:ok, Map.put(values, field.key, value)}}
       end
     end)
+  end
+
+  defp parse_field(%{key: :goal} = field, {:prefer, goal, fallback}) do
+    parse_field(field, goal) || parse_field(field, fallback)
   end
 
   defp parse_field(%{options: opts}, choice) when is_list(opts) do

@@ -30,6 +30,7 @@ defmodule YapWeb.Layouts do
     default: nil,
     doc: "the current [scope](https://hexdocs.pm/phoenix/scopes.html)"
 
+  attr :account, :boolean, default: false
   slot :planner_bar
   slot :inner_block, required: true
 
@@ -49,15 +50,22 @@ defmodule YapWeb.Layouts do
 
     <a class="skip-link" href="#main-content">{gettext("Skip to content")}</a>
 
-    <div class={["app", @planner_bar != [] && "yap"]}>
+    <div class={["app", (@account or @planner_bar != []) && "yap"]}>
       <header class="app-header">
-        <%= if @planner_bar != [] do %>
+        <%= if @account or @planner_bar != [] do %>
           <div class="app-header-inner">
             <.link navigate={~p"/"} class="app-brand" aria-label="YAP · Yet Another Planner">
               <span class="icon compass" aria-hidden="true" /> YAP
             </.link>
             <span class="app-game">Path of Exile 2</span>
-            {render_slot(@planner_bar)}
+            <%= if @account do %>
+              <nav class="app-planner-nav" aria-label="Planner">
+                <.link navigate={~p"/"}>Back to planner</.link>
+                <.link :if={@current_scope} href={~p"/builds"}>My builds</.link>
+              </nav>
+            <% else %>
+              {render_slot(@planner_bar)}
+            <% end %>
             <%= if @current_scope do %>
               <button id="account-menu-toggle" class="btn ghost icon-only" popovertarget="account-menu" aria-label="Account">
                 <span class="icon fa-light-user" aria-hidden="true" />
@@ -68,7 +76,13 @@ defmodule YapWeb.Layouts do
                 <.link href={~p"/users/log-out"} method="delete">Log out</.link>
               </nav>
             <% else %>
-              <.link id="planner-login" navigate={~p"/users/log-in"} class="btn soft app-login" aria-label="Log in">
+              <.link
+                :if={!@account}
+                id="planner-login"
+                navigate={~p"/users/log-in"}
+                class="btn soft app-login"
+                aria-label="Log in"
+              >
                 <span class="icon fa-light-user" aria-hidden="true" /><span>Log in</span>
               </.link>
             <% end %>

@@ -12,7 +12,7 @@ defmodule Yap.Calculations.Combat.Thunder do
   alias Yap.Calculations.Chains.Validation
   alias Yap.Calculations.Combat.{Damage, Speed}
   alias Yap.Calculations.Interactions.{Context, Resources, Timing}
-  alias Yap.Calculations.Mechanics.{Quarterstaff, Release, SkillHit, SupportStats, Values}
+  alias Yap.Calculations.Mechanics.{Quarterstaff, Release, SkillHit, SupportStats}
   alias Yap.Calculations.Synergies.{Evidence, Hit, Triggers}
 
   @order ~w(SkillGemTempestFlurry SkillGemSiphoningStrike SkillGemFallingThunder)
@@ -215,16 +215,8 @@ defmodule Yap.Calculations.Combat.Thunder do
   defp links?(row) do
     map_size(row.supports) == length(row.checked.links) and
       Enum.all?(row.supports, fn
-        {id, [%{"id" => id, "stat_sets" => [%{"id" => id} = set]} = main]} ->
-          stats = Values.constants(main)
-
-          SupportStats.separate_from_hit?([main]) or
-            (map_size(stats) > 0 and length(set["static"]["stats"]) == map_size(stats) and
-               Map.keys(stats) -- @reviewed == [] and
-               main["support_gem"]["added_types"] in [nil, []] and
-               main["support_gem"]["added_minion_types"] in [nil, []] and
-               Enum.all?(main["per_level"], fn {_, rank} -> Map.delete(rank, "cost_multiplier") == %{} end) and
-               Enum.all?(set["per_level"], fn {_, rank} -> rank == %{} end))
+        {id, [%{"id" => id}] = parts} ->
+          SupportStats.separate_from_hit?(parts) or SupportStats.constant_effect?(parts, @reviewed)
 
         _ ->
           false

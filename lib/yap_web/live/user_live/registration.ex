@@ -7,46 +7,40 @@ defmodule YapWeb.UserLive.Registration do
   @impl true
   def render(assigns) do
     ~H"""
-    <Layouts.app flash={@flash} current_scope={@current_scope}>
-      <div class="container py-12">
-        <div class="card stack mx-auto max-w-md">
-          <h1>
-            Register for an account
-            <span class="subtitle">
-              Already registered? <.link navigate={~p"/users/log-in"}>Log in</.link> to your account now.
-            </span>
-          </h1>
-
+    <Layouts.app flash={@flash} current_scope={@current_scope} account>
+      <div class="account-page">
+        <section class="panel" aria-labelledby="account-title">
+          <header>
+            <h1 id="account-title">Register for YAP</h1>
+            <p>Already have an account? <.link navigate={~p"/users/log-in"}>Log in</.link></p>
+          </header>
           <p :if={!@email_enabled?} id="registration-unavailable">
             Registration is unavailable because email delivery is disabled.
             <.link navigate={~p"/"}>Continue as a guest</.link>
           </p>
-
           <.form
             :if={@email_enabled?}
             for={@form}
             id="registration_form"
             phx-submit="save"
             phx-change="validate"
-            class="stack sm"
+            class="stack"
           >
             <.input
               field={@form[:email]}
               type="email"
               label="Email"
+              description="We’ll send you a link to confirm your account."
               autocomplete="username"
               spellcheck="false"
               required
               phx-mounted={JS.focus()}
             />
-
             <div class="form-actions">
-              <button phx-disable-with="Creating account..." class="btn primary block">
-                Create an account
-              </button>
+              <button phx-disable-with="Creating account…" class="btn primary block">Create an account</button>
             </div>
           </.form>
-        </div>
+        </section>
       </div>
     </Layouts.app>
     """
@@ -61,7 +55,7 @@ defmodule YapWeb.UserLive.Registration do
   def mount(_params, _session, socket) do
     changeset = Users.change_user_email(%User{})
 
-    socket = socket |> assign(:email_enabled?, Mailer.enabled?()) |> assign_form(changeset)
+    socket = socket |> assign(page_title: "Register", email_enabled?: Mailer.enabled?()) |> assign_form(changeset)
     {:ok, socket, temporary_assigns: [form: nil]}
   end
 

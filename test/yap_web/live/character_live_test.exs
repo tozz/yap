@@ -323,7 +323,9 @@ defmodule YapWeb.CharacterLiveTest do
     assert has_element?(view, "#companion-weapon", "50–100% increased companion damage")
     assert has_element?(view, "#companion-weapon", "waive main-hand Strength")
     assert has_element?(view, "#fight-heading", "Armour Breaker")
-    assert has_element?(view, "#fight-costs", "160 Spirit before efficiency")
+    assert has_element?(view, "#fight-costs", "Known reservations use 114 Spirit")
+    assert has_element?(view, "#fight-sources-normal", "Need 54 more Spirit")
+    refute has_element?(view, "#fight-sources-normal [data-source]")
     assert has_element?(view, "#fight-replay", "change Available Spirit under Adjust assumptions")
     view |> form("#combat-inputs-packs-0", spirit: "500") |> render_change()
     refute has_element?(view, "#fight-normal .limit", "Spirit")
@@ -332,9 +334,15 @@ defmodule YapWeb.CharacterLiveTest do
     assert has_element?(
              view,
              "#fight-replay",
-             "Only timing and costs are available. Check the actual reservation costs in game"
+             "Check the actual reservation costs in game"
            )
 
+    assert has_element?(view, "#fight-sources-normal [data-source=wolves]", "Wolf Pack")
+    assert has_element?(view, "#fight-sources-normal [data-actor=wolves]", "Added damage only")
+    refute has_element?(view, "#fight-sources-normal [data-source=beast]")
+    view |> form("#combat-inputs-packs-0", spirit: "500", beast_spirit: "32", beast_base: "40") |> render_change()
+    assert has_element?(view, "#fight-sources-normal [data-source=beast]")
+    refute has_element?(view, "#fight-sources-normal", "Check the reservation")
     view |> element("#compare-versions button", "Giant’s Blood on tree") |> render_click()
     assert has_element?(view, "#version-changes", "Main-hand Strength required · 0 → 324")
     assert has_element?(view, "#version-changes", "Strength from known sources")
@@ -342,6 +350,20 @@ defmodule YapWeb.CharacterLiveTest do
     refute has_element?(view, "#version-changes", "Average added per attack")
     assert has_element?(view, "#companion-weapon", "requires 324 Strength")
     refute has_element?(view, "#companion-weapon", "waive main-hand Strength")
+  end
+
+  test "a captured beast uses its entered price and warns when another version changes reservation bonuses", ctx do
+    {:ok, view, _} = live(ctx.conn, ~p"/builds/plan?class=Huntress")
+    run(view, style: "summons", ascendancy: "Huntress2", spirit: "240", beast_spirit: "50", target_armour: "1800")
+
+    assert has_element?(view, "#reservation-check p", "50 Spirit as entered")
+    assert has_element?(view, "#reservation-check p", "60 base Spirit · 43 in this plan")
+    assert has_element?(view, "#fight-sources-normal", "164 of 240 Spirit")
+    view |> element("#compare-versions button", "Giant’s Blood on tree") |> render_click()
+    assert has_element?(view, "#version-changes", "Check your beast’s Spirit cost on each tree")
+    assert has_element?(view, "#reservation-check p", "50 Spirit as entered")
+    assert has_element?(view, "#reservation-check p", "60 base Spirit · 46 in this plan")
+    refute has_element?(view, "#version-combat")
   end
 
   test "versions using the same three required items distinguish the player attack", ctx do
@@ -423,8 +445,10 @@ defmodule YapWeb.CharacterLiveTest do
     assert has_element?(view, "#suggested-gear", "Gauze Wraps · Level 4")
     assert has_element?(view, "#character-source", "Plaguefinger")
     click(view, "#combat-character-open")
-    assert has_element?(view, "#combat-character-dialog", "Check speed rolls")
-    refute has_element?(view, "#combat-character-attack_ms[required]")
+    assert has_element?(view, "#combat-character-dialog", "Projected with an unmodified")
+    assert has_element?(view, "#combat-character-dialog", "Minimum increased attack speed")
+    refute has_element?(view, "#combat-character-dialog", "Check speed rolls")
+    assert attribute(view, "#combat-character-attack_ms", "value") |> String.to_integer() > 0
     view |> form("#combat-character-form", combat: %{attack_ms: "420"}) |> render_submit()
     assert has_element?(view, "#combat-character-attack_ms[value='420']")
     refute has_element?(view, "#combat-character-dialog", "Check speed rolls")
@@ -536,7 +560,8 @@ defmodule YapWeb.CharacterLiveTest do
     assert has_element?(restored, "#character-sequence", "Boss without adds")
     assert has_element?(restored, "#character-sequence li:first-child", "Combat Frenzy")
     assert has_element?(restored, "#character-sequence li:last-child", "Prolonged Duration")
-    assert has_element?(restored, "#character-sequence", "base Spirit")
+    assert has_element?(restored, "#character-sequence .evidence", "60 Spirit in this plan")
+    assert has_element?(restored, "#fight-costs", "Known reservations use 60 Spirit")
     assert has_element?(restored, "#character-sequence", "Pin needs")
     assert has_element?(restored, "#suggested-skills", "Catalysing Elements")
     refute has_element?(restored, "#route-controls", "interactions are unverified")
@@ -885,6 +910,21 @@ defmodule YapWeb.CharacterLiveTest do
     assert comparison.references[removed] =~ "more Damage while Surrounded"
   end
 
+  test "an unpaid opener compares actual attacks and explains why the optional curse was dropped", ctx do
+    {:ok, view, _} = live(ctx.conn, ~p"/builds/plan?class=Shadow")
+    choose(view, ascendancy: "Shadow1", style: "melee", focus: "all_hits")
+    render_click(view, "add", %{"kind" => "skill", "key" => "SkillGemViperStrike"})
+    run(view, weapon: "dagger", mana: "110", target_armour: "1800")
+
+    assert has_element?(view, "#build-comparison", "couldn’t pay for Despair")
+    assert has_element?(view, "#build-comparison", "An extra 250 ms between attacks.")
+    assert has_element?(view, "#build-comparison th", "Packs · player attacks")
+    assert has_element?(view, "#build-comparison th", "Boss · player attacks · harder conditions")
+    refute has_element?(view, "#build-comparison th", "Payoffs")
+    refute has_element?(view, "#build-comparison th", "Player attacks")
+    assert has_element?(view, "#suggested-skills", "Viper Strike")
+  end
+
   test "a Titan can reopen the passive comparison with the resource assumptions used for ranking", ctx do
     alias Yap.Explore.CharacterPlan.Searches
     alias YapWeb.CharacterLive
@@ -1216,6 +1256,7 @@ defmodule YapWeb.CharacterLiveTest do
         picked: false,
         inspected: nil,
         allocated: nil,
+        copy_labels: %{},
         stage_edits: %{}
       }
     }

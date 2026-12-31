@@ -193,6 +193,9 @@
           <details :if={@differences} class="sequence" id="version-changes">
             <summary>Changes from {GameTips.inline(@differences.title, @differences.references)}</summary>
             <p :for={change <- @differences.companions}>{change}</p>
+            <p :if={@differences.beast_changed}>
+              Reservation bonuses differ. Check your beast’s Spirit cost on each tree before comparing damage.
+            </p>
             <div :if={@differences.combat != []} id="version-combat">
               <strong>30 seconds with the original assumptions</strong>
               <p :for={change <- @differences.combat}>{GameTips.inline(change, @differences.references)}</p>
@@ -223,6 +226,54 @@
               <b>{name}</b> · {Options.benefits(@selected.swap, id)}
             </p>
           </div>
+          <% tested = Options.tested_changes(@report, @selected) %>
+          <p :if={tested && !@package} class="hint">{tested} · Kept the original setup</p>
+          <details :if={@package} id="build-comparison" phx-mounted={JS.ignore_attributes("open")}>
+            <summary>What improved this build?</summary>
+            <p class="hint">{tested}</p>
+            <p>
+              {GameTips.inline(@package.report.label, @references)} · 30 seconds with the original search settings.
+              Both builds use the same point budget.
+            </p>
+            <table>
+              <thead>
+                <tr>
+                  <th scope="col">Replay</th><th scope="col">First build</th><th scope="col">Selected</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr :for={{label, left, right} <- @package.rows}>
+                  <th scope="row">{label}</th><td>{left}</td><td>{right}</td>
+                </tr>
+              </tbody>
+            </table>
+            <p class="hint">Harder conditions · {GameTips.inline(@selected.encounter.fight.stress, @references)}</p>
+            <p :if={@package.report.partial} class="hint">
+              Some hits or effects are unmeasured. Check the damage breakdown below for what’s included.
+            </p>
+            <p :if={@package.report.before.setup && is_nil(@package.report.after.setup)}>
+              The first build couldn’t pay for {GameTips.inline(@package.report.before.setup, @references)}.
+              The selected build skips that optional opener.
+            </p>
+            <p :if={@package.report.after.points > 0}>
+              {if @package.report.after.points == 1,
+                do: "One new passive",
+                else: "#{@package.report.after.points} new passives"} on the selected tree.
+            </p>
+            <p :if={@package.report.after.sets}>The weapon set branches changed too.</p>
+            <div :for={side <- @package.sides} :if={side.branches != [] || side.sockets != [] || side.items != []}>
+              <strong>{side.label}</strong>
+              <p :for={{host, links} <- side.sockets}>
+                <span data-game-tip={host.tip}>{host.label}</span>
+                <span :for={link <- links} data-game-tip={link.tip}> · {link.label}</span>
+              </p>
+              <p :for={node <- side.branches} data-game-tip={node.tip}>{node.name}</p>
+              <p :for={item <- side.items}>{item}</p>
+            </div>
+            <p class="hint">
+              Only changes are listed. The result includes passive refinements, so a single change may have a different effect on its own.
+            </p>
+          </details>
           <details :if={@exchange} id="passive-comparison" phx-mounted={JS.ignore_attributes("open")}>
             <summary>Compare passive paths</summary>
             <p>
@@ -281,14 +332,19 @@
               </tbody>
             </table>
             <p class="hint">
-              {if @exchange.after.basis == :base,
-                do: "Projected from an unmodified weapon.",
-                else: "Uses displayed weapon damage."}
+              <%= cond do %>
+                <% @exchange.after.allies -> %>
+                  Includes the listed ally damage. Check the source breakdown for missing hits or effects.
+                <% @exchange.after.basis == :base -> %>
+                  Projected from a target weapon.
+                <% true -> %>
+                  Uses displayed weapon damage.
+              <% end %>
               {@exchange.after.mana} Mana · {@exchange.after.recovery} recovered per second. No incoming damage.
             </p>
           </details>
           <details :if={changes = Options.passive_changes(@report, @selected)} id="search-changes">
-            <summary>Passive bonuses vs. first tree</summary>
+            <summary>Passive changes with this setup</summary>
             <p>{changes}</p>
           </details>
           <p>{GameTips.inline(@selected.direction.play, @references)}</p>
@@ -501,12 +557,12 @@
             </li>
           </ul>
           <div :if={@selected.proof && @selected.proof.resources.sockets != []} class="notice" id="reservation-check">
-            <strong>Check Spirit</strong>
+            <strong>Planned Spirit costs</strong>
             <p :for={gem <- @selected.proof.resources.sockets}>
               <span data-game-tip={GameTips.gem(@draft.gem_revision, gem.name)}>{gem.name}</span>
-              · {if is_integer(gem.spirit), do: "#{gem.spirit} base Spirit", else: "Cost unknown"}
+              · {Options.socket_price(gem, @selected.encounter)}
             </p>
-            <small>Check the actual Spirit costs in game before reserving these skills.</small>
+            <small>Changing replay assumptions leaves the original plan intact.</small>
           </div>
           <details :if={@selected.proof && @selected.proof.notes != []}>
             <summary>Mechanic details</summary>
@@ -517,9 +573,12 @@
             <li :for={target <- @targets}>
               <span class="gear-art"><img src={target.item.icon} alt="" /></span>
               <div>
-                <small>{target.label}<span :if={target.owned} class="evidence"> · Owned</span><span :if={
-                  target.required
-                }> · Required</span></small>
+                <small>
+                  {target.label}
+                  <span :if={target.owned} class="evidence">
+                    · Owned<span :if={label = @copy_labels[@selected.equipment.copies[target.slot]]}> · {label}</span>
+                  </span><span :if={target.required}> · Required</span>
+                </small>
                 <strong>{target.item.name}</strong>
                 <small :if={target.exact}>{target.item.detail}</small>
                 <small :if={target.stats != []}>{Enum.join(target.stats, " · ")}</small>
@@ -674,7 +733,9 @@
                 />
               </div>
               <details id="combat-resources" phx-mounted={JS.ignore_attributes("open")}>
-                <summary>Combat resources · {@draft.mana} Mana · {@draft.recovery}/s</summary>
+                <summary>
+                  Combat resources · {@draft.mana} Mana · {@draft.recovery}/s<span :if={@draft.spirit}> · {@draft.spirit} Spirit</span>
+                </summary>
                 <div class="pair">
                   <.input
                     type="number"
@@ -693,8 +754,35 @@
                     required
                   />
                 </div>
+                <div class="pair">
+                  <.input
+                    type="number"
+                    label="Available Spirit"
+                    field={@settings_form[:spirit]}
+                    min="0"
+                    max="9999"
+                    placeholder="Auto"
+                  />
+                  <.input
+                    type="number"
+                    label="Captured beast cost"
+                    field={@settings_form[:beast_spirit]}
+                    min="0"
+                    max="9999"
+                    required
+                  />
+                </div>
+                <.input
+                  type="number"
+                  label="Enemy armour"
+                  field={@settings_form[:target_armour]}
+                  min="0"
+                  max="1000000"
+                  required
+                />
                 <p class="hint">
-                  Use the amounts you expect at your target level. Time spent waiting for Mana can change the recommended passives.
+                  Use the amounts you expect at your target level. Leave Spirit blank for the estimate.
+                  For Tame Beast, enter the final Spirit cost shown in game. Zero leaves it unknown.
                 </p>
               </details>
               <.input

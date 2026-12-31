@@ -7,18 +7,25 @@ defmodule Yap.Explore.CharacterPlan.PassiveReview do
   alias Yap.Calculations
   alias Yap.Calculations.{Fight, Priorities}
   alias Yap.Calculations.Combat.Passives
+  alias Yap.Calculations.Fight.Delivery
   alias Yap.Calculations.Interactions.Context
 
-  def prepare(search, %{swap: nil, encounter: %{fight: %{metric: :attack}}} = choice) do
+  def prepare(search, %{swap: nil, encounter: %{fight: %{metric: type}}} = choice)
+      when type in [:attack, :linked, :companions] do
     ws = %{search.ws | plan: choice.plan}
 
     with {_, _, _} <- Fight.quality(choice.encounter),
+         %{} <- Delivery.measure(choice.encounter.fight),
          {:ok, input} <- Calculations.prepare_saved(ws, :current, "1"),
          {:ok, %{"gems" => gems}} <- Yap.Gems.fetch(input.scaling_revision),
+         targets = Map.keys(choice.equipment.ids) -- Map.keys(choice.equipment.copies),
+         {input, report, _} =
+           Yap.Calculations.Fight.Projection.prepare(input, Calculations.evaluate(input), %{
+             targets: targets,
+             skills: choice.direction.skills
+           }),
          active =
-           Context.build(input, Calculations.evaluate(input), choice.plan["skills"], gems,
-             scenario: choice.draft.scenario
-           ),
+           Context.build(input, report, choice.plan["skills"], gems, scenario: choice.draft.scenario),
          %{} = factors <- Passives.generated(active, choice.encounter) do
       profile = Passives.profile(search.tree, input.gear, search.request, "1", factors)
       profile = Priorities.for_routes(profile, [search.best])
@@ -99,8 +106,6 @@ defmodule Yap.Explore.CharacterPlan.PassiveReview do
   end
 
   defp approved?(search, best, route, choice) do
-    old = best.encounter.fight
-    new = choice.encounter.fight
     a = Fight.quality(best.encounter)
     b = Fight.quality(choice.encounter)
     weight = preference(search, route)
@@ -109,7 +114,6 @@ defmodule Yap.Explore.CharacterPlan.PassiveReview do
     choice.budget.passive == best.budget.passive and
       Fight.preserves?(best.encounter, choice.encounter) and
       weight >= current and
-      Enum.all?(old.defences, fn {key, n} -> new.defences[key] >= n end) and
       (b > a or
          (b == a and
             (weight > current or Priorities.rank(search.profile, route) < Priorities.rank(search.profile, search.best))))
@@ -164,21 +168,16 @@ defmodule Yap.Explore.CharacterPlan.PassiveReview do
       |> Enum.sort_by(fn key -> {tree.nodes[key]["isNotable"] != true, key} end)
       |> Enum.reject(&is_binary(nodes[&1]))
 
-    %{
+    Map.merge(Delivery.measure(fight), %{
       travel: travel(Map.take(nodes, keys)),
       highlights: highlights,
       defences: Map.put(fight.defences, :minimum_life, fight.normal.minimum_life),
-      damage: fight.normal.sustained,
-      other: fight.other.normal.sustained,
-      opening: fight.normal.opening_damage,
       waits: fight.normal.waits,
       count: fight.normal.count,
-      basis: fight.normal.basis,
       scenario: fight.scenario,
-      unit: fight.normal.unit,
       mana: fight.pools.max_mana,
       recovery: fight.pools.mana_rate
-    }
+    })
   end
 
   defp travel(nodes), do: Enum.count(nodes, fn {_, value} -> value in ~w(str dex int) end)

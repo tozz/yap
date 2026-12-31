@@ -136,6 +136,9 @@ defmodule YapWeb.ExploreLive.Encounter do
     end
   end
 
+  defp gem_revision(%CharacterPlan{draft: draft}), do: draft.gem_revision
+  defp gem_revision({ws, _, _}), do: GameTips.revision(ws)
+
   @impl true
   def render(assigns) do
     ~H"""
@@ -159,7 +162,12 @@ defmodule YapWeb.ExploreLive.Encounter do
             aria-pressed={to_string(@result.scenario == key)}
           >{text}</button>
         </div>
-        <FightReport.report :if={!@stale && @result.fight} fight={@result.fight} references={@references} />
+        <FightReport.report
+          :if={!@stale && @result.fight}
+          fight={@result.fight}
+          references={@references}
+          revision={gem_revision(@source)}
+        />
         <p :if={!@stale && @result.scenario == :opening && @result.results == []}>
           Select packs or a boss to check the full sequence.
         </p>

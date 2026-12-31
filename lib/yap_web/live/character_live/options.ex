@@ -297,14 +297,16 @@ defmodule YapWeb.CharacterLive.Options do
     %{id: id, label: gem["name"], detail: Enum.join(gem["tags"], " · "), options: [], tip: GameTips.gem(gem)}
   end
 
+  defp branch_label(name, nil), do: name
+  defp branch_label(name, choice), do: "#{name} · #{choice}"
+
   defp tips(ctx, choice) do
     passives = Passives.context(ctx.tree, ctx.draft.class, choice.plan, choice.goal)
 
     branches =
       for node <- choice.branches do
         entry = Passives.describe(passives, node.key, choice.plan["allocated"][node.key])
-        label = if entry.choice, do: "#{node.name} · #{entry.choice}", else: node.name
-        {node.key, label, entry.tip}
+        {node.key, branch_label(node.name, entry.choice), entry.tip}
       end
 
     revision = ctx.draft.gem_revision
@@ -356,6 +358,7 @@ defmodule YapWeb.CharacterLive.Options do
   def stage(%{progress: %{stage: :preparing}}), do: "Checking your choices"
   def stage(%{progress: %{stage: :comparing}}), do: "Comparing builds"
   def stage(%{progress: %{stage: :alternative}}), do: "Checking an alternative"
+  def stage(%{progress: %{stage: :refitting}}), do: "Testing build changes"
   def stage(%{progress: %{stage: :refining}}), do: "Refining paths"
   def stage(%{progress: %{stage: :clusters}}), do: "Comparing clusters"
 
@@ -367,6 +370,9 @@ defmodule YapWeb.CharacterLive.Options do
 
   def activity(%{progress: %{stage: :alternative}}),
     do: "Checking whether you can start without this item while keeping your requirements."
+
+  def activity(%{progress: %{stage: :refitting}}),
+    do: "Replaying skill, equipment and Ascendancy changes against packs and a lone boss."
 
   def activity(%{progress: %{stage: :refining}}),
     do: "Trying different routes to valuable passives while keeping your requirements."
@@ -382,6 +388,98 @@ defmodule YapWeb.CharacterLive.Options do
   end
 
   def passive_changes(_, _), do: nil
+
+  def tested_changes(%{progress: p}, choice) do
+    case p.packages[choice.plan["id"]] do
+      %{replayed: n} = stats when n > 0 ->
+        kinds =
+          for {key, label} <- [skills: "skills", supports: "supports", gear: "equipment", ascendancies: "Ascendancy"],
+              stats[key] > 0,
+              do: label
+
+        count = if n == 1, do: "1 alternative", else: "#{n} alternatives"
+        areas = if kinds == [], do: "", else: " · " <> Enum.join(kinds, ", ")
+        count <> " replayed" <> areas
+
+      _ ->
+        nil
+    end
+  end
+
+  def tested_changes(_, _), do: nil
+
+  def package(ctx, %{progress: p}, choice, labels) do
+    case p.packages[choice.plan["id"]] do
+      %{report: report} ->
+        passives = Passives.context(ctx.tree, ctx.draft.class, choice.plan, choice.goal)
+
+        sides =
+          for {label, data} <- [{"First build", report.before}, {"Selected", report.after}] do
+            sockets =
+              for {key, links} <- data.sockets,
+                  do: {skill(ctx.gems[key], key), Enum.map(links, &skill(ctx.gems[&1], &1))}
+
+            branches =
+              for {key, value} <- data.branches do
+                entry = Passives.describe(passives, key, value)
+                %{entry | name: branch_label(entry.name, entry.choice)}
+              end
+
+            items =
+              for {slot, item, copy} <- data.items do
+                status = if copy == :target, do: "target", else: labels[copy] || "owned"
+                "#{slot_name(slot, choice.swap)} · #{ctx.picker.items[item].summary.name} (#{status})"
+              end
+
+            %{label: label, branches: branches, sockets: sockets, items: items}
+          end
+
+        {one, two} = if report.scenario == :boss, do: {"Boss", "Packs"}, else: {"Packs", "Boss"}
+        unit = choice.encounter.fight.normal[:unit] || choice.encounter.fight.metric
+        names = for target <- [one, two], condition <- ["", " · harder conditions"], do: {target, condition}
+        rows = Enum.zip_with([names, report.before.runs, report.after.runs], &run_row(&1, unit))
+
+        extra = [
+          # An unpriced replay already shows its count in the main rows.
+          if(match?([{:damage, _} | _], report.after.runs), do: {event(unit), report.before.count, report.after.count}),
+          if(unit != :attack, do: {"Player attacks", report.before.attacks, report.after.attacks}),
+          {"Recovery wait", seconds(report.before.waits), seconds(report.after.waits)}
+        ]
+
+        # Counts and waits are from the ordinary replay of the selected encounter.
+        rows = rows ++ for {label, a, b} <- extra, a && b && a != b, do: {one <> " · " <> String.downcase(label), a, b}
+        %{report: report, sides: sides, rows: rows}
+
+      _ ->
+        nil
+    end
+  end
+
+  def package(_, _, _, _), do: nil
+
+  defp event(:attack), do: "Player attacks"
+  defp event(:charged), do: "Charged slams"
+  defp event(:burst), do: "Possible bursts"
+  defp event(:copy), do: "Possible projectile copies"
+  defp event(:companions), do: "Ally hits"
+  defp event(:linked), do: "Squire links"
+  defp event(_), do: "Activations"
+
+  defp run_row([{name, condition}, {:damage, a}, {:damage, b}], _) do
+    {name <> " · damage" <> condition, round(a), round(b)}
+  end
+
+  defp run_row([{name, condition}, {:actions, n, a}, {:actions, m, b}], unit) do
+    label = name <> " · " <> String.downcase(event(unit)) <> condition
+
+    if a > 0 or b > 0 do
+      {label, "#{n} · #{seconds(a)}", "#{m} · #{seconds(b)}"}
+    else
+      {label, n, m}
+    end
+  end
+
+  defp seconds(ms), do: Estimates.amount(ms / 1000) <> " s"
 
   def exchange(ctx, %{progress: %{exchanges: exchanges}}, choice) do
     if report = exchanges[choice.plan["id"]] do
@@ -408,7 +506,7 @@ defmodule YapWeb.CharacterLive.Options do
       {first <> " damage/s", round(a.damage), round(b.damage)},
       {second <> " damage/s", round(a.other), round(b.other)},
       {"First 3 seconds", round(a.opening), round(b.opening)},
-      {if(b.unit == :charged, do: "Charged slams", else: "Payoffs"), a.count, b.count},
+      {event(b.unit), a.count, b.count},
       {"Recovery wait", "#{Float.round(a.waits / 1000, 1)} s", "#{Float.round(b.waits / 1000, 1)} s"},
       {"Travel points in swap", a.travel, b.travel}
     ] ++
@@ -443,7 +541,9 @@ defmodule YapWeb.CharacterLive.Options do
     gain = if p.improved == 1, do: "1 improvement", else: "#{p.improved} improvements"
     failures = if p.failures > 0, do: "Some alternatives couldn’t be checked"
 
-    [status, duration(ms), comparisons(p), if(p.checked > 0, do: gain), failures]
+    refits = if p.refits > 0, do: "#{p.refits} build changes tested"
+
+    [status, duration(ms), comparisons(p), refits, if(p.checked > 0 or p.refits > 0, do: gain), failures]
     |> Enum.reject(&is_nil/1)
     |> Enum.join(" · ")
   end
@@ -531,6 +631,7 @@ defmodule YapWeb.CharacterLive.Options do
         points: choice.budget.ascendancy,
         branches: branches,
         combat: FightReport.comparison(choice.encounter),
+        beast_basis: get_in(choice.encounter, [:fight, :reservation, :beast_basis]),
         armament: Map.has_key?(dir, :armament),
         transfer: choice.companion_damage,
         skills: for(row <- choice.plan["skills"] || [], do: ctx.gems[row["id"]]["name"]),
@@ -609,12 +710,17 @@ defmodule YapWeb.CharacterLive.Options do
     combat = changes(first[:combat], selected[:combat])
     companions = companion_changes(first[:transfer], selected[:transfer])
 
-    if combat != [] or companions != [] or lines != [] or selected.swap != first.swap or first.points != selected.points or
-         added + removed > 0 do
+    beast_changed =
+      not is_nil(first[:beast_basis]) and not is_nil(selected[:beast_basis]) and
+        first.beast_basis != selected.beast_basis
+
+    if combat != [] or companions != [] or beast_changed or lines != [] or selected.swap != first.swap or
+         first.points != selected.points or added + removed > 0 do
       %{
         title: first.label,
         combat: combat,
         companions: companions,
+        beast_changed: beast_changed,
         added: added,
         removed: removed,
         references: Map.merge(first.references, selected.references),
@@ -627,8 +733,16 @@ defmodule YapWeb.CharacterLive.Options do
 
   defp changes(%{key: key, rows: first}, %{key: key, rows: second}) do
     for {{label, item, old}, {label, item, new}} <- Enum.zip(first, second),
-        old != new and not is_nil(old) and not is_nil(new),
-        do: "#{label} · #{old} → #{new}"
+        old != new and not is_nil(old) and not is_nil(new) do
+      field =
+        case item do
+          :subtotal -> "Damage subtotal · "
+          :damage -> "Player damage · "
+          _ -> ""
+        end
+
+      "#{label} · #{field}#{old} → #{new}"
+    end
   end
 
   defp changes(_, _), do: []
@@ -772,12 +886,39 @@ defmodule YapWeb.CharacterLive.Options do
     end
   end
 
-  def reservation(%{base: 0, unknown: [], life: []}), do: nil
+  def socket_price(gem, encounter) do
+    entries = get_in(encounter, [:fight, :reservation, :entries]) || []
 
-  def reservation(cost) do
+    case Enum.find(entries, &(&1.name == gem.name)) do
+      %{resolved: true, cost: cost} when gem.companion ->
+        "#{cost} Spirit as entered"
+
+      %{base: base, cost: cost, incomplete: false} when base == gem.spirit and base != cost ->
+        "#{base} base Spirit · #{cost} in this plan"
+
+      _ when is_integer(gem.spirit) ->
+        "#{gem.spirit} base Spirit"
+
+      _ ->
+        "Check the cost in game"
+    end
+  end
+
+  def reservation(%{base: 0, unknown: [], life: []}, _), do: nil
+
+  def reservation(cost, encounter) do
+    {price, unknown} =
+      case get_in(encounter, [:fight, :reservation]) do
+        %{spent: spent, unknown: unknown} ->
+          {if(spent > 0, do: "#{spent} Spirit in this plan"), unknown}
+
+        nil ->
+          {if(cost.base > 0, do: "#{cost.base} base Spirit"), cost.unknown}
+      end
+
     [
-      if(cost.base > 0, do: "#{cost.base} base Spirit"),
-      if(cost.unknown != [], do: "Check Spirit for " <> Enum.join(cost.unknown, ", ")),
+      price,
+      if(unknown != [], do: "Check Spirit for " <> Enum.join(unknown, ", ")),
       if(cost.life != [], do: "Check Life for " <> Enum.join(cost.life, ", "))
     ]
     |> Enum.reject(&is_nil/1)
@@ -870,6 +1011,7 @@ defmodule YapWeb.CharacterLive.Options do
     do: "Lethal Venom prevents ordinary poison stacking. Remove the pin or change the mechanic."
 
   def message(:allowance), do: "Check the target level, campaign points and Ascendancy points."
+  def message(:conditions), do: "Use 0–9999 Spirit and 0–1000000 enemy armour."
   def message(:mana), do: "Enter 1–999999 Mana and 0–99999 recovery per second."
   def message(:class), do: "Choose a class in this tree."
   def message(:ascendancy), do: "Choose an Ascendancy for this class."

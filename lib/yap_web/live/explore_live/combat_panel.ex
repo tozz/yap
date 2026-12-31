@@ -2,12 +2,15 @@ defmodule YapWeb.ExploreLive.CombatPanel do
   use YapWeb, :live_component
   alias Yap.Explore
   alias Yap.Explore.{CharacterPlan, Combat, CombatProfile, Routing, WeaponSets}
-  alias YapWeb.ExploreLive.Experiment
+  alias YapWeb.ExploreLive.{DamageSources, Experiment}
   import Yap.Calculations.Interactions.Context, only: [number: 1]
   embed_templates "combat_panel/*"
 
+  @max_fields 2 * Yap.Calculations.Combat.Settings.max_fields()
   @sides for {left, right} <- [attack: :other] ++ Yap.Calculations.Combat.Settings.observations(),
              do: {to_string(left), to_string(right)}
+  @left_party for {key, _} <- Yap.Calculations.Combat.Roster.sides(), do: to_string(key)
+  @right_party for {_, key} <- Yap.Calculations.Combat.Roster.sides(), do: to_string(key)
   @left_fields Enum.map(@sides, &elem(&1, 0))
   @right_fields ["other_ms" | Enum.map(@sides, &elem(&1, 1))]
 
@@ -15,8 +18,9 @@ defmodule YapWeb.ExploreLive.CombatPanel do
     play: "Timing and hits",
     blades: "Blade Vortex",
     enemy: "Enemy defences",
-    resources: "Mana and Life costs",
+    resources: "Resource costs",
     defence: "Incoming hits and recovery",
+    formation: "Companion and minion attacks",
     allies: "Ally observations"
   ]
 
@@ -95,7 +99,7 @@ defmodule YapWeb.ExploreLive.CombatPanel do
         %{"nonce" => nonce, "combat" => params},
         %{assigns: %{open: true, job: nil, report: %{} = report, nonce: nonce}} = socket
       )
-      when is_map(params) and map_size(params) <= 100 do
+      when is_map(params) and map_size(params) <= @max_fields do
     fields = current(report)
 
     pending =
@@ -115,7 +119,7 @@ defmodule YapWeb.ExploreLive.CombatPanel do
         %{"nonce" => nonce, "combat" => params} = event,
         %{assigns: %{open: true, job: nil, report: %{} = report, nonce: nonce}} = socket
       )
-      when is_map(params) and map_size(params) <= 100 do
+      when is_map(params) and map_size(params) <= @max_fields do
     before = current(report)
 
     # A sole attack has no visible selector. Carry its identity with the
@@ -129,14 +133,15 @@ defmodule YapWeb.ExploreLive.CombatPanel do
       |> clear_observations(
         before,
         "attack",
-        ["attack_ms" | @left_fields] -- ~w(attack reserved ally vortex placement placement_mode)
+        ["attack_ms" | @left_fields] -- (@left_party ++ ~w(attack reserved ally vortex placement placement_mode))
       )
       |> clear_observations(
         before,
         "other",
-        right -- ~w(other other_reserved other_ally other_vortex other_placement other_placement_mode)
+        right -- (@right_party ++ ~w(other other_reserved other_ally other_vortex other_placement other_placement_mode))
       )
       |> change_mode(socket.assigns)
+      |> comparison_goal(socket.assigns)
 
     params =
       if event["action"] == "recommend" and Map.get(params, "against", report.against) == "rotation" do
@@ -211,6 +216,12 @@ defmodule YapWeb.ExploreLive.CombatPanel do
       do: "Saved for this build, stage and weapon set. Choose Saved combat goal in Improve or Routes.",
       else: "Saved assumptions differ from this comparison."
   end
+
+  defp ally_notes(%{output: %{allies: observations, breakdown: %{formation: %{budget: budget}}}}) do
+    Enum.filter(observations, &(&1.triggers != nil or (is_number(&1.total) and not budget.blocked)))
+  end
+
+  defp ally_notes(side), do: side.output.allies
 
   # Discard an old observation when its skill changes, but respect a new
   # measurement supplied in the same submission.
@@ -290,6 +301,15 @@ defmodule YapWeb.ExploreLive.CombatPanel do
 
   defp change_mode(inputs, _), do: inputs
 
+  # The destination roster determines which goals are available. An
+  # ally may belong to just one set, or cost no Spirit at all.
+  defp comparison_goal(%{"against" => next, "goal" => "combined"} = inputs, %{report: report, observations: saved})
+       when next != report.against do
+    Map.put(inputs, "goal", {:prefer, "combined", get_in(saved, [next, "goal"]) || "sustain"})
+  end
+
+  defp comparison_goal(inputs, _), do: inputs
+
   defp current(nil), do: %{}
 
   defp current(report), do: Combat.inputs(report)
@@ -336,6 +356,9 @@ defmodule YapWeb.ExploreLive.CombatPanel do
 
   defp finish(socket, {:ok, report}) do
     observations = if socket.assigns.resetting, do: %{}, else: socket.assigns.observations
+    sides = [report.left, report.right]
+    breakdowns = Enum.map(sides, & &1.output.breakdown)
+    skills = Enum.flat_map(sides, &[&1.skill | &1.links])
 
     assign(socket,
       job: nil,
@@ -345,7 +368,8 @@ defmodule YapWeb.ExploreLive.CombatPanel do
       dirty: false,
       pending: %{},
       fields: Enum.group_by(report.fields, & &1.group),
-      sides: [report.left, report.right],
+      sides: sides,
+      source_tips: DamageSources.references(socket.assigns.gem_revision, breakdowns, skills),
       shared_issues: Enum.filter(report.left.issues, &(&1 in report.right.issues)),
       nonce: Ecto.UUID.generate(),
       rows: rows(report)
@@ -396,6 +420,8 @@ defmodule YapWeb.ExploreLive.CombatPanel do
 
   defp measurements do
     [
+      {"Player and allies",
+       [{:combined, "Combined damage/s", &get_in(Yap.Calculations.Combat.Allies.combined(&1), [:sustain])}]},
       {"Player damage",
        [
          {:opening, "First 3 seconds", & &1.output.opening},
@@ -405,6 +431,7 @@ defmodule YapWeb.ExploreLive.CombatPanel do
          {:blade_damage, "Blade Vortex damage", & &1.output.blade_damage},
          {:burst, "Wrath explosions", &if(&1.mechanic == :decay, do: &1.output.detonated)},
          {:vortex, "Copied hits", &if(&1.output.setup > 0, do: &1.output.copied)},
+         {:virulent, "Virulent Burst hits", & &1.output.virulent},
          {:ordinary, "Ordinary poison", & &1.output.ordinary}
        ]},
       {"Timing",
@@ -426,10 +453,11 @@ defmodule YapWeb.ExploreLive.CombatPanel do
          {:first_copy, "First copied hit", &time(&1.output.first_copy)},
          {:contacts, "Main attack hits", &if(&1.skill, do: &1.output.contacts)},
          {:poison, "Peak poisons", &peak(&1.output.poison)},
+         {:uptime, "Time poisoned", &time(&1.output.poison[:uptime_ms])},
          {:capped, "Time to poison limit", &time(&1.output.poison[:capped])},
          {:blocked, "Poisons blocked", & &1.output.poison[:blocked]},
          {:expected, "Expected Necrotic applications", &if(&1.output.poison[:lethal], do: &1.output.poison.expected)},
-         {:spirit, "Base Spirit reserved", &if(&1.skill || &1.reservations > 0, do: &1.reservations)},
+         {:spirit, "Known Spirit cost", &if(&1.skill || &1.reservations > 0, do: &1.reservations)},
          {:flurry_cost, "Tempest Flurry per use", & &1.flurry_cost},
          {:siphon_cost, "Siphoning Strike per use", & &1.siphon_cost},
          {:attack_cost, "Main attack per use", & &1.cost},
@@ -492,6 +520,8 @@ defmodule YapWeb.ExploreLive.CombatPanel do
   defp display(value), do: value
 
   defp metric(x, "survival"), do: "#{x.incoming} hits survived"
+  defp metric(%{combined: nil}, "combined"), do: "unmeasured"
+  defp metric(x, "combined"), do: "#{number(x.combined)} combined damage/s"
   defp metric(%{measured: false}, _), do: "unmeasured"
   defp metric(x, "opening"), do: "#{number(x.opening)} damage in 3 s"
   defp metric(x, "simple"), do: "#{x.actions} actions · #{number(x.sustain)} damage/s"
@@ -514,9 +544,11 @@ defmodule YapWeb.ExploreLive.CombatPanel do
         <span>{@row.tried} tried</span>
       </div>
       <%= if @row.best do %>
-        <p class="choice">{@row.best.title}</p>
+        <p class="choice">{GameTips.inline(@row.best.title, @references)}</p>
         <p>{metric(@row.best, @goal)}</p>
-        <p :if={@row.best.kind != :direct} class="muted">{@row.baseline.title} · {metric(@row.baseline, @goal)}</p>
+        <p :if={@row.best != @row.baseline} class="muted">
+          {GameTips.inline(@row.baseline.title, @references)} · {metric(@row.baseline, @goal)}
+        </p>
         <p :if={@row.best.wait > 0}>Wait for resources · {time(@row.best.wait)}</p>
         <p :if={@row.best.interruption} class="caution">Under pressure, interrupted at {time(@row.best.interruption)}.</p>
       <% else %>
@@ -524,19 +556,20 @@ defmodule YapWeb.ExploreLive.CombatPanel do
       <% end %>
       <p :if={@row.note}>{@row.note}</p>
       <%= if @row.preview do %>
-        <p :if={!@row.best || @row.best.kind == :direct} class="muted">
-          Alternative · {@row.preview.title}{if @row.preview.measured, do: " · #{metric(@row.preview, @goal)}"}
+        <p :if={!@row.best || @row.best == @row.baseline} class="muted">
+          Alternative · {GameTips.inline(@row.preview.title, @references)}{if @row.preview.measured,
+            do: " · #{metric(@row.preview, @goal)}"}
         </p>
         <p :if={@row.preview.burst}>
           First burst at {time(@row.preview.burst)} · {@row.preview.bursts} explosions
         </p>
         <p :if={@row.preview.peak}>Peak Decay · {display(@row.preview.peak)}</p>
-        <p :if={@row.preview.blades > 0}>{@row.preview.blades} Blade Vortex hits</p>
+        <p :if={@row.preview.blades > 0}>{@row.preview.blades} {GameTips.inline("Blade Vortex", @references)} hits</p>
       <% end %>
       <p :if={@row.threshold} class="muted">{@row.threshold}</p>
       <details :if={@row.speed != []} class="speed">
         <summary>What if my attack speed changes?</summary>
-        <p>Same sequence compared with {@row.baseline.title}.</p>
+        <p>Same sequence compared with {GameTips.inline(@row.baseline.title, @references)}.</p>
         <p :for={trial <- @row.speed}>{trial.ms} ms · {speed(trial, @goal)}</p>
       </details>
       <button
@@ -550,7 +583,7 @@ defmodule YapWeb.ExploreLive.CombatPanel do
         phx-target={@target}
         disabled={@busy}
       >
-        {if !@row.best || @row.best.kind == :direct, do: "Compare alternative", else: "Use timing"}
+        {if !@row.best || @row.best == @row.baseline, do: "Compare alternative", else: "Use timing"}
       </button>
     </article>
     """

@@ -533,12 +533,26 @@ defmodule Yap.Explore.CharacterPlanTest do
     assert is_nil(saved.viper_level)
   end
 
-  test "Combat keeps a generated attack provisional until a missing speed roll is measured",
+  test "Combat projects target glove speed but keeps an owned missing roll provisional until measured",
        %{scope: scope, assassin: draft} do
     weapon = measured_dagger(physical: {45, 80})
-    {:ok, _} = Explore.change(scope, workspace(scope), {:spare, nil, weapon, "main1", :current, "1"})
+    {:ok, ws} = Explore.change(scope, workspace(scope), {:spare, nil, weapon, "main1", :current, "1"})
     draft = edit(scope, draft, {:rule, {:require, @gloves}})
-    [choice | _] = run(scope, %{draft | use_owned: true, skills: ["SkillGemViperStrike"], level: 24}).choices
+    draft = %{draft | use_owned: true, skills: ["SkillGemViperStrike"], level: 24}
+    [target | _] = run(scope, draft).choices
+    assert target.equipment.copies["main1"]
+    refute target.equipment.copies["gloves"]
+    assert target.encounter.fight.projection == %{speed: 4}
+    assert is_number(target.encounter.fight.normal.damage) and target.encounter.fight.normal.damage > 0
+    assert {:ok, preview} = CharacterPlan.combat(scope, target, %{})
+    assert preview.right.accountable
+    assert Enum.any?(preview.right.issues, &String.contains?(&1, "minimum increased attack speed"))
+
+    {:ok, ws} = Explore.change(scope, ws, {:spare, nil, item(@gloves), "gloves", :current, "1"})
+    [choice | _] = run(scope, draft).choices
+    assert %{"item" => @gloves, "rolls" => rolls} = ws.items[choice.equipment.copies["gloves"]]
+    refute Map.has_key?(rolls, "attack_speed")
+    refute choice.encounter.fight.projection
     assert choice.encounter.fight.assumptions.assumed_speed
     refute choice.encounter.fight.normal[:damage]
     assert {:ok, report} = CharacterPlan.combat(scope, choice, %{})

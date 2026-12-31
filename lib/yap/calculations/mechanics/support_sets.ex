@@ -121,12 +121,104 @@ defmodule Yap.Calculations.Mechanics.SupportSets do
           do: gem["id"]
 
     scaling = Scaling.reviewed(ctx.draft.gem_revision, ids)
-    choose(ctx.tree, ctx.gems, scaling, rows, opts)
+
+    with {:ok, initial} <- choose(ctx.tree, ctx.gems, scaling, rows, opts) do
+      cond do
+        opts[:alternatives] -> alternatives(ctx, scaling, rows, opts, initial)
+        opts[:selected] -> select(ctx, scaling, rows, opts, initial)
+        true -> {:ok, initial}
+      end
+    end
+  end
+
+  # Compare full groups, including substitutions in a five-link skill.
+  # Keep the existing fit for every unaffected row. A reservation, family
+  # restriction or trigger can involve sockets on different skills.
+  defp alternatives(ctx, scaling, rows, opts, initial) do
+    choices =
+      for {row, index} <- Enum.with_index(rows),
+          alternatives = groups_for(ctx, scaling, rows, index, opts, initial),
+          alternatives != [],
+          into: %{},
+          do: {row["id"], alternatives}
+
+    {:ok, choices}
+  end
+
+  # Verify the exact groups again on save. A bare list of otherwise legal
+  # support IDs is insufficient evidence of their role in this build.
+  defp select(ctx, scaling, rows, %{selected: selected} = opts, initial) when is_map(selected) do
+    chosen =
+      for {row, index} <- Enum.with_index(rows),
+          key = row["id"],
+          Map.has_key?(selected, key),
+          selected[key] in groups_for(ctx, scaling, rows, index, opts, initial),
+          into: %{},
+          do: {key, selected[key]}
+
+    proposed =
+      for row <- initial do
+        %{row | "supports" => Map.get(chosen, row["id"], row["supports"])}
+      end
+
+    if chosen == selected and map_size(selected) > 0 and valid?(ctx.tree, ctx.gems, proposed, opts) do
+      {:ok, proposed}
+    else
+      {:error, :skills}
+    end
+  end
+
+  defp select(_, _, _, _, _), do: {:error, :skills}
+
+  defp groups_for(ctx, scaling, rows, index, opts, initial) do
+    row = Enum.at(rows, index)
+    current = Enum.at(initial, index)["supports"]
+    required = Map.get(opts.required, row["id"], [])
+    size = length(current) - length(required)
+
+    if size > 0 do
+      mandatory = for r <- rows, do: %{r | "supports" => Map.get(opts.required, r["id"], [])}
+      effects = Map.get(opts[:by_set] || %{}, row["set"], opts.effects)
+      stacks = (opts.stacks or row["id"] == "SkillGemViperStrike") and effects[:lethal] != 1
+      host = profile(ctx.gems, scaling, mandatory, row, index, %{opts | stacks: stacks})
+      cost = required_cost(required, ctx.gems, scaling)
+
+      ranked =
+        pool(ctx.tree, ctx.gems, scaling, row, required, host, opts)
+        |> groups(size, [], 0, cost, length(current) == opts.limit, [])
+        |> Enum.sort()
+
+      # Try high utility, cheap, and different effects even when many
+      # combinations of the same top families dominate the ranking.
+      diverse =
+        for {_, _, group} = entry <- ranked, key <- group, key not in current, do: {key, entry}
+
+      broad = diverse |> Enum.uniq_by(&elem(&1, 0)) |> Enum.map(&elem(&1, 1))
+      cheap = Enum.sort_by(ranked, fn {score, cost, _} -> {cost, score} end)
+
+      (Enum.take(cheap, 3) ++ broad ++ ranked)
+      |> Stream.uniq()
+      |> Stream.map(fn {_, _, ids} -> required ++ ids end)
+      |> Stream.reject(&(Enum.sort(&1) == Enum.sort(current)))
+      |> Stream.filter(fn links ->
+        updated = put_in(initial, [Access.at(index), "supports"], links)
+        valid?(ctx.tree, ctx.gems, updated, opts)
+      end)
+      |> Enum.take(12)
+    else
+      []
+    end
   end
 
   defp keys(gems, row, opts) do
     preferences = row["supports"] ++ Map.get(opts.prefer, row["id"], []) ++ Map.get(opts.required, row["id"], [])
-    SupportPool.keys(gems[row["id"]], preferences, opts.limit)
+    options = SupportPool.keys(gems[row["id"]], preferences, opts.limit)
+
+    if (opts[:selected] || opts[:alternatives]) && row["id"] == "SkillGemViperStrike" do
+      Enum.uniq(["SupportGemComorbidity" | options])
+    else
+      options
+    end
   end
 
   defp choose(tree, gems, scaling, rows, opts) do

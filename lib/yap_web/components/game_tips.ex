@@ -67,7 +67,7 @@ defmodule YapWeb.GameTips do
   end
 
   def with_grant(tips, revision, name, class) do
-    case Gems.Scaling.grant_description(revision, name, class) do
+    case Gems.Scaling.grant_description(revision, String.replace(name, "’", "'"), class) do
       nil -> tips
       text -> Map.put(tips, name, lines([name, text]))
     end

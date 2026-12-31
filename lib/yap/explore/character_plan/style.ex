@@ -125,27 +125,30 @@ defmodule Yap.Explore.CharacterPlan.Style do
   # Only keep the small, versioned search index. Raw scaling tables never
   # enter a LiveView or an account draft.
   def index(%{draft: d, gems: gems}) do
-    key = {__MODULE__, Yap.Calculations.Rules.version(), d.gem_revision}
+    # A partial catalogue (for example during a validation pass) must
+    # neither inherit nor publish skills under the complete revision.
+    case Yap.Gems.fetch(d.gem_revision) do
+      {:ok, %{"gems" => ^gems}} ->
+        key = {__MODULE__, Yap.Calculations.Rules.version(), d.gem_revision}
+        :persistent_term.get(key, nil) || build(d.gem_revision, gems, key)
 
-    case :persistent_term.get(key, nil) do
-      nil ->
-        active =
-          for {id, gem} <- gems,
-              gem["kind"] in ["skill", "spirit"],
-              Yap.Calculations.Mechanics.Release.socket?(d.gem_revision, gem),
-              do: {id, gem}
-
-        rows = Scaling.reviewed(d.gem_revision, Enum.map(active, fn {_, g} -> g["id"] end))
-
-        index =
-          for {id, g} <- active, descriptor = SkillPool.read(id, g, rows[g["id"]]), into: %{}, do: {id, descriptor}
-
-        if active != [] and map_size(index) == length(active), do: :persistent_term.put(key, index)
-        index
-
-      index ->
-        index
+      _ ->
+        build(d.gem_revision, gems, nil)
     end
+  end
+
+  defp build(revision, gems, key) do
+    active =
+      for {id, gem} <- gems,
+          gem["kind"] in ["skill", "spirit"],
+          Yap.Calculations.Mechanics.Release.socket?(revision, gem),
+          do: {id, gem}
+
+    rows = Scaling.reviewed(revision, Enum.map(active, fn {_, g} -> g["id"] end))
+    index = for {id, g} <- active, descriptor = SkillPool.read(id, g, rows[g["id"]]), into: %{}, do: {id, descriptor}
+
+    if key != nil and active != [] and map_size(index) == length(active), do: :persistent_term.put(key, index)
+    index
   end
 
   defdelegate primary(effects), to: SkillPool

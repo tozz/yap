@@ -34,8 +34,9 @@ defmodule Yap.Explore.CharacterPlan.Utility do
 
   # This is headroom for optional suggestions, not a measured Spirit
   # pool. User choices, required combos and granted skills have priority.
-  def allowance(level) when level < 26, do: 30
-  def allowance(_), do: 60
+  def budget(draft), do: Map.get(draft, :spirit) || allowance(draft.level)
+
+  defdelegate allowance(level), to: Yap.Calculations.Combat.Roster
 
   def suggest(_, _, [], _, _), do: []
 
@@ -139,7 +140,7 @@ defmodule Yap.Explore.CharacterPlan.Utility do
           do: gem["spirit"]
 
     if Enum.all?(amounts, &is_integer/1) do
-      div(max(allowance(ctx.draft.level) - Enum.sum(amounts), 0), 30)
+      div(max(budget(ctx.draft) - Enum.sum(amounts), 0), 30)
     else
       0
     end

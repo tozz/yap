@@ -59,9 +59,13 @@ defmodule YapWeb.UserLive.SettingsTest do
 
     test "gives available and taken addresses the same response", %{conn: conn, user: user} do
       new_email = unique_user_email()
+      taken = user_fixture().email
       {:ok, lv, _html} = live(conn, ~p"/users/settings")
+      query = [:yap, :repo, :query]
+      ref = :telemetry_test.attach_event_handlers(self(), [query])
+      on_exit(fn -> :telemetry.detach(ref) end)
 
-      for email <- [new_email, user_fixture().email] do
+      for email <- [new_email, taken] do
         lv
         |> form("#email_form", user: %{email: email})
         |> render_submit()
@@ -71,6 +75,8 @@ defmodule YapWeb.UserLive.SettingsTest do
       end
 
       assert_receive {:email, %{subject: "Update email instructions", to: [{_, ^new_email}]}}, 1000
+      # The taken address produces no email. Keep its sandbox alive until the lookup completes.
+      assert_receive {^query, ^ref, _, %{params: [^taken, _]}}, 1000
       assert Users.get_user_by_email(user.email)
     end
 

@@ -165,6 +165,7 @@ defmodule YapWeb.ExploreLive.Estimates do
     combat_changed: "This setup changed. Check your measurements in Combat and save them again.",
     combat_attack:
       "Check the selected attack, its weapon and any required skill grants. You can also choose Survive a hit in Combat.",
+    combat_allies: "Check each ally’s base hit, supports and Spirit in Combat. A group rate can’t price an upgrade.",
     combat_damage:
       "Enter displayed weapon damage ranges in My equipment and check your skill and supports. An observed hit can’t price an upgrade.",
     combat_resources: "No rotation can pay its costs. Check the Mana and Life limits in Combat.",
@@ -182,7 +183,7 @@ defmodule YapWeb.ExploreLive.Estimates do
       {:ok, %{"goal" => goal} = inputs} ->
         skill = inputs["attack"]
         rows = Explore.snapshot(ws, at)["skills"] || []
-        room = Enum.any?(rows, &(&1["id"] == skill and length(&1["supports"]) < 5))
+        {room, supports} = CombatLinks.capacity(skill, goal, rows, set)
 
         name =
           with true <- is_binary(skill),
@@ -192,12 +193,14 @@ defmodule YapWeb.ExploreLive.Estimates do
             _ -> nil
           end
 
-        issue = if is_nil(skill) and goal != "survival", do: :combat_attack
+        issue = if is_nil(skill) and goal not in ["combined", "survival"], do: :combat_attack
 
         %{
           issue: issue,
           label: combat_label(inputs, name),
-          supports: room and CombatLinks.available?(skill) and goal != "survival"
+          spirit: if(goal == "combined", do: inputs["spirit"]),
+          room: room,
+          supports: supports
         }
 
       :none ->
@@ -214,6 +217,7 @@ defmodule YapWeb.ExploreLive.Estimates do
     metric =
       case inputs["goal"] do
         "sustain" -> "Sustained damage"
+        "combined" -> "Player and ally damage"
         "opening" -> "First 3 seconds"
         "simple" -> "Fewer actions"
         "survival" -> "Survive a hit · " <> inputs["type"]
@@ -249,7 +253,7 @@ defmodule YapWeb.ExploreLive.Estimates do
   def target_amount(:combat, %{goal: "survival", max_hit: :immune}), do: "Immune"
   def target_amount(:combat, %{goal: "survival", value: n}), do: "#{amount(n)} max hit"
   def target_amount(:combat, %{goal: "opening", value: n}), do: "#{amount(n)} in 3 s"
-  def target_amount(:combat, %{goal: "sustain", value: n}), do: "#{amount(n)}/s"
+  def target_amount(:combat, %{goal: goal, value: n}) when goal in ["sustain", "combined"], do: "#{amount(n)}/s"
 
   def target_amount(key, %{value: value, status: status} = measurement) do
     unit = if key in [:viper_opening, :viper_limit] and is_number(value), do: "/s", else: ""
@@ -298,7 +302,12 @@ defmodule YapWeb.ExploreLive.Estimates do
                 Survived {row.survived} hits of {row.inputs["hit"]} before mitigation.
               <% else %>
                 <span class="sequence">{row.title}</span>
-                {row.inputs["attack_ms"]} ms {if row[:weapon_interval], do: "base weapon interval", else: "per attack"}
+                <span :if={row.skill}>{row.inputs["attack_ms"]} ms {if row[:weapon_interval],
+                  do: "base weapon interval",
+                  else: "per attack"}</span>
+                <span :if={row.goal == "combined"}> · Player {amount(row.player / 30)}/s · Allies {amount(
+                  (row.combined - row.player) / 30
+                )}/s</span>
                 <span :if={row[:kind] == :thunder}> · Charged slams {row.charged}</span>
                 <span :if={row[:paid_life] && row.paid_life > 0}> · Lowest Life after costs {row.minimum_life}</span>
                 <span :if={row.first_burst}> · Burst at {amount(row.first_burst / 1000)} s</span>
@@ -312,9 +321,15 @@ defmodule YapWeb.ExploreLive.Estimates do
         <details :if={@value.goal != "survival"}>
           <summary>How damage is compared</summary>
           <p>
-            Each setup uses its own weapon ranges and verified speed bonuses. Base attack time stays fixed.
-            Missing speed rolls in a slot leave that slot’s speed unchanged for both setups.
-            Ally damage and observed hits are excluded.
+            <span :if={@value.skill}>
+              Each setup uses its own weapon ranges and verified speed bonuses. Base attack time stays fixed.
+              Missing speed rolls in a slot leave that slot’s speed unchanged for both setups.
+            </span>
+            <%= if @value.goal == "combined" do %>
+              Both use the same allies, base hit inputs and contact windows. Individual attacks include eligible weapon transfers. Observed totals and Mirage are excluded.
+            <% else %>
+              Ally damage and observed hits are excluded.
+            <% end %>
             <span :if={@value.goal == "simple"}>Replans must retain at least 95% of starting damage.</span>
           </p>
         </details>

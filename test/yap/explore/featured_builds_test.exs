@@ -136,6 +136,38 @@ defmodule Yap.Explore.FeaturedBuildsTest do
         assert winner.equipment.copies == %{}
         assert is_nil(winner.plan["gear"]["gloves"]["interim"])
         assert "Tame Beast" in winner.reservation.unknown
+        # Reopen the generated loadout before supplying observations. A
+        # hand range supplies added damage only after the party is funded.
+        assert winner.encounter.fight.reservation.blocked
+        refute winner.encounter.fight.normal.breakdown.total
+        paid = replay(scope, winner, %{"spirit" => "300", "target_armour" => "5000"})
+        assert paid.breakdown.formation.breaks
+        assert {:ok, combat} = CharacterPlan.combat(scope, winner, %{})
+        assert Enum.any?(combat.right.issues, &(&1 =~ "minimum local rolls"))
+        assert paid.breakdown.formation.budget.unknown == ["Tame Beast"]
+        refute Enum.any?(paid.breakdown.rows, &(&1.key == :beast))
+        assert %{count: 6, weapon: :minimum, raw: 0} = Enum.find(paid.breakdown.formation.actors, &(&1.id == :wolves))
+        assert paid.breakdown.total.total > paid.damage
+
+        measured =
+          replay(scope, winner, %{
+            "spirit" => "300",
+            "target_armour" => "5000",
+            "beast_spirit" => "35",
+            "beast_base" => "45"
+          })
+
+        assert measured.breakdown.formation.budget.unknown == []
+        assert measured.breakdown.total.total > paid.breakdown.total.total
+
+        assert Enum.map(measured.breakdown.rows, & &1.key) |> Enum.sort() == [
+                 :azmerian,
+                 :beast,
+                 :direct,
+                 :rhoa,
+                 :wolves
+               ]
+
         assert winner.plan["notes"] =~ "minimum rolls"
         assert winner.plan["notes"] =~ "while your Mark"
         assert Enum.any?(winner.warnings, &String.contains?(&1, "unmounted"))
@@ -257,10 +289,26 @@ defmodule Yap.Explore.FeaturedBuildsTest do
         assert normal.count > 0 and normal.toads > 0
         assert locked.count == 0 and locked.toads == normal.toads
         assert replay(scope, c, %{"removals" => "0"}) == locked
+        refute normal.breakdown
+        observed = replay(scope, c, %{"blast_hit" => "100"})
+        assert [%{key: :blast, total: amount}] = observed.breakdown.rows
+        assert amount == normal.count * 100
+        assert replay(scope, c, %{"blast_hit" => "100", "removals" => "0"}).breakdown.total.total == 0
         recovered = replay(scope, c, %{"life_recovery" => "500", "recovery" => "500"})
         assert recovered.casts > normal.casts
 
         playable(scope, c)
+        assert {:ok, ws} = Explore.open(scope, c.plan["id"])
+
+        assert {:ok, %{fight: %{metric: :removal, normal: saved}}} =
+                 Explore.encounter(scope, ws, :current, "1", %{
+                   "scenario" => to_string(@scenario),
+                   "blast_hit" => "100",
+                   "removals" => "1"
+                 })
+
+        assert saved.count > 0
+        assert saved.breakdown.total.total == saved.count * 100
       end
     end
 
@@ -361,6 +409,21 @@ defmodule Yap.Explore.FeaturedBuildsTest do
         assert separated.uptime_ms == 0 and separated.per_hit == 0
         assert replay(scope, c, %{"linked" => "0"}) == separated
         assert replay(scope, c, %{"used" => "0"}).uptime_ms == 0
+        assert [%{key: :squire}] = linked.breakdown.rows
+        refute separated.breakdown.total
+        assert [squire] = linked.breakdown.formation.actors
+
+        assert squire.linked ==
+                 div(linked.first_ms + linked.uptime_ms, squire.interval) - div(linked.first_ms, squire.interval)
+
+        assert squire.linked <= squire.hits
+        {low, high} = event(c, :holyflame).facts.base
+        expected = ((low + high) / 2 + added) * squire.linked * (100 + squire.increased) / 100 * squire.multiplier
+        assert_in_delta linked.breakdown.total.total, expected, 0.0001
+        refute replay(scope, c, %{"used" => "0", "squire_base" => "300"}).breakdown.total
+        outside = replay(scope, c, %{"linked" => "0", "squire_base" => "100"})
+        together = replay(scope, c, %{"squire_base" => "100"})
+        assert_in_delta together.breakdown.total.total - outside.breakdown.total.total, expected, 0.0001
 
         data = knowledge(scope, c)
         link = interaction(data, {:unique, "unique:510"}, 1)
@@ -372,6 +435,15 @@ defmodule Yap.Explore.FeaturedBuildsTest do
         assert added == div(event(c, :holyflame).facts.life * link.modifies.player_life_percent, 100)
         assert event(c, :squire).facts.more == squire.modifies.recent_damage_percent
         playable(scope, c)
+        assert {:ok, ws} = Explore.open(scope, c.plan["id"])
+        params = %{"scenario" => to_string(@scenario), "squire_base" => "100"}
+        assert {:ok, original} = Explore.encounter(scope, ws, :current, "1", params)
+        refute original.fight && original.fight.metric == :linked
+        helmet = Yap.ExploreFixtures.item("unique:510")
+        assert {:ok, saved} = Explore.change(scope, ws, {:save, nil, helmet, "helmet", :current, "1"})
+        assert {:ok, checked} = Explore.encounter(scope, saved, :current, "1", params)
+        assert checked.fight.metric == :linked
+        assert checked.fight.normal.breakdown.total.total > checked.fight.conservative.breakdown.total.total
       end
     end
   end

@@ -8,77 +8,74 @@ defmodule YapWeb.UserLive.Settings do
   @impl true
   def render(assigns) do
     ~H"""
-    <Layouts.app flash={@flash} current_scope={@current_scope}>
-      <div class="container py-12">
-        <div class="stack lg mx-auto max-w-lg">
-          <h1>
-            Account Settings <span class="subtitle">Manage your email address, password, and signed-in devices.</span>
-          </h1>
+    <Layouts.app flash={@flash} current_scope={@current_scope} account>
+      <div class="account-page settings">
+        <section class="panel" aria-labelledby="account-title">
+          <header>
+            <h1 id="account-title">Account settings</h1>
+            <p>{@current_scope.user.email}</p>
+          </header>
+          <p :if={!@email_enabled?} id="email-change-unavailable">
+            Email changes are unavailable.
+          </p>
+          <.form
+            :if={@email_enabled?}
+            for={@email_form}
+            id="email_form"
+            phx-submit="update_email"
+            phx-change="validate_email"
+            class="stack sm"
+          >
+            <.input
+              field={@email_form[:email]}
+              type="email"
+              label="Email"
+              autocomplete="username"
+              spellcheck="false"
+              required
+            />
+            <div class="form-actions">
+              <button class="btn primary" phx-disable-with="Changing...">Change Email</button>
+            </div>
+          </.form>
 
-          <div class="card stack">
-            <p :if={!@email_enabled?} id="email-change-unavailable">
-              Email changes are unavailable. Your current email is {@current_scope.user.email}.
-            </p>
-            <.form
-              :if={@email_enabled?}
-              for={@email_form}
-              id="email_form"
-              phx-submit="update_email"
-              phx-change="validate_email"
-              class="stack sm"
-            >
-              <.input
-                field={@email_form[:email]}
-                type="email"
-                label="Email"
-                autocomplete="username"
-                spellcheck="false"
-                required
-              />
-              <div class="form-actions">
-                <button class="btn primary" phx-disable-with="Changing...">Change Email</button>
-              </div>
-            </.form>
-
-            <.form
-              for={@password_form}
-              id="password_form"
-              action={~p"/users/update-password"}
-              method="post"
-              phx-change="validate_password"
-              phx-submit="update_password"
-              phx-trigger-action={@trigger_submit}
-              class="stack sm"
-            >
-              <input
-                name={@password_form[:email].name}
-                type="hidden"
-                id="hidden_user_email"
-                autocomplete="username"
-                value={@current_scope.user.email}
-              />
-              <.input
-                field={@password_form[:password]}
-                type="password"
-                label="New password"
-                autocomplete="new-password"
-                spellcheck="false"
-                required
-              />
-              <.input
-                field={@password_form[:password_confirmation]}
-                type="password"
-                label="Confirm new password"
-                autocomplete="new-password"
-                spellcheck="false"
-              />
-              <div class="cluster">
-                <button class="btn primary" phx-disable-with="Saving...">Save Password</button>
-              </div>
-            </.form>
-          </div>
-
-          <section class="card stack">
+          <.form
+            for={@password_form}
+            id="password_form"
+            action={~p"/users/update-password"}
+            method="post"
+            phx-change="validate_password"
+            phx-submit="update_password"
+            phx-trigger-action={@trigger_submit}
+            class="stack sm"
+          >
+            <.input
+              field={@password_form[:email]}
+              type="hidden"
+              id="hidden_user_email"
+              autocomplete="username"
+              value={@current_scope.user.email}
+            />
+            <.input
+              field={@password_form[:password]}
+              type="password"
+              label="New password"
+              autocomplete="new-password"
+              spellcheck="false"
+              required
+            />
+            <.input
+              field={@password_form[:password_confirmation]}
+              type="password"
+              label="Confirm new password"
+              autocomplete="new-password"
+              spellcheck="false"
+            />
+            <div class="form-actions">
+              <button class="btn primary" phx-disable-with="Saving...">Save Password</button>
+            </div>
+          </.form>
+          <section class="devices">
             <h2>Signed-in devices</h2>
             <p>Logging out ends every session, including the one on this device.</p>
             <.form for={@logout_form} id="log_out_all_form" action={~p"/users/log-out-all"} method="delete">
@@ -87,7 +84,7 @@ defmodule YapWeb.UserLive.Settings do
               </div>
             </.form>
           </section>
-        </div>
+        </section>
       </div>
     </Layouts.app>
     """
@@ -101,6 +98,7 @@ defmodule YapWeb.UserLive.Settings do
 
     socket =
       socket
+      |> assign(:page_title, "Account settings")
       |> assign(:email_enabled?, Mailer.enabled?())
       |> assign(:email_form, to_form(email_changeset))
       |> assign(:password_form, to_form(password_changeset))

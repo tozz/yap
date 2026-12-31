@@ -5,7 +5,7 @@ defmodule Yap.Calculations.Combat.Damage do
   when a confirmed effect can still be priced independently of the hit.
   """
   alias Yap.Calculations.{Chains, Report, Requirements, Viper, WeaponDamage}
-  alias Yap.Calculations.Combat.Blades
+  alias Yap.Calculations.Combat.{ArmourBreak, Blades, VirulentBurst}
   alias Yap.Calculations.Chains.Validation
   alias Yap.Calculations.Interactions.Context
   alias Yap.Calculations.Mechanics.{Conversion, SupportStats}
@@ -80,16 +80,29 @@ defmodule Yap.Calculations.Combat.Damage do
     ceiling = ceiling(attack)
     contacts = if attack.repeat?, do: min(values.contacts, ceiling), else: ceiling
     poison = viper(attack, values)
-    {hit, reason, model} = hit(attack, values, poison)
+    breaking = ArmourBreak.prepare(attack, values)
+
+    {hit, reason, model} =
+      if breaking && breaking.parts do
+        {ArmourBreak.hit(breaking, values.target_armour), nil, breaking.source}
+      else
+        hit(attack, values, poison)
+      end
 
     %{
       hit: hit,
       reason: reason,
       model: model,
-      unsupported_links: model == :weapon and not weapon_links(attack.row).complete,
+      breaker: breaking,
+      unsupported_links: is_nil(breaking) and model == :weapon and not weapon_links(attack.row).complete,
       contacts: contacts,
       ceiling: ceiling,
-      viper: if(model == :viper, do: Map.put(poison, :hit_multiplier, hit_multiplier(attack.ctx, values))),
+      viper:
+        if model == :viper do
+          poison
+          |> Map.put(:hit_multiplier, hit_multiplier(attack.ctx, values))
+          |> VirulentBurst.attach(attack, values)
+        end,
       blades: blades(attack, values, contacts),
       decay: decay(attack, values),
       vortex: vortex(attack, values)
@@ -149,7 +162,7 @@ defmodule Yap.Calculations.Combat.Damage do
   # Apply enemy-specific bonuses in the same increased-damage sum used
   # by the neutral model, before poison eligibility and mitigation.
   defp viper(%{row: %{main: %{"id" => "ViperStrikePlayer"}}, ctx: ctx}, values) do
-    bonus = Enum.sum_by(target(values), &Map.get(ctx.totals, &1, 0))
+    bonus = Enum.sum_by(bonuses(ctx, values), &Map.get(ctx.totals, &1, 0))
     poison = ctx.report.viper
 
     if bonus != 0 and match?(%{status: :calculated, provisional: false}, poison) do
@@ -206,6 +219,9 @@ defmodule Yap.Calculations.Combat.Damage do
       is_integer(observed) and observed > 0 ->
         {observed, nil, :observed}
 
+      skill == "ArmourBreakerPlayer" and ArmourBreak.missing_rank?(main) ->
+        unknown("Enter the melee skill level roll on Tidebreaker. Only the cost uses the higher rank.")
+
       skill not in @arrows and skill not in @blades and skill != "BladeVortexPlayer" ->
         unknown("Use an observed hit for #{row.name}. Its separate attack parts are not priced here.")
 
@@ -254,7 +270,7 @@ defmodule Yap.Calculations.Combat.Damage do
   end
 
   def scale_attack(amounts, ctx, row, values, level, scopes) do
-    common = [:generic_damage, :attack_damage] ++ scopes ++ target(values)
+    common = [:generic_damage, :attack_damage] ++ scopes ++ bonuses(ctx, values)
 
     for {type, value} <- amounts, into: %{} do
       keys = if type in @elements, do: [:elemental_damage, :elemental_attack | common], else: common
@@ -271,8 +287,12 @@ defmodule Yap.Calculations.Combat.Damage do
     end
   end
 
-  defp target(%{scenario: "boss"}), do: [:hit_unique, :hit_rare_unique]
-  defp target(_), do: []
+  # Apply shared increases in the player's existing damage sum. The
+  # companion's own hit and externally observed damage are independent.
+  defp bonuses(ctx, values) do
+    enemy = if values.scenario == "boss", do: [:hit_unique, :hit_rare_unique], else: []
+    if Context.stat(ctx, :share_companion_damage) == 1, do: [:companion_damage | enemy], else: enemy
+  end
 
   # Reaper's Touch is a separate multiplier on the hit that supplies
   # poison. The bonus needs no kill. An observed hit already includes it.
@@ -314,7 +334,7 @@ defmodule Yap.Calculations.Combat.Damage do
 
   defp decay(%{mechanic: :decay, proof: %{per_hit: amount}, ctx: ctx}, values) do
     per_hit = floor(amount * factor(ctx, [:decay]) + 1.0e-8)
-    keys = [:generic_damage, :attack_damage, :area_damage, :attack_area_damage, :chaos_damage | target(values)]
+    keys = [:generic_damage, :attack_damage, :area_damage, :attack_area_damage, :chaos_damage | bonuses(ctx, values)]
     %{per_hit: per_hit, multiplier: factor(ctx, keys) * chaos(values), cap: values[:decay_cap] || 0}
   end
 

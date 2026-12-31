@@ -6,27 +6,85 @@ defmodule Yap.Calculations.Combat.Passives do
   in a resource-limited replay. These local prices are search hints only.
   Fresh replays decide which complete trees are actually better.
   """
-  alias Yap.Calculations.{Branches, Priorities, Respec, WeaponDamage}
-  alias Yap.Calculations.Combat.{Attack, Damage, Settings, Speed, Thunder, Timeline}
+  alias Yap.Calculations.{Branches, Priorities, Respec, Viper, WeaponDamage}
+  alias Yap.Calculations.Combat.{Attack, Damage, Output, Settings, Speed, Thunder, Timeline}
   alias Yap.Calculations.Interactions.Context
 
   @gains for {_, sources} <- WeaponDamage.gains(), {_, key} <- sources, uniq: true, do: key
-  @damage ~w(generic_damage attack_damage area_damage attack_area_damage melee_damage
+  @damage ~w(generic_damage attack_damage companion_damage area_damage attack_area_damage melee_damage
     projectile_damage physical_damage elemental_damage elemental_attack lightning_damage
     cold_damage fire_damage chaos_damage hit_unique hit_rare_unique elemental_penetration
     fire_penetration cold_penetration lightning_penetration one_handed_damage dagger_damage
     one_handed_melee_damage dual_attack_damage)a ++ @gains
 
-  def generated(ctx, %{fight: %{metric: :attack, key: {_, [lead | _], _, _, _, _}} = fight}) do
+  def generated(ctx, %{fight: %{metric: metric} = fight} = encounter) when metric in [:attack, :linked, :companions] do
+    player = player(ctx, encounter)
+
+    case fight.normal[:breakdown] do
+      %{total: %{total: n}, formation: %{total: %{}, actors: members}} when n > 0 ->
+        prices = price_allies(player, fight.normal[:damage] || 0, members, n)
+
+        if fight.metric == :linked and fight.normal.per_hit > 0 do
+          # More Life increases the amount passed to the linked ally.
+          Map.merge(prices, %{life: round(100_000 / max(1, fight.defences.life)), life_percent: 1000})
+        else
+          prices
+        end
+
+      _ ->
+        player
+    end
+  end
+
+  def generated(_, _), do: nil
+
+  # Allocate search effort in proportion to the damage each participant
+  # actually delivered. Only a fresh, paid replay can accept the branch.
+  defp price_allies(player, amount, members, total) do
+    part = if total > 0, do: amount / total, else: 0
+    prices = Map.new(player || %{cost_as_life: 0}, fn {key, value} -> {key, round(value * part)} end)
+
+    for actor <- members, actor.source, actor.source.total > 0, reduce: prices do
+      acc ->
+        weight = 100_000 * actor.source.total / total
+        damage = round(weight / max(1, 100 + actor.increased))
+        speed = round(weight / max(1, 100 + actor.speed))
+        factors = %{minion_damage: damage, minion_speed: speed, minion_attack_speed: speed}
+
+        factors =
+          if actor.companion do
+            Map.merge(factors, %{companion_damage: damage, companion_speed: speed})
+          else
+            factors
+          end
+
+        Map.merge(acc, factors, fn _, a, b -> a + b end)
+    end
+  end
+
+  defp player(ctx, %{fight: %{metric: :attack, key: {_, [lead | _], _, _, _, _}} = fight}) do
     selected = Attack.select(ctx, lead)
     mode = if selected.mechanic == :thunder and fight.mechanic != :thunder, do: :plain, else: :full
 
     with {:ok, values} <- Settings.parse(Settings.fields(selected, selected, true), %{}) do
       inputs =
-        Map.merge(values, %{
+        values
+        |> Map.merge(
+          Map.take(fight.conditions, [
+            :target_armour,
+            :target_elemental,
+            :target_chaos,
+            :dash_burst,
+            :empowered,
+            :burst_hand
+          ])
+        )
+        |> Map.merge(%{
           attack_ms: fight.assumptions[:weapon_ms] || fight.assumptions.action_ms,
           shock_ms: fight.assumptions[:shock_ms] || 0,
           mana: fight.pools.max_mana,
+          regen: Map.get(fight.assumptions, :recovery, 0),
+          recovery: Map.get(fight.assumptions, :life_recovery, 0),
           project_weapon: fight.normal[:basis] == :base,
           scenario: to_string(fight.scenario),
           resources: "limited"
@@ -37,12 +95,23 @@ defmodule Yap.Calculations.Combat.Passives do
     end
   end
 
-  def generated(_, _), do: nil
+  defp player(_, _), do: nil
 
-  def equipped(attack, inputs, %{kind: kind, wait: waits} = baseline) do
+  def equipped(attack, %{kind: kind, wait: waits, inputs: inputs} = baseline) do
     with {:ok, values} <- Settings.parse(Settings.fields(attack, attack, true, true), inputs) do
-      mode = if kind == :direct and attack.mechanic in [:thunder, :vortex], do: :plain, else: :full
-      prices(attack, values, mode, waits, baseline)
+      mode =
+        case kind do
+          :direct when attack.mechanic in [:thunder, :vortex] -> :plain
+          :refresh -> :refresh
+          _ -> :full
+        end
+
+      player = prices(attack, values, mode, waits, baseline)
+
+      case baseline do
+        %{members: actors, combined: total, player: amount} -> price_allies(player, amount, actors, total)
+        _ -> player
+      end
     end
   end
 
@@ -50,7 +119,41 @@ defmodule Yap.Calculations.Combat.Passives do
   defp share(_), do: 0
 
   defp prices(%{row: nil}, _, _, _, _), do: nil
-  defp prices(%{mechanic: type}, _, _, _, _) when type in [:decay, :viper], do: nil
+  defp prices(%{mechanic: :decay}, _, _, _, _), do: nil
+
+  # Estimate marginal bonuses against the same strike times. Faster
+  # poison and an extra stack both depend on how often it can be applied.
+  # Recompute the paid timeline when the whole candidate is verified.
+  defp prices(%{mechanic: :viper, ctx: ctx} = selected, values, mode, waits, run) do
+    attack = Attack.configure(selected, values, mode)
+
+    with %{hit: n, viper: %{unverified: 0}} = damage when is_number(n) <- Damage.prepare(attack, values),
+         false <- Damage.missing_rolls?(attack),
+         skill when is_map(skill) <- Enum.find(ctx.report.skills, &Viper.skill?/1),
+         {:ok, model} <- Viper.prepare(skill, ctx.items, ctx.input.weapon_set, ctx.report.poison.status),
+         clock = Timeline.run(attack, damage, values, run[:after_setup]),
+         %{total: baseline} when is_number(baseline) and baseline > 0 <-
+           Output.evaluate(attack, damage, clock, values, :player) do
+      keys = [:poison, :opening, :faster, :duration, :extra_poison, :double_poison | @damage]
+
+      factors =
+        for stat <- keys,
+            totals = Map.update(ctx.totals, stat, 1, &(&1 + 1)),
+            poison = Viper.evaluate(model, totals),
+            report = %{ctx.report | viper: Map.put(poison, :provisional, false)},
+            trial = %{attack | ctx: %{ctx | totals: totals, report: report}},
+            recomputed = Damage.prepare(trial, values),
+            amount = Output.evaluate(trial, recomputed, clock, values, :player).total,
+            gain = round(100_000 * (amount - baseline) / baseline),
+            gain > 0,
+            into: %{},
+            do: {stat, gain}
+
+      timing(factors, attack, damage, values, run, waits, baseline)
+    else
+      _ -> nil
+    end
+  end
 
   defp prices(selected, values, mode, waits, run) do
     attack = Attack.configure(selected, values, mode)
@@ -70,33 +173,37 @@ defmodule Yap.Calculations.Combat.Passives do
             into: %{},
             do: {stat, gain}
 
-      supply = if values.resources == "limited", do: min(1, waits / Timeline.window()), else: 0
-
-      speed =
-        if attack.mechanic in [:thunder, :slam] do
-          Thunder.speed(attack.ctx)
-        else
-          Speed.bonus(attack.ctx)
-        end
-
-      time = round(100_000 * (1 - supply) / max(1, 100 + speed))
-
-      efficiency =
-        Enum.sum_by([:mana_cost_efficiency, :attack_cost_efficiency, :cost_efficiency], &Context.stat(attack.ctx, &1))
-
-      cost = round(100_000 * supply / max(1, 100 + efficiency))
-
-      Map.merge(factors, %{
-        cost_as_life: 0,
-        attack_speed: time,
-        skill_speed: time,
-        mana_cost_efficiency: cost,
-        mana_cost_reduction: round(1000 * supply),
-        attack_cost_efficiency: cost,
-        cost_efficiency: cost
-      })
-      |> weapon_prices(attack, damage, values, run, supply, baseline)
+      timing(factors, attack, damage, values, run, waits, baseline)
     end
+  end
+
+  defp timing(factors, attack, damage, values, run, waits, baseline) do
+    supply = if values.resources == "limited", do: min(1, waits / Timeline.window()), else: 0
+
+    speed =
+      if attack.mechanic in [:thunder, :slam] do
+        Thunder.speed(attack.ctx)
+      else
+        Speed.bonus(attack.ctx, attack.row)
+      end
+
+    time = round(100_000 * (1 - supply) / max(1, 100 + speed))
+
+    efficiency =
+      Enum.sum_by([:mana_cost_efficiency, :attack_cost_efficiency, :cost_efficiency], &Context.stat(attack.ctx, &1))
+
+    cost = round(100_000 * supply / max(1, 100 + efficiency))
+
+    Map.merge(factors, %{
+      cost_as_life: 0,
+      attack_speed: time,
+      skill_speed: time,
+      mana_cost_efficiency: cost,
+      mana_cost_reduction: round(1000 * supply),
+      attack_cost_efficiency: cost,
+      cost_efficiency: cost
+    })
+    |> weapon_prices(attack, damage, values, run, supply, baseline)
   end
 
   defp weapon_prices(factors, %{mechanic: type} = attack, damage, values, run, supply, baseline)
@@ -162,7 +269,7 @@ defmodule Yap.Calculations.Combat.Passives do
 
     # A payment breakpoint can be several points beyond the first
     # useful hit bonus. Also try buying the entire efficiency cluster.
-    if profile.factors.mana_cost_efficiency > 0 do
+    if Map.get(profile.factors, :mana_cost_efficiency, 0) > 0 do
       costs = [:cost_efficiency, :attack_cost_efficiency, :mana_cost_efficiency, :mana_cost_reduction]
 
       scores =

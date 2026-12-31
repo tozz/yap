@@ -83,7 +83,7 @@ defmodule YapWeb.ExploreLive.Experiment do
       {refunds(@option.cost)} · Same point spend on every set
     </p>
     <p :if={@option.kind == :upgrade} class="hint">Preview only. This setup needs a unique you don’t own.</p>
-    <p :if={@option.kind == :support} class="hint">The new support and any item changes apply to a private copy.</p>
+    <p :if={@option.kind == :support} class="hint">Socket and item changes apply to a private copy.</p>
     <p :if={@option.kind in [:combined, :equipment]} class="hint">
       Save a private copy to equip these items. Your current build keeps its equipment.
     </p>
@@ -130,6 +130,30 @@ defmodule YapWeb.ExploreLive.Experiment do
     """
   end
 
+  attr :link, :map, required: true
+  attr :revision, :string, required: true
+
+  def socket_changes(assigns) do
+    ~H"""
+    <strong data-game-tip={GameTips.gem(@revision, @link.skill)}>{@link.attack}</strong>
+    · every set using this skill.
+    <span :for={old <- @link.removed}>
+      Unlink <strong data-game-tip={GameTips.gem(@revision, old.id)}>{old.name}</strong>.
+    </span>
+    <span :for={new <- @link.additions}>
+      Link <strong data-game-tip={GameTips.gem(@revision, new.id)}>{new.name}</strong> (tier {new.tier}).
+    </span>
+    <%= case length(@link.additions) - length(@link.removed) do %>
+      <% 1 -> %>
+        Needs one open socket.
+      <% 2 -> %>
+        Needs two open sockets.
+      <% _ -> %>
+        No extra sockets needed.
+    <% end %>
+    """
+  end
+
   attr :trial, :map, required: true
   attr :action, :atom, required: true
   attr :level, :integer, required: true
@@ -139,10 +163,7 @@ defmodule YapWeb.ExploreLive.Experiment do
     ~H"""
     <p :if={@action == :replace}>Only the passive tree changes. Your equipment, Skills, Gear and notes stay as they are.</p>
     <p :if={link = @trial.support}>
-      The copy adds <strong data-game-tip={GameTips.gem(@revision, link.name)}>{link.name}</strong>
-      to an open socket on <span data-game-tip={GameTips.gem(@revision, link.attack)}>{link.attack}</span>
-      for every set using this skill.
-      All existing links stay in place.
+      The copy changes <.socket_changes link={link} revision={@revision} />
     </p>
     <%= if @trial.swaps != [] do %>
       <p>The copy equips these items from your collection.</p>

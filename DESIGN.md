@@ -144,6 +144,8 @@ Let long build and node names wrap.
 Design and verify YAP at 768 CSS pixels and wider. Below that width the shared shell shows only a request to widen the window. Keep compact layouts for narrow panes and short windows on supported screens.
 
 - The [shell](assets/css/app.css) reserves a sticky header and gives the workspace the remaining dynamic viewport height. Respect safe area insets at the edges.
+- The character planner, Explore, My builds and My stash share a 120rem workspace. Skills and Gear reserve space for the inspector within that width. Notes keeps a reading column and the passive map fills the viewport.
+- [Account screens](assets/css/components/planner/account.css) share the planner header and painted class artwork. Keep the form in a compact column with email link and password as alternative login methods.
 - The [picker](assets/css/components/planner/selection.css) keeps a two-column roster up to 32rem wide. Below 68rem it tightens the choices.
 - The [inspector](assets/css/components/planner/inspector.css) spans `clamp(20rem, 22.25vw, 24rem)`. Below 75rem it opens as a drawer. Map insets step down to 1rem there.
 - [Node details](assets/js/planner/details.js) open beside the socket, leaving the incoming link visible. Use a bottom sheet when the map is under 768px wide or 390px tall.

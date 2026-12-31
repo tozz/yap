@@ -6,7 +6,7 @@ defmodule Yap.Explore.CharacterPlan.Swaps do
   that an effect survives switching weapons.
   """
   alias Yap.Builds.Allocation
-  alias Yap.Calculations.Interactions
+  alias Yap.Calculations.{Fight, Interactions}
   alias Yap.Calculations.Interactions.{Context, Pairings}
   alias Yap.Explore.CharacterPlan.{Composition, Draft, EquipmentPlans, Granted, Loadout, Utility}
   alias Yap.Explore.WeaponSets.Specialize
@@ -20,9 +20,12 @@ defmodule Yap.Explore.CharacterPlan.Swaps do
 
   def preserves?(%{swap: nil}, %{swap: nil}), do: true
 
-  def preserves?(%{swap: before}, %{swap: updated}) do
-    Enum.all?(~w(1 2), fn id -> updated.measures[id].score >= before.measures[id].score end)
+  def preserves?(%{swap: %{} = before}, %{swap: %{} = updated}) do
+    Enum.all?(~w(1 2), fn id -> updated.measures[id].score >= before.measures[id].score end) and
+      Fight.preserves?(before.encounter, updated.encounter)
   end
+
+  def preserves?(_, _), do: false
 
   def verify(ctx, %{direction: %{swap: _} = dir} = setup, first, ws, second) do
     plan = ws.plan

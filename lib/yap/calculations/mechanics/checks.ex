@@ -48,6 +48,7 @@ defmodule Yap.Calculations.Mechanics.Checks do
     "SupportDoedresUndoingPlayer" => {["AppliesCurse"], [], ["Limit"]},
     "SupportFocusedCursePlayer" => {["AppliesCurse"], [], []},
     "SupportElementalArmamentPlayer" => {~w(Attack Hit AND), [], []},
+    "SupportElementalArmamentPlayerTwo" => {~w(Attack Hit AND), [], []},
     "SupportMagnifiedAreaPlayer" => {~w(Area MinionsCanExplode), [], []},
     "SupportSwiftAfflictionPlayer" => @dot,
     "SupportRapidAttacksPlayer" => {["Attack"], ~w(Herald NoAttackOrCastTime), []},
@@ -172,9 +173,21 @@ defmodule Yap.Calculations.Mechanics.Checks do
   # unrelated socket cannot supply that encounter by reusing the ID.
   @casts Uses.burst_spells() ++
            Parameters.curses() ++ ~w(ShroudPlayer EclipsePlayer ArchmagePlayer ManaRemnantsPlayer)
+  @summons %{
+    "SkillGemWolfPack" => "WolfPackPlayer",
+    "SkillGemTameBeast" => "TameBeastPlayer",
+    "SkillGemRhoaMount" => "RhoaMountPlayer",
+    "SkillGemSkeletalSniper" => "SummonSkeletalSnipersPlayer",
+    "SkillGemSkeletalBrute" => "SummonSkeletalBrutesPlayer",
+    "SkillGemSkeletalReaver" => "SummonSkeletalReaversPlayer",
+    "SkillGemSkeletalArsonist" => "SummonSkeletalArsonistsPlayer"
+  }
   @primaries Map.new(@casts, fn id -> {"SkillGem" <> String.trim_trailing(id, "Player"), id} end)
              |> Map.merge(@encounter_skills)
+             |> Map.merge(@summons)
   @keys Map.new(@primaries, fn {key, id} -> {id, key} end)
+
+  def summon?(key), do: is_map_key(@summons, key)
 
   def socket_primary?(origin, primary) when is_binary(origin) and is_binary(primary) do
     key = Path.basename(origin)

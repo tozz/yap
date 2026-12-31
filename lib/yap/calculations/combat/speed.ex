@@ -10,6 +10,11 @@ defmodule Yap.Calculations.Combat.Speed do
 
   def bonus(ctx), do: Enum.sum_by(@keys, &Map.get(ctx.totals, &1, 0))
 
+  # A measured interval already contains linked additive speed. Include
+  # it on both sides when pricing the effect of an extra passive.
+  def bonus(ctx, %{checked: %{stats: stats}}), do: bonus(ctx) + Map.get(stats, "attack_speed_+%", 0)
+  def bonus(ctx, _), do: bonus(ctx)
+
   def rolls(ctx) do
     for {slot, item} <- ctx.items,
         {key, _, _} <- item.bonuses,
@@ -27,5 +32,5 @@ defmodule Yap.Calculations.Combat.Speed do
 
   # Use a common half-second action before character modifiers. This is
   # an editable timing assumption, independent of placement and cast time.
-  def default_interval(ctx), do: round(50_000 / max(1, 100 + bonus(ctx))) |> max(100) |> min(5000)
+  def default_interval(ctx, row), do: round(50_000 / max(1, 100 + bonus(ctx, row))) |> max(100) |> min(5000)
 end

@@ -4,7 +4,7 @@ defmodule Yap.Calculations.Fight.Curse do
   Track possible Witchtoad spawns separately from removal opportunities.
   Neither one implies a damaging hit or an immediate Life pickup.
   """
-  alias Yap.Calculations.Combat.Timeline
+  alias Yap.Calculations.Combat.{Sources, Timeline}
   alias Yap.Calculations.Fight.Clock
   alias Yap.Calculations.Interactions.Context
   alias Yap.Calculations.Mechanics.Parameters
@@ -30,6 +30,7 @@ defmodule Yap.Calculations.Fight.Curse do
       removals: values.removals,
       offset: values.removal_ms,
       blast: doom.delay_ms,
+      observed: if(Context.has?(ctx, :only_fire), do: 0, else: Map.get(values, :blast_hit, 0)),
       boss: ctx.scenario == :boss
     }
   end
@@ -38,7 +39,15 @@ defmodule Yap.Calculations.Fight.Curse do
 
   def run(spec, clock, mode) do
     removals = if mode == :stress, do: 0, else: spec.removals
-    window(clock, %{spec | removals: removals}, %{count: 0, toads: 0, casts: 0})
+    {finish, result} = window(clock, %{spec | removals: removals}, %{count: 0, toads: 0, casts: 0, blasts: []})
+    {hits, outcome} = Map.pop(result, :blasts)
+
+    if Map.get(spec, :observed, 0) > 0 do
+      blast = Sources.hits(:blast, "Doom Blast · observed", hits)
+      {finish, Map.put(outcome, :sources, [blast])}
+    else
+      {finish, outcome}
+    end
   end
 
   defp window(clock, spec, result) do
@@ -94,6 +103,23 @@ defmodule Yap.Calculations.Fight.Curse do
     result =
       if events > 0, do: Map.put_new(result, :first_ms, Enum.min(possible) + spec.offset + spec.blast), else: result
 
-    %{result | count: result.count + events, toads: result.toads + toads, casts: result.casts + length(times)}
+    # Each non-zone boss removal has its own paid cast. For packs or a
+    # persistent zone the observation describes the first removal burst.
+    blasts =
+      if events > 0 and Map.get(spec, :observed, 0) > 0 do
+        slots = if spec.boss and not spec.zone, do: Enum.take(Enum.sort(possible), events), else: [Enum.min(possible)]
+        hits = for at <- slots, do: {at + spec.offset + spec.blast, spec.observed * div(events, length(slots))}
+        hits ++ result.blasts
+      else
+        result.blasts
+      end
+
+    %{
+      result
+      | count: result.count + events,
+        toads: result.toads + toads,
+        casts: result.casts + length(times),
+        blasts: blasts
+    }
   end
 end

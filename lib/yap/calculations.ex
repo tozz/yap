@@ -69,9 +69,23 @@ defmodule Yap.Calculations do
   def with_equipment(%__MODULE__{} = input, items) do
     with {:ok, tree} <- Trees.fetch(input.tree_revision),
          {:ok, equipped} <- Equipment.resolve(input.gear, tree.version, input.weapon_set, items) do
-      needed = equipment_grants(equipped) -- Map.keys(input.scaling)
-      names = Scaling.for_build(input.gear, input.scaling_revision, needed)
-      {:ok, %{input | equipment: equipped, scaling: Map.merge(input.scaling, names)}}
+      {:ok, with_grants(%{input | equipment: equipped})}
+    end
+  end
+
+  # Trial items and passives can grant new skills. Resolve them against
+  # the same release as a saved build before screening the candidate.
+  def with_grants(%__MODULE__{} = input) do
+    grants = input.granted_skills ++ equipment_grants(input.equipment)
+    missing = for id <- grants, not is_map_key(input.scaling, id), uniq: true, do: id
+
+    case missing do
+      [] ->
+        input
+
+      ids ->
+        rows = Scaling.for_build(input.gear, input.scaling_revision, ids)
+        %{input | scaling: Map.merge(input.scaling, rows)}
     end
   end
 

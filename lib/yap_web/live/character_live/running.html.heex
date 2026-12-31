@@ -6,6 +6,7 @@
   </div>
   <p>{Options.activity(@report)}</p>
   <p :if={@report.progress.candidates > 1}>{Options.comparisons(@report.progress)}</p>
+  <p :if={@report.progress.refits > 0}>{@report.progress.refits} build changes tested</p>
   <dl :if={@report.status == :running}>
     <div>
       <dt>Directions found</dt><dd>{length(@groups)}</dd>
@@ -23,7 +24,7 @@
       {Options.budget(@selected)}
     </p>
     <%= if changes = Options.passive_changes(@report, @selected) do %>
-      <p class="changes" id="search-changes"><strong>Passive bonuses vs. first tree</strong>{changes}</p>
+      <p class="changes" id="search-changes"><strong>Passive changes with this setup</strong>{changes}</p>
     <% else %>
       <p>{GameTips.inline(@selected.direction.play, @references)}</p>
     <% end %>

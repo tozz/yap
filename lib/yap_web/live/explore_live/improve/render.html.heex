@@ -36,6 +36,16 @@
         placeholder="Optional"
         disabled={!is_nil(@job)}
       />
+      <div :if={@profile && @profile.supports} class="socket">
+        <.input
+          type="select"
+          id="improve-socket"
+          field={@form[:supports]}
+          label="Support sockets"
+          options={socket_options(@profile)}
+          disabled={!is_nil(@job)}
+        />
+      </div>
       <div class="form-actions">
         <button
           :if={!@job}
@@ -45,15 +55,6 @@
           disabled={@error == :invalid_life or @missing}
         >Find improvements</button>
         <button :if={@job} type="button" class="btn" id="improve-cancel" phx-click="cancel" phx-target={@myself}>Cancel search</button>
-      </div>
-      <div :if={@profile && @profile.supports} class="socket">
-        <.input
-          type="checkbox"
-          id="improve-socket"
-          field={@form[:supports]}
-          label="Try one support in an open socket"
-          disabled={!is_nil(@job)}
-        />
       </div>
     </.form>
     <p :if={@profile && !@missing} id="improve-baseline">
@@ -119,7 +120,13 @@
       </table>
       <p class="hint">A dash means no estimate is available. Partial values leave out unknown bonuses.</p>
     </div>
-    <.companions :if={!@selected} sets={@starting} title="Current companions" />
+    <.companions
+      :if={!@selected}
+      sets={@starting}
+      title="Current companions"
+      set={@set}
+      allowance={@profile && @profile[:spirit]}
+    />
     <div :if={@result} id="improve-result" class="result" tabindex="-1" phx-mounted={JS.focus()}>
       <%= if @selected do %>
         <p :if={hd(@result.options).kind == :upgrade} class="hint">No verified gain found with your current items.</p>
@@ -137,7 +144,8 @@
               phx-value-index={index}
               phx-target={@myself}
               data-game-tip={
-                option.kind == :support && GameTips.gem(GameTips.revision(@workspace), option.route.trial.support.name)
+                option.kind == :support && length(option.route.trial.support.additions) == 1 &&
+                  GameTips.gem(GameTips.revision(@workspace), option.route.trial.support.id)
               }
               aria-pressed={to_string(@selected == option)}
             >
@@ -148,15 +156,33 @@
           </div>
         </div>
         <p :if={support = @selected.route.trial.support} id="improve-support">
-          Link <strong data-game-tip={GameTips.gem(GameTips.revision(@workspace), support.name)}>{support.name}</strong>
-          (tier {support.tier}) to <span data-game-tip={GameTips.gem(GameTips.revision(@workspace), support.attack)}>{support.attack}</span>.
-          This needs one open support socket and affects every set using that skill.
+          <Experiment.socket_changes link={support} revision={GameTips.revision(@workspace)} />
         </p>
         <Experiment.substitutions
           :if={@selected.route.trial.swaps != []}
           swaps={@selected.route.trial.swaps}
           rules={@workspace.availability}
         />
+        <details :if={@selected.steps != []} id="improve-steps" phx-mounted={JS.ignore_attributes("open")}>
+          <summary>
+            {if length(@selected.steps) == 1, do: "Make these changes together", else: "Suggested order"}
+          </summary>
+          <p class="hint">
+            Each step checks gear, Life limits and saved player and ally goals on every set.
+            Changes on the same line were checked together.
+          </p>
+          <ol>
+            <li :for={step <- @selected.steps}>
+              <span :for={change <- step.moves} data-game-tip={move_tip(change, GameTips.revision(@workspace))}>
+                {move(change)}
+              </span>
+              <strong>{Estimates.target_amount(
+                @primary,
+                if(step.result == :final, do: Target.result(@selected.route).after, else: step.result)
+              )}</strong>
+            </li>
+          </ol>
+        </details>
         <dl :if={@selected.comparison != []} id="improve-breakdown">
           <div :for={{name, value} <- @selected.comparison}>
             <dt>{part(name, @selected)}</dt>
@@ -167,7 +193,14 @@
             <dd><strong>{Estimates.target_amount(@primary, Target.result(@selected.route).after)}</strong></dd>
           </div>
         </dl>
-        <.companions sets={@selected.sets} title="With these changes" />
+        <% reservation = Target.result(@selected.route).after[:reservation] %>
+        <.companions
+          sets={@selected.sets}
+          title="With these changes"
+          set={@set}
+          allowance={reservation && reservation.allowance}
+          spent={reservation && reservation.spent}
+        />
         <p :for={loss <- losses(@starting, @selected)} class="warning">{loss}</p>
         <% uncertain = uncertain(@starting, @selected) %>
         <p :if={uncertain != []} class="hint">

@@ -717,6 +717,16 @@ defmodule Yap.Explore.CharacterPlan.Directions do
     main |> Map.merge(extra) |> Map.put_new(:life_percent, 3)
   end
 
+  # Equipment can change the support pool. Resolve a proposed group only
+  # after selecting the actual copies on both weapon sets.
+  def setup(ctx, %{refit: links} = direction) when is_map(links) and map_size(links) > 0 do
+    with {:ok, setup} <- setup(ctx, Map.delete(direction, :refit)) do
+      {:ok, %{setup | direction: direction}}
+    end
+  end
+
+  def setup(_, %{refit: _}), do: {:error, :skills}
+
   def setup(ctx, direction) do
     prepare(ctx, direction, Composition.effects(ctx, direction))
   end
@@ -750,6 +760,7 @@ defmodule Yap.Explore.CharacterPlan.Directions do
          {:ok, goal} <- Discovery.transfer(goal, direction),
          :ok <- Objective.validate(tree, d.class, %{"allocated" => %{}}, goal, :character),
          :ok <- compatible(direction.mechanic, skills, gems, sources),
+         effects = poison_flags(ctx, effects, goal.pins),
          {:ok, rows} <- linked(Map.put(ctx, :effects, effects), skills, direction),
          {:ok, _} <- Loadout.damage_over_time(gems, rows, effects),
          :ok <- pinned_spells(ctx, direction, rows, effects),
@@ -945,14 +956,9 @@ defmodule Yap.Explore.CharacterPlan.Directions do
   # the compatible support group belongs to the actual hand on each set.
   # Use this same step again for refinements and when reopening a preview.
   def equip(ctx, setup, equipment) do
-    sets = if setup.direction[:swap], do: ~w(1 2), else: ["1"]
+    by_set = equipped_effects(ctx, setup, equipment)
 
-    by_set =
-      for key <- sets, into: %{} do
-        {key, Map.put(setup.effects, :weapon_damage, Loadout.weapon_damage(ctx, equipment, key))}
-      end
-
-    if Enum.all?(by_set, fn {_, flags} -> flags == setup.effects end) do
+    if is_nil(setup.direction[:refit]) and Enum.all?(by_set, fn {_, flags} -> flags == setup.effects end) do
       {:ok, setup}
     else
       direction = Composition.equip(ctx, setup.direction, by_set["1"])
@@ -960,6 +966,38 @@ defmodule Yap.Explore.CharacterPlan.Directions do
     end
   end
 
+  # A mechanic can add a mandatory notable after we read manual pins.
+  # Use it when choosing supports, including for the initial socket fit.
+  defp poison_flags(ctx, effects, nodes) do
+    case ctx.sources.passives[:lethal] do
+      %{key: key} when is_map_key(nodes, key) -> Map.put(effects, :lethal, 1)
+      _ -> effects
+    end
+  end
+
+  defp equipped_effects(ctx, setup, equipment) do
+    sets = if setup.direction[:swap], do: ~w(1 2), else: ["1"]
+
+    for key <- sets, into: %{} do
+      {key, Map.put(setup.effects, :weapon_damage, Loadout.weapon_damage(ctx, equipment, key))}
+    end
+  end
+
+  def support_groups(ctx, %{direction: direction, equipment: equipment, plan: plan}) do
+    with [_ | _] = rows <- plan["skills"],
+         false <- Composition.minimal?(direction),
+         {:ok, setup} <- setup(ctx, Composition.proposal(direction)),
+         by_set = equipped_effects(ctx, setup, equipment),
+         by_set = Map.new(by_set, fn {set, flags} -> {set, poison_flags(ctx, flags, plan["allocated"])} end),
+         fitted = Map.merge(ctx, %{effects: by_set["1"], by_set: by_set, alternatives: true}),
+         {:ok, options} <- linked(fitted, Enum.map(rows, & &1["id"]), direction) do
+      options
+    else
+      _ -> %{}
+    end
+  end
+
+  defp linked(_, [], %{refit: _}), do: {:error, :skills}
   defp linked(_, [], %{grant: _}), do: {:ok, []}
 
   defp linked(%{tree: tree, gems: gems} = ctx, [first | _] = ids, direction) do
@@ -1008,7 +1046,15 @@ defmodule Yap.Explore.CharacterPlan.Directions do
     with true <- Starters.legal?(tree, gems, linked) or {:error, :skills},
          {:ok, seeded} <- Sequences.link(ctx, direction, linked) do
       options = link_options(ctx, direction, seeded)
-      SupportSets.fit(ctx, seeded, Map.put(options, :minimal, Composition.minimal?(direction)))
+
+      options =
+        Map.merge(options, %{
+          minimal: Composition.minimal?(direction),
+          alternatives: ctx[:alternatives],
+          selected: direction[:refit]
+        })
+
+      SupportSets.fit(ctx, seeded, options)
     end
   end
 

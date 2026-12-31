@@ -143,7 +143,11 @@ defmodule Yap.Explore.CharacterPlan.Loadout do
             options
             |> Enum.reject(fn {instance, _} -> instance in used end)
             |> Enum.sort_by(&{preference.(&1), equivalent_roll(&1, slot, weapons)}, :desc)
-            |> Enum.uniq_by(fn {_, item} = copy -> {Hit.present(item["damage"] || %{}), attributes(copy)} end)
+            |> Enum.uniq_by(fn {_, item} ->
+              # The draft already filters by level, lowest first. Identical
+              # eligible copies must not exhaust the replay allowance.
+              {item["damage"], item["rolls"]}
+            end)
 
           case available do
             [] ->
@@ -158,16 +162,28 @@ defmodule Yap.Explore.CharacterPlan.Loadout do
               ranked =
                 Enum.sort_by(available, &{preference.(&1), source_rank.(&1), rank(&1, needs)}, :desc)
 
-              for {instance, _} <- Enum.take(ranked, @copy_limit), do: Map.put(copies, slot, instance)
+              for {instance, _} <- shortlist(ranked), do: Map.put(copies, slot, instance)
           end
         end)
     end
   end
 
-  # Never collapse equivalent attack sources in inventory order. Among
-  # copies with the same damage types and attributes keep the higher
-  # displayed average. The final ordering still favours a required type
-  # and rolls that make the rest of the set wearable.
+  # Keep the best-ranked copy of each damage mix and attribute profile
+  # ahead of small variations on the same rolls.
+  defp shortlist(ranked) when length(ranked) <= @copy_limit, do: ranked
+
+  defp shortlist(ranked) do
+    first =
+      Enum.uniq_by(ranked, fn {_, item} = copy ->
+        grants = for {key, amount} <- attributes(copy), amount > 0, do: key
+        {Hit.present(item["damage"] || %{}), grants}
+      end)
+
+    Enum.take(Enum.uniq(first ++ ranked), @copy_limit)
+  end
+
+  # Favour a required type and rolls that make the set wearable. Keep
+  # distinct damage ranges for the later encounter comparison.
   defp damage_types(%{skills: [%{"id" => "SkillGemViperStrike"} | _]} = setup) do
     if setup.direction.mechanic == :all_hits or setup.effects[:all_hit_damage] == 1 do
       :all
@@ -209,7 +225,7 @@ defmodule Yap.Explore.CharacterPlan.Loadout do
     case ctx.owned[id] do
       [_, _ | _] ->
         {needed, marked} = weapons.reservations.()
-        allowance = Utility.allowance(ctx.draft.level)
+        allowance = Utility.budget(ctx.draft)
         raw = %{level: ctx.draft.level, items: items(ctx, Map.delete(slots, "off1"), copies)}
         {:ok, other} = Equipment.resolve(ctx.gear, ctx.draft.version, "1", raw)
 
@@ -233,7 +249,11 @@ defmodule Yap.Explore.CharacterPlan.Loadout do
     end
   end
 
-  defp copy_preference(_, _, _, _, _, _), do: fn _ -> 0 end
+  # Blank speed can prevent an entire replay. Prefer an entered value
+  # when choosing a starting copy, without treating a blank as zero.
+  defp copy_preference(_, _, _, _, _, _) do
+    fn {_, raw} -> Enum.count(~w(attack_speed skill_speed), &is_integer(raw["rolls"][&1])) end
+  end
 
   # Rank competing sceptres before collapsing equivalent copies. Meet
   # known reservations first, then prefer a useful conditional roll.

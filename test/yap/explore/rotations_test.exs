@@ -478,8 +478,13 @@ defmodule Yap.Explore.RotationsTest do
     assert {:ok, %{"hit_left" => "98765"}} = Explore.CombatProfile.fetch(ws, :current, "1")
     [other] = Map.keys(ws.items) -- [first]
     {:ok, changed} = Explore.change(s, ws, {:equip, other, "main1", :current, "1"})
-    assert Explore.equipment(ws, "1") == Explore.equipment(changed, "1")
+    original = Explore.equipment(ws, "1")
+    assert original.instances == %{"main1" => first}
+    assert Explore.equipment(changed, "1") == %{original | instances: %{"main1" => other}}
     assert :changed = Explore.CombatProfile.fetch(changed, :current, "1")
+
+    {:ok, restored} = Explore.change(s, changed, {:equip, first, "main1", :current, "1"})
+    assert {:ok, %{"hit_left" => "98765"}} = Explore.CombatProfile.fetch(restored, :current, "1")
   end
 
   test "vortex guidance respects its rank cap, firing distance and a delayed opening", %{scope: s, tree: t} do

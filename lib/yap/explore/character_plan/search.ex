@@ -5,7 +5,7 @@ defmodule Yap.Explore.CharacterPlan.Search do
   another skill or weapon using different weights.
   """
   alias Yap.Calculations.Completion
-  alias Yap.Explore.CharacterPlan.{Candidates, Directions, PassiveReview, Style, Swaps}
+  alias Yap.Explore.CharacterPlan.{Candidates, Directions, PassiveReview, Refit, Style, Swaps}
   alias Yap.Explore.Routing
 
   # A whole-cluster replacement can pay off many passes after the first
@@ -24,11 +24,14 @@ defmodule Yap.Explore.CharacterPlan.Search do
             checked: 0,
             improved: 0,
             failures: 0,
+            refits: 0,
+            packages: %{},
             changes: %{},
             exchanges: %{}
 
   def run(ctx, rounds, publish, steps) do
-    {progress, results, lookup} = compare(ctx, steps[:generate], publish, rounds)
+    directions = Directions.candidates(ctx)
+    {progress, results, lookup} = compare(ctx, directions, steps[:generate], publish, rounds)
 
     fallback =
       case alternative(ctx.draft, results.choices) do
@@ -46,7 +49,9 @@ defmodule Yap.Explore.CharacterPlan.Search do
     publish.(progress, results)
 
     if rounds != 0 and results.choices != [] do
-      improve(results, progress, rounds, steps[:refine], publish, lookup)
+      refit = fn choice, search, wave -> Refit.run(ctx, directions, steps, choice, search, wave) end
+      tools = %{refit: steps[:refit] && refit, prepare: steps[:refine], lookup: lookup}
+      improve(ctx, results, progress, rounds, tools, publish)
     else
       results
     end
@@ -60,8 +65,7 @@ defmodule Yap.Explore.CharacterPlan.Search do
 
   defp alternative(_, _), do: nil
 
-  defp compare(%{draft: draft} = ctx, generate, publish, rounds) do
-    directions = Directions.candidates(ctx)
+  defp compare(%{draft: draft} = ctx, directions, generate, publish, rounds) do
     progress = %__MODULE__{stage: :comparing, candidates: length(directions)}
     initial = %{choices: [], issues: [], fallback: nil}
     publish.(progress, initial)
@@ -260,42 +264,68 @@ defmodule Yap.Explore.CharacterPlan.Search do
   defp speculative?({:blocked, _}), do: false
   defp speculative?(_), do: true
 
-  defp improve(results, progress, rounds, prepare, publish, lookup) do
+  defp improve(ctx, results, progress, rounds, tools, publish) do
     searches =
       for {choice, index} <- Enum.with_index(results.choices),
-          {:ok, search, verify} <- [prepare.(choice)],
-          do: %{order: index, id: choice.plan["id"], search: search, verify: verify, quiet: 0, round: 0}
+          {:ok, search, verify} <- [tools.prepare.(choice)],
+          do: %{
+            order: index,
+            id: choice.plan["id"],
+            search: search,
+            verify: verify,
+            quiet: 0,
+            round: 0,
+            wave: Refit.first_wave(ctx, choice),
+            initial: choice
+          }
 
-    iterate(searches, results, progress, rounds, publish, lookup)
+    iterate(searches, results, progress, rounds, publish, tools)
   end
 
   defp iterate([], results, _, _, _, _), do: results
 
-  defp iterate([%{round: round} | _] = searches, results, progress, limit, publish, lookup) do
+  defp iterate([%{round: round} | _] = searches, results, progress, limit, publish, tools) do
     {ready, later} = Enum.split_while(searches, &(&1.round == round))
     stage = Completion.strategy(round)
     if stage != progress.stage, do: publish.(%{progress | stage: stage}, results)
 
     {next, results, progress} =
       Enum.reduce(ready, {later, results, %{progress | stage: stage}}, fn entry, {next, results, progress} ->
-        %{search: search, verify: verify, quiet: quiet} = entry
         index = Enum.find_index(results.choices, &(&1.plan["id"] == entry.id))
-        best = Enum.fetch!(results.choices, index)
-        trial = Routing.challenge(search, round)
-        {updated, results, progress} = accept(trial, best, index, search, verify, results, progress)
-        improved = search.best != updated.best
+        first = Enum.fetch!(results.choices, index)
+
+        {entry, best, progress} =
+          if tools.refit && Refit.due?(round, entry.wave, first) do
+            publish.(%{progress | stage: :refitting}, results)
+            refit(tools, entry, first, progress)
+          else
+            {entry, first, progress}
+          end
+
+        results = %{results | choices: List.replace_at(results.choices, index, best)}
+        trial = Routing.challenge(entry.search, round)
+        {updated, results, progress} = accept(trial, best, index, entry.search, entry.verify, results, progress)
+        improved = first != best or entry.search.best != updated.best
+        progress = record_package(progress, entry, Enum.fetch!(results.choices, index))
 
         results =
           if improved do
-            %{results | choices: Candidates.replay_order(results.choices, lookup)}
+            %{results | choices: Candidates.replay_order(results.choices, tools.lookup)}
           else
             results
           end
 
         publish.(progress, results)
-        quiet = if improved, do: 0, else: quiet + 1
+        quiet = if improved, do: 0, else: entry.quiet + 1
 
-        at = Completion.next_round(round, trial.attempts)
+        passive_round = Completion.next_round(round, trial.attempts)
+
+        at =
+          if tools.refit && trial.attempts == 0 do
+            Refit.next_round(round, entry.wave, best, passive_round)
+          else
+            passive_round
+          end
 
         next =
           if is_integer(at) and (limit == :infinity or at < limit) and quiet < @without_gain do
@@ -307,15 +337,48 @@ defmodule Yap.Explore.CharacterPlan.Search do
         {next, results, progress}
       end)
 
-    iterate(Enum.sort_by(next, &{&1.round, &1.order}), results, progress, limit, publish, lookup)
+    iterate(Enum.sort_by(next, &{&1.round, &1.order}), results, progress, limit, publish, tools)
   end
 
-  # Payment notes contain the new Life total and price. They are
-  # recalculated and checked for affordability on both sets. A changed
-  # amount is expected, but a new obligation still needs review.
-  defp preserves_warnings?(best, choice) do
-    length(choice.payments) <= length(best.payments) and
-      Enum.all?(choice.warnings -- choice.payments, &(&1 in best.warnings))
+  defp refit(tools, entry, best, progress) do
+    {stats, winner} = tools.refit.(best, entry.search, entry.wave)
+    entry = %{entry | wave: entry.wave + 1}
+    prior = Map.get(progress.packages, entry.id, %{tried: 0, replayed: 0, repriced: 0, improved: 0})
+    totals = Map.merge(prior, stats, fn _, a, b -> a + b end)
+
+    progress = %{
+      progress
+      | refits: progress.refits + stats.tried,
+        packages: Map.put(progress.packages, entry.id, totals)
+    }
+
+    # The next passive comparison starts from the new skills and
+    # equipment. A path from the previous loadout is no longer a valid
+    # before/after comparison.
+    with %{} <- winner, {:ok, search, verify} <- tools.prepare.(winner) do
+      progress = %{
+        progress
+        | improved: progress.improved + 1,
+          changes: Map.delete(progress.changes, entry.id),
+          exchanges: Map.delete(progress.exchanges, entry.id)
+      }
+
+      progress = update_in(progress.packages[entry.id].improved, &(&1 + 1))
+      {%{entry | search: search, verify: verify}, winner, progress}
+    else
+      _ -> {entry, best, progress}
+    end
+  end
+
+  defp record_package(progress, entry, choice) do
+    case progress.packages[entry.id] do
+      %{improved: n} = stats when n > 0 ->
+        report = Refit.describe(entry.initial, choice)
+        put_in(progress.packages[entry.id], Map.put(stats, :report, report))
+
+      _ ->
+        progress
+    end
   end
 
   defp accept(trial, best, index, search, verify, results, progress) do
@@ -334,7 +397,7 @@ defmodule Yap.Explore.CharacterPlan.Search do
       |> Stream.flat_map(fn
         {route, {:ok, choice}} ->
           if Candidates.compatible?(best, choice) and Swaps.preserves?(best, choice) and
-               preserves_warnings?(best, choice) do
+               Refit.preserves_warnings?(best, choice) do
             [{route, choice}]
           else
             []

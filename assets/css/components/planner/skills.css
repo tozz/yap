@@ -111,7 +111,7 @@
         scroll-padding-block: 1rem;
       }
       .setup {
-        width: min(100%, 64rem);
+        width: min(100%, var(--workspace-width) - var(--inspector-width));
         padding: 0 max(var(--map-inset), env(safe-area-inset-right)) 1.5rem max(var(--map-inset), env(safe-area-inset-left));
         margin: 0 auto;
       }

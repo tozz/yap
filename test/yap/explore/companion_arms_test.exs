@@ -71,6 +71,8 @@ defmodule Yap.Explore.CompanionArmsTest do
     for missing <- ~w(SkillGemTameBeast SkillGemRhoaMount) do
       limited = %{ctx | gems: Map.drop(ctx.gems, [missing, "SkillGemSnipersMark"])}
       directions = Directions.candidates(limited)
+      refute Map.has_key?(Yap.Explore.CharacterPlan.Style.index(limited), missing)
+      assert Map.has_key?(Yap.Explore.CharacterPlan.Style.index(ctx), missing)
       assert pair = Enum.find(directions, &(is_map_key(&1, :armament) and &1.mechanic == :two))
       refute missing in pair.skills
       refute Enum.any?(directions, &(is_map_key(&1, :armament) and &1.mechanic == :three))
@@ -198,7 +200,10 @@ defmodule Yap.Explore.CompanionArmsTest do
     assert {:ok, %{choices: choices}} = CharacterPlan.plan(scope, locked)
     assert choice = Enum.find(choices, &match?(%{companions: 3}, &1.companion_damage))
     assert choice.encounter.fight.spirit > choice.encounter.fight.assumptions.spirit
-    assert choice.encounter.fight.normal.stopped =~ "base reservations"
+
+    assert choice.encounter.fight.normal.stopped ==
+             "The known reservations need #{choice.encounter.fight.spirit} Spirit."
+
     assert {:ok, %{fight: fight}} = CharacterPlan.encounter(scope, choice, %{"scenario" => "boss", "spirit" => "500"})
     assert fight.uncertain
     assert fight.metric == :attack

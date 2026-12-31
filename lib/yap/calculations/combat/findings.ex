@@ -5,6 +5,24 @@ defmodule Yap.Calculations.Combat.Findings do
 
   def summary(a, b, values, choices \\ [])
 
+  def summary(a, b, %{goal: "combined"}, _) do
+    alias Yap.Calculations.Combat.Allies
+
+    case {Allies.combined(a), Allies.combined(b)} do
+      {%{} = first, %{} = second} ->
+        compare(a, b, first.sustain, second.sustain, "more combined damage/s", "Same combined damage over 30 s.")
+
+      _ when a.missing_attack or b.missing_attack ->
+        "The selected attack is unavailable. Ally damage is shown separately."
+
+      {nil, %{} = result} when a.title == "Player only" ->
+        "Player and ally attacks · #{Context.number(result.sustain)} damage/s over 30 s."
+
+      _ ->
+        "Check each ally’s base hit, supports and Spirit. Leave observed party damage at zero."
+    end
+  end
+
   def summary(a, b, %{goal: "survival"}, _) do
     case a.defence.provisional || b.defence.provisional do
       nil -> survival(a, b)
@@ -54,6 +72,12 @@ defmodule Yap.Calculations.Combat.Findings do
 
   defp damage(a, b, v) do
     cond do
+      is_nil(a.skill) and is_nil(b.skill) and get_in(b, [:output, :breakdown, :formation, :budget, :blocked]) == true ->
+        b.output.breakdown.formation.budget.issue
+
+      is_nil(a.skill) and is_nil(b.skill) and is_map(get_in(b, [:output, :breakdown, :total])) ->
+        "Ally attacks only. Compare the included sources and their time in range below."
+
       a.output.allies != b.output.allies and a.output.total == b.output.total ->
         "Compare ally output separately from the player’s damage."
 
@@ -139,7 +163,7 @@ defmodule Yap.Calculations.Combat.Findings do
        ),
        if(poisoned,
          do:
-           "Main hand lands first. Only ordinary poison from stabs is estimated. Nova and Necrotic damage are excluded."
+           "Stab hits land main hand first. Virulent Burst follows only confirmed dashes or empowered attacks. All share the ordinary poison limit. Necrotic damage is excluded."
        ),
        if(Enum.any?(defences, & &1.ghost_active),
          do: "Ghost Dance can regenerate Energy Shield for 4 s after a shroud is consumed."
@@ -150,9 +174,9 @@ defmodule Yap.Calculations.Combat.Findings do
        if(Enum.any?(defences, fn d -> Enum.any?(d.status, fn {_, s} -> s != :known end) end),
          do: "Some defence rolls or requirements are unconfirmed. Verify the ratings in Equipment."
        ),
-       if(v[:ally] || v[:other_ally] || v[:clone] || v[:other_clone],
+       if(v.goal in ["sustain", "simple", "opening"] && (v[:ally] || v[:other_ally] || v[:clone] || v[:other_clone]),
          do:
-           "Ally observations stay separate. Check reservations, socket requirements, equipment and uptime before relying on them."
+           "Only player damage ranks rotations. Check reservations, ally equipment and time in range before comparing the subtotals."
        )
      ] ++ Enum.flat_map(defences, &[&1.recovery_limit, &1.provisional]))
     |> Enum.reject(&is_nil/1)

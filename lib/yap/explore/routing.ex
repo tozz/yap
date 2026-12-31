@@ -262,6 +262,23 @@ defmodule Yap.Explore.Routing do
     }
   end
 
+  @doc "Full-depth alternatives with the same ordinary tree and required Ascendancy purchases."
+  def ascendancies(ws, tree, goal, scenario, limit) do
+    nodes = ws.plan["allocated"]
+    state = Explore.snapshot(ws, :current) |> Map.put("allocated", %{}) |> Map.delete("sets")
+    base = %{ws | plan: ws.plan |> Map.put("allocated", %{}) |> Map.delete("sets")}
+
+    with {:ok, request} <- Routes.prepare(tree, ws.plan["class"], state, goal, :character),
+         true <- Selection.supported?(request),
+         request = choose_branches(base, :current, tree, request, "1", scenario),
+         request = Map.put(request, :target, nil),
+         {:ok, %{} = profile} <- profile(ws, :current, tree, request, :character, "1") do
+      Selection.alternatives(tree, request, profile, nodes, limit)
+    else
+      _ -> []
+    end
+  end
+
   defp choose_branches(ws, at, tree, request, set, scenario) do
     with true <- Selection.supported?(request),
          {:ok, gear} <- Release.fetch(tree, ws.revision, ws.plan["gem_revision"]),
@@ -850,6 +867,7 @@ defmodule Yap.Explore.Routing do
              :combat_speed,
              :combat_resources,
              :combat_defence,
+             :combat_allies,
              :combat_damage
            ] ->
         {:error, reason}

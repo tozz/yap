@@ -6,63 +6,53 @@ defmodule YapWeb.UserLive.Confirmation do
   @impl true
   def render(assigns) do
     ~H"""
-    <Layouts.app flash={@flash} current_scope={@current_scope}>
-      <div class="container py-12">
-        <div class="card stack mx-auto max-w-md">
-          <h1>Welcome {@user.email}</h1>
-
+    <Layouts.app flash={@flash} current_scope={@current_scope} account>
+      <div class="account-page">
+        <section class="panel" aria-labelledby="account-title">
+          <header>
+            <h1 id="account-title">{@page_title}</h1>
+            <p>{@user.email}</p>
+          </header>
           <.form
             :if={!@user.confirmed_at}
             for={@form}
             id="confirmation_form"
             phx-mounted={JS.focus_first()}
             action={~p"/users/log-in?_action=confirmed"}
-            class="stack sm"
           >
-            <input type="hidden" name={@form[:token].name} value={@form[:token].value} />
-            <button
-              name={@form[:remember_me].name}
-              value="true"
-              class="btn primary block"
-            >
-              Confirm and stay logged in
-            </button>
-            <button name={@form[:remember_me].name} value="false" class="btn soft block">
-              Confirm and log in only this time
-            </button>
+            <.input type="hidden" field={@form[:token]} />
+            <div class="form-actions">
+              <button name={@form[:remember_me].name} value="true" class="btn primary block">
+                Confirm and stay logged in
+              </button>
+              <button name={@form[:remember_me].name} value="false" class="btn soft block">
+                Confirm and log in only this time
+              </button>
+            </div>
           </.form>
-
           <.form
             :if={@user.confirmed_at}
             for={@form}
             id="login_form"
             phx-mounted={JS.focus_first()}
             action={~p"/users/log-in"}
-            class="stack sm"
           >
-            <input type="hidden" name={@form[:token].name} value={@form[:token].value} />
-            <%= if @current_scope && @current_scope.user.id == @user.id do %>
-              <button class="btn primary block">
-                Log in
-              </button>
-            <% else %>
-              <button
-                name={@form[:remember_me].name}
-                value="true"
-                class="btn primary block"
-              >
-                Keep me logged in on this device
-              </button>
-              <button name={@form[:remember_me].name} value="false" class="btn soft block">
-                Log me in only this time
-              </button>
-            <% end %>
+            <.input type="hidden" field={@form[:token]} />
+            <div class="form-actions">
+              <%= if @current_scope && @current_scope.user.id == @user.id do %>
+                <button class="btn primary block">Log in</button>
+              <% else %>
+                <button name={@form[:remember_me].name} value="true" class="btn primary block">
+                  Keep me logged in on this device
+                </button>
+                <button name={@form[:remember_me].name} value="false" class="btn soft block">
+                  Log me in only this time
+                </button>
+              <% end %>
+            </div>
           </.form>
-
-          <p :if={!@user.confirmed_at} class="alert">
-            Tip: If you prefer passwords, you can enable them in the user settings.
-          </p>
-        </div>
+          <p :if={!@user.confirmed_at}>You can add a password later in your account settings.</p>
+        </section>
       </div>
     </Layouts.app>
     """
@@ -73,7 +63,8 @@ defmodule YapWeb.UserLive.Confirmation do
     if user = Users.get_user_by_magic_link_token(token) do
       form = to_form(%{"token" => token}, as: "user")
 
-      {:ok, assign(socket, user: user, form: form)}
+      title = if user.confirmed_at, do: "Welcome back", else: "Confirm your account"
+      {:ok, assign(socket, user: user, form: form, page_title: title)}
     else
       {:ok,
        socket

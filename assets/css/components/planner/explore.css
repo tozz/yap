@@ -2,7 +2,7 @@
   @scope (.build-explorer) to (.item-rules, .equipment-picker, [data-explore-view], .combat-check) {
     @layer defaults {
       :scope {
-        width: min(100%, 78rem);
+        width: min(100%, var(--workspace-width));
         padding: 1.5rem max(1.5rem, env(safe-area-inset-right)) 3rem max(1.5rem, env(safe-area-inset-left));
         margin: 0 auto;
         overflow-wrap: anywhere;

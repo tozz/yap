@@ -484,6 +484,17 @@ defmodule Yap.Explore.CharacterCandidatesTest do
     assert gems.(c.encounter) == gems.(refreshed)
   end
 
+  test "refining a verified weapon swap without a timed replay keeps both set scores usable" do
+    scope = user_scope_fixture()
+    d = start(scope, "Ranger1", "ranged", ~w(SkillGemGasGrenade SkillGemDetonatingArrow))
+    d = %{d | weights: %{attack_speed: 8, attack_damage: 8}, target_armour: 1800}
+    assert {:ok, result} = CharacterPlan.search(scope, d, :latest, 5, fn _, _ -> :ok end)
+    assert split = Enum.find(result.choices, & &1.swap)
+    assert is_nil(split.swap.encounter)
+    assert CharacterPlan.Swaps.preserves?(split, split)
+    refute CharacterPlan.Swaps.preserves?(split, update_in(split.swap.measures["2"].score, &(&1 - 1)))
+  end
+
   test "long default names keep the distinguishing weapon swap" do
     scope = user_scope_fixture()
     d = start(scope, "Mercenary1", "ranged", ~w(SkillGemGasGrenade SkillGemExplosiveShot))
@@ -595,6 +606,41 @@ defmodule Yap.Explore.CharacterCandidatesTest do
     assert {:ok, [first | _] = offered} = Loadout.options(ctx, setup)
     assert first.copies["main1"] == "mine"
     assert types.(Enum.map(offered, & &1.ids)) == types.(compatible)
+  end
+
+  test "eligible duplicate rolls and similar daggers cannot crowd out a different damage mix" do
+    scope = user_scope_fixture()
+    draft = start(scope, "Shadow1", "melee", ~w(SkillGemViperStrike))
+    draft = %{draft | weapon: "dagger", mechanic: :all_hits, use_owned: true}
+    assert {:ok, ctx} = Draft.load(scope, draft)
+    physical = Yap.ExploreFixtures.measured_dagger(physical: {120, 170})
+    id = physical["item"]
+
+    setup = %{
+      goal: Draft.objective(draft),
+      skills: [%{"id" => "SkillGemViperStrike", "supports" => []}],
+      direction: %{mechanic: :all_hits, sequence: {:viper, "SkillGemViperStrike"}},
+      grants: [],
+      effects: %{},
+      key_items: MapSet.new()
+    }
+
+    for varied? <- [false, true] do
+      elemental =
+        for n <- 1..8 do
+          high = if varied?, do: 9 + n, else: 9
+          raw = Yap.ExploreFixtures.measured_dagger(physical: {4, high}, fire: {2, 5})
+          {"elemental-#{n}", Map.put(raw, "required_level", 50 + n)}
+        end
+
+      copies = [{"physical", physical} | elemental]
+      ctx = Map.merge(ctx, %{inventory: %{items: Map.new(copies)}, owned: %{id => copies}})
+      assert {:ok, layouts} = Loadout.options(ctx, setup)
+      offered = for %{copies: %{"main1" => id}} <- layouts, uniq: true, do: id
+      assert "physical" in offered
+      assert hd(offered) == if(varied?, do: "elemental-8", else: "elemental-1")
+      assert length(offered) == if(varied?, do: 8, else: 2)
+    end
   end
 
   test "many first-set weapons still leave a low-requirement second weapon to try" do
@@ -868,12 +914,24 @@ defmodule Yap.Explore.CharacterCandidatesTest do
       ally = hd(paired)
       assert ally.plan["notes"] =~ "Glory"
       assert ally.plan["notes"] =~ "attacking allies"
-      assert %{metric: :rotation, normal: attacks} = ally.encounter.fight
-      assert attacks.count > 0
-      refute Yap.Calculations.Fight.quality(ally.encounter)
+      assert %{metric: :rotation, reservation: budget} = ally.encounter.fight
+      # The skeleton reserves Spirit per creature as well as the banner.
+      # Verify the break point, then check Glory on the funded rotation.
+      assert budget.spent > 0
+
+      replay = fn spirit ->
+        params = %{"spirit" => to_string(spirit), "scenario" => to_string(scenario)}
+        assert {:ok, res} = CharacterPlan.encounter(scope, ally, params)
+        res
+      end
+
+      assert %{normal: %{count: 0}, reservation: %{missing: 1}} = replay.(budget.spent - 1).fight
+      funded = replay.(budget.spent)
+      assert funded.fight.normal.count > 0
+      refute Yap.Calculations.Fight.quality(funded)
 
       assert Enum.any?(
-               ally.encounter.results,
+               funded.results,
                &(&1.key == "WarBannerReservationPlayer" and match?([_ | _], &1.facts[:spent]))
              )
 

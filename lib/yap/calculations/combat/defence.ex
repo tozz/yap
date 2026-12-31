@@ -12,12 +12,12 @@ defmodule Yap.Calculations.Combat.Defence do
   @ghost "GhostDancePlayer"
   @regeneration "skill_base_ghost_dance_grants_%_evasion_as_es_regeneration_per_minute_if_have_lost_ghost_dance_shroud_recently"
 
-  def evaluate(ctx, timeline, values) do
+  def evaluate(ctx, timeline, values, spirit_paid? \\ true) do
     ratings = Mitigation.ratings(ctx)
     pool = Pool.new(ctx, values)
     profile = Mitigation.profile(ctx, values, ratings)
     restriction = restriction(ctx)
-    ghost = ghost(ctx, ratings, restriction)
+    ghost = ghost(ctx, ratings, restriction, spirit_paid?)
     start = min(Map.get(values, :shrouds, 0), ghost.max)
 
     first = %{
@@ -222,10 +222,11 @@ defmodule Yap.Calculations.Combat.Defence do
     }
   end
 
-  defp ghost(ctx, ratings, restriction) do
+  defp ghost(ctx, ratings, restriction, spirit_paid?) do
     with true <- restriction != :scarred,
          %{main: main, rank: rank} = row <- ctx.skills[@ghost],
          true <- Context.reserved?(ctx, @ghost),
+         true <- spirit_paid? or row.name in ctx.cost.life,
          :ok <- Validation.skill(ctx, row),
          3 <- Context.value(main, "ghost_dance_max_stacks"),
          120 <- Context.value(main, @regeneration),

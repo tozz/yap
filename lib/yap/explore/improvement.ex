@@ -51,7 +51,7 @@ defmodule Yap.Explore.Improvement do
     if key != :weighted and List.keymember?(Objective.primary_options(), key, 1) and
          limit in 0..Respec.max_refunds() and (is_nil(life) or life in 1..999_999) and
          equipment in [:passives, :owned, :upgrades] and
-         (supports == false or (supports == true and key == :combat)) do
+         (supports == false or (supports in [true, :refit] and key == :combat)) do
       Routing.exclusive(fn ->
         with {:ok, ctx} <- prepare(ws, at, set, key) do
           search(Map.merge(ctx, %{limit: limit, minimum: life, equipment: equipment, supports: supports}))
@@ -104,6 +104,7 @@ defmodule Yap.Explore.Improvement do
            reports: reports,
            request: request,
            protections: protections,
+           reservations: protected_formations(ws, at, inputs, combat),
            known: known,
            baseline: baseline,
            catalogue: catalogue
@@ -115,6 +116,17 @@ defmodule Yap.Explore.Improvement do
       {:error, _} = error -> error
       _ -> {:error, :invalid}
     end
+  end
+
+  # The selected goal determines the score. A shared change still has
+  # to leave other measured formations usable, even between two steps.
+  defp protected_formations(ws, at, inputs, combat) do
+    for set <- Map.keys(inputs),
+        is_nil(combat) or set != combat.set,
+        {:ok, %{"goal" => "combined"}} <- [Explore.CombatProfile.fetch(ws, at, set)],
+        {:ok, spec} <- [CombatGoal.prepare(ws, at, set)],
+        into: %{},
+        do: {set, spec}
   end
 
   defp benchmark(ws, at, set, :combat), do: CombatGoal.prepare(ws, at, set)
@@ -439,7 +451,17 @@ defmodule Yap.Explore.Improvement do
     failure =
       Enum.find_value(Enum.sort(inputs), fn {set, input} ->
         reason = Safeguards.check(ctx.protections[set], ctx.catalogue, input, reports[set], ctx.minimum, swaps)
-        if reason, do: {reason, set}
+
+        if reason do
+          {reason, set}
+        else
+          with %{rows: _} = spec <- ctx.reservations[set],
+               false <- Safeguards.measured?(CombatGoal.measure(spec, input, reports[set])) do
+            {:combat, set}
+          else
+            _ -> nil
+          end
+        end
       end)
 
     with :ok <- Availability.candidate(ctx.ws, ctx.set, reports[ctx.set], swaps) do
@@ -499,7 +521,7 @@ defmodule Yap.Explore.Improvement do
     Map.new(ctx.inputs, fn {set, input} ->
       branch = ctx.request.state["sets"][set] || %{}
       entries = Map.merge(shared, Map.take(input.passives, Map.keys(branch)))
-      {set, %{input | passives: entries, granted_skills: Passives.granted_skills(entries)}}
+      {set, Calculations.with_grants(%{input | passives: entries, granted_skills: Passives.granted_skills(entries)})}
     end)
   end
 
@@ -565,8 +587,19 @@ defmodule Yap.Explore.Improvement do
         seeds = socket_seeds(ctx, results)
 
         with {:ok, groups} <- Upgrades.batches(links, &linked(ctx, seeds, &1), :replan) do
-          best = Enum.min_by(List.flatten(groups), &rank/1, fn -> nil end)
-          socket_option(ctx, best, length(links) * length(seeds))
+          attempts = length(links) * length(seeds)
+
+          groups
+          |> List.flatten()
+          |> Enum.sort_by(fn item ->
+            {rank(item), length(item.support.removed), length(item.support.additions)}
+          end)
+          |> Enum.find_value({:ok, [], attempts}, fn best ->
+            case socket_option(ctx, best, attempts) do
+              {:error, :incompatible} -> nil
+              result -> result
+            end
+          end)
         end
     end
   end
@@ -601,11 +634,10 @@ defmodule Yap.Explore.Improvement do
     plan = Routing.project(ctx.ws, route, :copy)
 
     with {:ok, selected} <- inputs(%{ctx.ws | plan: plan}, :current) do
-      {:ok, %{ctx | inputs: selected, combat: %{ctx.combat | rows: plan["skills"]}}}
+      reservations = Map.new(ctx.reservations, fn {set, spec} -> {set, %{spec | rows: plan["skills"]}} end)
+      {:ok, %{ctx | inputs: selected, combat: %{ctx.combat | rows: plan["skills"]}, reservations: reservations}}
     end
   end
-
-  defp socket_option(_, nil, attempts), do: {:ok, [], attempts}
 
   defp socket_option(ctx, best, attempts) do
     with {:ok, revised} <- with_link(ctx, best.support),
@@ -620,7 +652,8 @@ defmodule Yap.Explore.Improvement do
           parts
         end
 
-      {:ok, [%{option | comparison: parts ++ option.comparison}], attempts}
+      steps = steps(ctx, best)
+      {:ok, [%{option | comparison: parts ++ option.comparison, steps: steps}], attempts}
     end
   end
 
@@ -650,12 +683,20 @@ defmodule Yap.Explore.Improvement do
     upgrade = Enum.find(new, &better?(&1, available))
     selected = Enum.sort_by(shortlist(passives) ++ swap ++ List.wrap(combined), &rank/1)
 
-    Enum.reduce_while(selected ++ List.wrap(upgrade), {:ok, []}, fn candidate, {:ok, options} ->
+    # A proposal failing its exact replay disqualifies only that
+    # candidate. A previously dominated option may now be the best fit.
+    selected
+    |> Kernel.++(List.wrap(upgrade))
+    |> Enum.reduce_while({:ok, []}, fn candidate, {:ok, options} ->
       case proposal(ctx, candidate) do
         {:ok, option} -> {:cont, {:ok, options ++ [option]}}
-        error -> {:halt, error}
+        {:error, :incompatible} -> {:halt, {:reject, candidate}}
       end
     end)
+    |> case do
+      {:reject, invalid} -> choose(ctx, List.delete(ranked, invalid))
+      success -> success
+    end
   end
 
   defp better?(candidate, options) do
@@ -715,11 +756,26 @@ defmodule Yap.Explore.Improvement do
          cost: candidate.cost,
          sets: for({_, report} <- Enum.sort(reports), do: summary(report)),
          comparison: breakdown(ctx, with_nodes(ctx, route.tree["allocated"]), candidate),
+         steps: if(candidate[:support], do: [], else: steps(ctx, candidate)),
          kind: kind(candidate)
        }}
     else
       _ -> {:error, :incompatible}
     end
+  end
+
+  defp steps(ctx, candidate) do
+    Yap.Explore.Improvement.Steps.order(ctx, candidate, fn change, tree?, swaps ->
+      with true <- Upgrades.distinct?(ctx, swaps),
+           {:ok, test} <- if(change, do: with_link(ctx, change), else: {:ok, ctx}),
+           inputs = if(tree?, do: with_nodes(test, candidate.route.tree["allocated"]), else: test.inputs),
+           %{value: value} = result when is_number(value) <- estimate(test, inputs, swaps),
+           true <- ctx.key != :combat or CombatGoal.eligible?(ctx.baseline, result) do
+        result
+      else
+        _ -> nil
+      end
+    end)
   end
 
   defp kind(%{support: %{}}), do: :support

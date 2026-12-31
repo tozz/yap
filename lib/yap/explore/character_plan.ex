@@ -10,7 +10,7 @@ defmodule Yap.Explore.CharacterPlan do
   alias Yap.Calculations.{Grants, Interactions, Mechanics, Objective, Progression, Routes, SkillRole, Squire}
   alias Yap.Calculations.Ascendancy.Effects
   alias Yap.Calculations.Interactions.Resources
-  alias Yap.Calculations.Mechanics.{Index, SkillHit, Sources}
+  alias Yap.Calculations.Mechanics.{Index, SkillHit, Sources, Support}
   alias Yap.Calculations.Synergies.{Checks, Hit, Links}
   alias Yap.Explore.{Availability, Collection, Goals, Leveling, Routing}
 
@@ -60,7 +60,14 @@ defmodule Yap.Explore.CharacterPlan do
   def encounter(scope, preview, params, set \\ "1") do
     with :ok <- active_set(preview, set) do
       with_preview(scope, preview, fn ws ->
-        params = if is_map(params), do: Draft.resources(preview.draft, params), else: params
+        params =
+          if is_map(params) do
+            preview.draft
+            |> Draft.resources(params)
+            |> Map.put_new("scenario", to_string(preview.draft.scenario))
+          else
+            params
+          end
 
         if preview.swap do
           Swaps.encounter(ws, preview.direction, params, set)
@@ -74,7 +81,8 @@ defmodule Yap.Explore.CharacterPlan do
 
   defp fight(draft, direction, sequence, equipment, set) do
     if focus = fight(draft, direction, sequence) do
-      Map.put(focus, :project_weapon, is_nil(equipment.copies["main" <> set]))
+      targets = Map.keys(equipment.ids) -- Map.keys(equipment.copies)
+      Map.merge(focus, %{project_weapon: ("main" <> set) in targets, targets: targets})
     end
   end
 
@@ -195,7 +203,8 @@ defmodule Yap.Explore.CharacterPlan do
             Search.run(ctx, rounds, publish,
               generate: &generate_direction(ctx, &1),
               fallback: &fallback(ctx, &1),
-              refine: &refinement(ctx, &1)
+              refine: &refinement(ctx, &1),
+              refit: &refit(ctx, &1, &2)
             )
 
           {:choice_before, _, target} = reason ->
@@ -287,30 +296,72 @@ defmodule Yap.Explore.CharacterPlan do
     with {:ok, setup} <- Directions.setup(ctx, dir),
          {:ok, options} <- Loadout.options(ctx, setup) do
       # Check a simpler base when a mid-level weapon cannot be equipped.
-      first_working(options, fn equipment ->
-        with {:ok, setup} <- Directions.equip(ctx, setup, equipment),
-             plan = template(ctx, setup, equipment),
-             ws = Loadout.workspace(ctx, plan, equipment),
-             {:ok, _} <- Plan.validate(ctx.tree, plan),
-             :ok <- fixed_weapon_spell(ctx, setup, ws) do
-          if empty_start?(setup.goal) do
-            verify(ctx, setup, equipment, plan)
-          else
-            with {:ok, results} <- Routing.search(ws, :current, setup.goal, :character, "1", ctx.draft.scenario) do
-              first_working(results.routes, fn route ->
-                shared = Routing.project(plan, route, :copy)
+      first_working(options, &generate_equipped(ctx, setup, &1))
+    end
+  end
 
-                with {:ok, projected} <- Swaps.extend(ctx, setup, equipment, shared) do
-                  verify(ctx, setup, equipment, projected)
-                end
-              end)
-            else
-              {:error, {:unreachable, key}} -> prerequisite(ctx.tree, plan, setup.goal, key)
-              error -> error
+  defp generate_equipped(ctx, setup, equipment) do
+    with {:ok, setup} <- Directions.equip(ctx, setup, equipment),
+         plan = template(ctx, setup, equipment),
+         ws = Loadout.workspace(ctx, plan, equipment),
+         {:ok, _} <- Plan.validate(ctx.tree, plan),
+         :ok <- fixed_weapon_spell(ctx, setup, ws) do
+      if empty_start?(setup.goal) do
+        verify(ctx, setup, equipment, plan)
+      else
+        with {:ok, results} <- Routing.search(ws, :current, setup.goal, :character, "1", ctx.draft.scenario) do
+          first_working(results.routes, fn route ->
+            shared = Routing.project(plan, route, :copy)
+
+            with {:ok, projected} <- Swaps.extend(ctx, setup, equipment, shared) do
+              verify(ctx, setup, equipment, projected)
             end
-          end
+          end)
+        else
+          {:error, {:unreachable, key}} -> prerequisite(ctx.tree, plan, setup.goal, key)
+          error -> error
         end
-      end)
+      end
+    end
+  end
+
+  # Start by trying the incumbent tree. Rebuild where the new hands,
+  # shared passives or Ascendancy prerequisites require a different path.
+  defp refit(ctx, current, trial) do
+    with {:ok, setup} <- Directions.setup(ctx, trial.direction),
+         {:ok, options} <- Loadout.options(ctx, setup),
+         %{} = gear <- Enum.find(options, &(&1.ids == trial.ids and &1.copies == trial.copies)) do
+      case try_allocations(ctx, current, trial, setup, gear) do
+        {:ok, _} = success ->
+          success
+
+        _ when trial.rebuild ->
+          with {:ok, fitted} <- generate_equipped(ctx, setup, gear) do
+            {:ok, put_in(fitted.plan["id"], current.plan["id"])}
+          end
+
+        error ->
+          error
+      end
+    else
+      _ -> :unavailable
+    end
+  end
+
+  defp try_allocations(ctx, current, trial, setup, gear) do
+    held = Map.take(current.plan, ~w(id allocated sets))
+
+    with {:ok, setup} <- Directions.equip(ctx, setup, gear) do
+      plan = Map.merge(template(ctx, setup, gear), held)
+      plan = Map.put(plan, "allocated", trial.allocated || current.plan["allocated"])
+
+      if current.swap && trial.rebuild do
+        with {:ok, split} <- Swaps.extend(ctx, setup, gear, Map.delete(plan, "sets")) do
+          verify(ctx, setup, gear, split)
+        end
+      else
+        verify(ctx, setup, gear, plan)
+      end
     end
   end
 
@@ -562,6 +613,7 @@ defmodule Yap.Explore.CharacterPlan do
          cost = Links.cost(rows, ctx.gems, input),
          {:ok, skill_warnings} <- Loadout.skill_constraints(ctx.gems, rows, report, cost),
          :ok <- poison_weapon(input, report, rows),
+         :ok <- support_links(report.totals, rows),
          :ok <- Composition.check(ctx, active, cost, report.totals),
          :ok <- Resources.check_skills(input, report, rows, ctx.gems, active.grants),
          :ok <- EquipmentPlans.verify(active, input, report, ctx.gems, ctx.draft.scenario),
@@ -584,6 +636,18 @@ defmodule Yap.Explore.CharacterPlan do
          sequence: sequence,
          branches: Effects.allocated(ctx.tree, input, ctx.draft.scenario)
        }}
+    end
+  end
+
+  # An optional Ascendancy branch can also introduce Lethal Venom
+  # after the links were fitted. Check the actual allocation on save.
+  defp support_links(totals, rows) do
+    conflicts = Support.conflicts(totals)
+
+    if Enum.any?(conflicts, fn key -> Enum.any?(rows, &(key in &1["supports"])) end) do
+      {:error, :skills}
+    else
+      :ok
     end
   end
 
@@ -846,7 +910,7 @@ defmodule Yap.Explore.CharacterPlan do
     base = Composition.base(dir)
 
     with true <- Enum.any?(Directions.candidates(ctx), &(base in Directions.variants(ctx, &1))),
-         true <- dir in Composition.variants(ctx, base),
+         true <- Map.delete(dir, :refit) in Composition.variants(ctx, base),
          {:ok, setup} <- Directions.setup(ctx, dir),
          {:ok, options} <- Loadout.options(ctx, setup),
          true <- preview.equipment in options,
