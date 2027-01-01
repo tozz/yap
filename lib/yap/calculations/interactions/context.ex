@@ -80,7 +80,7 @@ defmodule Yap.Calculations.Interactions.Context do
 
     # Socket costs include passive grants. Equipment can add companions only
     # after checking the active set, attributes and provider's weapon.
-    cost = Links.cost(rows, gems, input)
+    cost = Links.cost(rows, gems, input, totals)
     granted = sources |> Map.values() |> Grants.companion_effects() |> Enum.sort()
 
     amplified = SmallPassives.active?(input)

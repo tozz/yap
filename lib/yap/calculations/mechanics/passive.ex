@@ -33,6 +33,14 @@ defmodule Yap.Calculations.Mechanics.Passive do
   def role(_, _), do: nil
 
   # Other numeric contributions such as faster poison remain independent.
+  def checked(entry, %{ancestral_bond: _} = values) do
+    if Yap.Calculations.Mechanics.Totems.passive?(entry) do
+      values
+    else
+      checked(entry, Map.delete(values, :ancestral_bond))
+    end
+  end
+
   def checked(entry, values) do
     if Enum.any?(@permissions, &is_map_key(values, &1)) do
       case role(entry, values) do

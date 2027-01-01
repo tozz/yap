@@ -6,7 +6,7 @@ defmodule Yap.Calculations.Interactions.Resources do
   """
 
   import Yap.Calculations.Interactions.Context
-  alias Yap.Calculations.Combat.Speed
+  alias Yap.Calculations.Combat.{Pool, Speed}
   alias Yap.Calculations.Interactions.Timing
   alias Yap.Calculations.Mechanics.{Support, SupportStats, Uses, Values}
   alias Yap.Calculations.Progression
@@ -44,6 +44,10 @@ defmodule Yap.Calculations.Interactions.Resources do
   def life(ctx, values) do
     if has?(ctx, :fixed_life), do: 1, else: Map.get(values, :life, ctx.report.ratings.life)
   end
+
+  # Costs based on maximum Life still use the full amount. Only the
+  # unreserved portion is available to pay them.
+  def spendable_life(ctx, values), do: Pool.available_life(ctx, values, life(ctx, values))
 
   # Unknown recovery can sustain an expensive skill. It cannot cover a
   # positive Life payment when maximum Life itself is fixed at one.
@@ -248,13 +252,13 @@ defmodule Yap.Calculations.Interactions.Resources do
   # action can spend more than its entire pool in one payment.
   def affordable(ctx, row, values, mana_modifier \\ 0) do
     available = if has?(ctx, :no_mana), do: 0, else: Map.get(values, :mana, 1000)
-    maximum = life(ctx, values)
+    spendable = spendable_life(ctx, values)
 
     with {upfront, ongoing} when is_map(upfront) <- payment(ctx, row, values, mana_modifier) do
       minimum = minimum_cost(row, upfront, ongoing)
 
       cond do
-        minimum.life >= maximum or (ongoing.life > 0 and maximum <= 1) ->
+        minimum.life >= spendable or (ongoing.life > 0 and spendable <= 1) ->
           {:error, "#{row.name} needs more Life than you can spend."}
 
         minimum.mana > available or (ongoing.mana > 0 and available <= 0) ->
@@ -309,7 +313,8 @@ defmodule Yap.Calculations.Interactions.Resources do
       end
 
     with true <- Map.get(row.checked.stats, "supported_skill_is_triggered", 0) <= 0,
-         {:ok, costs} <- action_costs(row, types),
+         {:ok, action, costs} <- action_costs(row, types),
+         row = %{row | main: action},
          :ok <- percentage_cost(ctx, costs),
          cost = life_cost(costs, maximum, ""),
          rate = life_cost(costs, maximum, "PerMinute"),
@@ -386,7 +391,7 @@ defmodule Yap.Calculations.Interactions.Resources do
     costs = Values.costs(effect, rank)
 
     if costs != %{} or Values.free_at_rank?(effect, rank) do
-      {:ok, costs}
+      {:ok, effect, costs}
     else
       {:error, "The cost at this rank needs review."}
     end
@@ -515,9 +520,9 @@ defmodule Yap.Calculations.Interactions.Resources do
   defp pay(ctx, values, cost, cooldown) do
     casts = Map.get(values, :casts, 1)
     max_mana = Map.get(values, :mana, 0)
-    life = life(ctx, values)
+    life = max(0, spendable_life(ctx, values))
     uses = if cooldown, do: min(casts, cooldown.stored), else: casts
-    paid = uses |> afford(cost.mana, max_mana) |> afford(cost.life, life - 1)
+    paid = if life == 0, do: 0, else: uses |> afford(cost.mana, max_mana) |> afford(cost.life, life - 1)
     mana = max_mana - cost.mana * paid
     remaining = life - cost.life * paid
 

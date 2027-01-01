@@ -6,7 +6,7 @@ defmodule Yap.Calculations.Equipment do
   """
 
   alias Yap.Calculations.WeaponDamage
-  alias Yap.Calculations.Mechanics.{EquipmentRoles, Release}
+  alias Yap.Calculations.Mechanics.{EquipmentRoles, ItemModifiers, Quivers, Release}
   alias Yap.Gear.Picker
 
   @shared ~w(helmet body gloves boots amulet ring1 ring2 belt)
@@ -89,17 +89,21 @@ defmodule Yap.Calculations.Equipment do
         :error
 
       base ->
+        gear = Release.for_items(gear)
+        quiver = Quivers.read(key, base, gear)
+
         {:ok,
          %{
            name: base["name"],
-           withheld: Release.held_base?(Release.for_items(gear), key),
+           withheld: Release.held_base?(gear, key),
            type: base["item_class"],
            tags: base["tags"],
            implicits: base["implicits"] || [],
            defences: defences(base),
            weapon: weapon?(base),
-           requirements: requirements(base, nil),
-           bonuses: @bonuses,
+           requirements: if(quiver, do: %{level: nil, str: 0, dex: 0, int: 0}, else: requirements(base, nil)),
+           quiver: quiver,
+           bonuses: @bonuses ++ (quiver[:fields] || []),
            grants: base["skills_granted"] || [],
            effects: [],
            outside: [],
@@ -117,8 +121,9 @@ defmodule Yap.Calculations.Equipment do
       item ->
         base = gear["bases"][item["base"]]
         gear = Release.for_items(gear)
-        {bonuses, flags, outside, reviewed} = unique_rules(item, gear)
-        role = if not reviewed and flags == [], do: EquipmentRoles.read(item, gear)
+        binding = ItemModifiers.bind(item, gear)
+        {bonuses, flags, outside, reviewed} = unique_rules(binding, item, gear)
+        role = if binding || (not reviewed and flags == []), do: EquipmentRoles.read(item, gear)
 
         {:ok,
          %{
@@ -129,7 +134,8 @@ defmodule Yap.Calculations.Equipment do
            implicits: base["implicits"] || [],
            defences: defences(base),
            weapon: weapon?(base),
-           requirements: unique_requirements(base, item, flags),
+           requirements: if(binding, do: binding.requirements, else: unique_requirements(base, item, flags)),
+           fixed: if(binding, do: binding.fixed, else: %{}),
            bonuses: bonuses,
            grants: if(reviewed, do: Yap.Calculations.Profiles.grants(item), else: []),
            effects: if(Release.item?(gear, item), do: item["effects"] || [], else: []),
@@ -144,19 +150,36 @@ defmodule Yap.Calculations.Equipment do
 
   def describe(_, _), do: :error
 
+  @doc "A bare catalogue target uses the base requirement. A crafted copy can require a higher level."
+  def describe_target(gear, id) do
+    case describe(gear, id) do
+      {:ok, %{quiver: %{level: level}} = description} ->
+        {:ok, put_in(description.requirements.level, level)}
+
+      other ->
+        other
+    end
+  end
+
   defp defences(base) do
     for {property, key, label} <- @defences, base["properties"][property], do: {key, label, 0..99_999}
   end
 
   defp weapon?(base), do: is_integer(base["properties"]["attack_time"])
 
-  def fields(item), do: item.bonuses ++ item.defences
+  def bonuses(%{quiver: %{optional: extra}, bonuses: fields}), do: Enum.uniq(fields ++ extra)
+  def bonuses(item), do: item.bonuses
+  def fields(item), do: bonuses(item) ++ item.defences
 
   @doc "All searchable measurement labels, including fields specific to reviewed uniques."
   def measurement_labels do
     bonuses = for {key, label, _} <- @bonuses, do: {key, label}
     defences = for {_, key, label} <- @defences, do: {key, label}
-    bonuses ++ defences ++ Yap.Calculations.Profiles.measurement_labels()
+
+    Enum.uniq(
+      bonuses ++
+        defences ++ Yap.Calculations.Profiles.measurement_labels() ++ ItemModifiers.labels() ++ Quivers.labels()
+    )
   end
 
   defp unique_requirements(base, item, flags) do
@@ -180,7 +203,9 @@ defmodule Yap.Calculations.Equipment do
     end
   end
 
-  defp unique_rules(item, gear) do
+  defp unique_rules(%{fields: fields, flags: flags}, _, _), do: {fields, flags, [], true}
+
+  defp unique_rules(nil, item, gear) do
     case Yap.Calculations.Profiles.fetch(item, gear) do
       {:ok, fields, flags, outside} ->
         {fields, flags, outside, true}
@@ -193,16 +218,61 @@ defmodule Yap.Calculations.Equipment do
     end
   end
 
+  @doc "Recover the original copy before storing it or checking it against another review."
+  def stored(%{measured: rolls, excluded: excluded} = item) do
+    item
+    |> Map.drop([:measured, :excluded])
+    |> Map.put("rolls", rolls)
+    |> Map.merge(Map.take(excluded, ~w(required_level damage)))
+  end
+
+  def stored(item), do: item
+
   @doc """
   Interpret stored measurements against the currently reviewed item
   profile. A new review can introduce or withdraw grouped values and
   change their bounds. Keep other measurements out of calculations and available
   to the owner until they actually edit this item.
   """
-  def measured(gear, %{"item" => "unique:" <> _ = id, "rolls" => rolls} = item)
-      when is_map(rolls) and map_size(rolls) > 0 do
-    with {:ok, profile} <- describe(gear, id),
-         :error <- values(fields(profile), rolls) do
+  def measured(gear, %{measured: _, excluded: _} = item), do: measured(gear, stored(item))
+
+  def measured(gear, %{"item" => id, "rolls" => rolls} = item) when is_map(rolls) do
+    with {:ok, profile} <- describe(gear, id) do
+      checked = profile |> measured_rolls(item, rolls) |> measured_damage(profile, rolls)
+
+      case level(item["required_level"], minimum_level(profile)) do
+        {:ok, _} ->
+          checked
+
+        :error ->
+          checked |> Map.put("required_level", nil) |> exclude(rolls, "required_level", item["required_level"])
+      end
+    else
+      _ -> item
+    end
+  end
+
+  def measured(_, item), do: item
+
+  defp measured_damage(%{"damage" => ranges} = item, profile, rolls) do
+    with {:ok, damage} <- WeaponDamage.validate(ranges),
+         false <- accepts_damage?(profile, damage) do
+      item |> Map.delete("damage") |> exclude(rolls, "damage", ranges)
+    else
+      _ -> item
+    end
+  end
+
+  defp measured_damage(item, _, _), do: item
+
+  defp exclude(item, rolls, key, value) do
+    Map.merge(item, %{measured: rolls, excluded: Map.put(item[:excluded] || %{}, key, value)})
+  end
+
+  defp measured_rolls(_, item, rolls) when map_size(rolls) == 0, do: item
+
+  defp measured_rolls(profile, item, rolls) do
+    if values(fields(profile), rolls) == :error do
       limits = Map.new(fields(profile), fn {stat, _, range} -> {Atom.to_string(stat), range} end)
 
       grouped =
@@ -217,11 +287,9 @@ defmodule Yap.Calculations.Equipment do
 
       Map.merge(item, %{"rolls" => known, measured: rolls, excluded: ignored})
     else
-      _ -> item
+      item
     end
   end
-
-  def measured(_, item), do: item
 
   defp combine(rolls, limits, target, keys) do
     ordered = Enum.map(keys, &Map.get(rolls, &1))
@@ -245,8 +313,8 @@ defmodule Yap.Calculations.Equipment do
          {:ok, description} <- describe(gear, id),
          {:ok, values} <- values(fields(description), rolls),
          {:ok, damage} <- WeaponDamage.validate(Map.get(item, "damage", %{})),
-         true <- description.weapon or damage == %{},
-         {:ok, level} <- level(item["required_level"], description.requirements.level) do
+         true <- accepts_damage?(description, damage),
+         {:ok, level} <- level(item["required_level"], minimum_level(description)) do
       entry = %{"item" => id, "rolls" => values, "label" => String.trim(name), "required_level" => level}
       {:ok, if(damage == %{}, do: entry, else: Map.put(entry, "damage", damage))}
     else
@@ -255,6 +323,13 @@ defmodule Yap.Calculations.Equipment do
   end
 
   def validate(_, _), do: :error
+
+  defp accepts_damage?(description, damage) do
+    (description.weapon or not is_nil(description[:quiver]) or damage == %{}) and
+      Quivers.damage_status(description, damage) in [:ok, :missing]
+  end
+
+  defp minimum_level(profile), do: profile[:quiver][:level] || profile.requirements.level
 
   defp level(nil, _), do: {:ok, nil}
   defp level("", _), do: {:ok, nil}
@@ -302,6 +377,13 @@ defmodule Yap.Calculations.Equipment do
 
   defp number(_), do: :error
 
+  # The private level can exceed the base level, and on a crafted
+  # quiver it supplies the otherwise unknown requirement.
+  def copy_level(item, raw) do
+    requirements = %{item.requirements | level: raw["required_level"] || item.requirements.level}
+    Map.merge(item, %{requirements: requirements, invalid_level: not is_nil(raw[:excluded]["required_level"])})
+  end
+
   def resolve(_, _, _, nil), do: {:ok, %{level: 100, items: %{}}}
 
   def resolve(gear, version, set, %{level: level, items: items} = selection)
@@ -318,16 +400,17 @@ defmodule Yap.Calculations.Equipment do
              true <- slot in permitted,
              {:ok, item} <- describe(gear, id) do
           bonuses = for {key, _, _} <- fields(item), value = rolls[Atom.to_string(key)], into: %{}, do: {key, value}
-          requirements = %{item.requirements | level: level || item.requirements.level}
+          optional = for {key, _, _} = field <- item[:quiver][:optional] || [], is_map_key(bonuses, key), do: field
+          item = copy_level(item, Map.put(raw, "required_level", level))
 
           equipped =
             Map.merge(item, %{
               slot: slot,
               type: class,
               values: bonuses,
+              bonuses: item.bonuses ++ optional,
               damage: Map.get(entry, "damage", %{}),
-              id: id,
-              requirements: requirements
+              id: id
             })
 
           {:cont, {:ok, put_in(acc, [:items, slot], equipped)}}

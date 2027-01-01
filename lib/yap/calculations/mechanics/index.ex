@@ -5,7 +5,7 @@ defmodule Yap.Calculations.Mechanics.Index do
   never a promise of ownership, valid sockets, a budget or a combat score.
   """
   alias Yap.Calculations.{Objective, Passives, Profiles}
-  alias Yap.Calculations.Mechanics.{Facts, Glory, Knowledge, Passive, Projectiles, Release, Slams, Support}
+  alias Yap.Calculations.Mechanics.{Facts, Glory, Knowledge, Passive, Projectiles, Release, Slams, Support, Totems}
   alias Yap.{GameData, Gems}
   alias Yap.Gems.Scaling
 
@@ -27,7 +27,8 @@ defmodule Yap.Calculations.Mechanics.Index do
       keys =
         Facts.gem_keys() ++
           Facts.spell_keys(ctx.gems) ++
-          Projectiles.keys(ctx.gems) ++ Glory.keys(ctx.gems) ++ Slams.keys(ctx.gems) ++ Support.keys()
+          Projectiles.keys(ctx.gems) ++
+          Glory.keys(ctx.gems) ++ Slams.keys(ctx.gems) ++ Totems.keys(ctx.gems) ++ Support.keys()
 
       ids = for key <- keys, id = ctx.gems[key]["id"], do: id
 

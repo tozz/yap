@@ -98,6 +98,7 @@ defmodule Yap.Gear.Importer do
       uniques: uniques,
       pools: pools,
       mods: mods,
+      unique_modifiers: Yap.Gear.ModifierGroups.for_items(bases, uniques, data["mods"]),
       passives: passives
     }
 

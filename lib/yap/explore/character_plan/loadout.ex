@@ -4,7 +4,18 @@ defmodule Yap.Explore.CharacterPlan.Loadout do
   targets stay separate. Generic stat priorities are guide instructions,
   never numerical bonuses used to solve requirements.
   """
-  alias Yap.Calculations.{CompanionDamage, Equipment, Mechanics, Progression, Report, Requirements, Rules, SkillRole}
+  alias Yap.Calculations.{
+    CompanionDamage,
+    Equipment,
+    Mechanics,
+    Progression,
+    Report,
+    Requirements,
+    Rules,
+    SkillRole,
+    WeaponDamage
+  }
+
   alias Yap.Explore.Availability
   alias Yap.Calculations.Synergies.{Checks, Hit, Links}
   alias Yap.Explore.CharacterPlan.{EquipmentPlans, Hands, Utility}
@@ -98,7 +109,7 @@ defmodule Yap.Explore.CharacterPlan.Loadout do
 
   defp allowed(ctx, ids) do
     Enum.reduce_while(ids, :ok, fn id, _ ->
-      {:ok, item} = Equipment.describe(ctx.gear, id)
+      {:ok, item} = Equipment.describe_target(ctx.gear, id)
 
       cond do
         id in ctx.draft.availability.excluded -> {:halt, {:error, {:excluded, item.name}}}
@@ -142,7 +153,7 @@ defmodule Yap.Explore.CharacterPlan.Loadout do
           available =
             options
             |> Enum.reject(fn {instance, _} -> instance in used end)
-            |> Enum.sort_by(&{preference.(&1), equivalent_roll(&1, slot, weapons)}, :desc)
+            |> Enum.sort_by(&{preference.(&1), equivalent_roll(&1, slot, weapons), benefits(&1)}, :desc)
             |> Enum.uniq_by(fn {_, item} ->
               # The draft already filters by level, lowest first. Identical
               # eligible copies must not exhaust the replay allowance.
@@ -166,6 +177,23 @@ defmodule Yap.Explore.CharacterPlan.Loadout do
           end
         end)
     end
+  end
+
+  # Only break ties between copies of the same item after matching
+  # requirements and weapon damage. Keep the benefits separate. One
+  # point of resistance cannot be priced as a point of extra damage.
+  defp benefits({_, %{"item" => "base:Metadata/Items/Quivers/" <> _} = item}) do
+    for {stat, _} <- Mechanics.Quivers.labels(), do: measured(item, Atom.to_string(stat))
+  end
+
+  defp benefits({_, item}) do
+    for key <- ~w(quiver_effect extra_chaos spirit physical_min_per_spirit physical_max_per_spirit totem_life chaos),
+        do: measured(item, key)
+  end
+
+  defp measured(item, key) do
+    value = item["rolls"][key]
+    {is_integer(value), value}
   end
 
   # Keep the best-ranked copy of each damage mix and attribute profile
@@ -249,6 +277,11 @@ defmodule Yap.Explore.CharacterPlan.Loadout do
     end
   end
 
+  defp copy_preference(ctx, "off1", "base:Metadata/Items/Quivers/" <> _ = id, _, _, _) do
+    {:ok, description} = Equipment.describe(ctx.gear, id)
+    fn {_, raw} -> Mechanics.Quivers.preference(description, raw) end
+  end
+
   # Blank speed can prevent an entire replay. Prefer an entered value
   # when choosing a starting copy, without treating a blank as zero.
   defp copy_preference(_, _, _, _, _, _) do
@@ -301,7 +334,10 @@ defmodule Yap.Explore.CharacterPlan.Loadout do
 
   defp items(ctx, slots, copies) do
     for {slot, id} <- slots, into: %{} do
-      raw = ctx.inventory.items[copies[slot]] || %{"item" => id, "rolls" => %{}}
+      raw =
+        ctx.inventory.items[copies[slot]] || Yap.Calculations.Mechanics.Quivers.target(ctx.gear, id) ||
+          %{"item" => id, "rolls" => %{}}
+
       {slot, raw}
     end
   end
@@ -316,16 +352,53 @@ defmodule Yap.Explore.CharacterPlan.Loadout do
     end
   end
 
+  # A measured gain can change the curse or support group. Refit
+  # against the selected copies only, keeping unmeasured targets blank.
+  def damage_effects(ctx, equipment, set, flags) do
+    flags = Map.put(flags, :weapon_damage, weapon_damage(ctx, equipment, set))
+
+    copies =
+      for slot <- Equipment.slots(set),
+          key = equipment.copies[slot],
+          raw = ctx.inventory.items[key],
+          Enum.any?(WeaponDamage.gain_stats(), &is_integer(raw["rolls"][Atom.to_string(&1)])),
+          into: %{},
+          do: {slot, raw}
+
+    with true <- map_size(copies) > 0,
+         {:ok, selected} <-
+           Equipment.resolve(ctx.gear, ctx.draft.version, set, %{level: ctx.draft.level, items: copies}) do
+      Enum.reduce(selected.items, flags, fn {_, item}, totals ->
+        gains = Rules.item(item, flags) |> Map.take(WeaponDamage.gain_stats())
+        Rules.add(totals, gains)
+      end)
+    else
+      _ -> flags
+    end
+  end
+
   def weapon_damage(ctx, equipment, set) do
+    hands = items(ctx, Map.take(equipment.ids, ["main" <> set, "off" <> set]), equipment.copies)
+    main = hands["main" <> set]
+    off = hands["off" <> set]
+
     types =
-      for slot <- ["main" <> set, "off" <> set],
-          id = equipment.ids[slot],
-          raw = ctx.inventory.items[equipment.copies[slot]],
-          is_map(raw["damage"]),
-          {:ok, hand} <- [Equipment.describe(ctx.gear, id)],
-          type <- Hit.present(Hit.ranges(Map.put(hand, :damage, raw["damage"]))),
-          uniq: true,
-          do: type
+      case off do
+        %{"item" => "base:Metadata/Items/Quivers/" <> _ = id} ->
+          {:ok, bow} = Equipment.describe_target(ctx.gear, main["item"])
+          {:ok, quiver} = Equipment.describe_target(ctx.gear, id)
+          bow = Map.put(bow, :damage, main["damage"] || %{})
+          quiver = Map.put(quiver, :damage, off["damage"] || %{})
+          Hit.present(Hit.attack_ranges(bow, quiver, %{}))
+
+        _ ->
+          for raw <- [main, off],
+              is_map(raw["damage"]),
+              {:ok, hand} <- [Equipment.describe(ctx.gear, raw["item"])],
+              type <- Hit.present(Hit.ranges(Map.put(hand, :damage, raw["damage"]))),
+              uniq: true,
+              do: type
+      end
 
     if types != [], do: types
   end
@@ -631,6 +704,25 @@ defmodule Yap.Explore.CharacterPlan.Loadout do
       true ->
         stats("main1", type, key)
     end
+  end
+
+  defp preferred_stats(ctx, setup, "off1", "Quiver", key) do
+    tags =
+      case setup.skills do
+        [lead | _] -> ctx.gems[lead["id"]]["tags"]
+        [] -> []
+      end
+
+    element =
+      cond do
+        key == :only_fire -> ["FireDamage"]
+        "Lightning" in tags -> ["LightningDamage"]
+        "Cold" in tags -> ["ColdDamage"]
+        "Fire" in tags -> ["FireDamage"]
+        true -> []
+      end
+
+    element ++ ~w(PhysicalDamage IncreasedAttackSpeed DamageWithBowSkills Dexterity)
   end
 
   defp preferred_stats(_, _, slot, type, key), do: stats(slot, type, key)

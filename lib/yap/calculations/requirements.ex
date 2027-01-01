@@ -97,7 +97,7 @@ defmodule Yap.Calculations.Requirements do
 
     with true <- grants_pairing?(gloves, passives) and passives[:giants_blood] != 1,
          true <- Enum.any?(items, fn {_, item} -> "weapon" in item.tags end),
-         [_ | _] = rolls <- missing_attributes(input, passives, [:all, :str]),
+         [_ | _] = rolls <- missing_attributes(input, passives, [:all, :str, :quiver_effect]),
          %{active: %{"gloves" => _}} <- fit(upper_bound(input, rolls), passives) do
       future = Rules.add(passives, Rules.item(gloves, passives))
       {_, missing, _} = resolve(items, input, future)
@@ -204,7 +204,9 @@ defmodule Yap.Calculations.Requirements do
   def possible_unlocks(_, _, _, []), do: {[], [], []}
 
   def possible_unlocks(input, passives, active, shortfalls) do
-    attributes = [:all | Enum.flat_map(shortfalls, &Map.keys/1)]
+    # A missing bow roll can multiply an attribute already on its quiver.
+    # This is an upper bound only. A successful fit still needs the roll.
+    attributes = [:quiver_effect, :all | Enum.flat_map(shortfalls, &Map.keys/1)]
 
     missing = missing_attributes(input, passives, attributes)
 
@@ -289,10 +291,13 @@ defmodule Yap.Calculations.Requirements do
   end
 
   @doc "Whether the item itself can be verified independently of level and attribute investment."
-  def verifiable?(%{withheld: true}), do: false
+  def verifiable?(item), do: is_integer(item.requirements.level) and attributes_verified?(item)
 
-  def verifiable?(item) do
-    is_map_key(item.requirements, :str) and not is_nil(item.requirements.level) and
+  def attributes_verified?(%{withheld: true}), do: false
+  def attributes_verified?(%{invalid_level: true}), do: false
+
+  def attributes_verified?(item) do
+    is_map_key(item.requirements, :str) and
       (not item.unique or item.flags != [] or item.reviewed or not is_nil(item[:planning]))
   end
 
@@ -391,7 +396,7 @@ defmodule Yap.Calculations.Requirements do
         slot != off or possible,
         item = items[slot],
         not forbidden?(item, totals),
-        is_integer(item.requirements.level) and item.requirements.level <= level,
+        is_integer(item.requirements.level) and not above_level?(item, level),
         available = Map.get(checks, slot, totals),
         current = if(is_map_key(checks, slot), do: Rules.attributes(input.attributes, available), else: attrs),
         gaps = deficiencies(item, current, available),
@@ -408,8 +413,11 @@ defmodule Yap.Calculations.Requirements do
 
   # A main hand with incomplete requirements is provisional. Only a
   # known level gate can rule out its paired off hand at this level.
-  defp above_level?(%{requirements: %{level: required}}, level) when is_integer(required), do: required > level
-  defp above_level?(_, _), do: false
+  defp above_level?(nil, _), do: false
+  defp above_level?(%{invalid_level: true}, _), do: true
+  defp above_level?(item, level), do: required_level(item) > level
+
+  defp required_level(item), do: item.requirements.level || item[:quiver][:level] || 0
 
   # A base alone does not distinguish normal, magic and rare copies.
   # Under Smith's Masterwork a unique is impossible, an ordinary base
@@ -461,9 +469,11 @@ defmodule Yap.Calculations.Requirements do
       end
 
     levels =
-      for required <- [item.requirements.level],
-          is_integer(required) and level < required,
-          do: "Level #{required} required."
+      cond do
+        item[:invalid_level] -> ["Check the saved level requirement for this item."]
+        above_level?(item, level) -> ["Level #{required_level(item)} required."]
+        true -> []
+      end
 
     if item.type in @paired and item.slot != main and is_map_key(pending, main) do
       required = if item.type in ~w(Quiver Wand), do: "bow", else: "main weapon"

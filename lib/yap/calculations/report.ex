@@ -3,7 +3,7 @@ defmodule Yap.Calculations.Report do
   Known contributions and dependencies for one weapon set. No DPS, effective
   life, crafting validity or unconditional uptime is inferred from this report.
   """
-  alias Yap.Calculations.Mechanics.{Conversion, Support, SupportStats, Values}
+  alias Yap.Calculations.Mechanics.{Conversion, Quivers, Support, SupportStats, Values}
   alias Yap.Calculations.{Character, Passives, Requirements, Rules, SkillRole, Viper}
 
   def toxicity_effect, do: "Overwhelming Toxicity doubles your poison limit. Poisons have 50% less duration."
@@ -28,7 +28,9 @@ defmodule Yap.Calculations.Report do
     flags = for {flag, _} <- totals, Rules.restriction?(flag), do: flag
     {confirmed, uncertain_flags} = Enum.split_with(flags, &is_map_key(reliable, &1))
 
-    item_limits = Map.merge(passives, Map.take(reliable, [:no_spirit]))
+    item_limits =
+      passives |> Map.merge(Map.take(reliable, [:no_spirit])) |> Map.merge(Map.take(totals, [:quiver_effect]))
+
     skills = Enum.map(input.skills, &skill(&1, input, active, totals, verified))
     main = verified["main" <> input.weapon_set]
     off = verified["off" <> input.weapon_set]
@@ -43,7 +45,7 @@ defmodule Yap.Calculations.Report do
           Rules.evidence(acc, source, Rules.item(item, item_limits))
       end
 
-    gaps = item_gaps(active, provisional, item_limits)
+    gaps = item_gaps(active, provisional, item_limits) |> scaling_gaps(active, input.weapon_set)
     limits = restrictions(reliable, totals)
 
     poison = poison_status(limits, input)
@@ -53,6 +55,8 @@ defmodule Yap.Calculations.Report do
     shortfalls = Requirements.shortfalls(input, assessment)
     {conditional, fields, alternatives} = Requirements.possible_unlocks(input, passives, active, shortfalls)
     {ratings, viper, dependencies} = dependent_estimates(input, passives, ratings, viper, fields, alternatives)
+
+    {viper, dependencies} = missing_gain(viper, dependencies, active, limits.blocked)
 
     %{
       rules: Rules.version(),
@@ -64,6 +68,7 @@ defmodule Yap.Calculations.Report do
       },
       ratings: ratings,
       companion_damage: companion_damage(input, main, reliable, evidence),
+      quiver_damage: quiver_damage(active["off" <> input.weapon_set], off, totals, metrics),
       viper: viper,
       set: input.weapon_set,
       attributes: Rules.attributes(input.attributes, totals),
@@ -104,6 +109,19 @@ defmodule Yap.Calculations.Report do
     }
   end
 
+  defp quiver_damage(%{type: "Quiver", quiver: %{} = base} = item, verified, totals, metrics) do
+    status =
+      cond do
+        is_nil(verified) or metrics[:quiver_effect][:status] == :provisional -> :provisional
+        metrics[:quiver_effect][:status] in [:partial, :unknown] -> :partial
+        true -> :known
+      end
+
+    %{added: Quivers.added(item, totals), required: Map.keys(base.damage || %{}), status: status}
+  end
+
+  defp quiver_damage(_, _, _, _), do: nil
+
   defp companion_damage(input, %{weapon: true} = main, %{companion_weapon_damage: _} = totals, evidence) do
     if Yap.Calculations.Mechanics.Release.weapon?(input.gear, main.id) and not Passives.withheld?(input.passives) do
       with %{} = result <- Yap.Calculations.CompanionDamage.measured(main, totals) do
@@ -114,6 +132,38 @@ defmodule Yap.Calculations.Report do
   end
 
   defp companion_damage(_, _, _, _), do: nil
+
+  # A blank gained-damage roll can affect the damage of either hand.
+  # Embitter redirects gains to cold, which ordinary poison cannot use.
+  defp missing_gain(%{status: :calculated} = viper, dependencies, items, blocked) do
+    fields =
+      for {slot, item} <- items,
+          {:extra_chaos, label, _} <- item.bonuses,
+          not is_map_key(item.values, :extra_chaos),
+          do: {slot, label}
+
+    eligible =
+      if viper.gain_as_cold == 1 do
+        viper.all_damage and not Map.has_key?(blocked, :cold_damage)
+      else
+        not Map.has_key?(blocked, :extra_chaos)
+      end
+
+    if fields != [] and eligible do
+      missing = Enum.uniq([:hands | Map.get(viper, :missing_inputs, [])])
+
+      deps =
+        Enum.reduce([:viper_opening, :viper_limit], dependencies, fn key, acc ->
+          Map.update(acc, key, fields, &(fields ++ &1))
+        end)
+
+      {Map.put(viper, :missing_inputs, missing), deps}
+    else
+      {viper, dependencies}
+    end
+  end
+
+  defp missing_gain(viper, dependencies, _, _), do: {viper, dependencies}
 
   # Only mark estimates that can change when a blocked item comes online.
   # Blanks on a different stat need not prevent a measured improvement.
@@ -415,6 +465,26 @@ defmodule Yap.Calculations.Report do
 
   defp sources_for(sources, key), do: Map.get(sources, key, [])
 
+  # A measured quiver still contributes its unscaled bonuses when the
+  # multiplier on its bow is unknown. Mark each affected result partial.
+  defp scaling_gaps(gaps, active, set) do
+    main = "main" <> set
+    off = "off" <> set
+
+    with %{unknown: unknown} <- gaps[main],
+         true <- :quiver_effect in unknown,
+         %{type: "Quiver", values: values} <- active[off] do
+      keys = for {key, amount} <- values, amount != 0, do: key
+      {_, label, _} = List.keyfind(active[main].bonuses, :quiver_effect, 0)
+
+      update_in(gaps[main], fn gap ->
+        %{gap | unknown: Enum.uniq(gap.unknown ++ keys), measurements: gap.measurements ++ Enum.map(keys, &{&1, label})}
+      end)
+    else
+      _ -> gaps
+    end
+  end
+
   defp item_gaps(active, provisional, passives) do
     for {slot, item} <- active, into: %{} do
       missing =
@@ -445,6 +515,7 @@ defmodule Yap.Calculations.Report do
          unverified_rolls: if(item.unique and not item.reviewed, do: Map.keys(item.values), else: []),
          transformed: Rules.transformed?(slot, passives),
          missing: labels,
+         measurements: missing ++ ratings,
          ratings: Keyword.values(ratings),
          unknown: unknown ++ Keyword.keys(ratings),
          outside: item.outside,

@@ -1279,6 +1279,29 @@ defmodule Yap.Explore.CombatGoalTest do
     end
   end
 
+  test "comparing a missing attack speed roll removes its scaled quiver contribution from both sides" do
+    plan = Map.put(shadow([]), "skills", [%{"id" => "SkillGemLightningArrow", "supports" => [], "set" => "all"}])
+    bow = measured_dagger(physical: {6, 9}) |> Map.merge(item("unique:214", %{"quiver_effect" => 200}))
+    quiver = fn speed -> Map.put(item("base:Metadata/Items/Quivers/FourQuiver8", speed), "required_level", 51) end
+
+    for {left, right} <- [{%{}, %{"attack_speed" => 8}}, {%{"attack_speed" => 8}, %{}}] do
+      s = user_scope_fixture()
+
+      ws =
+        workspace(s, Map.put(plan, "id", Ecto.UUID.generate()))
+        |> equip(s, "main1", bow)
+        |> equip(s, "off1", quiver.(left))
+        |> save(s, %{"goal" => "sustain", "attack_ms" => "500"})
+
+      assert {:ok, spec} = CombatGoal.prepare(ws, :current, "1")
+      changed = equip(ws, s, "off1", quiver.(right))
+      assert {:ok, trial} = Calculations.prepare_saved(changed, :current, "1")
+      result = CombatGoal.measure(spec, trial, Calculations.evaluate(trial))
+      assert result.inputs["attack_ms"] == "500"
+      assert result.value == spec.baseline.value
+    end
+  end
+
   test "Discover uses the same sustained damage tie-break for fewer actions as Routes", %{s: s} do
     ws =
       workspace(s)

@@ -9,7 +9,7 @@ defmodule Yap.Calculations.Rules do
   alias Yap.Calculations.PassiveText
 
   import Yap.Calculations.Mechanics.Release, only: [checked: 1]
-  @version 18
+  @version 20
   # A converted stat cannot be counted towards its original goal. We
   # retain its source in the report without pricing the conversion.
   @poison_damage ~w(poison opening duration slowed_duration faster extra_poison double_poison poison_chance opening_chance final_poison_duration reapply)a
@@ -284,6 +284,12 @@ defmodule Yap.Calculations.Rules do
   def applies?(item, :offhand_engage, _), do: item.slot in ~w(off1 off2 off3)
   def applies?(item, _, totals), do: not transformed?(item.slot, totals)
 
+  def scalable?(item), do: item.type in ~w(Quiver Ring Amulet Focus)
+
+  def add_scaled(items, totals) do
+    Enum.reduce(items, totals, fn item, acc -> add(acc, item(item, totals)) end)
+  end
+
   def item_factor(item, passives) do
     cond do
       item.type == "Focus" -> 100 + Map.get(passives, :focus_effect, 0)
@@ -298,13 +304,15 @@ defmodule Yap.Calculations.Rules do
     factor = item_factor(item, passives)
 
     values =
-      for {key, amount} <- item.values, applies?(item, key, passives), into: %{} do
+      for {key, amount} <- Map.merge(item.values, Map.get(item, :fixed, %{})),
+          applies?(item, key, passives),
+          into: %{} do
         {key, div(amount * factor, 100)}
       end
 
     flags = for key <- item.flags, applies?(item, key, passives), into: %{}, do: Modifiers.item_flag(key)
     # A keystone granted by both the tree and an item applies only once.
-    flags = if passives[:giants_blood] == 1, do: Map.delete(flags, :giants_blood), else: flags
+    flags = Map.drop(flags, for(key <- [:giants_blood, :ancestral_bond], passives[key] == 1, do: key))
 
     values =
       case Map.pop(add(values, flags), :elemental_resistances) do

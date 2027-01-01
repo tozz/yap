@@ -294,15 +294,19 @@ defmodule Yap.Explore.CharacterCompositionTest do
     end
   end
 
-  @tag timeout: 120_000
-  test "a weapon chosen from the stash refits the utility skills, notes and supports before saving", %{scope: scope} do
+  defp fire_dagger(scope) do
     {:ok, base} = Draft.open(scope, "Shadow")
     d = %{base | ascendancy: "Shadow1", style: "melee", scenario: :boss, use_owned: true, weapon: "dagger"}
     {:ok, d} = Draft.change(scope, d, {:rule, {:require, "base:Metadata/Items/Armours/Shields/FourShieldStr1"}})
     fire = Fixture.measured_dagger(fire: {40, 50})
     {:ok, ws} = Explore.change(scope, Fixture.workspace(scope), {:spare, nil, fire, "main1", :current, "1"})
     [copy] = Map.keys(ws.items)
+    {d, copy}
+  end
 
+  @tag timeout: 120_000
+  test "a weapon chosen from the stash refits the utility skills, notes and supports before saving", %{scope: scope} do
+    {d, copy} = fire_dagger(scope)
     blades = %{d | skills: ["SkillGemWhirlingBlades"]}
     assert {:ok, result} = CharacterPlan.plan(scope, blades)
     assert choice = Enum.find(result.choices, &(&1.equipment.copies["main1"] == copy))
@@ -315,12 +319,41 @@ defmodule Yap.Explore.CharacterCompositionTest do
     assert Builds.load(scope, id)["skills"] == choice.plan["skills"]
     assert {:ok, saved} = Explore.open(scope, id)
     assert saved.slots["main1"] == copy
+  end
 
+  @tag timeout: 120_000
+  test "a fire-only dagger needs a verified source for poison even when the ring is required", %{scope: scope} do
+    {d, copy} = fire_dagger(scope)
     {:ok, required} = Draft.change(scope, %{d | skills: ["SkillGemViperStrike"]}, {:rule, {:require, Fixture.dagger()}})
     assert {:ok, %{choices: [first | _] = choices}} = CharacterPlan.plan(scope, required)
     assert first.equipment.copies["main1"] == copy
     assert first.direction.mechanic == :all_hits
-    refute Enum.any?(choices, &(&1.direction.mechanic in [:stack, :necrotic]))
+
+    # A pure fire weapon can also poison through a planned chaos gain.
+    # This never proves an amount or makes the target an owned ring.
+    using_gain = Enum.filter(choices, &(&1.direction.mechanic in [:stack, :necrotic]))
+    assert using_gain != []
+
+    {:ok, ring} = Draft.change(scope, required, {:rule, {:require, "unique:169"}})
+    {:ok, ring} = Draft.change(scope, ring, {:rule, {:exclude, "unique:97"}})
+    assert {:ok, %{choices: [_ | _] = with_ring}} = CharacterPlan.plan(scope, ring)
+
+    for choice <- using_gain ++ with_ring do
+      assert choice.equipment.copies["main1"] == copy
+      assert "unique:169" in choice.equipment.drops
+      assert Enum.any?(choice.encounter.results, &(&1.key == :poison and &1.summary =~ "if eligible"))
+      assert is_nil(Yap.Calculations.Fight.quality(choice.encounter))
+      assert "SkillGemDespair" in keys(choice.plan["skills"])
+      assert "SupportGemDeadlyPoisonTwo" in hd(choice.plan["skills"])["supports"]
+      assert choice.plan["notes"] =~ "Ming's Heart"
+      assert choice.plan["notes"] =~ "extra chaos to poison"
+    end
+
+    {:ok, excluded} = Draft.change(scope, required, {:rule, {:exclude, "unique:169"}})
+    assert {:ok, %{choices: without_ring}} = CharacterPlan.plan(scope, excluded)
+    assert Enum.any?(without_ring, &(&1.direction.mechanic == :all_hits))
+    refute Enum.any?(without_ring, &(&1.direction.mechanic in [:stack, :necrotic]))
+
     assert "SupportGemDeadlyPoisonTwo" in hd(first.plan["skills"])["supports"]
     assert {:ok, _} = CharacterPlan.save(scope, required, first, "Poison with Plaguefinger")
   end

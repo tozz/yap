@@ -6,11 +6,11 @@ defmodule Yap.Calculations.Combat.Passives do
   in a resource-limited replay. These local prices are search hints only.
   Fresh replays decide which complete trees are actually better.
   """
-  alias Yap.Calculations.{Branches, Priorities, Respec, Viper, WeaponDamage}
+  alias Yap.Calculations.{Branches, Priorities, Respec, Rules, Viper, WeaponDamage}
   alias Yap.Calculations.Combat.{Attack, Damage, Output, Settings, Speed, Thunder, Timeline}
   alias Yap.Calculations.Interactions.Context
 
-  @gains for {_, sources} <- WeaponDamage.gains(), {_, key} <- sources, uniq: true, do: key
+  @gains WeaponDamage.gain_stats()
   @damage ~w(generic_damage attack_damage companion_damage area_damage attack_area_damage melee_damage
     projectile_damage physical_damage elemental_damage elemental_attack lightning_damage
     cold_damage fire_damage chaos_damage hit_unique hit_rare_unique elemental_penetration
@@ -173,7 +173,36 @@ defmodule Yap.Calculations.Combat.Passives do
             into: %{},
             do: {stat, gain}
 
-      timing(factors, attack, damage, values, run, waits, baseline)
+      factors
+      |> timing(attack, damage, values, run, waits, baseline)
+      |> quiver_price(attack, values, share, baseline)
+    end
+  end
+
+  # A single percentage point often rounds away on small attack
+  # ranges. Price a real 20% passive, including the speed it grants,
+  # and express its marginal value per point like the other factors.
+  defp quiver_price(factors, %{ctx: ctx} = attack, values, share, baseline) do
+    with %{type: "Quiver"} = quiver <- ctx.items["off" <> ctx.input.weapon_set],
+         false <- Damage.missing_rolls?(attack),
+         true <- Speed.known?(ctx) do
+      after_bonus = Map.update(ctx.totals, :quiver_effect, 20, &(&1 + 20))
+      before = Rules.item(quiver, ctx.totals)
+
+      gains =
+        for {stat, value} <- Rules.item(quiver, after_bonus), into: %{} do
+          {stat, value - Map.get(before, stat, 0)}
+        end
+
+      totals = Rules.add(after_bonus, gains)
+      projected = %{ctx | totals: totals, attributes: Rules.attributes(ctx.input.attributes, totals)}
+      speed = Speed.bonus(projected, attack.row) - Speed.bonus(ctx, attack.row)
+      trial = %{attack | ctx: projected}
+      amount = total(Damage.prepare(trial, values), share)
+      price = round((100_000 * (amount - baseline) / baseline + speed * factors.attack_speed) / 20)
+      if price > 0, do: Map.put(factors, :quiver_effect, price), else: factors
+    else
+      _ -> factors
     end
   end
 

@@ -61,9 +61,10 @@ defmodule Yap.Explore.WeaponSets.Supply do
         Availability.available?(ctx.ws.availability, id),
         entry = Equipment.catalogue_item(ctx.picker, id),
         slot in entry.slots,
-        {:ok, item} <- [Equipment.describe(ctx.gear, id)],
+        {:ok, description} <- [Equipment.describe(ctx.gear, id)],
+        item = Equipment.copy_level(description, raw),
         Requirements.verifiable?(item),
-        level = raw["required_level"] || item.requirements.level,
+        level = item.requirements.level,
         level <= ctx.ws.level,
         Equipment.distinct?(Map.put(ctx.ws.slots, slot, instance)),
         not displaced_required?(ctx, id, slot, set) do

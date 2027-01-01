@@ -59,6 +59,7 @@ defmodule Yap.Calculations.Objective do
        {:spell_damage, "Spell damage", 10},
        {:melee_damage, "Melee damage", 10},
        {:projectile_damage, "Projectile damage", 10},
+       {:quiver_effect, "Equipped quiver bonuses", 10},
        {:elemental_attack, "Elemental damage with attacks", 12},
        {:accuracy_percent, "Accuracy rating", 10},
        {:critical_damage, "Critical damage bonus", 15},
@@ -129,7 +130,8 @@ defmodule Yap.Calculations.Objective do
        {:minion_life, "Minion maximum life", 10},
        {:companion_damage, "Companion damage", 12},
        {:companion_life, "Companion maximum life", 12},
-       {:totem_damage, "Totem damage", 15}
+       {:totem_damage, "Totem damage", 15},
+       {:totem_life, "Totem life", 15}
      ]},
     {"Current build", [{:refunds, "Fewer refunds", 1}]}
   ]

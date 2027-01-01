@@ -27,6 +27,7 @@ defmodule Yap.Calculations.Difference do
       end
 
     ratings = companion_damage(ratings, report[:companion_damage])
+    ratings = quiver_damage(ratings, report[:quiver_damage])
 
     case report.viper do
       %{status: :calculated} = viper ->
@@ -60,6 +61,16 @@ defmodule Yap.Calculations.Difference do
 
   defp companion_damage(ratings, %{source: :missing}), do: Map.put(ratings, :companion_average, :unmeasured)
   defp companion_damage(ratings, _), do: ratings
+
+  defp quiver_damage(ratings, nil), do: ratings
+
+  defp quiver_damage(ratings, %{added: ranges, required: required, status: status}) do
+    missing = for type <- required, into: ratings, do: {{:quiver, type}, :unmeasured}
+
+    for {type, range} <- ranges, into: missing do
+      {{:quiver, type}, estimate({:range, range["min"], range["max"]}, status)}
+    end
+  end
 
   defp estimate(value, :known), do: value
   defp estimate(value, status), do: {value, status}

@@ -12,6 +12,7 @@ defmodule Yap.Calculations.Interactions do
 
   alias Yap.Calculations.Interactions.{
     Anchor,
+    Ballistas,
     Assassin,
     Context,
     Curses,
@@ -27,7 +28,7 @@ defmodule Yap.Calculations.Interactions do
   }
 
   @scenarios [opening: "First action", packs: "Packs", boss: "Boss without adds"]
-  @modules [Payoffs, Assassin, Knight, Remnants, Curses, Resources, Swarm, Ground, Anchor, Pairings]
+  @modules [Payoffs, Assassin, Knight, Remnants, Curses, Resources, Swarm, Ground, Anchor, Ballistas, Pairings]
 
   def scenarios, do: @scenarios
 
@@ -142,7 +143,7 @@ defmodule Yap.Calculations.Interactions do
             viper_rank: if(Enum.any?(results, &(&1.key == :poison)), do: ctx.viper_rank),
             fields: fields,
             results: results,
-            limits: limits(ctx, fight)
+            limits: limits(ctx, fight, results)
           }
 
         true ->
@@ -241,14 +242,17 @@ defmodule Yap.Calculations.Interactions do
     Enum.reject([critical, kills, ward], &is_nil/1)
   end
 
-  defp limits(ctx, fight) do
+  defp limits(ctx, fight, results) do
     budget = get_in(fight, [:reservation])
+    # Placement proofs require every other reservation to be resolved.
+    priced = Enum.any?(results, &(&1.key == :ballistas and is_integer(&1.facts[:spent])))
+    unknown = if priced, do: [], else: ctx.cost.unknown
 
     Enum.reject(
       [
-        if(!budget, do: spirit(ctx)),
-        if(!budget && ctx.cost.unknown != [],
-          do: "Additional reservations need checking for #{Enum.join(ctx.cost.unknown, ", ")}."
+        if(!budget and not priced, do: spirit(ctx)),
+        if(!budget && unknown != [],
+          do: "Additional reservations need checking for #{Enum.join(unknown, ", ")}."
         ),
         if(!budget && ctx.cost.life != [], do: "Life reservation on #{Enum.join(ctx.cost.life, ", ")} is excluded."),
         if(map_size(ctx.report.blocked) > 0, do: "Equipment that fails its requirements cannot supply an effect.")

@@ -30,6 +30,8 @@ defmodule YapWeb.ExploreLive.Results do
     {:spirit_percent, "Spirit modifier", "%"},
     {:cost_efficiency, "Cost efficiency", "%"},
     {:companion_efficiency, "Companion reservation efficiency", "%"},
+    {:physical_min_per_spirit, "Minimum physical damage per 10 Spirit", ""},
+    {:physical_max_per_spirit, "Maximum physical damage per 10 Spirit", ""},
     {:companion_weapon_damage, "Main-hand damage added to companion attacks", "%"},
     {:marked_companion_damage, "Companion damage against your Marked targets", "%"},
     {:requirements, "Item attribute requirements", "%"},
@@ -44,6 +46,7 @@ defmodule YapWeb.ExploreLive.Results do
     {:attack_damage, "Attack damage", "%"},
     {:area_damage, "Area damage", "%"},
     {:attack_area_damage, "Attack area damage", "%"},
+    {:bow_skill_damage, "Damage with bow skills", "%"},
     {:dagger_damage, "Dagger damage", "%"},
     {:one_handed_damage, "One-handed weapon damage", "%"},
     {:one_handed_melee_damage, "One-handed melee weapon damage", "%"},
@@ -219,14 +222,9 @@ defmodule YapWeb.ExploreLive.Results do
   end
 
   def item_details(item, entry) do
-    damage =
-      for type <- Yap.Calculations.WeaponDamage.types(), range = entry["damage"][type] do
-        "#{range["min"]}–#{range["max"]} #{type}"
-      end
-
     review = if map_size(entry[:excluded] || %{}) > 0, do: "Check saved rolls"
 
-    [item[:variant], entry["label"], roll_summary(entry["rolls"]), review | damage]
+    [item[:variant], entry["label"], roll_summary(entry["rolls"]), review | damage_ranges(entry["damage"])]
     |> Enum.reject(&(&1 in [nil, ""]))
     |> Enum.join(" · ")
   end
@@ -235,8 +233,25 @@ defmodule YapWeb.ExploreLive.Results do
     rolls |> Enum.sort() |> Enum.map_join(" · ", fn {key, amount} -> roll(key, amount) end)
   end
 
+  defp damage_ranges(damage) do
+    for type <- Yap.Calculations.WeaponDamage.types(), range = damage[type] do
+      "#{range["min"]}–#{range["max"]} #{type}"
+    end
+  end
+
+  defp roll("damage", ranges), do: Enum.join(damage_ranges(ranges), " · ")
   defp roll("elemental_resistances", amount), do: "#{amount}% to all elemental resistances"
+  defp roll("required_level", amount), do: "Requires level #{amount}"
   defp roll("marked_companion_damage", amount), do: "#{amount}% increased companion damage against targets you Mark"
+  defp roll("quiver_effect", amount), do: "#{amount}% increased quiver bonuses"
+  defp roll("bow_skill_damage", amount), do: "#{amount}% increased damage with bow skills"
+  defp roll("accuracy_percent", amount), do: "#{amount}% increased accuracy rating"
+  defp roll("projectile_speed", amount), do: "#{amount}% increased projectile speed"
+  defp roll("poison", amount), do: "#{amount}% increased poison magnitude"
+  defp roll("extra_chaos", amount), do: "#{amount}% gained as extra chaos damage"
+  defp roll("totem_life", amount), do: "#{amount}% increased totem life"
+  defp roll("physical_min_per_spirit", amount), do: "#{amount} min physical per 10 Spirit"
+  defp roll("physical_max_per_spirit", amount), do: "#{amount} max physical per 10 Spirit"
   defp roll(key, amount) when key in ~w(attack_speed poison_chance), do: "#{amount}% #{String.replace(key, "_", " ")}"
   defp roll(key, amount) when key in ~w(fire cold lightning chaos), do: "#{amount}% #{key} resistance"
   defp roll("all", amount), do: "#{amount} to all attributes"

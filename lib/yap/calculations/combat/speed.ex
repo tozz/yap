@@ -39,7 +39,7 @@ defmodule Yap.Calculations.Combat.Speed do
   # modifiers enter once the tree and attributes have been evaluated.
   defp passives(%{attributes: %{dex: dex}} = ctx, %{main: %{"active_skill" => %{"types" => types}}})
        when is_list(types) do
-    dexterity = min(12, div(dex, 20) * Context.stat(ctx, :dex_speed))
+    dexterity = dexterity_bonus(ctx, dex)
     bow = if "Bow" in types, do: Context.stat(ctx, :bow_speed), else: 0
     channel = if "Channel" in types, do: Context.stat(ctx, :channel_speed), else: 0
     lightning = if "Lightning" in types, do: Context.stat(ctx, :lightning_speed), else: 0
@@ -49,19 +49,25 @@ defmodule Yap.Calculations.Combat.Speed do
 
   defp passives(_, _), do: 0
 
+  defp dexterity_bonus(ctx, dex), do: min(12, div(dex, 20) * Context.stat(ctx, :dex_speed))
+
   def rolls(ctx) do
     for {slot, item} <- ctx.items,
         {key, _, _} <- item.bonuses,
         key in @keys,
         Rules.applies?(item, key, ctx.report.requirements.passives),
         into: %{},
-        do: {{slot, key}, item.values[key]}
+        do: {{slot, key}, Rules.item(item, ctx.totals)[key]}
   end
 
   def known?(ctx) do
-    Enum.all?(@keys, fn key ->
+    Enum.all?(@keys, &known_stat?(ctx, &1)) and Enum.all?(rolls(ctx), fn {_, n} -> is_integer(n) end) and
+      (Context.stat(ctx, :dex_speed) == 0 or dexterity_bonus(ctx, ctx.attributes.dex) == 12 or known_stat?(ctx, :dex))
+  end
+
+  defp known_stat?(ctx, key) do
+    ctx.report.metrics[key][:status] not in [:unknown, :partial, :provisional] and
       Map.get(ctx.totals, key, 0) == Map.get(ctx.report.totals, key, 0) and not Context.conditional_stat?(ctx, key)
-    end) and Enum.all?(rolls(ctx), fn {_, n} -> is_integer(n) end)
   end
 
   # Use a common half-second action before character modifiers. This is

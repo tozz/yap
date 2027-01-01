@@ -118,21 +118,23 @@ The 54 searches on the bundled 1.0.1 export returned six plans each. The first r
 
 | Level 90 result | Plans | With a unique | Distinct unique items |
 | --- | ---: | ---: | ---: |
-| Primary | 216 | 10 | 6 |
-| Alternative | 108 | 61 | 12 |
-| All | 324 | 71 | 14 |
+| Primary | 216 | 14 | 7 |
+| Alternative | 108 | 63 | 13 |
+| All | 324 | 77 | 16 |
 
 Each item counts once per plan, even when it appears in more than one slot. Four items appeared in both groups. A plan returned in both encounters counts twice. Only four results used multiple distinct uniques. Those four contained just two combinations, both on Spirit Walker. Each paired Sylvan’s Effigy with The Hammer of Faith. One added Treefingers.
 
+With rule version 20, Warbringer gained Siege and Artillery Ballista with Ancestral Arbalest against both packs and a lone boss. These are conditional plans. Each started with 60 Spirit, enough for one Ballista and 16 short of a second. Smith of Kitava gained a Viper Strike alternative with Ming’s Heart in each encounter. Widowhail did not reach these shortlists. In a separate level 90 Deadeye search with **Ranged + Bow**, 42 of 345 proposals included it. The first appeared tenth in the order of trials. Adding a measured Widowhail and quiver to the stash and enabling owned items moved it to first. Setting the quiver bonus weight to 10 also moved it to first with an empty stash. This measures discovery priority. Damage still depends on the equipped pair.
+
 The 1.0.0c benchmark had the same item distribution. Caged Mammoth was newly eligible on 1.0.1 but did not reach these shortlists. The live planner also needs a play style and can keep searching in the background. A five-minute search, a specified weapon or a required interaction can surface other items.
 
-In a separate inspection before fitting, the initial [directions](../lib/yap/explore/character_plan/directions.ex) included 33 of the 36 uniques with a recommendation role. Wake of Destruction needs a Lightning preference. Snakebite and Yriel’s Fostering have roles in other comparisons. Some proposals are incompatible with the final skills or equipment. The goal is to find useful interactions and compare alternatives, so the benchmark has no minimum number of uniques per build.
+In a separate inspection before fitting, the initial [directions](../lib/yap/explore/character_plan/directions.ex) included 36 of the 39 uniques with a recommendation role. Wake of Destruction needs a Lightning preference. Snakebite and Yriel’s Fostering have roles in other comparisons. Some proposals are incompatible with the final skills or equipment. The goal is to find useful interactions and compare alternatives, so the benchmark has no minimum number of uniques per build.
 
 ### Four bow interactions and Sandblast
 
 Run `mix test test/yap/explore/projectile_plan_test.exs test/yap/explore/glory_plan_test.exs` for generation, equipment changes and saved snapshots. The [projectile](../test/yap/calculations/effect_test.exs) and [Glory](../test/yap/calculations/glory_test.exs) tests cover the combat clock. The [bow](../test/yap/calculations/projectile_interactions_test.exs) and [sword](../test/yap/calculations/glory_interactions_test.exs) tests check how skill parts, equipment and passives interact. The five guides below describe interactions to look for **after** generation. No guide data goes into a search.
 
-With only class and Ascendancy specified, the six-choice searches across both exports and both encounters returned 96 plans. All 96 saved, reopened and spent eight Ascendancy points. Deadeye found all four bow interactions with Tornado Shot. Master at Arms found a sword opener for two Glory skills and unlocked Sand of the Dunes. Infiltrator found Gas Grenade with Explosive Grenade and Cluster Grenade with Explosive Shot. Both pairs used Expert Planning and Leave No Trace. Gemling Legionnaire included Lightning Arrow with a Herald against packs and needed a bow preference to surface Snipe.
+With rule version 18 and only class and Ascendancy specified, the six-choice searches across both exports and both encounters returned 96 plans. All 96 saved, reopened and spent eight Ascendancy points. Deadeye found all four bow interactions with Tornado Shot. Master at Arms found a sword opener for two Glory skills and unlocked Sand of the Dunes. Infiltrator found Gas Grenade with Explosive Grenade and Cluster Grenade with Explosive Shot. Both pairs used Expert Planning and Leave No Trace. Gemling Legionnaire included Lightning Arrow with a Herald against packs and needed a bow preference to surface Snipe.
 
 I then supplied just **Ranged + Bow** or **Melee + Sword** on 1.0.1. All 48 plans saved and reopened with eight Ascendancy points. All three bow classes found all four interactions. The Infiltrator search tried a cloud and Detonator early and put Gas Arrow with Detonating Arrow and Tornado Shot first. Both gas variants could use Leave No Trace. The four remaining Infiltrator options still lacked a verified major Ascendancy benefit. Which class scales these interactions best remains open.
 
@@ -471,25 +473,25 @@ The comparison with 1.0.0c found 33 added sources, 149 changes and one removal. 
 
 | Source | Recognize | Calculate | Recommend | Combat | Unmapped | Missing | Total |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| Active and Spirit skills | 284 | 50 | 197 | 165 | 7 | 0 | 291 |
-| Support gems | 293 | 87 | 118 | 89 | 285 | 0 | 578 |
-| Ascendancy nodes | 409 | 217 | 333 | 63 | 72 | 0 | 481 |
-| Passive nodes | 3,261 | 2,355 | 2,098 | 423 | 1,176 | 0 | 4,437 |
+| Active and Spirit skills | 284 | 52 | 197 | 167 | 7 | 0 | 291 |
+| Support gems | 297 | 94 | 118 | 96 | 281 | 0 | 578 |
+| Ascendancy nodes | 409 | 221 | 333 | 67 | 72 | 0 | 481 |
+| Passive nodes | 3,262 | 2,369 | 2,117 | 443 | 1,175 | 0 | 4,437 |
 | Class overrides | 185 | 178 | 182 | 2 | 51 | 0 | 236 |
-| Unique items | 350 | 48 | 36 | 11 | 111 | 57 | 518 |
+| Unique items | 352 | 51 | 39 | 14 | 109 | 57 | 518 |
 | Dagger bases | 2 | 2 | 0 | 2 | 24 | 0 | 26 |
 | Internal grants | 98 | 16 | 0 | 16 | 527 | 0 | 625 |
-| **All sources** | **4,882** | **2,953** | **2,964** | **771** | **2,253** | **57** | **7,192** |
+| **All sources** | **4,889** | **2,983** | **2,986** | **807** | **2,246** | **57** | **7,192** |
 
-The input review traces 9,555 of 26,305 inputs. Of 1,643 partially covered sources, 770 can influence a recommendation. These include 262 ordinary passives, 36 Ascendancy nodes and 35 unique items. Some outstanding inputs affect display only. Others can change the outcome of a fight.
+The input review traces 9,581 of 26,305 inputs. Of 1,646 partially covered sources, 772 can influence a recommendation. These include 264 ordinary passives, 36 Ascendancy nodes and 35 unique items. Some outstanding inputs affect display only. Others can change the outcome of a fight.
 
-Of the 197 skills with at least one recommendation role, 159 can lead a build independently. The first obstacle for 297 uniques is an unverified modifier. Another 107 have unbound grants, 19 have ambiguous grants and two lack a planning rule. Another 57 have unresolved bases.
+Of the 197 skills with at least one recommendation role, 159 can lead a build independently. The first obstacle for 294 uniques is an unverified modifier. Another 107 have unbound grants, 19 have ambiguous grants and two lack a planning rule. Another 57 have unresolved bases.
 
-The [general equipment reader](../lib/yap/calculations/mechanics/equipment_roles.ex) accounts for 21 of the 36 uniques that can influence recommendations. It skips bases with implicit modifiers, removes familiar stat lines and looks for an exact match for the remaining combination. Of the 425 excluded items with known bases, 197 have implicits. In a separate check on both exports I looked for the reader’s 21 patterns anywhere on each of the 425 items, even allowing extra lines and other item classes. **Zero** additional items matched. Relaxing those checks alone would leave the same gap. The planner needs to learn what the other effects do and when to look for them.
+The [general equipment reader](../lib/yap/calculations/mechanics/equipment_roles.ex) accounts for 24 of the 39 uniques with recommendation roles. Three use the shared modifiers described below. The other 21 use exact combinations of lines after removing familiar bonuses and checking for implicit modifiers. Of the 422 excluded items with known bases, 195 have bases with implicits. None of those 422 contain one of the 21 complete patterns, even when allowing other lines and other item classes. The planner needs to learn what the other effects do and when to look for them.
 
-The distinction also matters on the tree. Among sources flagged for a missing planning rule, 192 of 950 ordinary passives and seven of 42 Ascendancy nodes already have a use in combat calculations. The planner can measure an effect on an allocated path and still lack a way to seek it out.
+The distinction also matters on the tree. Among sources flagged for a missing planning rule, 192 of 933 ordinary passives and seven of 42 Ascendancy nodes already have a use in combat calculations. The planner can measure an effect on an allocated path and still lack a way to seek it out.
 
-At level 90 on 1.0.1, 61 uniques passed the basic [slot and requirement checks](../lib/yap/explore/character_plan/loadout.ex) for a requested item. The 36 with recommendation roles are a subset of those 61. The actual character still needs to meet the requirements, equip compatible weapons and use the proposed effect. Ten of the 36 have a rule that can participate in a combat check. Nightscale has a combat check for Siren’s Scales with Queen’s Procession but no recommendation role.
+At level 90 on 1.0.1, 64 uniques passed the basic [slot and requirement checks](../lib/yap/explore/character_plan/loadout.ex) for a requested item. The 39 with recommendation roles are a subset of those 64. The actual character still needs to meet the requirements, equip compatible weapons and use the proposed effect. Thirteen of the 39 have a rule that can participate in a combat check. Nightscale has a combat check for Siren’s Scales with Queen’s Procession but no recommendation role.
 
 The previous selector counted 163 supports as recommendable on this same export. The current count of 118 reflects stricter effect checks and the groups that won the catalogue trials. It counts distinct gems across the export. A single skill can use more supports even when this count falls. The manual Skills editor still accepts legal links outside the automatic suggestions.
 
@@ -507,25 +509,25 @@ The [audit](../lib/yap/calculations/mechanics/item_stats.ex) starts with matched
 
 | Export | Lines checked | One modifier ID | Several IDs with identical stats and ranges | Conflicting matches | No match |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| 1.0.0c | 1,723 | 1,144 | 431 | 40 | 108 |
-| 1.0.1 | 1,724 | 1,145 | 431 | 40 | 108 |
+| 1.0.0c | 1,711 | 1,134 | 429 | 40 | 108 |
+| 1.0.1 | 1,712 | 1,135 | 429 | 40 | 108 |
 
-On 1.0.1, 421 of the 425 excluded uniques with known bases have at least one line with a single candidate stat group. On 307 items, every outstanding modifier line has such a candidate. Of those, 92 still have unresolved skill grants. That leaves 215 items to investigate first. A multi-line modifier contributes one entry per unresolved line. Each entry keeps the whole span. Grants and missing bases have separate reviews. An exact match does not establish that the game assigned this modifier to the item.
+On 1.0.1, 418 of the 422 excluded uniques with known bases have at least one line with a single candidate stat group. On 304 items, every outstanding modifier line has such a candidate. Of those, 92 still have unresolved skill grants. That leaves 212 items to investigate first. A multi-line modifier contributes one entry per unresolved line. Each entry keeps the whole span. Grants and missing bases have separate reviews. An exact match does not establish that the game assigned this modifier to the item.
 
-The `item_stats.shared` list counts each source once per shared identifier. Of the 421 uniques with at least one candidate, 265 share 216 identifiers with ordinary passives, Ascendancy nodes, skills or supports. For example, `maximum_life_+%` appears on seven candidate items, twelve passives and eight Ascendancy nodes. The same check found 214 identifiers on 263 uniques in 1.0.0c. Check the recipient, units, stacking, activation conditions and penalties before reusing a rule. The audit never adds an effect, changes a score or approves a recommendation.
+The `item_stats.shared` list counts each source once per shared identifier. Of the 418 uniques with at least one candidate, 262 share 211 identifiers with ordinary passives, Ascendancy nodes, skills or supports. For example, `maximum_life_+%` appears on six candidate items, twelve passives and eight Ascendancy nodes. The same check found 209 identifiers on 260 uniques in 1.0.0c. Check the recipient, units, stacking, activation conditions and penalties before reusing a rule. The audit never adds an effect, changes a score or approves a recommendation.
 
 The two useful ways to order this work overlap.
 
-- **Reach across items.** For the 215 items, `item_stats.recurring` lists the 66 of 540 candidate stat IDs that occur on more than one item. They reach 182 items on both exports. Only 16 have recurring IDs for **every** outstanding modifier, listed in `item_stats.recurring_review`. The other 199 need at least one ID unique to that item in this group. For example, 17 items have a local Armour and Evasion increase, 17 a local Energy Shield increase and 13 a local attack speed modifier. Eleven raise attack speed. Brynhand’s Mark and Hoghunt reduce it. A weapon's displayed damage or speed may already include local modifiers. Check for double counting before using this evidence in a fight.
-- **Reuse across sources.** In the wider set of 421 items on 1.0.1, 98 share 52 IDs with [character totals](../lib/yap/calculations/mechanics/modifiers.ex). Another 18 IDs have [encounter rules](../lib/yap/calculations/mechanics/combat_stats.ex) only. Together these cover 70 IDs on 123 items, up from 69 IDs on 122 items in 1.0.0c. Only three items have mappings for every outstanding modifier with no unresolved grant. Their keys appear in `item_stats.passive_review` on both exports. They are Widowhail, Ming’s Heart and Whisper of the Brotherhood. This checks outstanding lines only. Other effects already recognized on the same item may still need a calculation.
+- **Reach across items.** For the 212 items, `item_stats.recurring` lists the 66 of 529 candidate stat IDs that occur on more than one item. They reach 180 items on both exports. Only 16 have recurring IDs for **every** outstanding modifier, listed in `item_stats.recurring_review`. The other 196 need at least one ID unique to that item in this group. For example, 17 items have a local Armour and Evasion increase, 17 a local Energy Shield increase and 13 a local attack speed modifier. Eleven raise attack speed. Brynhand’s Mark and Hoghunt reduce it. A weapon's displayed damage or speed may already include local modifiers. Check for double counting before using this evidence in a fight.
+- **Reuse across sources.** In the wider set of 418 items on 1.0.1, 97 share 50 IDs with [character totals](../lib/yap/calculations/mechanics/modifiers.ex). Another 17 IDs have [encounter rules](../lib/yap/calculations/mechanics/combat_stats.ex) only. Together these cover 67 IDs on 121 items, up from 66 IDs on 120 items in 1.0.0c. Whisper of the Brotherhood is the only remaining item with mappings for every outstanding modifier and no unresolved grant. Its key appears in `item_stats.passive_review` on both exports. This checks outstanding lines only. Other effects already recognized on the same item may still need a calculation.
 
-The audit lists keys for character totals under `shared[].passive_keys`. The `combat_mapping` field identifies the recipient, operation and condition of an encounter rule. Some IDs have both. These describe the passive stat in isolation. The source can impose further requirements such as the active weapon set. For example, Ancestral Arbalest has a candidate match for Ancestral Bond. The existing [totem check](../lib/yap/calculations/interactions/ground.ex) flags a Spirit reservation. The crossbow also changes reservation efficiency and how many Ballista Totems a single action can place. A correct simulation has to account for all three effects.
+The audit lists keys for character totals under `shared[].passive_keys`. The `combat_mapping` field identifies the recipient, operation and condition of an encounter rule. Some IDs have both. These describe the passive stat in isolation. The source can impose further requirements such as the active weapon set.
 
 ### Which modifier matches changed between patches?
 
 The optional `item_stats.comparison` pairs items by game and visual identity. A reused inventory number cannot match a different variant. Duplicate identities and items only present in one review count as unpaired. The JSON shows both versions of changed lines and whether the source itself changed.
 
-Across 423 paired items, 13 source fingerprints changed and four items had different line matches. Two appeared in both groups. Of the 215 with complete candidate matches and no grant gaps, 211 had the same fingerprint and line matches on both exports. These are potential savings in manual review. Their dependencies and interactions still need checking on every patch.
+Across 420 paired items, 13 source fingerprints changed and four items had different line matches. Two appeared in both groups. Of the 212 with complete candidate matches and no grant gaps, 208 had the same fingerprint and line matches on both exports. These are potential savings in manual review. Their dependencies and interactions still need checking on every patch.
 
 - Alpha’s Howl still reads “Packleader”. In the matching modifier, `can_have_unlimited_pack_companions` gave way to a display placeholder. Relying on visible wording alone would miss this change. Check the grant and the actual companion limit separately.
 - Hateforge had an additional possible modifier ID with the same stats. An extra match alone establishes no change in gameplay.
@@ -533,17 +535,41 @@ Across 423 paired items, 13 source fingerprints changed and four items had diffe
 
 Among the uniques already eligible for recommendations on both exports, Gloomform and The Flame of Hope also changed fingerprints. The items and bases stayed the same. Their granted skills changed. Shadow Illusion had a different list of secondary stats and Blazing Vortex had a new description. Recheck the relevant action before deciding whether a change affects the calculation.
 
-## Proposed next step for discovery
+### Shared modifiers in practice
 
-The [gear importer](../lib/yap/gear/importer.ex) already downloads the modifier table. The current [join](../lib/yap/gear/modifiers.ex) retains the definitions needed by the supported gear pools and bases. Store the candidate groups separately on the server while importing that table, keyed by the exact item, modifier and rule revisions. Rerun the same matching and review checks on each patch, including same-patch replacements. Keep the previous evidence with its own build revision. A changed condition or grant should hold the affected interactions until rechecked. The optional audit above measures what this would cover today.
+The [importer](../lib/yap/gear/importer.ex) now retains [modifier groups](../lib/yap/gear/modifier_groups.ex) from the exact RePoE revision alongside each new server-side gear snapshot. The three older, immutable RePoE revisions use a small extract verified against their original source files. A format change alone leaves the existing gear and stash pins intact. Unknown revisions cannot borrow those extracts.
 
-Use Widowhail as a first test of reusing an effect. The bow's candidate modifier and six passive nodes, including Wrapped Quiver and Master Fletching, share `quiver_mod_effect_+%`. In an isolated test with a quiver granting 20 Dexterity, the current calculation gave 20 with Widowhail equipped and 24 after adding Wrapped Quiver. Supplying a hypothetical 200% increase directly to the [existing quiver calculation](../lib/yap/calculations/rules.ex) gave 60 and 64 respectively. This tests the arithmetic. YAP still needs to read and verify the bow's modifier and roll.
+[ItemModifiers](../lib/yap/calculations/mechanics/item_modifiers.ex) verifies the item variant, base, requirements, whole set of lines, modifier IDs, signed bounds and hidden stats. The same [stat operations](../lib/yap/calculations/mechanics/modifiers.ex) describe contributions from items and the tree. Tagged wording and grants matter, even when two descriptions look alike. If a checked group changes, the planner withholds the affected rule and preserves the player's measurements. A matched line by itself earns no recommendation.
 
-Check that the increase applies once to the equipped quiver alongside any passive increase. Remove the quiver, switch to another set and exclude the bow in separate checks. Then compare a legal alternative bow with the same quiver. A stronger quiver can come at the cost of a weaker weapon. Use Ming’s Heart to test simultaneous benefits and penalties, including reduced Life and defences.
+The [planner](../lib/yap/explore/character_plan/equipment_plans.ex) looks for an action or recipient that can use those operations. It checks the equipped set, skills, restrictions and costs again after fitting the tree. A guide may propose a target with unknown rolls. A combat comparison uses measured values for variable bonuses and applies fixed penalties even when the gain is unknown.
 
-Search can investigate a possible combination before it knows the net outcome. Keep those leads separate from player recommendations. Promote a result when the fitted build can use the effect and the comparison accounts for the costs and material drawbacks. For a play style enabled by an item, report the new action and what it requires even when its damage is unknown. A connection alone cannot establish that the build is stronger.
+- **Widowhail.** Add the bow's 200% increase and Wrapped Quiver's 20% before scaling each [quiver bonus](../lib/yap/calculations/mechanics/quivers.ex). A quiver with 20 Dexterity then supplies 64. Switching to an ordinary bow with the same passive yields 24. Removing the quiver yields none. Ice Shot and Lightning Arrow use the entered attack ranges. Observed hits already include these bonuses.
+- **Ming’s Heart.** In a level 100 Assassin comparison, adding a ring with a 35% gain raised the opening Viper Strike poison from 59.68 to 80.56 damage per second. Life fell from 1,230 to 984. The test used a 25–100 physical dagger, a level 20 gem, no allocated passives or supports, zero target Armour and zero Chaos resistance. The ring also applies 20% reduced maximum Life and 30% reduced global Armour, Evasion and Energy Shield. These reductions combine with other increases and reductions. Jewellery effect scales both sides of the trade. A restriction on Chaos damage or a support that redirects gains can change the outcome.
+- **Ancestral Arbalest.** The crossbow and the passive supply [one Ancestral Bond](../lib/yap/calculations/mechanics/totems.ex). Both together still double the limit once. With the crossbow's 100% reservation efficiency alone, each placement reserves 38 Spirit after rounding up from 37.5. If another skill reserves 30, the second Ballista fits at 106 total Spirit and misses at 105. The per-10-Spirit weapon bonus uses total Spirit. The [placement check](../lib/yap/calculations/interactions/ballistas.ex) uses the remaining pool after other reservations. It checks Siege and Artillery Ballista separately, starting from an empty field. Overabundance can increase the limit at a duration cost. Cannons, Ready! also requires a payable player projectile attack. The placement count gives no sustained hit rate or DPS estimate.
 
-The three bow Ascendancies received the same 284 proposals in the same order before ranking and fitting on each export. A checked Ascendancy effect can change which ones get tried first, as Leave No Trace did. It cannot surface an interaction missing from those proposals.
+The planner refits a skill’s supports and curse to the selected equipment copy. A Lightning Arrow plan can switch from Elemental Weakness to Despair when an owned Ming’s Heart supplies a measured chaos gain. A blank roll leaves the amount unknown. For a fire-only weapon, a Ming’s Heart target can justify Despair and poison supports for Viper Strike or Poisonburst Arrow. The guide explains when to equip the ring. Poison timing stays conditional and no damage from an unknown roll enters the comparison. Excluding the ring removes those alternatives unless the build has another way to poison. Embitter redirects gains to cold. With Plaguefinger that cold hit can still contribute to poison.
+
+The [reservation check](../lib/yap/calculations/combat/reservations.ex) prices a captured beast at the entered cost once. When the character can place either type of Ballista, the fight budgets for the more expensive alternative. For a totem with an unknown headcount, the planner checks the cost of one, including applicable reservation efficiency, and flags the remaining uncertainty. A skill directed by Cannons, Ready! needs a shot on the same set. The shot must fit in the available Mana and unreserved Life after recovery.
+
+The bundled tree waives the Charge requirement for placement. The [public Ancestral Bond description](https://poe2db.tw/us/Ancestral_Bond) also mentions costs. For these exports YAP keeps the gem's placement cost as an explicit assumption. With automatic Spirit, a proposal can show one placement and the shortfall for a second. With a specified budget a recommendation for multiple placements must fund at least two.
+
+#### When does Widowhail beat another bow?
+
+The [Lightning Arrow comparison](../test/yap/calculations/combat_offence_test.exs) holds the target, skill, attack interval and quiver constant within each row. A Rider Bow deals 36–61 physical damage. Widowhail deals 6–9 and triples the quiver's added damage with a 200% roll. At 15–26 added damage, both bows reach 51–87 before skill conversion.
+
+| Physical damage added by the quiver | Rider Bow | Widowhail |
+| --- | ---: | ---: |
+| 1–3 | 4,545 | 1,215 |
+| 15–26 | 6,210 | 6,210 |
+| 20–35 | 6,840 | 8,100 |
+
+The columns show total direct damage over 36 contacts in 30 seconds. The level 100 character has enough Dexterity for both bows, no allocated passives or supports and an 833 ms attack interval. The target has zero Armour. No secondary beams are counted.
+
+Run the [modifier](../test/yap/calculations/shared_modifiers_test.exs), [placement](../test/yap/calculations/totem_placement_test.exs) and [planning](../test/yap/explore/character_enablers_test.exs) tests to check partial measurements, held releases, support restrictions, exclusions and saved copies.
+
+## Next step for discovery
+
+The three bow Ascendancies received the same 345 proposals in the same order before ranking and fitting on each export. A checked Ascendancy effect can change which ones get tried first, as Leave No Trace did. It cannot surface an interaction missing from those proposals.
 
 I also ran [chain discovery](../lib/yap/explore/character_plan/discovery.ex) with only class and Ascendancy specified for all 27 Ascendancies on 1.0.1. For both packs and a lone boss, 12 had an Ascendancy node in a chain before final eligibility checks. Only five received a suggestion from this part of the planner. The chains collectively touched nine uniques, four ordinary passives and 19 Ascendancy nodes. Other parts of planning can use more. Spending eight points checks legality. To measure how much a choice matters, compare what the character can do with and without its effects.
 

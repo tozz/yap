@@ -8,7 +8,7 @@ defmodule Yap.Calculations.Target do
   alias Yap.Calculations.{Character, Passives, Report, Requirements, Rules, Viper}
 
   @derive {Inspect, only: [:key]}
-  defstruct [:key, :base, :model, :effects, :groups]
+  defstruct [:key, :base, :model, :effects, :groups, scaled: []]
 
   @poison [:viper_opening, :viper_limit]
 
@@ -57,13 +57,15 @@ defmodule Yap.Calculations.Target do
     required = total(effects, nodes, %{})
     items = potential_items(input, required, key)
 
+    {scaled, other} = Enum.split_with(Map.values(items), &Rules.scalable?/1)
+
     base =
-      for {_, item} <- items, reduce: total(effects, fixed, %{}) do
-        acc -> Rules.add(acc, Rules.item(item, required))
-      end
+      Enum.reduce(other, total(effects, fixed, %{}), fn item, acc ->
+        Rules.add(acc, Rules.item(item, required))
+      end)
 
     with {:ok, model} <- model(input, key, items, required) do
-      {:ok, %__MODULE__{key: key, base: base, model: model}}
+      {:ok, %__MODULE__{key: key, base: base, model: model, scaled: scaled}}
     end
   end
 
@@ -102,7 +104,15 @@ defmodule Yap.Calculations.Target do
   def index(nil, _), do: nil
 
   def index(%{key: key} = target, effects) when key in @poison do
-    groups = Enum.group_by(effects, fn {_, bonuses} -> Viper.rate_effects(bonuses) end, &elem(&1, 0))
+    groups =
+      Enum.group_by(
+        effects,
+        fn {_, bonuses} ->
+          Map.merge(Viper.rate_effects(bonuses), Map.take(bonuses, [:jewellery_effect]))
+        end,
+        &elem(&1, 0)
+      )
+
     %{target | effects: effects, groups: Map.delete(groups, %{})}
   end
 
@@ -143,13 +153,15 @@ defmodule Yap.Calculations.Target do
   def contributions(input, report, key, nodes) do
     active = Map.drop(input.equipment.items, Map.keys(report.blocked))
     {:ok, model} = model(input, key, active, report.totals)
-    target = %__MODULE__{key: key, model: model}
-    amount = value(target, report.totals)
+    scaled = Enum.filter(Map.values(active), &Rules.scalable?/1)
+    target = %__MODULE__{key: key, model: model, scaled: scaled}
+    base = Enum.reduce(scaled, report.totals, fn item, acc -> subtract(acc, Rules.item(item, report.totals)) end)
+    amount = value(target, base)
 
     for {socket, _} <- nodes,
         bonuses = Rules.contributions(input.passives[socket], input),
         map_size(bonuses) > 0,
-        remaining = subtract(report.totals, bonuses),
+        remaining = subtract(base, bonuses),
         gain = amount - value(target, remaining),
         gain > 0.000001,
         into: %{},
@@ -169,6 +181,12 @@ defmodule Yap.Calculations.Target do
 
   defp total(effects, nodes, base) do
     Enum.reduce(nodes, base, fn {key, _}, acc -> Rules.add(acc, Map.get(effects, key, %{})) end)
+  end
+
+  # Resolve the equipment recipient after adding this candidate's
+  # passive modifiers. Each scaled piece reads the same pre-item totals.
+  defp value(%{scaled: [_ | _] = items} = target, stats) do
+    value(%{target | scaled: []}, Rules.add_scaled(items, stats))
   end
 
   defp value(%{key: key, model: model}, stats) when key in @poison do

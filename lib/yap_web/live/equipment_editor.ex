@@ -6,6 +6,7 @@ defmodule YapWeb.EquipmentEditor do
   use YapWeb, :live_component
   alias Yap.{Explore, Gear, Stash}
   alias Yap.Calculations.{Equipment, WeaponDamage}
+  alias Yap.Calculations.Mechanics.Quivers
   alias YapWeb.ExploreLive.Results
 
   @impl true
@@ -22,9 +23,11 @@ defmodule YapWeb.EquipmentEditor do
     record = picker.items[item.id]
     gems = if assigns[:workspace], do: GameTips.revision(assigns.workspace), else: picker.repoe_revision
 
+    data = Explore.Collection.editable(gear, data)
     raw = Map.merge(%{"item" => item.id, "label" => "", "rolls" => %{}}, Map.drop(data, [:measured, :excluded]))
 
     editing = %{
+      held: Map.keys(assigns.entry.data[:excluded] || %{}) -- Map.keys(data[:excluded] || %{}),
       id: instance,
       item: item,
       details: details,
@@ -81,14 +84,17 @@ defmodule YapWeb.EquipmentEditor do
 
     socket = draft(socket, raw)
 
-    case WeaponDamage.validate(raw["damage"]) do
-      {:ok, _} ->
-        case {event, params["intent"]} do
-          {"compare", _} -> {:noreply, preview(socket, raw)}
-          {"save", _} when not is_nil(s.stash) -> save(socket, {:save, id, raw})
-          {"save", "spare"} when is_nil(id) -> save(socket, {:spare, nil, raw, s.slot, s.at, s.set})
-          {"save", _} -> save(socket, {:save, id, raw, s.slot, s.at, s.set})
-        end
+    with {:ok, ranges} <- WeaponDamage.validate(raw["damage"]),
+         status when status in [:ok, :missing] <- Quivers.damage_status(s.editing.details, ranges) do
+      case {event, params["intent"]} do
+        {"compare", _} -> {:noreply, preview(socket, raw)}
+        {"save", _} when not is_nil(s.stash) -> save(socket, {:save, id, raw})
+        {"save", "spare"} when is_nil(id) -> save(socket, {:spare, nil, raw, s.slot, s.at, s.set})
+        {"save", _} -> save(socket, {:save, id, raw, s.slot, s.at, s.set})
+      end
+    else
+      {:invalid, type, notice} ->
+        {:noreply, assign(socket, changes: [], invalid_range: type, error: notice)}
 
       :error ->
         range =
@@ -218,15 +224,18 @@ defmodule YapWeb.EquipmentEditor do
             {Results.item_requirements(
               details.requirements,
               @editing.form[:required_level].value,
-              Yap.Calculations.Requirements.verifiable?(details)
+              Yap.Calculations.Requirements.attributes_verified?(details)
             )}
           </p>
         </div>
       </div>
       <p :if={map_size(@editing.excluded) > 0} class="warning" id="excluded-measurements">
-        These saved values fall outside the verified rolls and are excluded from calculations. {Results.roll_summary(
+        These saved values fall outside the verified ranges and are excluded from calculations. {Results.roll_summary(
           @editing.excluded
         )}. Saving this item replaces them with the values below.
+      </p>
+      <p :if={@editing.held != []} class="hint" id="held-measurements">
+        This build can’t verify every bonus. Your stash keeps the values you enter here.
       </p>
       <details :if={details.weapon} class="paste" id="weapon-paste" phx-mounted={JS.ignore_attributes("open")}>
         <summary>Paste weapon damage</summary>
@@ -269,18 +278,26 @@ defmodule YapWeb.EquipmentEditor do
               label="Required level"
               type="number"
               placeholder={details.requirements.level || "Unknown"}
-              min={max(details.requirements.level || 1, 1)}
+              min={max(details[:quiver][:level] || details.requirements.level || 1, 1)}
               max="100"
               step="1"
               autocomplete="off"
               phx-debounce="240"
             />
           </div>
-          <section :if={details.weapon} class="damage" id="weapon-ranges">
-            <h3>Weapon damage</h3>
-            <p class="hint">
-              Enter every range shown on the weapon. Omit absent types. Leave all blank if unknown.
-            </p>
+          <section :if={details.weapon || details[:quiver]} class="damage" id="weapon-ranges">
+            <%= if details[:quiver] do %>
+              <h3>Added attack damage</h3>
+              <p class="hint">
+                Enter the quiver’s totals, including its implicit. Leave the bow’s damage out.
+                Add the required level above so YAP can verify this copy.
+              </p>
+            <% else %>
+              <h3>Weapon damage</h3>
+              <p class="hint">
+                Enter every range shown on the weapon. Omit absent types. Leave all blank if unknown.
+              </p>
+            <% end %>
             <div class="ranges">
               <span></span><span>Min</span><span>Max</span>
               <%= for type <- WeaponDamage.types() do %>
@@ -324,7 +341,7 @@ defmodule YapWeb.EquipmentEditor do
             <p>Enter the bonuses on your item, including implicits. Leave unknown values blank.</p>
             <div class="rolls">
               <.input
-                :for={{key, label, range} <- details.bonuses}
+                :for={{key, label, range} <- Equipment.bonuses(details)}
                 type="number"
                 label={label}
                 min={range.first}

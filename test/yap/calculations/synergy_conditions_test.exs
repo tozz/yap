@@ -448,4 +448,28 @@ defmodule Yap.Calculations.SynergyConditionsTest do
       assert says?(check(v, :volcano, :staff_slam, gear: %{"main1" => item(@staff)}), "overlap")
     end
   end
+
+  test "Volcano can still hit with a verified gain when the weapon prevents elemental damage" do
+    for v <- versions() do
+      gear = %{"main1" => item("unique:498"), "ring1" => item("unique:169", %{"extra_chaos" => 35})}
+      refute blocked?(check(v, :volcano, :channel, gear: gear))
+      assert blocked?(check(v, :volcano, :channel, gear: Map.delete(gear, "ring1")))
+
+      for link <- ["SupportGemEmbitter", "SupportGemBrutalityThree"] do
+        assert blocked?(check(v, :volcano, :channel, gear: gear, links: [{"SkillGemVolcano", [link]}]))
+      end
+    end
+  end
+
+  test "Ice Nova can release a surviving hit even when its cold base is blocked" do
+    for v <- versions() do
+      gear = %{"main1" => item("unique:336"), "ring1" => item("unique:169", %{"extra_chaos" => 35})}
+      refute blocked?(check(v, :ice_nova, :frostbolt, gear: gear))
+      assert blocked?(check(v, :ice_nova, :frostbolt, gear: Map.delete(gear, "ring1")))
+
+      for link <- ["SupportGemEmbitter", "SupportGemBrutalityThree"] do
+        assert blocked?(check(v, :ice_nova, :frostbolt, gear: gear, links: [{"SkillGemIceNova", [link]}]))
+      end
+    end
+  end
 end

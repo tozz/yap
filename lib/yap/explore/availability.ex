@@ -119,7 +119,7 @@ defmodule Yap.Explore.Availability do
     with %{} = item <- Equipment.catalogue_item(picker, id),
          true <- Enum.any?(Equipment.slots("1"), &(&1 in item.slots)),
          {:ok, gear} <- Gear.fetch(picker.revision),
-         {:ok, description} <- Equipment.describe(gear, id) do
+         {:ok, description} <- Equipment.describe_target(gear, id) do
       if Requirements.verifiable?(description), do: :ok, else: :unverified_item
     else
       _ -> :guide_only

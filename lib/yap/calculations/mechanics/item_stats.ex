@@ -7,6 +7,7 @@ defmodule Yap.Calculations.Mechanics.ItemStats do
   alias Yap.{GameData, Gear}
   alias Yap.Calculations.Mechanics.{CombatStats, Modifiers}
   alias Yap.Gear.Equipment
+  import Yap.Gear.ModifierGroups, only: [index: 2, plain: 1]
   alias Yap.Gems.Scaling
 
   def review!(current, nil), do: audit!(current)
@@ -219,22 +220,6 @@ defmodule Yap.Calculations.Mechanics.ItemStats do
   end
 
   defp stats(_, _, _, _, _), do: []
-
-  defp index(bases, mods) do
-    implicit = MapSet.new(for {_, base} <- bases, id <- base["implicits"], do: id)
-
-    for {id, %{"generation_type" => "unique", "domain" => domain, "text" => text, "stats" => [_ | _] = stats}} <- mods,
-        is_binary(text) and text != "",
-        domain in ["item", "flask"] or id in implicit,
-        lines = Enum.map(String.split(text, ~r/\R/), &plain/1),
-        "" not in lines do
-      scope = if id in implicit, do: :implicit, else: domain
-      %{id: id, scope: scope, lines: lines, stats: stats}
-    end
-    |> Enum.group_by(&hd(&1.lines))
-  end
-
-  defp plain(line), do: line |> GameData.plain() |> String.split() |> Enum.join(" ") |> String.downcase()
 
   defp lines(row, item, base, index) do
     numbered = Enum.with_index(item["effects"], 1)

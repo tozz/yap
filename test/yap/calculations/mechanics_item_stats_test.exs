@@ -132,16 +132,16 @@ defmodule Yap.Calculations.Mechanics.ItemStatsTest do
   end
 
   test "includes combat-only passive conditions without mistaking a skill match for a tree source" do
-    stat = "keystone_ancestral_bond"
-    mods = %{"Crossbow" => mod("Ancestral Bond", stat, 1, 1)}
-    tree = audit(["Ancestral Bond"], 0, mods, passive: stat)
+    stat = "totem_only_uses_skill_when_owner_attacks"
+    mods = %{"Crossbow" => mod("Totems require projectile attacks", stat, 1, 1)}
+    tree = audit(["Totems require projectile attacks"], 0, mods, passive: stat)
     assert [group] = tree.shared
     assert group.passive_keys == []
 
     assert group.combat_mapping == %{
-             field: :ancestral_bond,
+             field: :directed_totem,
              operation: :require,
-             condition: :totem_reservation,
+             condition: :attack_projectile,
              owner: :player
            }
 
@@ -149,7 +149,7 @@ defmodule Yap.Calculations.Mechanics.ItemStatsTest do
     assert tree.summary.mapped_items == 1
     assert tree.passive_review == ["unique:1"]
 
-    skill = audit(["Ancestral Bond"], 0, mods, skill_stat: stat)
+    skill = audit(["Totems require projectile attacks"], 0, mods, skill_stat: stat)
     assert [%{sources: %{skill: 1}, combat_mapping: nil}] = skill.shared
     assert skill.passive_review == []
   end

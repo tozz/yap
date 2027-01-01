@@ -240,10 +240,16 @@ defmodule Yap.Explore.CharacterStyleTest do
   } do
     d = start(scope, "Shadow1", "melee", "dagger")
     {:ok, d} = Draft.change(scope, %{d | damage: "poison"}, {:focus, "all_hits"})
-    [c] = plan(scope, d)
-    assert c.equipment.ids["gloves"] == "unique:97"
-    assert c.goal.weights.poison == 10
-    assert c.proof.active != []
+    choices = plan(scope, d)
+    assert Enum.any?(choices, &("unique:169" in Map.values(&1.equipment.ids)))
+    assert Enum.any?(choices, &("unique:169" not in Map.values(&1.equipment.ids)))
+
+    for c <- choices do
+      assert c.equipment.ids["gloves"] == "unique:97"
+      assert c.goal.weights.poison == 10
+      assert c.proof.active != []
+    end
+
     assert {:ok, %{choices: [], fallback: nil}} = initial_search(scope, %{d | weapon: "mace"})
     {:ok, d} = Draft.change(scope, d, {:rule, {:exclude, "unique:97"}})
     assert {:ok, %{choices: [], fallback: fallback}} = initial_search(scope, d)
@@ -356,10 +362,12 @@ defmodule Yap.Explore.CharacterStyleTest do
     assert shot.sequence.id == :arrows
     assert [_, %{name: "Lightning Arrow"}] = shot.sequence.steps
 
-    c = start(scope, "Mercenary1", "totems", "crossbow")
-    [ballista | _] = plan(scope, %{c | pins: %{"37523" => true}, skills: ["SkillGemArtilleryBallista"]})
-    assert "SkillGemPermafrostBolts" in Enum.map(ballista.plan["skills"], & &1["id"])
-    assert ballista.plan["notes"] =~ "Cannons, Ready!"
+    for weapon <- ["crossbow", nil] do
+      c = start(scope, "Mercenary1", "totems", weapon)
+      [ballista | _] = plan(scope, %{c | pins: %{"37523" => true}, skills: ["SkillGemArtilleryBallista"]})
+      assert "SkillGemPermafrostBolts" in Enum.map(ballista.plan["skills"], & &1["id"])
+      assert ballista.plan["notes"] =~ "Cannons, Ready!"
+    end
   end
 
   test "a Squire's own weapon need not match a player's sword or bow", %{scope: scope} do

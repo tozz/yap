@@ -111,6 +111,7 @@ defmodule Yap.Calculations.Viper do
           duration: apply_ratio(1, product(support, :duration)),
           extra: sum(support, :extra),
           extra_physical: sum(support, :extra_physical),
+          gain_as_cold: sum(support, :gain_as_cold),
           unverified: skill.other_supports
         }
 
@@ -207,7 +208,7 @@ defmodule Yap.Calculations.Viper do
 
     {hands, eligible} =
       Enum.map_reduce(model.hands, 0, fn {side, base}, sum ->
-        damage = gained(base, stats, model.extra_physical, model.redirects)
+        damage = gained(base, stats, model, model.redirects)
         {stab, units} = hit(damage, model.stab, stats, model, common, opening, repeat)
 
         burst =
@@ -234,6 +235,7 @@ defmodule Yap.Calculations.Viper do
       burst_limit: burst_limit(model.burst, lethal, burst_capacity),
       all_damage: stats[:all_hit_damage] == 1,
       unverified: model.unverified,
+      gain_as_cold: model.gain_as_cold,
       lethal: lethal,
       reapply: if(lethal, do: stats[:reapply]),
       blocked_stacks: if(lethal, do: capacity - 1, else: 0)
@@ -284,9 +286,7 @@ defmodule Yap.Calculations.Viper do
     {hit, eligible}
   end
 
-  @gains WeaponDamage.gains()
-
-  @gain_stats @gains |> Map.values() |> Enum.flat_map(&Keyword.values/1)
+  @gain_stats WeaponDamage.gain_stats()
   def gains_damage?(effects), do: Enum.any?(@gain_stats, &(Map.get(effects, &1, 0) > 0))
 
   # For branch prices only. Sockets that differ only in unrelated stats
@@ -308,7 +308,7 @@ defmodule Yap.Calculations.Viper do
         sources = items[to_string(hand.side) <> set].damage |> base() |> gain_inputs(),
         type <- @elements,
         Map.get(hand.stab.by_type, type, 0) > 0,
-        {origin, key} <- @gains[type],
+        {origin, key} <- WeaponDamage.gains(viper)[type],
         elem(sources[origin], 1) > 0,
         %{stat: ^key, value: value, source: %{type: :passive, name: name}} <- effects,
         value > 0 and is_binary(name),

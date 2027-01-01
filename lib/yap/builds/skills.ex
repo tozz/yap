@@ -43,7 +43,7 @@ defmodule Yap.Builds.Skills do
          true <- Enum.all?(supports, &match?(%{"kind" => "support"}, &1)),
          true <- unique?(Enum.flat_map(supports, & &1["families"])) do
       # Each support must affect at least one of the skill's granted effects.
-      linked = Enum.flat_map(parts, &linked(&1, supports, []))
+      linked = Enum.flat_map(parts, &linked(&1, supports))
       Enum.all?(supports, &(&1 in linked))
     else
       _ -> false
@@ -54,6 +54,9 @@ defmodule Yap.Builds.Skills do
 
   defp unique?(values), do: length(values) == MapSet.size(MapSet.new(values))
   defp exclusive?(support), do: support["lineage"] or support["spirit"] != nil
+
+  @doc "Supports that affect one granted effect, after accounting for added types."
+  def linked(part, supports), do: linked(part, supports, [])
 
   # Resolve added types in waves. A support cannot supply its own
   # prerequisite, and another support can invalidate it by adding a type.

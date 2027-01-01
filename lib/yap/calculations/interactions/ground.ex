@@ -125,10 +125,10 @@ defmodule Yap.Calculations.Interactions.Ground do
       stat(ctx, :directed_totem) > 0 ->
         {:error, "Cannons, Ready! requires an attack projectile. This check covers only placement and the slam."}
 
-      stat(ctx, :ancestral_bond) > 0 and has?(ctx, :no_spirit) ->
+      has?(ctx, :ancestral_bond) and has?(ctx, :no_spirit) ->
         {:error, "Ancestral Bond requires a reservation for each totem. The build has no Spirit."}
 
-      stat(ctx, :ancestral_bond) > 0 ->
+      has?(ctx, :ancestral_bond) ->
         {:error, "Ancestral Bond adds a Spirit reservation per totem. Verify the reservation before placing it."}
 
       true ->
@@ -175,7 +175,9 @@ defmodule Yap.Calculations.Interactions.Ground do
 
     totem_ms = round(s.consumer.timing.duration_ms * duration(ctx, totem, :totem_duration))
     hit_ms = values.totem_age_ms + values.channel_ms + values.patch_delay_ms + values.ground_hit_ms
-    paid = payment.total.mana <= Map.get(values, :mana, 0) and payment.total.life < Resources.life(ctx, values)
+
+    paid =
+      payment.total.mana <= Map.get(values, :mana, 0) and payment.total.life < Resources.spendable_life(ctx, values)
 
     failure =
       cond do

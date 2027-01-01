@@ -67,6 +67,10 @@ defmodule Yap.Explore.CharacterPlan.Candidates do
       dir[:copy] -> 3
       dir.mechanic || dir[:pair] || (dir[:sequence] && length(dir.skills) > 1) -> 3
       dir[:grant] || dir[:sequence] -> 2
+      # Compare the same skill without the ring before crediting a
+      # rolled gain that costs Life and defences. Owned items and
+      # explicit preferences still affect trial order.
+      interaction(dir) == :extra_chaos -> 0
       dir[:equipment_plan] || dir[:enabler] -> 1
       true -> 0
     end
@@ -431,6 +435,23 @@ defmodule Yap.Explore.CharacterPlan.Candidates do
   def families, do: @families
 
   defp version(entry), do: {entry.items, approach(entry)}
+
+  # Keep a useful SSF preview even when it needs a drop, but compare
+  # other approaches before a second missing item for the same payoff.
+  def distinct_drops(entries) do
+    {first, later, _} =
+      Enum.reduce(entries, {[], [], MapSet.new()}, fn entry, {first, later, seen} ->
+        key = entry.drop && {entry.family, approach(entry)}
+
+        cond do
+          not entry.drop -> {[entry | first], later, seen}
+          MapSet.member?(seen, key) -> {first, [entry | later], seen}
+          true -> {[entry | first], later, MapSet.put(seen, key)}
+        end
+      end)
+
+    Enum.reverse(first, Enum.reverse(later))
+  end
 
   # A passive, an item and an unrestricted pair each change what the
   # character has to invest. Compare those before variations in riding.

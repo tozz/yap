@@ -12,12 +12,14 @@ defmodule Yap.Calculations.Mechanics.Knowledge do
     Facts,
     Frenzy,
     Glory,
+    ItemModifiers,
     Projectiles,
     Parameters,
     Passive,
     Release,
     Slams,
     Support,
+    Totems,
     Uses,
     Values
   }
@@ -187,8 +189,17 @@ defmodule Yap.Calculations.Mechanics.Knowledge do
           effect <- support_effects(key, support, gems[key], scaling),
           do: effect
 
+    placements =
+      for key <- Totems.keys(gems),
+          approved and {:skill, key} not in changed,
+          gem = gems[key],
+          fact <- Totems.facts(key, gem, scaling[gem["id"]]["effects"]),
+          do: fact
+
+    items = if approved, do: ItemModifiers.facts(gear), else: []
+
     %__MODULE__{revision: revision, patch: patch, changed: Enum.sort(changed), approved: approved}
-    |> extend(graph ++ links ++ payments)
+    |> extend(graph ++ links ++ payments ++ items ++ placements)
   end
 
   defp matches_socket?(gem, %{"effects" => [main | _]}) do
@@ -333,6 +344,9 @@ defmodule Yap.Calculations.Mechanics.Knowledge do
         cond do
           stat in @resource or prevents != [] ->
             [:linked_skill]
+
+          stat == :gain_as_cold ->
+            [:linked_hit]
 
           stat == :physical_per_life ->
             [:linked_skill, :pay_life_cost]

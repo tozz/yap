@@ -6,7 +6,7 @@ defmodule Yap.Calculations.Combat.Allies do
   An omitted base is unknown, even when a transfer can be estimated.
   """
   alias Yap.Calculations.CompanionDamage
-  alias Yap.Calculations.Combat.{ArmourBreak, Damage, Pool, Reservations, Roster, Sources}
+  alias Yap.Calculations.Combat.{ArmourBreak, Damage, Reservations, Roster, Sources}
   alias Yap.Calculations.Interactions.{Context, Resources}
   alias Yap.Calculations.Mechanics.{Parameters, SupportStats}
 
@@ -56,17 +56,13 @@ defmodule Yap.Calculations.Combat.Allies do
   # Time on pre-marked targets is an observation, not an automatic
   # recast in the rotation. The character must still be able to cast it.
   defp marked(ctx, %{marked_seconds: seconds} = values) when seconds > 0 do
-    maximum = Resources.life(ctx, values)
-    reserved = Pool.reserved(put_in(ctx.report.ratings.life, maximum), values)
-
     # The observation is time on any marked target. An expensive Mark
     # earlier in the skill list cannot rule out a second payable one.
     issue = {0, "Check the Mark and its cost before using the damage bonus."}
 
     Enum.reduce_while(Roster.marks(ctx), issue, fn row, failure ->
       with :ok <- Resources.affordable(ctx, row, values),
-           {%{life: life}, _} <- Resources.payment(ctx, row, values),
-           true <- life + reserved < maximum do
+           {%{life: _}, _} <- Resources.payment(ctx, row, values) do
         {:halt, {seconds, nil}}
       else
         {:error, reason} -> {:cont, {0, reason}}

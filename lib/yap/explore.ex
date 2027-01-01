@@ -231,7 +231,8 @@ defmodule Yap.Explore do
       Enum.reduce_while([set | List.delete(branches, set)], {:ok, []}, fn branch, {:ok, acc} ->
         if branch == set or equipment(updated, branch) != equipment(workspace, branch) do
           with {:ok, previous} <- Calculations.prepare_saved(workspace, at, branch),
-               {:ok, next} <- Calculations.with_equipment(previous, equipment(updated, branch)) do
+               checked = update_in(updated.items[updated.slots[slot]], &Equipment.measured(previous.gear, &1)),
+               {:ok, next} <- Calculations.with_equipment(previous, equipment(checked, branch)) do
             diff = Yap.Calculations.Difference.between(Calculations.evaluate(previous), Calculations.evaluate(next))
             {:cont, {:ok, acc ++ [diff]}}
           else

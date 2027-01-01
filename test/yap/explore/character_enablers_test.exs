@@ -549,4 +549,443 @@ defmodule Yap.Explore.CharacterEnablersTest do
       end
     end
   end
+
+  test "a bow that magnifies quiver bonuses needs an actual off hand in its plan", %{scope: s} do
+    d = start(s, "Ranger1", "ranged", ~w(SkillGemLightningArrow), ["unique:214"])
+    d = %{d | weapon: "bow"}
+    c = fitted(s, d, &("unique:214" in EquipmentPlans.ids(&1.direction)))
+    assert c.equipment.ids["main1"] == "unique:214"
+    assert c.equipment.ids["off1"] == "base:Metadata/Items/Quivers/FourQuiver1"
+    priorities = c.plan["gear"]["off1"]["stats"]
+    assert "IncreasedAttackSpeed" in priorities
+    assert "DamageWithBowSkills" in priorities
+    assert "LightningDamage" in priorities
+    assert "PhysicalDamage" in priorities
+    assert c.plan["notes"] =~ "quiver"
+    assert c.plan["notes"] =~ "bow"
+    refute c.equipment.copies["main1"]
+    assert {:ok, _} = CharacterPlan.encounter(s, c, %{})
+
+    {:ok, d} = Draft.change(s, d, {:rule, {:exclude, c.equipment.ids["off1"]}})
+    assert {:ok, %{choices: [_ | _] = choices}} = initial_search(s, d)
+    assert Enum.all?(choices, &(&1.equipment.ids["off1"] != c.equipment.ids["off1"]))
+  end
+
+  test "an unfinished copy leaves an independent bare quiver target available", %{scope: s} do
+    base = "base:Metadata/Items/Quivers/FourQuiver1"
+    blank = Yap.ExploreFixtures.item(base, %{"life" => 80})
+    {:ok, _} = Yap.Explore.change(s, Yap.ExploreFixtures.workspace(s), {:spare, nil, blank, "off1", :current, "1"})
+    d = start(s, "Ranger1", "ranged", ~w(SkillGemLightningArrow), ["unique:214"])
+
+    {:ok, d} =
+      Draft.change(
+        s,
+        %{d | weapon: "bow", use_owned: true},
+        {:rule, {:exclude, "base:Metadata/Items/Quivers/FourQuiver2"}}
+      )
+
+    assert {:ok, result} = initial_search(s, d)
+    assert c = Enum.find(result.choices, &("unique:214" in EquipmentPlans.ids(&1.direction)))
+    assert c.equipment.ids["off1"] == base
+    refute c.equipment.copies["off1"]
+  end
+
+  test "a required quiver pins its base without certifying a player's unfinished copy", %{scope: s} do
+    for {base, level} <- [{"FourQuiver2", 8}, {"FourQuiver8", 51}] do
+      id = "base:Metadata/Items/Quivers/" <> base
+      d = start(s, "Ranger1", "ranged", ~w(SkillGemLightningArrow), ["unique:214", id])
+      d = %{d | weapon: "bow"}
+      assert {:ok, result} = initial_search(s, d)
+      assert c = Enum.find(result.choices, &("unique:214" in EquipmentPlans.ids(&1.direction)))
+      assert c.equipment.ids["off1"] == id
+      refute c.equipment.copies["off1"]
+
+      if level == 51 do
+        assert {:ok, uncovered} = initial_search(s, %{d | level: 49})
+        refute Enum.any?(uncovered.choices, &(&1.equipment.ids["off1"] == id))
+      end
+    end
+  end
+
+  test "a quiver's measured or guaranteed damage complements the expected physical bow hit", %{scope: s} do
+    d = start(s, "Ranger1", "ranged", ~w(SkillGemLightningArrow), [])
+    {:ok, ctx} = Draft.load(s, d)
+    base = "base:Metadata/Items/Quivers/FourQuiver2"
+
+    raw =
+      Map.put(Yap.ExploreFixtures.item(base), "damage", %{"fire" => %{"min" => 4, "max" => 10}})
+      |> Map.put("required_level", 8)
+
+    ctx = Map.put(ctx, :inventory, %{items: %{"quiver" => raw}})
+
+    for copies <- [%{}, %{"off1" => "quiver"}] do
+      equipment = %{ids: %{"main1" => "unique:214", "off1" => base}, copies: copies}
+      assert ~w(physical fire) == Yap.Explore.CharacterPlan.Loadout.weapon_damage(ctx, equipment, "1")
+    end
+  end
+
+  test "owned bow and quiver copies reopen together, leaving hypothetical targets out of the stash", %{scope: s} do
+    bow =
+      Yap.ExploreFixtures.item("unique:214", %{"quiver_effect" => 200})
+      |> Map.put("damage", %{"physical" => %{"min" => 6, "max" => 9}})
+
+    quiver =
+      Yap.ExploreFixtures.item("base:Metadata/Items/Quivers/FourQuiver3", %{"life" => 20})
+      |> Map.put("required_level", 16)
+
+    ws = Yap.ExploreFixtures.workspace(s)
+    {:ok, ws} = Yap.Explore.change(s, ws, {:spare, nil, bow, "main1", :current, "1"})
+    {:ok, _} = Yap.Explore.change(s, ws, {:spare, nil, quiver, "off1", :current, "1"})
+
+    d = start(s, "Ranger1", "ranged", ~w(SkillGemLightningArrow), ["unique:214"])
+    d = %{d | weapon: "bow", use_owned: true}
+    assert {:ok, %{choices: choices}} = initial_search(s, d)
+    assert c = Enum.find(choices, &("unique:214" in EquipmentPlans.ids(&1.direction)))
+    assert c.equipment.ids["off1"] == quiver["item"]
+    assert {:ok, id} = CharacterPlan.save(s, d, c, "Quiver planning")
+    assert {:ok, opened} = Yap.Explore.open(s, id)
+    assert Map.take(opened.slots, ~w(main1 off1)) == c.equipment.copies
+    assert {:ok, input} = Yap.Calculations.prepare_saved(opened, :current, "1")
+    actual = Yap.Calculations.evaluate(input)
+    assert actual.totals.quiver_effect >= 200
+    assert [%{value: life} | _] = Enum.filter(actual.metrics.life.sources, &(&1.source[:key] == "off1"))
+    assert life == div(20 * (100 + actual.totals.quiver_effect), 100)
+  end
+
+  test "a poison attack can deliberately trade Life and defences for extra chaos", %{scope: s} do
+    d = start(s, "Shadow1", "melee", ~w(SkillGemViperStrike), ["unique:169"])
+    d = %{d | damage: "poison", weapon: "dagger"}
+    c = fitted(s, d, &("unique:169" in EquipmentPlans.ids(&1.direction)))
+    assert c.plan["notes"] =~ "20% reduced maximum Life"
+    assert c.plan["notes"] =~ "30% reduced Global Armour, Evasion and Energy Shield"
+    assert "unique:169" in c.equipment.drops
+    assert :ok == EquipmentPlans.permitted(c.direction, %{})
+    assert {:error, :equipment} == EquipmentPlans.permitted(c.direction, %{only_fire: 1})
+  end
+
+  test "a Ballista plan can pay to place two totems and must respect an explicit Spirit cap", %{scope: s} do
+    d = start(s, "Mercenary1", "totems", ~w(SkillGemArtilleryBallista), ["unique:476"])
+    d = %{d | weapon: "crossbow", spirit: 120, scenario: :boss}
+    c = fitted(s, d, &("unique:476" in EquipmentPlans.ids(&1.direction)))
+    assert c.plan["notes"] =~ "Spirit"
+    assert Enum.any?(c.encounter.results, &(&1.key == :ballistas and &1.facts.placed >= 2))
+
+    for n <- [0, 37] do
+      assert {:ok, result} = initial_search(s, %{d | spirit: n})
+      refute Enum.any?(result.choices, &("unique:476" in Map.values(&1.equipment.ids)))
+    end
+  end
+
+  test "an alternative bow keeps an eligible owned quiver when the magnifying bow is excluded", %{scope: s} do
+    quiver =
+      Yap.ExploreFixtures.item("base:Metadata/Items/Quivers/FourQuiver3", %{"life" => 20})
+      |> Map.put("required_level", 16)
+
+    ws = Yap.ExploreFixtures.workspace(s)
+    {:ok, _} = Yap.Explore.change(s, ws, {:spare, nil, quiver, "off1", :current, "1"})
+
+    d = start(s, "Ranger1", "ranged", ~w(SkillGemLightningArrow), [])
+    {:ok, d} = Draft.change(s, %{d | weapon: "bow", use_owned: true}, {:rule, {:exclude, "unique:214"}})
+    assert {:ok, %{choices: [c | _] = choices}} = initial_search(s, d)
+    assert c.equipment.ids["off1"] == quiver["item"]
+    assert c.equipment.copies["off1"]
+    refute Enum.any?(choices, &("unique:214" in Map.values(&1.equipment.ids)))
+
+    {:ok, d} = Draft.change(s, d, {:rule, {:exclude, quiver["item"]}})
+    assert {:ok, %{choices: [_ | _] = alternatives}} = initial_search(s, d)
+    refute Enum.any?(alternatives, &(quiver["item"] in Map.values(&1.equipment.ids)))
+  end
+
+  test "an eligible copy with stronger measured modifiers beats a blank or weaker roll in either order" do
+    for {branch, style, weapon, skill, target, slot, stat, low, high} <- [
+          {"Mercenary1", "totems", "crossbow", "SkillGemArtilleryBallista", "unique:476", "main1", "totem_life", 25,
+           50},
+          {"Shadow1", "melee", "dagger", "SkillGemViperStrike", "unique:169", "ring1", "extra_chaos", 30, 40},
+          {"Ranger1", "ranged", "bow", "SkillGemLightningArrow", "unique:214", "main1", "quiver_effect", 150, 250}
+        ],
+        order <- [
+          [{50, %{}}, {55, %{stat => low}}, {60, %{stat => high}}],
+          [{50, %{stat => high}}, {55, %{stat => low}}, {60, %{}}]
+        ] do
+      s = user_scope_fixture()
+
+      Enum.reduce(order, Yap.ExploreFixtures.workspace(s), fn {level, rolls}, ws ->
+        raw = Map.put(Yap.ExploreFixtures.item(target, rolls), "required_level", level)
+        {:ok, next} = Yap.Explore.change(s, ws, {:spare, nil, raw, slot, :current, "1"})
+        next
+      end)
+
+      d = start(s, branch, style, [skill], [target])
+      d = %{d | weapon: weapon, spirit: 180, use_owned: true, scenario: :boss}
+      assert {:ok, result} = initial_search(s, d)
+      assert choice = Enum.find(result.choices, &(target in Map.values(&1.equipment.ids))), inspect(result.issues)
+      assert {:ok, id} = CharacterPlan.save(s, d, choice, "Pick the stronger copy")
+      assert {:ok, reopened} = Yap.Explore.open(s, id)
+
+      assert copy =
+               Enum.find_value(reopened.slots, fn {_, key} ->
+                 if reopened.items[key]["item"] == target, do: reopened.items[key]
+               end)
+
+      assert copy["rolls"][stat] == high
+    end
+  end
+
+  test "a Ballista build keeps affordable Spirit buffs and prices placements separately", %{scope: s} do
+    d = start(s, "Mercenary1", "totems", ~w(SkillGemArtilleryBallista), ["unique:476"])
+    d = %{d | weapon: "crossbow", spirit: 180, scenario: :boss}
+
+    for {spirit, buff} <- [{180, true}, {76, false}] do
+      d = %{d | spirit: spirit}
+      c = fitted(s, d, &("unique:476" in EquipmentPlans.ids(&1.direction)))
+      assert Enum.any?(c.plan["skills"], &(&1["id"] == "SkillGemTimeOfNeed")) == buff
+      assert c.reservation.unknown == []
+      result = Enum.find(c.encounter.results, &(&1.key == :ballistas))
+      assert result.facts.placed >= 2
+      assert result.facts.spent + result.facts.reserved <= spirit
+      label = YapWeb.CharacterLive.Options.reservation(c.reservation, c.encounter)
+      assert label =~ "#{result.facts.reserved} Spirit"
+
+      if buff do
+        assert label =~ "#{result.facts.spent} Spirit for other skills"
+      end
+
+      refute label =~ "Check Spirit"
+    end
+  end
+
+  test "an elemental quiver does not disprove the physical source on an unmeasured alternative bow", %{scope: s} do
+    d =
+      start(s, "Ranger1", "ranged", ~w(SkillGemLightningArrow), [
+        "unique:344",
+        "base:Metadata/Items/Quivers/FourQuiver2"
+      ])
+
+    d = %{d | weapon: "bow"}
+    c = fitted(s, d, &("unique:344" in EquipmentPlans.ids(&1.direction)))
+    assert c.equipment.ids["main1"] == "unique:344"
+    assert c.equipment.ids["off1"] == "base:Metadata/Items/Quivers/FourQuiver2"
+  end
+
+  test "a stashed quiver with a verified attack bonus wins over a blank base and a weaker roll", %{scope: s} do
+    bow =
+      Yap.ExploreFixtures.item("unique:214", %{"quiver_effect" => 200})
+      |> Map.put("damage", %{"physical" => %{"min" => 6, "max" => 9}})
+
+    blank = Map.put(Yap.ExploreFixtures.item("base:Metadata/Items/Quivers/FourQuiver1"), "required_level", 1)
+    primed = "base:Metadata/Items/Quivers/FourQuiver8"
+    ws = Yap.ExploreFixtures.workspace(s)
+    {:ok, ws} = Yap.Explore.change(s, ws, {:spare, nil, bow, "main1", :current, "1"})
+
+    for quiver <- [
+          blank,
+          Map.put(Yap.ExploreFixtures.item(primed, %{"attack_speed" => 7}), "required_level", 51),
+          Map.put(Yap.ExploreFixtures.item(primed, %{"attack_speed" => 10}), "required_level", 55)
+        ],
+        reduce: ws do
+      current ->
+        {:ok, updated} = Yap.Explore.change(s, current, {:spare, nil, quiver, "off1", :current, "1"})
+        updated
+    end
+
+    # No required item, socket or goal. The bow is an option because the player owns it.
+    d = start(s, "Ranger1", "ranged", [], [])
+    d = %{d | weapon: "bow", use_owned: true}
+    assert {:ok, %{choices: [c | _]}} = initial_search(s, d)
+    assert c.equipment.ids["main1"] == "unique:214"
+    assert c.equipment.ids["off1"] == primed
+    assert {:ok, id} = CharacterPlan.save(s, d, c, "Quiver choices")
+    assert {:ok, opened} = Yap.Explore.open(s, id)
+    assert opened.items[opened.slots["off1"]]["rolls"]["attack_speed"] == 10
+  end
+
+  test "Cannons, Ready! names the paid projectile in both the encounter and saved guide", %{scope: s} do
+    skills = ~w(SkillGemRipwireBallista SkillGemPlasmaBlast SkillGemRapidShot)
+    d = start(s, "Mercenary1", "totems", skills, [])
+    d = %{d | weapon: "crossbow", support_limit: 1, pins: %{"37523" => true}, spirit: 152, scenario: :boss}
+
+    for {mana, expected} <- [{100, "Rapid Shot"}, {1000, "Plasma Blast"}] do
+      draft = %{d | mana: mana}
+      assert {:ok, result} = initial_search(s, draft)
+      assert choice = Enum.find(result.choices, &("unique:476" in EquipmentPlans.ids(&1.direction)))
+      placement = Enum.find(choice.encounter.results, &(&1.key == :ballistas))
+      assert placement.facts.directed_by == expected
+      assert {:ok, id} = CharacterPlan.save(s, draft, choice, "Affordable projectile")
+      assert Yap.Builds.load(s, id)["notes"] =~ "Use #{expected} after placing the totem"
+    end
+  end
+
+  test "fully measured quivers come before extra damage types on an incomplete copy", %{scope: s} do
+    alias Yap.Explore.CharacterPlan.{Directions, Loadout}
+    d = start(s, "Ranger1", "ranged", ~w(SkillGemLightningArrow), ["unique:214"])
+    ctx = catalogue(s, %{d | weapon: "bow"})
+    dir = Enum.find(Directions.candidates(ctx), &("unique:214" in EquipmentPlans.ids(&1)))
+    assert {:ok, setup} = Directions.setup(ctx, dir)
+    broadhead = "base:Metadata/Items/Quivers/FourQuiver1"
+    fire = "base:Metadata/Items/Quivers/FourQuiver2"
+    unfinished = %{"cold" => %{"min" => 1, "max" => 2}, "lightning" => %{"min" => 1, "max" => 2}}
+
+    for {id, type} <- [{broadhead, "physical"}, {fire, "fire"}] do
+      ready = %{type => %{"min" => 10, "max" => 20}}
+
+      copies = [
+        {"draft", %{"item" => broadhead, "required_level" => 1, "damage" => unfinished, "rolls" => %{}}},
+        {"ready", %{"item" => id, "required_level" => 8, "damage" => ready, "rolls" => %{"attack_speed" => 8}}}
+      ]
+
+      owned = Enum.group_by(copies, fn {_, raw} -> raw["item"] end)
+      check = Map.merge(ctx, %{inventory: %{items: Map.new(copies)}, owned: owned})
+      assert {:ok, [first | _] = choices} = Loadout.options(check, setup)
+      assert first.copies["off1"] == "ready"
+      assert Enum.any?(choices, &(&1.copies["off1"] == "draft"))
+    end
+  end
+
+  test "a stronger quiver survives the search limit even with many mixed weak damage ranges", %{scope: s} do
+    alias Yap.Explore.CharacterPlan.{Directions, Loadout}
+    d = start(s, "Ranger1", "ranged", ~w(SkillGemLightningArrow), ["unique:214"])
+    ctx = catalogue(s, %{d | weapon: "bow"})
+    dir = Enum.find(Directions.candidates(ctx), &("unique:214" in EquipmentPlans.ids(&1)))
+    assert {:ok, setup} = Directions.setup(ctx, dir)
+    id = "base:Metadata/Items/Quivers/FourQuiver3"
+    base = %{"item" => id, "required_level" => 16, "rolls" => %{"attack_speed" => 8}}
+
+    weak =
+      for a <- ~w(physical fire cold lightning chaos), b <- ~w(physical fire cold lightning chaos), a < b do
+        ranges = Map.new([a, b], &{&1, %{"min" => 1, "max" => 3}})
+        {a <> b, Map.put(base, "damage", ranges)}
+      end
+
+    strong = Map.put(base, "damage", %{"physical" => %{"min" => 19, "max" => 32}})
+    copies = [{"strong", strong} | weak]
+    ctx = Map.merge(ctx, %{inventory: %{items: Map.new(copies)}, owned: %{id => copies}})
+    assert {:ok, [first | _]} = Loadout.options(ctx, setup)
+    assert first.copies["off1"] == "strong"
+
+    primed = "base:Metadata/Items/Quivers/FourQuiver8"
+    broadhead = "base:Metadata/Items/Quivers/FourQuiver1"
+
+    competing = [
+      {"weak", %{base | "item" => broadhead} |> Map.put("damage", %{"physical" => %{"min" => 1, "max" => 3}})},
+      {"strong", %{strong | "item" => primed, "rolls" => %{"attack_speed" => 16}, "required_level" => 51}}
+    ]
+
+    ctx = %{
+      ctx
+      | inventory: %{items: Map.new(competing)},
+        owned: Enum.group_by(competing, fn {_, raw} -> raw["item"] end)
+    }
+
+    assert {:ok, [best | _]} = Loadout.options(ctx, setup)
+    assert best.copies["off1"] == "strong"
+  end
+
+  test "a pinned Cannons, Ready! can find a payable projectile after an incompatible ranged action", %{scope: s} do
+    for {skill, mana} <- [
+          {"SkillGemExplosiveGrenade", 1000},
+          {"SkillGemHailstormRounds", 1000},
+          {"SkillGemPlasmaBlast", 100}
+        ] do
+      d = start(s, "Mercenary1", "totems", ["SkillGemRipwireBallista", skill], ["unique:476"])
+
+      d = %{
+        d
+        | weapon: "crossbow",
+          support_limit: 1,
+          mana: mana,
+          pins: %{"37523" => true},
+          spirit: 152,
+          scenario: :boss
+      }
+
+      assert {:ok, result} = initial_search(s, d)
+      assert [choice | _] = result.choices
+      assert Enum.any?(choice.plan["skills"], &(&1["id"] == skill))
+      assert Enum.any?(choice.plan["skills"], &(&1["id"] == "SkillGemPermafrostBolts"))
+      assert Enum.any?(choice.encounter.results, &(&1.facts[:directed_by] == "Permafrost Bolts"))
+      assert {:ok, id} = CharacterPlan.save(s, d, choice, "A payable projectile")
+      assert Yap.Builds.load(s, id)["notes"] =~ "Use Permafrost Bolts after placing the totem"
+    end
+  end
+
+  test "an Arbalest does not promise a Dark Effigy rotation without Spirit", %{scope: s} do
+    d = start(s, "Mercenary1", "totems", ~w(SkillGemDarkEffigy SkillGemEssenceDrain), ["unique:476"])
+    d = %{d | weapon: "crossbow", scenario: :boss}
+
+    for spirit <- [0, 37] do
+      assert {:ok, result} = initial_search(s, %{d | spirit: spirit})
+      assert result.choices == []
+    end
+
+    assert {:ok, %{choices: [_ | _]}} = initial_search(s, %{d | spirit: 90})
+  end
+
+  test "a Ballista with a captured beast only asks for Spirit still unaccounted for", %{scope: s} do
+    d = start(s, "Mercenary1", "totems", ~w(SkillGemArtilleryBallista SkillGemTameBeast), ["unique:476"])
+    d = %{d | weapon: "crossbow", spirit: 250, beast_spirit: 30, scenario: :boss}
+    c = fitted(s, d, &("unique:476" in EquipmentPlans.ids(&1.direction)))
+    description = YapWeb.CharacterLive.Options.reservation(c.reservation, c.encounter)
+    assert description =~ "76 Spirit for Siege Ballista"
+    refute description =~ "Check Spirit for Tame Beast"
+  end
+
+  test "Cannons, Ready! requires a payable player shot for Dark Effigy too", %{scope: s} do
+    d =
+      start(s, "Mercenary1", "totems", ~w(SkillGemDarkEffigy SkillGemEssenceDrain SkillGemPlasmaBlast), ["unique:476"])
+
+    d = %{d | weapon: "crossbow", support_limit: 1, mana: 100, pins: %{"37523" => true}, spirit: 152, scenario: :boss}
+    assert {:ok, result} = initial_search(s, d)
+    assert [choice | _] = result.choices
+    assert Enum.any?(choice.plan["skills"], &(&1["id"] == "SkillGemPermafrostBolts"))
+    assert choice.plan["notes"] =~ "Use Permafrost Bolts after placing the totem"
+  end
+
+  test "a Squire with a separate weapon keeps its socket during a Ballista check", %{scope: s} do
+    d = start(s, "Duelist2", "totems", ["SkillGemArtilleryBallista"], ["unique:476"])
+    {:ok, d} = Draft.change(s, d, {:settings, %{"squire_skill" => "SkillGemRollingSlam", "weapon" => "crossbow"}})
+    d = %{d | spirit: 250}
+    assert {:ok, result} = initial_search(s, d)
+    assert [choice | _] = result.choices
+    assert choice.squire.name == "Rolling Slam"
+    assert Enum.any?(choice.encounter.results, &(&1.facts[:placed] == 2))
+    assert {:ok, id} = CharacterPlan.save(s, d, choice, "A Squire with Ballistas")
+    assert {:ok, reopened} = Yap.Explore.open(s, id)
+    assert reopened.squire_skill == "SkillGemRollingSlam"
+  end
+
+  test "utility follows the fitted chaos gain without assuming a roll on the target" do
+    for {roll, curse} <- [{%{}, "SkillGemElementalWeakness"}, {%{"extra_chaos" => 30}, "SkillGemDespair"}] do
+      scope = user_scope_fixture()
+      ws = Yap.ExploreFixtures.workspace(scope)
+      copy = Yap.ExploreFixtures.item("unique:169", roll)
+      assert {:ok, _} = Yap.Explore.change(scope, ws, {:spare, nil, copy, "ring1", :current, "1"})
+
+      d = start(scope, "Ranger1", "ranged", ["SkillGemLightningArrow"], ["unique:169"])
+      d = %{d | weapon: "bow", use_owned: true, spirit: 0, scenario: :boss, support_limit: 1}
+      assert {:ok, result} = initial_search(scope, d)
+      assert choice = Enum.find(result.choices, &(&1.direction.skills == ["SkillGemLightningArrow"]))
+      assert choice.equipment.copies["ring1"]
+      assert Enum.any?(choice.plan["skills"], &(&1["id"] == curse)), "Expected #{curse} with #{inspect(roll)}"
+      assert {:ok, id} = CharacterPlan.save(scope, d, choice, "A fitted curse")
+      assert Enum.any?(Yap.Builds.load(scope, id)["skills"], &(&1["id"] == curse))
+    end
+  end
+
+  test "an elemental bow can target a verified chaos gain for Poisonburst Arrow", %{scope: scope} do
+    alias Yap.ExploreFixtures, as: Fixture
+    bow = "base:Metadata/Items/Weapons/TwoHandWeapons/Bows/FourBow1"
+    quiver = "base:Metadata/Items/Quivers/FourQuiver2"
+    fire = Fixture.item(bow) |> Map.put("damage", %{"fire" => %{"min" => 40, "max" => 50}})
+    {:ok, _} = Yap.Explore.change(scope, Fixture.workspace(scope), {:spare, nil, fire, "main1", :current, "1"})
+
+    d = start(scope, "Ranger1", "ranged", ~w(SkillGemPoisonBurstArrow), [bow, quiver, "unique:169"])
+    settings = %{d | weapon: "bow", use_owned: true, damage: "poison", scenario: :boss}
+    {:ok, d} = Draft.change(scope, settings, {:rule, {:exclude, "unique:97"}})
+    pick = fitted(scope, d, &("unique:169" in EquipmentPlans.ids(&1.direction)))
+    assert pick.equipment.copies["main1"]
+    assert pick.equipment.drops == ["unique:169"]
+    assert pick.plan["notes"] =~ "extra chaos to poison"
+    assert Enum.any?(pick.plan["skills"], &(&1["id"] == "SkillGemDespair"))
+    assert "SupportGemDeadlyPoisonTwo" in hd(pick.plan["skills"])["supports"]
+  end
 end

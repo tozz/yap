@@ -21,13 +21,25 @@ defmodule Yap.Calculations.Synergies.Checks do
     })
   end
 
-  def evaluate(recipe, situation, input, report, cost) do
-    skills =
-      Map.new(Enum.zip(input.skills, report.skills), fn {row, skill} ->
-        {Path.basename(row.id), linked_skill(input, row, skill)}
-      end)
+  def linked_skills(input, report) do
+    Map.new(Enum.zip(input.skills, report.skills), fn {row, skill} ->
+      {Path.basename(row.id), linked_skill(input, row, skill)}
+    end)
+  end
 
-    ctx = %{input: input, report: report, skills: skills, cost: cost, situation: situation, recipe: recipe}
+  def evaluate(recipe, situation, input, report, cost, totem_director \\ nil) do
+    skills = linked_skills(input, report)
+
+    ctx = %{
+      input: input,
+      report: report,
+      skills: skills,
+      cost: cost,
+      situation: situation,
+      recipe: recipe,
+      totem_director: totem_director
+    }
+
     effects = available(ctx)
 
     {steps, graph} =

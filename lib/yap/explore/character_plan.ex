@@ -161,8 +161,10 @@ defmodule Yap.Explore.CharacterPlan do
        when is_binary(owner) do
     inventory = Draft.preview_inventory(scope, draft)
 
-    if Draft.version(draft, inventory) == preview.inventory_version do
-      ws = Loadout.workspace(%{draft: draft, inventory: inventory}, preview.plan, preview.equipment)
+    with true <- Draft.version(draft, inventory) == preview.inventory_version,
+         {:ok, gear} <- Yap.Gear.fetch(draft.gear_revision) do
+      ctx = %{draft: draft, inventory: inventory, gear: Yap.Calculations.Mechanics.Release.for_items(gear)}
+      ws = Loadout.workspace(ctx, preview.plan, preview.equipment)
       ws = %{ws | squire_skill: preview.squire && preview.squire.attack}
       result = run.(ws)
 
@@ -172,7 +174,7 @@ defmodule Yap.Explore.CharacterPlan do
         result
       end
     else
-      {:error, :stale}
+      _ -> {:error, :stale}
     end
   end
 
@@ -282,7 +284,12 @@ defmodule Yap.Explore.CharacterPlan do
     owned =
       if ctx.draft.use_owned do
         inventory.items
-        |> Enum.filter(fn {_, item} -> (item["required_level"] || 0) <= ctx.draft.level end)
+        |> Enum.filter(fn {_, item} ->
+          # An unmeasured quiver can stay in the stash without taking
+          # the place of a separate, level-appropriate catalogue target.
+          missing = match?("base:Metadata/Items/Quivers/" <> _, item["item"]) and is_nil(item["required_level"])
+          not missing and is_nil(item[:excluded]["required_level"]) and (item["required_level"] || 0) <= ctx.draft.level
+        end)
         |> Enum.sort_by(fn {id, item} -> {item["required_level"] || 0, id} end)
         |> Enum.group_by(fn {_, item} -> item["item"] end)
       else
@@ -720,13 +727,15 @@ defmodule Yap.Explore.CharacterPlan do
          :ok <- Loadout.usable(ws, input, report),
          :ok <- Granted.verify(active, input, report),
          :ok <- main_spell(input, report.totals, ctx.draft),
-         cost = Links.cost(rows, ctx.gems, input),
-         {:ok, skill_warnings} <- Loadout.skill_constraints(ctx.gems, rows, report, cost),
-         :ok <- poison_weapon(input, report, rows),
+         linked = Links.cost(rows, ctx.gems, input, report.totals),
+         {:ok, skill_warnings} <- Loadout.skill_constraints(ctx.gems, rows, report, linked),
+         cost = Links.before_placement(linked, rows, ctx.gems, input),
+         :ok <- poison_weapon(input, report, rows, active.effects),
          :ok <- support_links(report.totals, rows),
          :ok <- Composition.check(ctx, active, cost, report.totals),
          :ok <- Resources.check_skills(input, report, rows, ctx.gems, active.grants),
-         :ok <- EquipmentPlans.verify(active, input, report, ctx.gems, ctx.draft.scenario),
+         {:ok, director} <- EquipmentPlans.verify(active, input, report, ctx.gems, ctx.draft),
+         active = Map.put(active, :totem_director, director),
          {:ok, additional} <- prove(active.additional, ctx.tree, input, report),
          {:ok, primary} <- Sequences.verify(ctx, active, input, report, cost),
          {:ok, sequence} <- Yap.Explore.CharacterPlan.Chains.combine(ctx, active, input, report, cost, primary),
@@ -763,7 +772,7 @@ defmodule Yap.Explore.CharacterPlan do
 
   # A poison opener can have a weapon target without known rolls. A
   # measured hand that cannot poison must give way to a different copy.
-  defp poison_weapon(%{skills: [first | _]} = input, report, [%{"id" => id} | _])
+  defp poison_weapon(%{skills: [first | _]} = input, report, [%{"id" => id} | _], effects)
        when id in ~w(SkillGemViperStrike SkillGemPoisonBurstArrow) do
     checked = Checks.linked_skill(input, first, hd(report.skills))
 
@@ -774,7 +783,10 @@ defmodule Yap.Explore.CharacterPlan do
           hands != [] and Enum.all?(hands, &(&1 == :ineligible))
 
         "SkillGemPoisonBurstArrow" ->
-          damage = SkillHit.fitted(input, first, checked.stats, report.totals)
+          # Only the presence check can use a planned gain. EquipmentPlans
+          # verifies the source and rejects incompatible links on this set.
+          possible = Map.merge(report.totals, Map.take(effects, [:planned_gain]))
+          damage = SkillHit.fitted(input, first, checked.stats, possible)
 
           not Enum.any?(damage, &(&1 in ["physical", "chaos"])) and
             not (damage != [] and report.totals[:all_hit_damage] == 1)
@@ -787,7 +799,7 @@ defmodule Yap.Explore.CharacterPlan do
     end
   end
 
-  defp poison_weapon(_, _, _), do: :ok
+  defp poison_weapon(_, _, _, _), do: :ok
 
   defp main_spell(%{skills: [first | _]} = input, totals, draft) do
     automatic = Directions.automatic?(draft) and Path.basename(first.id) not in draft.skills

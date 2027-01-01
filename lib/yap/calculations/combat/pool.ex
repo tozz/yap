@@ -7,13 +7,16 @@ defmodule Yap.Calculations.Combat.Pool do
 
   # Passive percentages add before rounding. Only a separate Life cost
   # from sockets uses the player's observed reservation.
-  def reserved(ctx, values) do
+  def reserved(ctx, values), do: reserved(ctx, values, ctx.report.ratings.life)
+
+  defp reserved(ctx, values, maximum) do
     percent = Context.stat(ctx, "life_reserved_by_stat_only_for_midnight_bargain_and_infernalist_%")
     skills = if ctx.cost.life == [], do: 0, else: Map.get(values, :reserved, 0)
-    div(ctx.report.ratings.life * percent + 99, 100) + skills
+    div(maximum * percent + 99, 100) + skills
   end
 
-  def available_life(ctx), do: ctx.report.ratings.life - reserved(ctx, %{})
+  def available_life(ctx), do: available_life(ctx, %{}, ctx.report.ratings.life)
+  def available_life(ctx, values, maximum), do: maximum - reserved(ctx, values, maximum)
 
   def new(ctx, values) do
     ratings = ctx.report.ratings

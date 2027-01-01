@@ -79,7 +79,8 @@ defmodule Yap.Calculations.Character do
 
     direct =
       for {slot, gap} <- Enum.sort(report.coverage.items),
-          {field, label} <- Enum.zip(gap.unknown, gap.missing ++ gap.ratings),
+          {field, label} <-
+            Map.get_lazy(gap, :measurements, fn -> Enum.zip(gap.unknown, gap.missing ++ gap.ratings) end),
           field in fields or {slot, field} in fields,
           do: {slot, label}
 

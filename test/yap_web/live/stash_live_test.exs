@@ -520,4 +520,43 @@ defmodule YapWeb.StashLiveTest do
     assert has_element?(hidden, "#stash-details", "Set no longer available")
     assert has_element?(hidden, "#remove-item", "Unequip everywhere")
   end
+
+  test "the quiver editor records attack ranges separately from weapon properties", %{conn: conn, scope: scope} do
+    {:ok, view, _} = live(log_in_user(conn, scope.user), ~p"/stash")
+    {:ok, %{stash: stash, catalogues: [first | _]}} = Stash.open(scope)
+
+    copy = """
+    Item Class: Quivers
+    Rarity: Rare
+    Fletching
+    Broadhead Quiver
+    --------
+    Requires: Level 22
+    --------
+    Adds 1 to 3 Physical Damage to Attacks (implicit)
+    Adds 9(8-10) to 17(15-18) Physical Damage to Attacks
+    Adds 2 to 7 Fire Damage to Attacks
+    Adds 12 to 22 Cold Damage to Attacks while moving
+    +20 to Dexterity
+    """
+
+    render_hook(view, "paste-item", %{equipment: %{text: copy}, stash: stash.id, gear: first.revision})
+    assert has_element?(view, "#owned-item .damage", "Added attack damage")
+    refute has_element?(view, "#selected-item", "Attribute requirements unverified")
+    refute has_element?(view, "#weapon-paste")
+    assert has_element?(view, "#damage-physical-min[value='10']")
+    assert has_element?(view, "#damage-physical-max[value='20']")
+    assert has_element?(view, "#damage-fire-max[value='7']")
+    refute has_element?(view, "#damage-cold-max[value='22']")
+    view |> form("#owned-item", equipment: %{damage: %{physical: %{min: "1", max: "2"}}}) |> render_submit()
+    assert has_element?(view, "#equipment-error", "1–3 physical")
+    assert has_element?(view, "#damage-physical-max[value='2']")
+    view |> form("#owned-item", equipment: %{damage: %{physical: %{min: "11", max: "23"}}}) |> render_submit()
+    assert has_element?(view, "#stash-items .values", "11–23 physical")
+    refute has_element?(view, "#stash-details", "Attribute requirements unverified")
+    assert {:ok, %{rows: [row]}} = Stash.open(scope)
+    assert row.data["damage"]["fire"] == %{"min" => 2, "max" => 7}
+    refute row.data["damage"]["cold"]
+    assert row.data["required_level"] == 22
+  end
 end

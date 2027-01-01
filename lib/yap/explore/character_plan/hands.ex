@@ -5,7 +5,7 @@ defmodule Yap.Explore.CharacterPlan.Hands do
   """
   alias Yap.Calculations.{Equipment, Requirements}
   alias Yap.Calculations.Interactions.Darkness
-  alias Yap.Calculations.Mechanics.Release
+  alias Yap.Calculations.Mechanics.{Quivers, Release}
   alias Yap.Calculations.Synergies.{Evidence, Hit}
   alias Yap.Explore.CharacterPlan.{Draft, Style}
   alias Yap.Explore.SkillConditions
@@ -143,6 +143,13 @@ defmodule Yap.Explore.CharacterPlan.Hands do
 
   defp complete_offhand(slots, ctx, weapons) do
     cond do
+      ctx.picker.items[slots["main1"]].class == "Bow" ->
+        # A player can keep the same quiver when comparing bows. Only
+        # require it when the bow's effect depends on a recipient.
+        required = scaled_quiver?(slots, ctx)
+        pairs = for id <- quivers(ctx, required), do: Map.put(slots, "off1", id)
+        if required, do: pairs, else: pairs ++ [slots]
+
       weapons.companion and fits?(slots, ctx, weapons) ->
         sceptres = Enum.filter(weapons.offhand, &(ctx.picker.items[&1].class == "Sceptre"))
         Enum.map(sceptres, &Map.put(slots, "off1", &1)) ++ [slots]
@@ -152,6 +159,50 @@ defmodule Yap.Explore.CharacterPlan.Hands do
 
       true ->
         Enum.map(weapons.offhand, &Map.put(slots, "off1", &1))
+    end
+  end
+
+  defp scaled_quiver?(%{"main1" => "unique:" <> _ = id}, ctx) do
+    match?({:ok, %{planning: %{role: :quiver_bonuses}}}, Equipment.describe(ctx.gear, id))
+  end
+
+  defp scaled_quiver?(_, _), do: false
+
+  defp quivers(ctx, required) do
+    excluded = ctx.draft.availability.excluded
+
+    owned =
+      for {"base:Metadata/Items/Quivers/" <> _ = id, copies} <- ctx.owned,
+          id not in excluded,
+          {:ok, %{quiver: %{}} = description} <- [Equipment.describe(ctx.gear, id)],
+          copies != [] do
+        best =
+          copies
+          |> Enum.map(fn {_, raw} ->
+            damage = Enum.sum_by(raw["damage"] || %{}, fn {_, range} -> range["min"] + range["max"] end)
+
+            {Quivers.preference(description, raw), damage, raw["rolls"]["attack_speed"] || 0,
+             raw["rolls"]["bow_skill_damage"] || 0}
+          end)
+          |> Enum.max()
+
+        {best, id}
+      end
+      |> Enum.sort_by(&elem(&1, 1))
+      |> Enum.sort_by(&elem(&1, 0), :desc)
+      |> Enum.map(&elem(&1, 1))
+
+    if required do
+      targets =
+        for {level, id} <- Enum.sort(Quivers.targets(ctx.gear)),
+            level <= ctx.draft.level,
+            id not in excluded,
+            not is_map_key(ctx.owned, id),
+            do: id
+
+      owned ++ targets
+    else
+      owned
     end
   end
 

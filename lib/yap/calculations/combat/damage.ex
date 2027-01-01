@@ -8,7 +8,7 @@ defmodule Yap.Calculations.Combat.Damage do
   alias Yap.Calculations.Combat.{ArmourBreak, Blades, VirulentBurst}
   alias Yap.Calculations.Chains.Validation
   alias Yap.Calculations.Interactions.Context
-  alias Yap.Calculations.Mechanics.{Conversion, Projectiles, SupportStats}
+  alias Yap.Calculations.Mechanics.{Conversion, Projectiles, Quivers, SupportStats}
 
   @elements ~w(fire cold lightning)
   @types %{
@@ -33,12 +33,31 @@ defmodule Yap.Calculations.Combat.Damage do
 
   def extra_conversion?(ctx), do: Enum.any?(@unpriced, &Context.has?(ctx, &1))
 
-  def missing_rolls?(%{row: %{main: %{"id" => "ViperStrikePlayer"}}, ctx: ctx}) do
+  # An observed hit already includes local and global gains. An
+  # independently priced blade or an uncertain off hand can still
+  # change the replay.
+  def missing_rolls?(attack, damage, output) do
+    lead = if damage.model == :observed, do: missing_hands?(attack), else: missing_rolls?(attack)
+
+    lead or
+      (output.blade_contacts > 0 and damage.blades[:from_weapon] == true and
+         missing_rolls?(%{attack | row: attack.ctx.skills["BladeVortexPlayer"]}))
+  end
+
+  def missing_rolls?(%{row: %{} = row, ctx: ctx} = attack) do
+    (ctx.report.metrics[:extra_chaos][:status] in [:unknown, :partial] and
+       not Context.has?(ctx, :only_fire) and row.checked.stats["base_deal_no_chaos_damage"] != 1) or
+      (row.main["id"] in @arrows and Quivers.uncertain?(ctx)) or missing_hands?(attack)
+  end
+
+  def missing_rolls?(_), do: false
+
+  defp missing_hands?(%{row: %{main: %{"id" => "ViperStrikePlayer"}}, ctx: ctx}) do
     fields = ctx.report.viper[:missing_inputs] || []
     Enum.any?(fields, &(&1 in [:hands, :duration, :limit]))
   end
 
-  def missing_rolls?(%{row: %{main: main}, ctx: ctx}) do
+  defp missing_hands?(%{row: %{main: main}, ctx: ctx}) do
     set = ctx.input.weapon_set
     off = "off" <> set
 
@@ -48,8 +67,6 @@ defmodule Yap.Calculations.Combat.Damage do
          ctx.report.coverage.items[off][:unknown_requirements] == true) and
       Requirements.dual_wielding?(ctx.input.equipment.items, set)
   end
-
-  def missing_rolls?(_), do: false
 
   defp separate?(effect), do: Context.constant?(effect, "display_skill_hits_with_both_weapons_when_dual_wielding", 1)
 
@@ -64,8 +81,10 @@ defmodule Yap.Calculations.Combat.Damage do
     %{stats: Enum.reduce(effects, %{}, &Map.merge/2), complete: length(effects) == length(checked.links)}
   end
 
-  defp weapon_effect(id, effect, _) when id in ~w(SupportBrutalityPlayer SupportBrutalityPlayerTwo SupportHeftPlayer) do
-    if stats = Report.verified_support(effect), do: Map.take(stats, [:extra_physical, :elemental, :max_phys])
+  defp weapon_effect(id, effect, _)
+       when id in ~w(SupportBrutalityPlayer SupportBrutalityPlayerTwo SupportHeftPlayer SupportEmbitterPlayer) do
+    if stats = Report.verified_support(effect),
+      do: Map.take(stats, [:extra_physical, :elemental, :max_phys, :gain_as_cold])
   end
 
   defp weapon_effect(_, _, parts) do
@@ -121,7 +140,7 @@ defmodule Yap.Calculations.Combat.Damage do
             hit
           end
 
-        %{blades | hit: amount}
+        Map.merge(blades, %{hit: amount, from_weapon: true})
 
       other ->
         other
@@ -231,7 +250,8 @@ defmodule Yap.Calculations.Combat.Damage do
       Enum.any?(hands, &(is_nil(&1) or not Requirements.verifiable?(&1) or &1.damage == %{})) ->
         unknown("Enter displayed weapon ranges in Equipment or try an observed hit here.")
 
-      extra_conversion?(ctx) or stats["all_damage_gained_as_cold_instead"] == 1 ->
+      extra_conversion?(ctx) or
+          (stats["all_damage_gained_as_cold_instead"] == 1 and weapon_links(row).stats[:gain_as_cold] != 1) ->
         unknown("Use an observed hit for this additional damage conversion.")
 
       true ->
@@ -239,7 +259,9 @@ defmodule Yap.Calculations.Combat.Damage do
 
         direct =
           Enum.sum_by(hands, fn hand ->
-            WeaponDamage.attack_base(hand.damage, ctx.totals, converted, links)
+            hand
+            |> Quivers.attack(off, ctx.totals)
+            |> WeaponDamage.attack_base(ctx.totals, converted, links)
             |> reduce_elements(links)
             |> scale(ctx, row, values, dual, level)
             |> mitigate(ctx, values)
@@ -263,7 +285,14 @@ defmodule Yap.Calculations.Combat.Damage do
   defp scale(amounts, ctx, row, values, dual, level) do
     orbit = row.main["id"] == "BladeVortexPlayer"
     knife = orbit or row.main["id"] in @blades
-    weapon = if knife, do: [:dagger_damage, :one_handed_damage, :one_handed_melee_damage], else: []
+
+    weapon =
+      cond do
+        knife -> [:dagger_damage, :one_handed_damage, :one_handed_melee_damage]
+        row.main["id"] in @arrows -> [:bow_skill_damage]
+        true -> []
+      end
+
     dual = if dual, do: [:dual_attack_damage], else: []
     type = if orbit, do: [:area_damage, :attack_area_damage], else: [:projectile_damage]
     scale_attack(amounts, ctx, row, values, level, type ++ weapon ++ dual)

@@ -63,11 +63,9 @@ defmodule Yap.Calculations.Mechanics.SkillHit do
         end
 
       for hand <- hands,
-          types = Hit.present(Hit.ranges(hand)),
+          types = Hit.present(Hit.attack_ranges(hand, off, totals)),
           flags = if(types == [], do: totals, else: Map.put(totals, :weapon_damage, types)),
           type <- damage(skill, flags),
-          stats["base_deal_no_chaos_damage"] != 1 or type != "chaos",
-          stats["deal_no_elemental_damage"] != 1 or type not in @elements,
           uniq: true,
           do: type
     else
@@ -93,16 +91,7 @@ defmodule Yap.Calculations.Mechanics.SkillHit do
 
   def damage({:spell, {tags, fields}, stats}, effects) do
     base = for key <- fields, type = @fields[key], do: type
-    flags = Map.delete(effects, :attack_as_chaos)
-
-    # Blackflame changes the spell itself. A fire-only restriction
-    # cannot recover a fire cast from the converted chaos damage.
-    if "Fire" in tags and effects[:fire_spell_chaos] == 1 and "fire" in base do
-      rest = final(List.delete(base, "fire"), stats, flags)
-      if Map.get(effects, :only_fire, 0) > 0, do: rest, else: Enum.uniq(["chaos" | rest])
-    else
-      final(base, stats, flags)
-    end
+    final(base, stats, Map.delete(effects, :attack_as_chaos), tags)
   end
 
   # An unmeasured ordinary weapon is a physical base target. The two
@@ -111,12 +100,12 @@ defmodule Yap.Calculations.Mechanics.SkillHit do
   defp weapon_base(%{skysliver: 1}), do: ["lightning"]
   defp weapon_base(_), do: ["physical"]
 
-  defp final(base, stats, effects) do
+  defp final(base, stats, effects, spell_tags \\ []) do
     base
-    |> Hit.converted_hit(effects, stats)
+    |> Hit.converted_hit(effects, stats, spell_tags)
     |> Enum.reject(fn type ->
       (type != "fire" and Map.get(effects, :only_fire, 0) > 0) or
-        (type in @elements and Map.get(effects, :no_elemental_damage, 0) > 0) or
+        (type in @elements and (Map.get(effects, :no_elemental_damage, 0) > 0 or stats["deal_no_elemental_damage"] == 1)) or
         (type == "chaos" and stats["base_deal_no_chaos_damage"] == 1)
     end)
   end

@@ -5,7 +5,7 @@ defmodule Yap.Calculations.Mechanics.Validation do
   two consecutive unreviewed releases cannot promote a changed mechanic.
   """
   alias Yap.Calculations.Ascendancy.{Effects, Variants}
-  alias Yap.Calculations.Mechanics.{Catalogue, Fingerprint, Inventory, Release}
+  alias Yap.Calculations.Mechanics.{Catalogue, Fingerprint, Inventory, Quivers, Release}
   alias Yap.Calculations.{Profiles, Rules}
   alias Yap.{GameData, Trees}
   alias Yap.Gear.Equipment
@@ -23,8 +23,10 @@ defmodule Yap.Calculations.Mechanics.Validation do
 
   # The item import runs before the other inputs are guaranteed to be
   # present. Check the profiles here, but issue no runtime permission.
-  def changed_profiles(%{revision: revision, patch: patch, bases: bases, uniques: uniques, mods: mods}) do
-    %{"uniques" => uniques, "bases" => bases, "mods" => mods, "patch" => patch, "revision" => revision}
+  def changed_profiles(%{revision: revision, patch: patch} = catalogue) do
+    catalogue
+    |> Map.take(~w(uniques bases mods unique_modifiers passives patch revision)a)
+    |> Map.new(fn {key, value} -> {Atom.to_string(key), value} end)
     |> stage(%{patch: patch, gear: revision})
     |> Profiles.pending()
   end
@@ -100,7 +102,7 @@ defmodule Yap.Calculations.Mechanics.Validation do
       # A unique granting a keystone inherits its mechanics even if the
       # item still has exactly the same line of text.
       held =
-        for {key, event} <- [{"32349", :oversized_weapons}, {"18684", :fire_only}],
+        for {key, event} <- [{"32349", :oversized_weapons}, {"18684", :fire_only}, {"45202", :ancestral_bond}],
             {:passive, key} in held or not is_map_key(records, {:passive, key}),
             {{:unique, _} = source, effects} <- knowledge.effects,
             Enum.any?(effects, &(event in &1.produces)),
@@ -233,14 +235,14 @@ defmodule Yap.Calculations.Mechanics.Validation do
   # an attack time. Use the same class mapping as the gear importer.
   defp weapon_inputs(gear) do
     for {id, base} <- gear["bases"],
-        Equipment.slot(Equipment.family(base["item_class"])) == "weapon" or
+        Equipment.slot(Equipment.family(base["item_class"])) == "weapon" or base["item_class"] == "Quiver" or
           "weapon" in (base["tags"] || []) or is_integer(base["properties"]["attack_time"]),
         into: %{} do
       fields =
         Map.take(base, ~w(item_class tags requirements drop_level properties implicits skills_granted grants_buff))
 
       mods = Map.take(gear["mods"] || %{}, base["implicits"] || [])
-      {id, {fields, mods}}
+      {id, {fields, mods, Quivers.affix_evidence(base, gear)}}
     end
   end
 
@@ -252,7 +254,7 @@ defmodule Yap.Calculations.Mechanics.Validation do
       nil ->
         tree = data("trees", tree_id) |> Trees.decode!()
         gems = read("gems", gem_id)
-        gear = read("gear", gear_id)
+        gear = read("gear", gear_id) |> Yap.Gear.ModifierGroups.attach()
         scaling = read("gems", gem_id <> "-scaling")
         pin = %{tree: tree_id, gems: gem_id, gear: gear_id, patch: gear["patch"], version: tree.version}
         %{records: records} = Catalogue.scan(pin, tree, gems["gems"], gear, scaling)

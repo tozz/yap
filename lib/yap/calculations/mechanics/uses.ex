@@ -86,7 +86,8 @@ defmodule Yap.Calculations.Mechanics.Uses do
   end
 
   def modifier(stat, amount, eligible) do
-    capabilities(true, eligible and Priorities.selectable?(stat, amount), false)
+    combat = stat in [:ancestral_bond, :totem_life, :additional_totems, :additional_ballistas, :quiver_effect]
+    capabilities(true, eligible and Priorities.selectable?(stat, amount), combat)
   end
 
   def capabilities(calculate, recommend, combat) do

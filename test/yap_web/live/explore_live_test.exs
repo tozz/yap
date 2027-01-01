@@ -158,6 +158,29 @@ defmodule YapWeb.ExploreLiveTest do
     assert has_element?(view, "#estimate-shield", "11")
   end
 
+  test "an unmeasured Ming's Heart leaves poison damage partial until its gain is entered", %{
+    conn: conn,
+    path: path,
+    scope: scope,
+    ws: ws
+  } do
+    {:ok, ws} = Explore.change(scope, ws, {:viper_level, 15})
+    {:ok, ws} = Explore.change(scope, ws, {:save, nil, measured_dagger(fire: {20, 40}), "main1", :current, "1"})
+    {:ok, _} = Explore.change(scope, ws, {:save, nil, item("unique:169"), "ring1", :current, "1"})
+    {:ok, view, _} = live(log_in_user(conn, scope.user), path)
+
+    assert has_element?(view, "#viper-result .warning", "Missing item rolls")
+    assert has_element?(view, "#viper-main dd", "0 · partial")
+    refute has_element?(view, "#viper-result .warning", "No damage from the verified effects")
+
+    view |> element("#equip-ring1") |> render_click()
+    view |> element("#inventory button[phx-click=edit]") |> render_click()
+    view |> form("#owned-item", equipment: %{rolls: %{extra_chaos: "35"}}) |> render_submit()
+    refute has_element?(view, "#viper-result .warning", "Missing item rolls")
+    refute has_element?(view, "#viper-main dd", "partial")
+    assert has_element?(view, "#hit-breakdown dt", "Chaos")
+  end
+
   test "blocked support capacity is explicit while the duration cost still applies", %{conn: conn, scope: scope} do
     plan = put_in(shadow(), ["skills", Access.at(0), "supports"], ["SupportGemComorbidity"])
     ws = workspace(scope, plan)
@@ -571,5 +594,86 @@ defmodule YapWeb.ExploreLiveTest do
     view |> element("#combat-boss") |> render_click()
     view |> element("#combat-inputs-boss-1") |> render_change(%{"generation" => "3", "stabs" => "9"})
     assert has_element?(view, "#combat-stabs[value='2']")
+  end
+
+  test "the editor starts from the stash rolls when the current build has held the keystone", %{scope: s, ws: ws} do
+    raw = item("unique:476", %{"totem_life" => 40, "spirit" => 35})
+    {:ok, saved} = Explore.change(s, ws, {:save, nil, raw, "main1", :current, "1"})
+    id = saved.slots["main1"]
+    {:ok, picker} = Yap.Gear.Picker.inventory(ws.plan["version"], ws.revision, ws.plan["gem_revision"])
+
+    entry = %{
+      id: id,
+      item: picker.items["unique:476"].summary,
+      data: Map.merge(saved.items[id], %{"rolls" => %{}, measured: raw["rolls"], excluded: raw["rolls"]})
+    }
+
+    form =
+      render_component(YapWeb.EquipmentEditor,
+        id: "equipment-editor",
+        entry: entry,
+        current_scope: s,
+        workspace: saved,
+        revision: saved.revision,
+        at: :current,
+        set: "1",
+        slot: "main1",
+        weights: %{},
+        stash: nil,
+        back: Phoenix.LiveView.JS.push("back"),
+        submit_label: "Save and equip"
+      )
+      |> LazyHTML.from_fragment()
+
+    assert LazyHTML.attribute(LazyHTML.query(form, "#roll-totem_life"), "value") == ["40"]
+    assert LazyHTML.attribute(LazyHTML.query(form, "#roll-spirit"), "value") == ["35"]
+    refute LazyHTML.query(form, "#excluded-measurements") |> Enum.any?()
+  end
+
+  test "equipment previews show only the quiver's added range, with scaling uncertainty", ctx do
+    for {roll, text} <- [{%{"quiver_effect" => 200}, "60–90"}, {%{}, "20–30 partial"}] do
+      scope = user_scope_fixture()
+      ws = workspace(scope)
+      bow = Map.put(item("unique:214", roll), "damage", %{"physical" => %{"min" => 6, "max" => 9}})
+
+      quiver = %{
+        "item" => "base:Metadata/Items/Quivers/FourQuiver1",
+        "rolls" => %{},
+        "required_level" => 1,
+        "damage" => %{"physical" => %{"min" => 1, "max" => 3}}
+      }
+
+      {:ok, ws} = Explore.change(scope, ws, {:save, nil, bow, "main1", :current, "1"})
+      {:ok, ws} = Explore.change(scope, ws, {:save, nil, quiver, "off1", :current, "1"})
+
+      {:ok, view, _} = live(log_in_user(ctx.conn, scope.user), ~p"/builds/#{ws.plan["id"]}/explore")
+      view |> element("#equip-off1") |> render_click()
+      view |> element("#inventory button[phx-click=edit]") |> render_click()
+      view |> form("#owned-item", equipment: %{damage: %{physical: %{min: "20", max: "30"}}}) |> render_change()
+      assert has_element?(view, "#equipment-preview dt", "Quiver · added physical")
+      assert has_element?(view, "#equipment-preview dd", text)
+    end
+  end
+
+  test "equipment previews include a changed pair of physical rolls per 10 Spirit", %{
+    scope: s,
+    ws: ws,
+    path: path,
+    conn: conn
+  } do
+    boots = item("base:Metadata/Items/Armours/Boots/FourBootsInt1", %{"str" => 120, "dex" => 120})
+    {:ok, ws} = Explore.change(s, ws, {:save, nil, boots, "boots", :current, "1"})
+    bow = item("unique:476", %{"physical_min_per_spirit" => 1, "physical_max_per_spirit" => 3, "spirit" => 40})
+    {:ok, _} = Explore.change(s, ws, {:save, nil, bow, "main1", :current, "1"})
+    {:ok, view, _} = live(log_in_user(conn, s.user), path)
+    view |> element("#equip-main1") |> render_click()
+    view |> element("#inventory button[phx-click=edit]") |> render_click()
+
+    view
+    |> form("#owned-item", equipment: %{rolls: %{physical_min_per_spirit: "2", physical_max_per_spirit: "4"}})
+    |> render_change()
+
+    assert has_element?(view, "#equipment-preview dt", "Minimum physical damage per 10 Spirit")
+    assert has_element?(view, "#equipment-preview dt", "Maximum physical damage per 10 Spirit")
   end
 end

@@ -167,6 +167,7 @@ defmodule Yap.Explore.CharacterPlan.Search do
 
         {not compare_sets, not compare_provider, not direct, entry.interest}
       end)
+      |> Candidates.distinct_drops()
 
     wanted = length(first.result.choices) + 2
 

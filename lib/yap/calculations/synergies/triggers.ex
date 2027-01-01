@@ -5,7 +5,7 @@ defmodule Yap.Calculations.Synergies.Triggers do
   never a guaranteed proc or an assumed permanent buff.
   """
   alias Yap.Calculations.Mechanics.{CombatStats, SupportStats}
-  alias Yap.Calculations.Report
+  alias Yap.Calculations.{Report, Requirements, SkillRole}
   alias Yap.Calculations.Synergies.{Evidence, Hit}
 
   def check(:lightning, ctx) do
@@ -28,7 +28,7 @@ defmodule Yap.Calculations.Synergies.Triggers do
     conversion ++ List.flatten(hits)
   end
 
-  def check(:cold, ctx), do: hit(ctx, "SkillGemIceNova", :cold_damage)
+  def check(:cold, ctx), do: spell_hit(ctx, "SkillGemIceNova", :cold_damage)
 
   def check(:weapon_hit, ctx) do
     # Check the attack that delivers the effect. A setup skill can
@@ -101,17 +101,17 @@ defmodule Yap.Calculations.Synergies.Triggers do
     if Enum.any?(ctx.input.passives, fn {_, node} ->
          node.source["stats"]["totem_only_uses_skill_when_owner_attacks"] == 1
        end) do
-      case projectile_attack(ctx) do
+      case ctx[:totem_director] || projectile_attack(ctx) do
         nil ->
           [
             {:blocked,
              "Cannons, Ready! requires an attack projectile before the totem can act. Add a usable projectile attack to this set."}
           ]
 
-        skill ->
+        name ->
           [
             {:conditional,
-             "Cannons, Ready! requires you to fire an attack projectile. Use #{skill.name} after placing the totem."}
+             "Cannons, Ready! requires you to fire an attack projectile. Use #{name} after placing the totem."}
             | totem_cost(ctx)
           ]
       end
@@ -131,7 +131,7 @@ defmodule Yap.Calculations.Synergies.Triggers do
   def check(:volcanic, ctx) do
     cond do
       Map.get(ctx.report.totals, :fire_spell_chaos, 0) <= 0 ->
-        element(ctx, "SkillGemVolcano", :fire_damage)
+        spell_hit(ctx, "SkillGemVolcano", :fire_damage)
 
       Hit.fire_only?(ctx.report) ->
         [{:blocked, "Blackflame Covenant converts Volcano to chaos. Avatar of Fire prevents that damage."}]
@@ -267,33 +267,29 @@ defmodule Yap.Calculations.Synergies.Triggers do
     ammo? = is_nil(main) or Evidence.allows_ammo?(main.implicits)
 
     if ctx.report.totals[:no_projectile_attacks] != 1 do
-      Enum.find(ctx.report.skills, fn skill ->
+      Enum.find_value(ctx.input.skills, fn row ->
+        skill = ctx.skills[Path.basename(row.id)]
         effects = ctx.input.scaling[skill.id]["effects"]
 
-        skill.weapon in [:matched, :unrestricted] and Evidence.projectile_attack?(effects, :player, ammo?)
+        if skill.weapon in [:matched, :unrestricted] and Evidence.projectile_attack?(effects, :player, ammo?) and
+             is_nil(Yap.Calculations.SkillRole.prerequisite(skill.stats)) and
+             Yap.Calculations.SkillRole.links_present?(ctx.input, row) do
+          skill.name
+        end
       end)
     end
   end
 
   defp totem_cost(ctx) do
-    case Enum.find_value(ctx.input.passives, fn {_, node} ->
-           if node.id == "passive_keystone_ancestral_bond", do: node.text
-         end) do
-      nil ->
-        []
+    if ctx.report.totals[:ancestral_bond] == 1 do
+      price = Yap.Calculations.Mechanics.Totems.price()
 
-      lines ->
-        cost =
-          if Enum.any?(lines, &String.contains?(&1, "[Totem|Totems] reserve 75 [Spirit] each")) do
-            "75 Spirit"
-          else
-            "Spirit"
-          end
-
-        [
-          {:conditional,
-           "Ancestral Bond reserves #{cost} for each active totem. Check your limit before placing another."}
-        ]
+      [
+        {:conditional,
+         "Ancestral Bond reserves #{price} Spirit per totem before reservation efficiency. Check your limit and remaining Spirit before placing another."}
+      ]
+    else
+      []
     end
   end
 
@@ -348,6 +344,27 @@ defmodule Yap.Calculations.Synergies.Triggers do
         [{:note, "Avatar of Fire converts part of the hit to fire. Only fire damage can be dealt."}]
     else
       element(ctx, key, damage)
+    end
+  end
+
+  defp spell_hit(ctx, key, damage) do
+    issues = hit(ctx, key, damage)
+
+    if Keyword.has_key?(issues, :blocked) and remaining_hit?(ctx, key) do
+      [{:note, "#{ctx.skills[key].name} can still hit with non-elemental damage. Its base element is blocked."}]
+    else
+      issues
+    end
+  end
+
+  defp remaining_hit?(ctx, key) do
+    skill = ctx.skills[key]
+    verified = Requirements.assess(ctx.input, ctx.report.requirements.passives).verified_totals
+
+    with [main | _] <- ctx.input.scaling[skill.id]["effects"] do
+      SkillRole.spell_damage?(SkillRole.spell_sources(main, :hit), skill.stats, verified)
+    else
+      _ -> false
     end
   end
 

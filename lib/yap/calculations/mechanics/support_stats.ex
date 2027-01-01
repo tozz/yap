@@ -52,7 +52,9 @@ defmodule Yap.Calculations.Mechanics.SupportStats do
            shorter: {"support_reduced_duration_skill_effect_duration_+%_final", :multiply, :skill_duration},
            limit_duration: {"support_limit_skill_effect_duration_+%_final", :multiply, :skill_duration},
            agony_duration: {"support_chaotic_assassination_skill_effect_duration_+%_final", :multiply, :skill_duration},
-           extra_limit: {"base_limit_+", :add, :curse_zone},
+           extra_limit: {"base_limit_+", :add, :skill_limit},
+           totem_life: {"support_totem_life_+%_final", :multiply, :totem},
+           single_totem: {"number_of_totems_allowed_is_1", :set, :totem_limit},
            ritual_delay: {"support_ritual_curse_curse_delay_+%_final", :multiply, :curse_delay},
            glory_cost: {"support_glory_required_+%_final", :multiply, :glory_required},
            remnant_effect: {"remnant_effect_+%", :increase, :remnant_pickup},
@@ -231,6 +233,7 @@ defmodule Yap.Calculations.Mechanics.SupportStats do
 
   defp applicable?(_, op, n, _), do: n != 0 and (op not in [:double, :transfer, :prevent] or n == 1)
 
+  defp owner(field) when field in [:totem_life, :single_totem, :totem_duration], do: :totem
   defp owner(:remnant_to_allies), do: :allies
   defp owner(field) when field in [:minion_immunity, :harmless_minions, :feeding_frenzy, :meat_shield], do: :minion
   defp owner(_), do: :player

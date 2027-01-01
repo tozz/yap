@@ -31,18 +31,31 @@ defmodule Yap.Calculations.Combat.Reservations do
   # An entered pool already includes the old gear. A blank roll can
   # cancel out only while that same source and its scaling stay fixed.
   defp unknown_rolls(ctx) do
-    passives = ctx.report.requirements.passives
+    passives = ctx.totals
 
     for {slot, item} <- ctx.items,
         {key, _, _} <- item.bonuses,
         key in [:spirit, :spirit_percent],
         Rules.applies?(item, key, passives),
-        is_nil(item.values[key]),
+        is_nil(item.values[key]) or unknown_scale?(ctx, item, key),
         into: %{} do
       source = Equipment.source(ctx.input.equipment, slot)
-      {{source, key}, {item.id, item.values, item.damage, Rules.item_factor(item, passives)}}
+      factor = Rules.item_factor(item, passives)
+
+      scale =
+        if unknown_scale?(ctx, item, key),
+          do: {factor, Equipment.source(ctx.input.equipment, "main" <> ctx.input.weapon_set)},
+          else: factor
+
+      {{source, key}, {item.id, item.values, item.damage, scale}}
     end
   end
+
+  defp unknown_scale?(ctx, %{type: "Quiver", values: values}, key) do
+    values[key] != 0 and ctx.report.metrics[:quiver_effect][:status] in [:unknown, :partial]
+  end
+
+  defp unknown_scale?(_, _, _), do: false
 
   # A captured beast's displayed reservation is already discounted.
   # We cannot recover its undiscounted price by reversing rounding.
@@ -86,9 +99,10 @@ defmodule Yap.Calculations.Combat.Reservations do
           do: price
 
     base = ctx.cost.base - Enum.sum_by(entries, & &1.base)
-    spent = base + Enum.sum_by(entries, & &1.cost)
     resolved = for entry <- entries, entry.resolved, do: entry.name
     unknown = Enum.uniq((ctx.cost.unknown -- resolved) ++ for(e <- entries, e.incomplete, do: e.name))
+    {reserved, unknown} = totems(ctx, unknown)
+    spent = base + Enum.sum_by(entries, & &1.cost) + reserved
     allowance = if Context.has?(ctx, :no_spirit), do: 0, else: Map.get(values, :spirit, 0)
     missing = max(0, spent - allowance)
     conflict = not Roster.permitted?(ctx)
@@ -115,6 +129,27 @@ defmodule Yap.Calculations.Combat.Reservations do
       blocked: conflict or missing > 0,
       entries: entries
     }
+  end
+
+  # Each placement starts from an empty field. Fund the most expensive
+  # alternative once. Where the final headcount is unverified, require
+  # enough Spirit for at least one totem and keep the warning.
+  defp totems(ctx, unknown) do
+    if Context.has?(ctx, :ancestral_bond) do
+      placed = Map.get(ctx, :placed_totems, %{})
+      unresolved = unknown -- Map.keys(placed)
+      prices = unpriced_totems(ctx, unresolved)
+      {Enum.max(Map.values(placed) ++ Enum.reject(prices, &is_nil/1), fn -> 0 end), unresolved}
+    else
+      {0, unknown}
+    end
+  end
+
+  def unpriced_totems(ctx, unknown) do
+    for row <- Links.active(ctx.rows, ctx.input.weapon_set),
+        gem = ctx.gems[row["id"]],
+        gem["name"] in unknown and "Totem" in gem["tags"],
+        do: totem_cost(ctx, gem["tags"])
   end
 
   defp pricing(ctx, gem, row, kinship) do
@@ -172,6 +207,11 @@ defmodule Yap.Calculations.Combat.Reservations do
   defp fixed(n) when is_integer(n), do: n
   defp fixed(_), do: 0
 
+  def totem_cost(ctx, tags) do
+    efficiency = efficiency(ctx, tags, kinship?(ctx))
+    if efficiency > 0, do: rounded(Yap.Calculations.Mechanics.Totems.price(), efficiency, 100)
+  end
+
   defp efficiency(ctx, tags, kinship) do
     companion = "Companion" in tags
     specific = if "Minion" in tags, do: :minion_efficiency, else: :non_minion_efficiency
@@ -180,6 +220,7 @@ defmodule Yap.Calculations.Combat.Reservations do
       100 + Map.get(ctx.totals, :reservation, 0) + Context.stat(ctx, specific) +
         if(companion, do: Map.get(ctx.totals, :companion_efficiency, 0), else: 0) +
         if("Herald" in tags, do: Map.get(ctx.totals, :herald_efficiency, 0), else: 0) +
+        if("Totem" in tags, do: Map.get(ctx.totals, :totem_efficiency, 0), else: 0) +
         if("Meta" in tags, do: Context.stat(ctx, :meta_efficiency), else: 0)
 
     factor =

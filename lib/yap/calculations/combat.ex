@@ -223,7 +223,7 @@ defmodule Yap.Calculations.Combat do
     unverified =
       (values[:assumed_speed] == true or
          ((output.blade_contacts > 0 and is_nil(output.blade_damage)) or output.blade_limit or
-            Damage.uncertain?(ctx))) || Damage.missing_rolls?(attack) ||
+            Damage.uncertain?(ctx))) || Damage.missing_rolls?(attack, damage, output) ||
         damage.unsupported_links ||
         (damage.viper && damage.viper.unverified > 0)
 
@@ -390,7 +390,9 @@ defmodule Yap.Calculations.Combat do
         do: "Attack cost assumes rank #{a.rank} until you enter the rank in Equipment."
       ),
       if(Damage.uncertain?(ctx), do: "Unconfirmed equipment may change damage conversion or which hits qualify."),
-      if(Damage.missing_rolls?(a), do: "Missing attributes can change active weapons or poison. Check Equipment."),
+      if(Damage.missing_rolls?(a, d, output),
+        do: "Check missing rolls and weapon requirements in Equipment before comparing damage."
+      ),
       if(over, do: "Using at most #{d.ceiling} contacts per normal attack."),
       if(a.mechanic in [:decay, :vortex] and is_nil(a.proof), do: "The chosen grant rank could not be verified."),
       if(a.use? and a.mechanic == :vortex and is_nil(d.vortex),

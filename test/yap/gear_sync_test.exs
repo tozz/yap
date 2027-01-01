@@ -149,4 +149,18 @@ defmodule Yap.GearSyncTest do
     assert_raise RuntimeError, ~r/Imported 1.*incomplete item supplement/, fn -> Gear.sync!(__MODULE__) end
     assert is_nil(Repo.get!(Snapshot, Gear.latest()["1.0.1"]).pob_revision)
   end
+
+  test "an importer format change alone keeps the existing catalogue and stash pins" do
+    source = release("1.0.1", "f", 1)
+    next = Snapshot.new(source, nil)
+    earlier = %{next | format: 1, revision: String.duplicate("b", 64)}
+    Repo.insert!(download!(earlier))
+    assert_received {:download, _, nil}
+    Process.put(:gear_releases, [source])
+    assert next.format > earlier.format
+
+    assert [] == Gear.sync!(__MODULE__)
+    refute_received {:download, _, _}
+    assert Gear.latest()["1.0.1"] == earlier.revision
+  end
 end

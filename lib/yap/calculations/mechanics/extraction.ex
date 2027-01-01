@@ -6,7 +6,7 @@ defmodule Yap.Calculations.Mechanics.Extraction do
   """
   alias Yap.Calculations.{Ascendancy, Branches, Passives, Profiles, Rules}
   alias Yap.Calculations.Ascendancy.{Bonuses, Variants}
-  alias Yap.Calculations.Mechanics.{CombatStats, Facts, Knowledge, Modifiers, Recurring, Uses}
+  alias Yap.Calculations.Mechanics.{CombatStats, Facts, Knowledge, Modifiers, Recurring}
 
   def passive(id, node, socket, input, scaling) do
     {values, _} = Rules.contributions_with_coverage(node, input)
@@ -21,7 +21,7 @@ defmodule Yap.Calculations.Mechanics.Extraction do
         true -> %{}
       end
 
-    measured = for {stat, value} <- values, do: modifier(id, node, stat, value, is_map_key(eligible, stat))
+    measured = for {stat, value} <- values, do: Modifiers.fact(id, node, stat, value, is_map_key(eligible, stat))
 
     {observed, gaps, drift} =
       Enum.reduce(stats, {[], [], false}, fn {key, amount}, {effects, missing, drift} ->
@@ -32,8 +32,17 @@ defmodule Yap.Calculations.Mechanics.Extraction do
 
           Recurring.known?(key) ->
             case Recurring.effect(id, node, key, amount) do
-              nil -> {effects, [key | missing], true}
-              fact -> {[fact | effects], missing, drift}
+              nil ->
+                {effects, [key | missing], true}
+
+              fact ->
+                # The recurring rule still verifies the line and sign
+                # after a stat gains a numerical calculation.
+                if Enum.any?(measured, &(key in &1.input_keys)) do
+                  {effects, missing, drift}
+                else
+                  {[fact | effects], missing, drift}
+                end
             end
 
           key == "display_travellers_wisdom_extra_attribute_options" ->
@@ -85,7 +94,10 @@ defmodule Yap.Calculations.Mechanics.Extraction do
     %{
       effects: measured ++ observed ++ grants ++ List.wrap(choice) ++ purchases,
       gaps: gaps,
-      drift: drift or options == :drift or CombatStats.drift?(stats),
+      drift:
+        drift or options == :drift or CombatStats.drift?(stats) or
+          ((node.id == "passive_keystone_ancestral_bond" or is_map_key(stats, "keystone_ancestral_bond")) and
+             not Yap.Calculations.Mechanics.Totems.passive?(node)),
       numeric: measured != []
     }
   end
@@ -144,25 +156,6 @@ defmodule Yap.Calculations.Mechanics.Extraction do
   end
 
   defp purchases(_, _, _, _, _), do: []
-
-  defp modifier(id, node, stat, value, eligible) do
-    {subject, operation, condition} = Modifiers.scope(stat)
-
-    %Facts{
-      source: id,
-      name: node.name,
-      effect: node.id,
-      category: :modifier,
-      owner: Modifiers.owner(stat),
-      subject: subject,
-      operation: operation,
-      modifies: %{stat => value},
-      prevents: Modifiers.prevents(stat),
-      damage: Modifiers.damage(stat, value),
-      conditions: if(condition == :always, do: [], else: [condition]),
-      capabilities: Uses.modifier(stat, value, eligible)
-    }
-  end
 
   # The display marker is 2 on attributes1 and 1 on the other sockets.
   # Both exports give a single choice. Its magnitude belongs to the tree.
@@ -338,7 +331,7 @@ defmodule Yap.Calculations.Mechanics.Extraction do
       {:ok, fields, flags, _} ->
         rolls =
           for {stat, _, low..high//1} <- fields do
-            fact = modifier(source, node, stat, {low, high}, false)
+            fact = Modifiers.fact(source, node, stat, {low, high}, false)
             %{fact | conditions: [:measured_roll, :equipped | fact.conditions], capabilities: [:recognize, :calculate]}
           end
 
@@ -373,7 +366,7 @@ defmodule Yap.Calculations.Mechanics.Extraction do
 
   defp flag(source, node, flag) do
     {stat, value} = Modifiers.item_flag(flag)
-    fact = modifier(source, node, stat, value, false)
+    fact = Modifiers.fact(source, node, stat, value, false)
     %{fact | conditions: [:equipped | fact.conditions], capabilities: [:recognize, :calculate]}
   end
 end

@@ -119,7 +119,7 @@ defmodule Yap.Calculations.Priorities do
   # A percentage bonus cannot be valued like a flat attribute. Nominate
   # the socket and let the equipped items determine its actual benefit.
   defp equipment_modifier?(values) do
-    Enum.any?([:str_percent, :dex_percent, :int_percent], &(Map.get(values, &1, 0) > 0)) or
+    Enum.any?([:str_percent, :dex_percent, :int_percent, :quiver_effect], &(Map.get(values, &1, 0) > 0)) or
       Enum.any?([:requirements, :weapon_requirements], &(Map.get(values, &1, 0) < 0))
   end
 

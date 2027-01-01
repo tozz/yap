@@ -91,8 +91,8 @@ defmodule Yap.Explore.Synergies do
          candidate = %{choice | rows: links.rows},
          plan = sockets(ctx.plan, candidate),
          {:ok, input} <- Calculations.prepare_saved(%{ctx.ws | plan: plan}, :current, set) do
-      cost = Links.cost(links.rows, ctx.gems, input)
       report = Calculations.evaluate(input)
+      cost = Links.cost(links.rows, ctx.gems, input, report.totals)
       {ordered, checks} = Checks.evaluate(recipe, choice.scenario, input, report, cost)
       shared = shared_links(ctx.ws, choice, links.preview)
       restrictions = permission(ctx.ws, input, cost) ++ progression(links.rows, ctx.gems, set, ctx.ws.level)

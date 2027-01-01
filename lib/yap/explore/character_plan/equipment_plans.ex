@@ -5,12 +5,16 @@ defmodule Yap.Explore.CharacterPlan.EquipmentPlans do
   apply, and a proposal must never supply an unmeasured equipment roll.
   """
   alias Yap.Calculations.{Equipment, Interactions, Requirements, SkillRole}
-  alias Yap.Calculations.Interactions.{Assassin, Context, Pairings}
-  alias Yap.Calculations.Mechanics.{Encounters, EquipmentRoles, SkillPool}
+  alias Yap.Calculations.Combat.{Reservations, Roster}
+  alias Yap.Calculations.Interactions.{Assassin, Ballistas, Context, Pairings}
+  alias Yap.Calculations.Mechanics.{Encounters, EquipmentRoles, SkillHit, SkillPool, Totems}
   alias Yap.Calculations.Synergies.{Hit, Links}
   alias Yap.Explore.CharacterPlan.{Partnerships, Style}
 
   @priorities %{
+    quiver_bonuses: %{quiver_effect: 10, projectile_damage: 6},
+    extra_chaos: %{chaos_damage: 8},
+    ballista_placement: %{totem_damage: 10, totem_life: 5, reservation: 4},
     armour_elements: %{armour_percent: 8},
     rage_armour: %{armour_percent: 7, attack_speed: 6},
     rage_threshold: %{stun_threshold: 7, attack_speed: 6},
@@ -65,17 +69,17 @@ defmodule Yap.Explore.CharacterPlan.EquipmentPlans do
         }
   end
 
-  def expand(%{draft: %{grant: nil, mechanic: nil, synergy: nil}} = ctx, candidates) do
+  def expand(%{draft: %{grant: nil, synergy: nil}} = ctx, candidates) do
     pool = Style.index(ctx)
     items = Map.get_lazy(ctx, :equipment_plans, fn -> catalogue(ctx) end)
     required = ctx.draft.availability.required
 
     variants =
       for dir <- candidates,
-          is_nil(dir[:chain]) and is_nil(dir[:copy]) and is_nil(dir[:glory]) and is_nil(dir[:grant]) and
-            dir.mechanic == nil,
+          is_nil(dir[:chain]) and is_nil(dir[:copy]) and is_nil(dir[:glory]) and is_nil(dir[:grant]),
           dir.skills != [],
           item <- items,
+          dir.mechanic == nil or item.role == :extra_chaos,
           host = host(ctx.draft, dir, pool, item),
           option <- propose(ctx.draft, dir, item, host, items) do
         option
@@ -130,6 +134,17 @@ defmodule Yap.Explore.CharacterPlan.EquipmentPlans do
       d.weights[:critical_damage] != nil or d.weights[:critical_unique] != nil or dir.weights[:critical_damage] != nil
 
     case role do
+      :quiver_bonuses ->
+        ranged and "Bow" in skill.types
+
+      :extra_chaos ->
+        (attack or spell) and
+          (d.damage == "chaos" or poison?(d, dir) or "Chaos" in tags or
+             Map.has_key?(d.weights, :chaos_damage) or Map.has_key?(dir.weights, :chaos_damage))
+
+      :ballista_placement ->
+        skill.ballista
+
       :armour_elements ->
         melee or Map.has_key?(d.weights, :armour_percent)
 
@@ -217,7 +232,7 @@ defmodule Yap.Explore.CharacterPlan.EquipmentPlans do
     for picked <- choices do
       set = Partnerships.weapon_set(dir, host)
       names = Enum.map_join(picked, " + ", &name(&1, dir, set))
-      notes = Enum.map_join(picked, " ", &explain/1)
+      notes = Enum.map_join(picked, " ", &explain(&1, host))
       weights = priorities(dir.weights, picked)
       dir = specialize(dir, set, picked)
 
@@ -259,25 +274,62 @@ defmodule Yap.Explore.CharacterPlan.EquipmentPlans do
 
   defp require_setup(dir, _, _), do: dir
 
-  defp explain(%{name: name, role: :elemental_poison}) do
+  @poison_attacks ~w(SkillGemViperStrike SkillGemPoisonBurstArrow)
+
+  defp explain(%{name: name, role: :elemental_poison}, _) do
     "#{name} lets elemental hit damage contribute to poison and gives a chance to poison. You cannot inflict elemental ailments. No guaranteed application or damage increase is assumed."
   end
 
-  defp explain(%{name: name, role: role, lines: lines}) do
+  defp explain(%{name: name, role: role, lines: lines}, host) do
     condition =
       case role do
-        :armour_elements -> "Prioritize Armour on the rest of the gear."
-        :weapon_freeze -> "Build Freeze with the weapon before relying on Culling Strike."
-        :extra_elements -> "Use the bow’s Physical damage as the source. Gains do not convert the hit."
-        :chill_fire -> "Chill the target first. The gain depends on its actual Chill magnitude."
-        :presence_hits -> "Time in Presence is conditional. The maximum is not an opening bonus."
-        :spell_weakness -> "Use a spell that can critically hit. Apply the debuff before subsequent hits."
-        :spirit_spell -> "Check your actual Spirit total. No amount is assumed."
-        :attack_attributes -> "Check actual Dexterity and Intelligence after equipping the gloves."
-        :ambush_poison -> "Enter Stealth first. Only hits from an attack that breaks Stealth apply this Poison."
-        :physical_pin -> "Build Pin with Physical hits. The threshold depends on the enemy."
-        :undead_efficiency -> "Check the reservation on the actual gem. The reduction has not been deducted."
-        _ -> "Check actual uptime and rolls before relying on the effect."
+        :quiver_bonuses ->
+          "Equip a quiver. Add the bow’s bonus to passive increases once. Compare both bows with the same quiver and their own weapon damage."
+
+        :extra_chaos when host in @poison_attacks ->
+          "With an elemental-only hit, equip #{name} before relying on its extra chaos to poison. Enter the ring’s rolls to compare the gain with the lost Life and defences."
+
+        :extra_chaos ->
+          "Compare the extra chaos on hits with the lost Life and defences. Enter the ring’s rolls to price the gain."
+
+        :ballista_placement ->
+          "Ancestral Bond doubles the limit once. Each totem reserves #{Totems.price()} base Spirit before efficiency. Check how many fit after other skills reserve Spirit."
+
+        :armour_elements ->
+          "Prioritize Armour on the rest of the gear."
+
+        :weapon_freeze ->
+          "Build Freeze with the weapon before relying on Culling Strike."
+
+        :extra_elements ->
+          "Use the bow’s Physical damage as the source. Gains do not convert the hit."
+
+        :chill_fire ->
+          "Chill the target first. The gain depends on its actual Chill magnitude."
+
+        :presence_hits ->
+          "Time in Presence is conditional. The maximum is not an opening bonus."
+
+        :spell_weakness ->
+          "Use a spell that can critically hit. Apply the debuff before subsequent hits."
+
+        :spirit_spell ->
+          "Check your actual Spirit total. No amount is assumed."
+
+        :attack_attributes ->
+          "Check actual Dexterity and Intelligence after equipping the gloves."
+
+        :ambush_poison ->
+          "Enter Stealth first. Only hits from an attack that breaks Stealth apply this Poison."
+
+        :physical_pin ->
+          "Build Pin with Physical hits. The threshold depends on the enemy."
+
+        :undead_efficiency ->
+          "Check the reservation on the actual gem. The reduction has not been deducted."
+
+        _ ->
+          "Check actual uptime and rolls before relying on the effect."
       end
 
     "#{name} · " <> Enum.join(lines, ". ") <> ". " <> condition
@@ -299,19 +351,47 @@ defmodule Yap.Explore.CharacterPlan.EquipmentPlans do
 
   def items_for(setup, _set), do: setup.key_items
 
-  def notes(%{equipment_plan: plan}), do: Enum.map(plan.targets, &explain/1)
+  def notes(%{equipment_plan: plan}), do: Enum.map(plan.targets, &explain(&1, plan.host))
   def notes(_), do: []
 
-  def effects(%{copy: %{source: {:unique, _}}} = dir, current) when not is_map_key(dir, :swap),
+  def effects(_ctx, %{copy: %{source: {:unique, _}}} = dir, current) when not is_map_key(dir, :swap),
     do: Map.put(current, :only_fire, 1)
 
-  def effects(dir, current) do
-    if :elemental_poison in roles(dir) do
-      Map.merge(current, %{all_hit_damage: 1, no_elemental_ailments: 1})
-    else
-      current
+  def effects(ctx, dir, current) do
+    flags =
+      if :elemental_poison in roles(dir) do
+        Map.merge(current, %{all_hit_damage: 1, no_elemental_ailments: 1})
+      else
+        current
+      end
+
+    # A reviewed positive range can make a poison opener possible.
+    # Fit its supports and curse without adding any damage to the report.
+    if poison_gain(ctx, dir), do: Map.put(flags, :planned_gain, :extra_chaos), else: flags
+  end
+
+  # Required gear participates even on a route proposed independently
+  # of the item. Keep the same explanation when that is the only source.
+  def required_notes(ctx, dir) do
+    case poison_gain(ctx, dir) do
+      %{id: id} = item ->
+        if id in ids(dir), do: [], else: [explain(item, hd(dir.skills))]
+
+      nil ->
+        []
     end
   end
+
+  defp poison_gain(ctx, %{skills: [key | _]} = dir) when key in @poison_attacks do
+    targets = dir[:equipment_plan][:targets] || []
+
+    Enum.find(targets, &(&1.role == :extra_chaos)) ||
+      Enum.find(ctx[:equipment_plans] || [], fn item ->
+        item.role == :extra_chaos and item.id in ctx.draft.availability.required
+      end)
+  end
+
+  defp poison_gain(_, _), do: nil
 
   defp roles(%{equipment_plan: plan}), do: Enum.map(plan.targets, & &1.role)
   defp roles(_), do: []
@@ -326,13 +406,91 @@ defmodule Yap.Explore.CharacterPlan.EquipmentPlans do
 
   def permitted(_, _), do: :ok
 
-  defp needs_non_fire?(role), do: role in @physical or role == :chill_fire
+  defp needs_non_fire?(role), do: role in @physical or role in [:chill_fire, :extra_chaos]
 
-  def verify(%{direction: %{swap: _, equipment_plan: plan}}, input, _, _, _) when plan.set != input.weapon_set, do: :ok
+  def verify(%{direction: dir, skills: rows} = setup, input, report, gems, draft) do
+    plan = if dir[:equipment_plan][:set] == input.weapon_set, do: dir[:equipment_plan]
+    totems = Enum.any?(Links.active(rows, input.weapon_set), &("Totem" in (gems[&1["id"]]["tags"] || [])))
 
-  def verify(%{direction: %{equipment_plan: plan} = dir, skills: rows}, input, report, gems, scenario) do
-    ctx = Context.build(input, report, rows, gems, scenario: scenario)
+    if plan || totems do
+      ctx = Context.build(input, report, rows, gems, scenario: draft.scenario, squire: setup[:squire][:attack])
 
+      with {:ok, placements, attack} <- placements(ctx, draft, totems),
+           :ok <- verify_plan(dir, plan, Map.put(ctx, :placements, placements)) do
+        # The directing attack belongs to this weapon set. Reuse its
+        # payment check when writing instructions for the player.
+        {:ok, attack}
+      end
+    else
+      {:ok, nil}
+    end
+  end
+
+  # A required item or a passive can introduce a reservation without
+  # an item proposal. Check the actual set even on a fallback direction.
+  defp placements(_, _, false), do: {:ok, %{}, nil}
+
+  defp placements(ctx, draft, true) do
+    values = Map.new(Ballistas.fields(ctx), &{&1.key, Map.get(draft, &1.key) || &1.default})
+    ballistas = Enum.filter(Context.ordered_skills(ctx), &Totems.ballista?(&1.effects))
+
+    case ballistas do
+      [] ->
+        with :ok <- minimum_reservation(ctx, values, draft),
+             {:ok, attack} <- Ballistas.director(ctx, values) do
+          {:ok, %{}, attack}
+        else
+          {:error, reason} -> {:error, {:blocked, reason}}
+        end
+
+      rows ->
+        verify_ballistas(rows, ctx, values, draft)
+    end
+  end
+
+  defp verify_ballistas(rows, ctx, values, draft) do
+    Enum.reduce_while(rows, {:ok, %{}, nil}, fn row, {:ok, verified, _} ->
+      case Ballistas.assess(ctx, row, values) do
+        {:ok, %{placed: 0}} ->
+          {:halt, {:error, {:blocked, "Not enough Spirit to place #{row.name}."}}}
+
+        {:ok, facts} ->
+          multiple = facts.limit > 1 and (facts.placed >= 2 or is_nil(draft.spirit))
+          {:cont, {:ok, Map.put(verified, row.key, %{multiple: multiple}), facts.directed_by}}
+
+        {:error, reason} ->
+          {:halt, {:error, {:blocked, reason}}}
+      end
+    end)
+  end
+
+  # Other totems still need one paid slot even when their full
+  # rotation and final number of active totems are uncertain.
+  defp minimum_reservation(ctx, values, draft) do
+    if Context.has?(ctx, :ancestral_bond) do
+      budget = Reservations.assess(ctx, values, Roster.active(ctx))
+
+      cond do
+        Context.has?(ctx, :no_spirit) ->
+          {:error, "Ancestral Bond requires Spirit for each totem."}
+
+        nil in Reservations.unpriced_totems(ctx, ctx.cost.unknown) ->
+          {:error, "Check the reservation efficiency for totems."}
+
+        budget.missing > 0 and is_integer(draft.spirit) ->
+          {:error, budget.issue}
+
+        true ->
+          :ok
+      end
+    else
+      :ok
+    end
+  end
+
+  defp verify_plan(_, nil, _), do: :ok
+
+  defp verify_plan(dir, plan, %{input: input, gems: gems} = ctx) do
     with row when not is_nil(row) <- Enum.find(Context.ordered_skills(ctx), &(&1.key == plan.host)),
          :ok <- Pairings.usable(ctx, row),
          skill when not is_nil(skill) <-
@@ -345,8 +503,6 @@ defmodule Yap.Explore.CharacterPlan.EquipmentPlans do
       _ -> {:error, :source}
     end
   end
-
-  def verify(_, _, _, _, _), do: :ok
 
   defp active?(ctx, target) do
     Enum.any?(ctx.items, fn {slot, item} ->
@@ -363,7 +519,7 @@ defmodule Yap.Explore.CharacterPlan.EquipmentPlans do
     totals = ctx.totals
     active = fn key -> Context.has?(ctx, key) end
     weapon = ctx.items["main" <> ctx.input.weapon_set]
-    measured = Hit.ranges(weapon)
+    weapon_ranges = Hit.ranges(weapon)
     original = Enum.find(ctx.input.skills, &(Path.basename(&1.id) == row.key))
 
     hit =
@@ -374,6 +530,9 @@ defmodule Yap.Explore.CharacterPlan.EquipmentPlans do
       end
 
     cond do
+      role == :ballista_placement ->
+        ctx.placements[row.key][:multiple] == true
+
       role == :armour_elements ->
         true
 
@@ -398,7 +557,8 @@ defmodule Yap.Explore.CharacterPlan.EquipmentPlans do
         false
 
       role in @elemental and
-          (active.(:no_elemental_damage) or stats["deal_no_elemental_damage"] == 1 or active.(:elemental_to_chaos)) ->
+          (active.(:no_elemental_damage) or stats["deal_no_elemental_damage"] == 1 or
+             (role != :elemental_poison and active.(:elemental_to_chaos))) ->
         false
 
       needs_non_fire?(role) and active.(:only_fire) ->
@@ -408,7 +568,15 @@ defmodule Yap.Explore.CharacterPlan.EquipmentPlans do
           (stats["deal_no_physical_damage"] == 1 or not Hit.physical_attack?(ctx.input, original, stats, totals)) ->
         false
 
-      role == :extra_elements and measured != %{} and "physical" not in Hit.present(measured) ->
+      role == :quiver_bonuses ->
+        match?(%{type: "Quiver"}, ctx.items["off" <> ctx.input.weapon_set])
+
+      role == :extra_chaos ->
+        stats["base_deal_no_chaos_damage"] != 1 and stats["all_damage_gained_as_cold_instead"] != 1 and
+          not row.checked.no_chaos and
+          is_nil(ctx.report.blockers[:chaos_damage])
+
+      role == :extra_elements and weapon_ranges != %{} and not Hit.positive?(weapon_ranges, "physical") ->
         false
 
       role == :chill_fire ->
@@ -436,28 +604,12 @@ defmodule Yap.Explore.CharacterPlan.EquipmentPlans do
 
       role == :elemental_poison ->
         SkillRole.permits_poison?(row.main, stats, totals) and not is_map_key(ctx.report.blockers, :poison) and
-          if skill.spell do
-            SkillRole.spell_damage?(skill.spell, stats, totals, :elemental)
-          else
-            :extra_elements in roles(dir) or remaining_element?(skill, measured, totals)
-          end
+          ((:extra_elements in roles(dir) and is_nil(skill.spell)) or
+             Enum.all?(Context.fitted_hits(ctx, row), fn {_, types} -> SkillHit.elemental?(types) end))
 
       true ->
         true
     end
-  end
-
-  defp remaining_element?(skill, measured, totals) do
-    range = if measured == %{}, do: ["physical"], else: Hit.present(measured)
-
-    types =
-      if "physical" in range and skill.conversion[:to] in @elements do
-        [Atom.to_string(skill.conversion.to) | range]
-      else
-        range
-      end
-
-    Enum.any?(Hit.convert(types, totals), &(&1 in ~w(cold lightning fire)))
   end
 
   defp stealth?(ctx) do

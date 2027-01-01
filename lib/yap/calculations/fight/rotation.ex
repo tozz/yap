@@ -31,7 +31,9 @@ defmodule Yap.Calculations.Fight.Rotation do
           Context.reserved?(ctx, row.main["id"]) ->
         :reserved
 
-      "Channel" in types ->
+      # A placement reserves per totem and occupies a finite slot.
+      # Use the placement check instead of a repeating player rotation.
+      "Channel" in types or Yap.Calculations.Mechanics.Totems.ballista?(row.effects) ->
         nil
 
       true ->

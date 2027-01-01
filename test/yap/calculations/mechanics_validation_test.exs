@@ -467,10 +467,15 @@ defmodule Yap.Calculations.MechanicsValidationTest do
       revision: pin.gear,
       bases: gear["bases"],
       uniques: gear["uniques"],
+      unique_modifiers: gear["unique_modifiers"],
+      passives: gear["passives"],
       mods: gear["mods"]
     }
 
     assert Validation.changed_profiles(catalogue) == []
+
+    assert Validation.changed_profiles(Map.delete(catalogue, :unique_modifiers)) ==
+             ["Ancestral Arbalest", "Ming's Heart", "Widowhail"]
 
     assert Validation.changed_profiles(%{catalogue | uniques: Map.delete(gear["uniques"], "510")}) == [
              "The Hallowed Monarch"
@@ -1331,4 +1336,159 @@ defmodule Yap.Calculations.MechanicsValidationTest do
   end
 
   defp encode(data), do: data |> JSON.encode!() |> :zlib.gzip()
+
+  test "a changed keystone price withdraws the crossbow's permission but preserves independent measurements" do
+    {pin, tree, gems, gear, scaling} = candidate(sample())
+    tree = update_in(tree.nodes["45202"]["stats"], fn [s] -> [String.replace(s, "75", "80")] end)
+    scan = Catalogue.scan(pin, tree, gems, gear, scaling)
+    assert scan.records[{:passive, "45202"}].validation == :review
+    assert scan.records[{:unique, "unique:476"}].validation == :dependency
+    assert Knowledge.effects(scan.knowledge, {:unique, "unique:476"}) == []
+    assert Knowledge.effects(scan.knowledge, {:unique, "unique:214"}) != []
+
+    # The gem revision has not changed. The new tree can still
+    # withdraw the item for one build without erasing its stash rolls.
+    at = ~U[2030-07-01 01:00:00Z]
+    graph = Trees.asset(baseline().pin.tree, :graph) |> :zlib.gunzip() |> JSON.decode!()
+
+    graph =
+      Map.merge(graph, %{
+        "revision" => pin.tree,
+        "version" => pin.version,
+        "nodes" => tree.nodes,
+        "choices" => tree.choices
+      })
+
+    install_tree(pin, graph, at)
+    install_pair(pin, gems, gear, at)
+    Scaling.install!(pin.gems, scaling)
+    Release.publish(scan)
+
+    raw = item("unique:476", %{"totem_life" => 40, "spirit" => 35})
+    collection = %Yap.Explore.Collection{gear_revision: pin.gear, items: %{"crossbow" => raw}}
+    assert {:ok, _} = Yap.Calculations.Equipment.validate(gear, raw)
+    blank = Plan.new(tree, "Mercenary", false)
+    gem = %{"id" => "SkillGemArtilleryBallista", "set" => "all", "supports" => []}
+
+    for plan <- [Map.merge(blank, %{"gem_revision" => pin.gems, "skills" => [gem]}), blank] do
+      assert {:ok, _} = Plan.validate(tree, plan)
+      shown = Yap.Explore.Collection.items_for_plan(collection, plan)["crossbow"]
+      assert shown.excluded["totem_life"] == 40
+      assert shown.measured == raw["rolls"]
+      assert {:ok, input} = Calculations.prepare(plan, pin.gear, equipment: %{level: 90, items: %{"main1" => shown}})
+      refute Calculations.evaluate(input).totals[:ancestral_bond]
+    end
+
+    scope = user_scope_fixture()
+    ws = workspace(scope, blank)
+    assert ws.revision == pin.gear
+    assert {:ok, saved} = Explore.change(scope, ws, {:save, nil, raw, "main1", :current, "1"})
+    id = saved.slots["main1"]
+    assert saved.items[id].excluded["totem_life"] == 40
+    rename = {:save, id, Map.put(raw, "label", "Kept"), "main1", :current, "1"}
+    assert {:ok, [_]} = Explore.preview(scope, saved, rename)
+    assert {:ok, renamed} = Explore.change(scope, saved, rename)
+    assert renamed.items[id].excluded["totem_life"] == 40
+    assert Explore.Collection.load(scope, renamed.plan).items[id]["rolls"] == raw["rolls"]
+  end
+
+  test "a Ballista needs its own manual placement skill and totem attack, with paid capacity" do
+    {_, _, gems, _, scaling} = sample()
+
+    for id <- ["SkillGemArtilleryBallista", "SkillGemRipwireBallista"] do
+      source = {:skill, id}
+      facts = Knowledge.effects(baseline().knowledge, source)
+      assert [placement] = Enum.filter(facts, &(:ballista_placement in &1.produces))
+      assert :combat in placement.capabilities
+      assert placement.modifies.totem_limit == 1
+      assert placement.timing.duration_ms == 12_000
+      assert "base_skill_summons_ballista_totems" in placement.input_keys
+      assert Enum.any?(facts, &(&1.owner == :totem and "skill_used_by_totem" in &1.input_keys))
+
+      [main, shot] = scaling[gems[id]["id"]]["effects"]
+      refute Yap.Calculations.Mechanics.Totems.ballista?([main])
+
+      refute Yap.Calculations.Mechanics.Totems.ballista?([
+               main,
+               put_in(shot["active_skill"]["is_manually_casted"], true)
+             ])
+    end
+  end
+
+  test "changes to a glossary target behind identical item text suspend only the affected item" do
+    {pin, tree, gems, gear, scaling} = candidate(sample(), "1.0.1")
+    changed = put_in(gear["mods"]["RingImplicitChaosResistance1"]["text"], "+(7-13)% to [Minion|Chaos Resistance]")
+    scan = Catalogue.scan(pin, tree, gems, changed, scaling)
+    assert {:unique, "unique:169"} in Enum.map(scan.validation.held, &{&1.kind, &1.key})
+    assert Knowledge.effects(scan.knowledge, {:unique, "unique:169"}) == []
+    assert Knowledge.effects(scan.knowledge, {:unique, "unique:214"}) != []
+    assert Enum.any?(Coverage.compare(scan, baseline()).changes, &(&1.kind == :unique and &1.key == "unique:169"))
+  end
+
+  test "one totem life increase yields one signed modifier even on an Ascendancy" do
+    for source <- [{:passive, "60938"}, {:ascendancy, "39365"}] do
+      facts = Knowledge.effects(baseline().knowledge, source)
+
+      assert [%{modifies: %{totem_life: amount}}] =
+               Enum.filter(facts, &(&1.operation == :increase and "totem_life_+%" in &1.input_keys))
+
+      assert amount > 0
+    end
+  end
+
+  test "a staggered gear refresh compares the evidence consumed by reviewed bindings" do
+    {pin, tree, _, gear, _} = sample()
+    alias Yap.Gear.ModifierGroups
+
+    explicit =
+      for {_, [group]} <- ModifierGroups.reviewed(), id <- group["ids"], into: %{} do
+        {id, Map.merge(Map.take(group, ~w(stats text)), %{"generation_type" => "unique", "domain" => "item"})}
+      end
+
+    groups = ModifierGroups.for_items(gear["bases"], gear["uniques"], Map.merge(gear["mods"], explicit))
+    assert map_size(groups) > map_size(ModifierGroups.reviewed())
+
+    refresh =
+      Map.merge(gear, %{
+        "revision" => String.duplicate("fe", 32),
+        "repoe_revision" => String.duplicate("fa", 20),
+        "format" => 2,
+        "unique_modifiers" => groups
+      })
+
+    assert {:ok, reviewed} = Release.bind(tree, refresh, pin.gems)
+    assert Release.bound?(reviewed, pin.tree, pin.gems)
+
+    for line <- Map.keys(ModifierGroups.reviewed()) do
+      missing = update_in(refresh["unique_modifiers"], &Map.delete(&1, line))
+      assert :error = Release.bind(tree, missing, pin.gems)
+    end
+
+    refute Release.checked?(refresh)
+    assert :error = Release.bind(tree, Map.put(refresh, "format", 999), pin.gems)
+  end
+
+  test "a quiver's reviewed affix pool participates in release validation" do
+    {pin, tree, gems, gear, scaling} = candidate(sample())
+    key = "Metadata/Items/Quivers/FourQuiver1"
+    pool = gear["bases"][key]["pool"]
+    changed = put_in(gear["pools"][pool]["conditional"], gear["pools"][pool]["suffix"])
+    result = Catalogue.scan(pin, tree, gems, changed, scaling)
+    assert key in result.review.weapons
+
+    assert {:ok, %{quiver: nil}} =
+             Calculations.Equipment.describe(Map.put(changed, :review, result.review), "base:" <> key)
+
+    assert Enum.any?(Coverage.compare(result, nil, queue: true).queue, &(&1.kind == :weapon and &1.key == key))
+    assert Knowledge.effects(result.knowledge, {:unique, "unique:214"}) != []
+  end
+
+  test "a changed minimum level appears in the patch delta even when the item text is untouched" do
+    {pin, tree, gems, gear, scaling} = candidate(sample(), "1.0.1")
+    key = gear["uniques"]["169"]["base"]
+    changed = update_in(gear["bases"][key]["drop_level"], &(&1 + 1))
+    scan = Catalogue.scan(pin, tree, gems, changed, scaling)
+    assert Enum.any?(scan.validation.held, &(&1.kind == :unique and &1.key == "unique:169"))
+    assert Enum.any?(Coverage.compare(scan, baseline()).changes, &(&1.kind == :unique and &1.key == "unique:169"))
+  end
 end

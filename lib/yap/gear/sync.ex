@@ -22,7 +22,10 @@ defmodule Yap.Gear.Sync do
         |> candidates(current)
         |> Stream.flat_map(fn release -> Enum.map(options, &Snapshot.new(release, &1)) end)
         |> Enum.reduce_while(acc, fn snapshot, {saved, errors} = state ->
-          if current && current.revision == snapshot.revision do
+          # A new storage format applies on the next source change.
+          # Don't republish the same items or split the player's stash.
+          if current && current.repoe_revision == snapshot.repoe_revision &&
+               current.pob_revision == snapshot.pob_revision do
             {:halt, state}
           else
             case install(source, snapshot) do

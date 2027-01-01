@@ -8,6 +8,7 @@ defmodule Yap.Calculations.SkillRole do
 
   alias Yap.Calculations.Interactions.Context
   alias Yap.Calculations.Mechanics.Checks, as: Mechanics
+  alias Yap.Calculations.Mechanics.SkillHit
   alias Yap.Calculations.Requirements
   alias Yap.Calculations.Synergies.{Checks, Evidence, Hit}
   alias Yap.Gems.Scaling
@@ -266,9 +267,9 @@ defmodule Yap.Calculations.SkillRole do
     is_number(low) and low > 0 and is_number(high) and high >= low
   end
 
-  def physical_spell_hit?(id, [%{"active_skill" => active} = main | _] = effects, stats, totals) do
-    spell_hit?(id, effects, stats, totals) and spell_base_range?(main, "physical") and
-      spell_range("spell_minimum_base_physical_damage", active["types"], stats, totals) == :physical
+  def physical_spell_hit?(id, [main | _] = effects, stats, totals) do
+    spell_hit?(id, effects, stats, totals) and
+      spell_damage?(spell_sources(main, :hit), stats, totals, :physical)
   end
 
   def physical_spell_hit?(_, _, _, _), do: false
@@ -449,36 +450,25 @@ defmodule Yap.Calculations.SkillRole do
   # Use these same verified sources in discovery and on the fitted
   # character. Conversion and damage bans apply to the entire cast.
   def spell_damage?({types, fields}, stats, totals, damage \\ :any) do
-    Enum.any?(fields, fn
-      "base_" <> data ->
-        Map.get(totals, :no_damage_over_time, 0) <= 0 and dot_source?(data, types, stats, totals)
+    hit = SkillHit.damage({:spell, {types, fields}, stats}, totals)
 
-      field ->
-        case spell_range(field, types, stats, totals) do
-          nil -> false
-          type -> damage == :any or type == damage
-        end
-    end)
-  end
-
-  defp spell_range("spell_minimum_base_" <> field, types, stats, totals) do
-    fire_only = Map.get(totals, :only_fire, 0) > 0
-    converted = field == "fire_damage" and "Fire" in types and Map.get(totals, :fire_spell_chaos, 0) > 0
-
-    cond do
-      field not in ~w(physical_damage chaos_damage fire_damage cold_damage lightning_damage) -> nil
-      converted -> if chaos?(stats, totals), do: :chaos
-      fire_only -> if elemental?(stats, totals), do: :elemental
-      field == "physical_damage" -> :physical
-      field == "chaos_damage" -> if chaos?(stats, totals), do: :chaos
-      Map.get(totals, :elemental_to_chaos, 0) > 0 -> if chaos?(stats, totals), do: :chaos
-      field == "lightning_damage" and Map.get(totals, :voltaxic, 0) > 0 -> if chaos?(stats, totals), do: :chaos
-      elemental?(stats, totals) -> :elemental
-      true -> nil
+    case damage do
+      :elemental -> SkillHit.elemental?(hit)
+      :physical -> "physical" in hit
+      :chaos -> "chaos" in hit
+      :any -> hit != [] or spell_dot?(types, fields, stats, totals)
     end
   end
 
-  defp spell_range(_, _, _, _), do: nil
+  # Only the hit can gain extra damage. Spell damage over time can
+  # satisfy a general damage requirement without supplying a hit.
+  defp spell_dot?(types, fields, stats, totals) do
+    Map.get(totals, :no_damage_over_time, 0) <= 0 and
+      Enum.any?(fields, fn
+        "base_" <> data -> dot_source?(data, types, stats, totals)
+        _ -> false
+      end)
+  end
 
   defp elemental?(stats, totals) do
     Map.get(totals, :no_elemental_damage, 0) <= 0 and Map.get(stats, "deal_no_elemental_damage", 0) <= 0

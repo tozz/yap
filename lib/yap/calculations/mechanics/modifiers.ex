@@ -5,7 +5,7 @@ defmodule Yap.Calculations.Mechanics.Modifiers do
   same operations, conditions and units when explaining each contribution.
   """
   alias Yap.Calculations.{Rules, WeaponDamage}
-  alias Yap.Calculations.Mechanics.Conversion
+  alias Yap.Calculations.Mechanics.{Conversion, Facts, Totems, Uses}
 
   @stats %{
     "base_strength" => [:str],
@@ -131,8 +131,13 @@ defmodule Yap.Calculations.Mechanics.Modifiers do
     "companion_damage_+%" => [:companion_damage],
     "companion_maximum_life_+%" => [:companion_life],
     "totem_damage_+%" => [:totem_damage],
+    "keystone_ancestral_bond" => [:ancestral_bond],
+    "totem_life_+%" => [:totem_life],
+    "number_of_additional_totems_allowed" => [:additional_totems],
+    "additional_ballista_totems_allowed" => [:additional_ballistas],
     "base_cast_speed_+%" => [:cast_speed],
     "base_movement_velocity_+%" => [:movement_speed],
+    "damage_+%_with_bow_skills" => [:bow_skill_damage],
     "base_projectile_speed_+%" => [:projectile_speed],
     "base_skill_area_of_effect_+%" => [:area_of_effect],
     "base_cooldown_speed_+%" => [:cooldown],
@@ -232,7 +237,7 @@ defmodule Yap.Calculations.Mechanics.Modifiers do
   def owner(stat) when stat in [:companion_damage, :companion_life, :companion_weapon_damage, :marked_companion_damage],
     do: :companion
 
-  def owner(:totem_damage), do: :totem
+  def owner(stat) when stat in [:totem_damage, :totem_life, :totem_art], do: :totem
   def owner(_), do: :player
 
   def damage(stat, n) when is_map_key(@gains, stat) do
@@ -265,6 +270,28 @@ defmodule Yap.Calculations.Mechanics.Modifiers do
     end
   end
 
+  def fact(id, node, stat, value, eligible) do
+    {subject, operation, condition} = scope(stat)
+
+    fact = %Facts{
+      source: id,
+      name: node.name,
+      effect: node.id,
+      category: :modifier,
+      input_keys: for({key, _} <- node[:source]["stats"] || %{}, stat in (keys(key) || []), do: key),
+      owner: owner(stat),
+      subject: subject,
+      operation: operation,
+      modifies: %{stat => value},
+      prevents: prevents(stat),
+      damage: damage(stat, value),
+      conditions: if(condition == :always, do: [], else: [condition]),
+      capabilities: Uses.modifier(stat, value, eligible)
+    }
+
+    if stat == :ancestral_bond, do: Totems.describe(fact), else: fact
+  end
+
   def evidence(effects, source, values) do
     for {stat, value} <- values, reduce: effects do
       acc ->
@@ -286,6 +313,7 @@ defmodule Yap.Calculations.Mechanics.Modifiers do
   def scope(:elemental_shock), do: {:elemental_ailment_sources, :allow_all, :elemental_hit}
   def scope(stat) when stat in [:sentry, :skysliver], do: {:weapon_damage, :replace, :this_weapon}
   def scope(:opening), do: {:poison_magnitude, :increase, :unpoisoned}
+  def scope(:bow_skill_damage), do: {:damage, :increase, :bow_skills}
   def scope(:dagger_damage), do: {:damage, :increase, :daggers}
   def scope(:one_handed_damage), do: {:damage, :increase, :one_handed_weapons}
   def scope(:one_handed_melee_damage), do: {:damage, :increase, :one_handed_melee_weapons}
@@ -417,7 +445,20 @@ defmodule Yap.Calculations.Mechanics.Modifiers do
 
   def scope(:final_attributes), do: {:attributes, :multiply, :always}
   def scope(:focus_effect), do: {:focus_bonuses, :increase, :always}
-  def scope(:quiver_effect), do: {:quiver_bonuses, :increase, :always}
+  def scope(:quiver_effect), do: {:quiver_bonuses, :increase, :equipped_quiver}
+  def scope(:totem_life), do: {:life, :increase, :totem}
+  def scope(:additional_totems), do: {:totem_limit, :add, :totem}
+  def scope(:additional_ballistas), do: {:totem_limit, :add, :ballista}
+  def scope(:totem_efficiency), do: {:reservation_efficiency, :increase, :totem_skills}
+  def scope(:place_ballistas), do: {:ballista_placement, :set, :ballista}
+  def scope(:ancestral_bond), do: {:ancestral_bond, :require, :totem_reservation}
+  def scope(:bolt_pierce), do: {:pierce, :add, :crossbow_bolt}
+  def scope(:totem_art), do: {:appearance, :set, :totem}
+  def scope(:local_physical_damage), do: {:physical_damage, :increase, :this_weapon}
+
+  def scope(stat) when stat in [:physical_min_per_spirit, :physical_max_per_spirit],
+    do: {stat, :add, :weapon_hit_per_10_spirit}
+
   def scope(:jewellery_effect), do: {:jewellery_bonuses, :increase, :always}
   def scope(:spirit_percent), do: {:spirit, :increase, :always}
 

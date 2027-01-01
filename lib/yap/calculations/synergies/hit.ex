@@ -5,7 +5,7 @@ defmodule Yap.Calculations.Synergies.Hit do
   assume an ailment reaches its threshold.
   """
   alias Yap.Calculations.{Report, WeaponDamage}
-  alias Yap.Calculations.Mechanics.{CombatStats, Values}
+  alias Yap.Calculations.Mechanics.{CombatStats, Quivers, Values}
 
   @elements ~w(fire cold lightning)
   @goals %{"fire" => :fire_damage, "cold" => :cold_damage, "lightning" => :lightning_damage}
@@ -55,6 +55,21 @@ defmodule Yap.Calculations.Synergies.Hit do
       type -> elemental(item, type)
     end
   end
+
+  # A quiver adds to a bow attack. It cannot change the weapon's own
+  # displayed range or prove that an unmeasured bow lacks base damage.
+  def attack_ranges(%{type: "Bow", damage: damage} = weapon, %{type: "Quiver"} = quiver, totals) do
+    if Yap.Calculations.Requirements.verifiable?(quiver) do
+      ranges = Quivers.attack(weapon, quiver, totals)
+      # For planning, an unmeasured bow can still supply its base
+      # physical hit. This marker cannot be used to price the attack.
+      if damage == %{} and ranges != %{}, do: Map.put_new(ranges, "physical", :present), else: ranges
+    else
+      ranges(weapon)
+    end
+  end
+
+  def attack_ranges(weapon, _, _), do: ranges(weapon)
 
   def fixed_element(%{cold_dagger: true}), do: "cold"
 
@@ -135,7 +150,7 @@ defmodule Yap.Calculations.Synergies.Hit do
       end
 
     Enum.any?(weapons, fn weapon ->
-      measured = ranges(weapon)
+      measured = attack_ranges(weapon, off, totals)
       types = if measured == %{}, do: WeaponDamage.types(), else: present(measured)
 
       (converted < 100 and ("physical" in types or Map.get(stats, "added_physical_damage_%_ward_cost", 0) > 0)) or
@@ -278,6 +293,15 @@ defmodule Yap.Calculations.Synergies.Hit do
   def poison_hands(input, report, skill, verified \\ nil) do
     verified = verified || reliable_effects(input, report)
 
+    # These are presence flags only. Compare the possible hit types
+    # without using an assumed roll in a damage estimate. A redirected
+    # gain or a damage prohibition can make the missing value irrelevant.
+    possible =
+      for stat <- WeaponDamage.gain_stats(),
+          report.metrics[stat][:status] in [:unknown, :partial],
+          into: report.totals,
+          do: {stat, 1}
+
     for side <- ["main", "off"],
         slot = side <> input.weapon_set,
         %{type: "Dagger"} = weapon <- [input.equipment.items[slot]],
@@ -289,6 +313,7 @@ defmodule Yap.Calculations.Synergies.Hit do
         measured == %{} -> :unknown
         known != poison_source?(measured, skill, report.totals, report.blockers) -> :unknown
         known -> :eligible
+        possible != report.totals and poison_source?(measured, skill, possible, report.blockers) -> :unknown
         true -> :ineligible
       end
     end
@@ -310,7 +335,13 @@ defmodule Yap.Calculations.Synergies.Hit do
 
   defp types(ctx, key, totals) do
     weapon = ctx.input.equipment.items["main" <> ctx.input.weapon_set]
-    types(ranges(weapon), key, ctx.skills[key], totals, ctx.report.blockers)
+    off = "off" <> ctx.input.weapon_set
+
+    quiver =
+      if off not in Report.unverified_slots(ctx.report) and not Map.has_key?(ctx.report.blocked, off),
+        do: ctx.input.equipment.items[off]
+
+    types(attack_ranges(weapon, quiver, totals), key, ctx.skills[key], totals, ctx.report.blockers)
   end
 
   defp types(measured, key, skill, totals, blockers) do
@@ -339,8 +370,17 @@ defmodule Yap.Calculations.Synergies.Hit do
 
   # Gain-as-extra uses the input to global conversions. Its result
   # cannot be fed back through a second round of conversion.
-  def converted_hit(base, totals, stats) do
-    Enum.uniq(convert(base, totals) ++ gains(base, totals, stats))
+  def converted_hit(base, totals, stats, spell_tags \\ []) do
+    # Blackflame converts the fire part of a Fire spell. Avatar of Fire
+    # cannot convert it back, but it still supplies the original gain.
+    converted =
+      if "Fire" in spell_tags and totals[:fire_spell_chaos] == 1 and "fire" in base do
+        ["chaos" | convert(List.delete(base, "fire"), totals)]
+      else
+        convert(base, totals)
+      end
+
+    Enum.uniq(converted ++ gains(base, totals, stats))
   end
 
   # Lightning Arrow and Permafrost Bolts convert 80%. Tempest Flurry's
@@ -376,7 +416,9 @@ defmodule Yap.Calculations.Synergies.Hit do
   defp gains(base, totals, stats) do
     for {type, rules} <- WeaponDamage.gains(),
         base != [],
-        Enum.any?(rules, fn {from, stat} -> source?(base, from) and Map.get(totals, stat, 0) > 0 end) or
+        Enum.any?(rules, fn {from, stat} ->
+          source?(base, from) and (Map.get(totals, stat, 0) > 0 or totals[:planned_gain] == stat)
+        end) or
           Enum.any?(["all" | base], fn from ->
             Map.get(stats, "non_skill_base_#{from}_damage_%_to_gain_as_#{type}", 0) > 0
           end) do

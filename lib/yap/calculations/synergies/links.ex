@@ -14,7 +14,9 @@ defmodule Yap.Calculations.Synergies.Links do
     {passives, _, _} = Rules.passives(input)
     %{totals: totals, active: items} = Requirements.assess(input, passives)
     main = items["main" <> input.weapon_set]
-    other = Enum.any?(~w(fire cold), &Hit.positive?(Hit.ranges(main), &1))
+    off = items["off" <> input.weapon_set]
+    ranges = Hit.attack_ranges(main, off, totals)
+    other = Enum.any?(~w(fire cold), &Hit.positive?(ranges, &1))
 
     totals
     |> Map.put(:other_elements, other)
@@ -178,9 +180,9 @@ defmodule Yap.Calculations.Synergies.Links do
 
   def active(rows, set), do: Enum.filter(rows, &(&1["set"] == "all" or String.contains?(&1["set"], set)))
 
-  def cost(rows, gems, input) do
+  def cost(rows, gems, input, totals \\ nil) do
     skills = active(rows, input.weapon_set)
-    cost = socket_cost(skills, gems, input)
+    cost = socket_cost(skills, gems, input, totals)
     grants = Grants.effects(input)
 
     cost =
@@ -194,12 +196,29 @@ defmodule Yap.Calculations.Synergies.Links do
     %{cost | companions: Enum.uniq(cost.companions ++ Grants.companion_effects(grants))}
   end
 
-  def reserves_spirit?(row, gems, input) do
-    cost = socket_cost([row], gems, input)
+  def reserves_spirit?(row, gems, input, totals \\ nil) do
+    cost = socket_cost([row], gems, input, totals)
     cost.base > 0 or cost.unknown != []
   end
 
-  defp socket_cost(skills, gems, input) do
+  # Call only when Ballistas.assess checks each placement separately.
+  # Keep unknown grants, unsupported totems and intrinsic reservations.
+  def before_placement(%{unknown: []} = cost, _, _, _), do: cost
+
+  def before_placement(cost, rows, gems, input) do
+    priced =
+      for row <- active(rows, input.weapon_set),
+          gem = gems[row["id"]],
+          gem["name"] in cost.unknown,
+          "Totem" in gem["tags"],
+          not reservation?(gem, input, %{}),
+          Yap.Calculations.Mechanics.Totems.ballista?(input.scaling[gem["id"]]["effects"]),
+          do: gem["name"]
+
+    %{cost | unknown: cost.unknown -- priced}
+  end
+
+  defp socket_cost(skills, gems, input, totals) do
     {life, spirit} =
       Enum.split_with(skills, fn row ->
         Enum.any?(row["supports"], fn key ->
@@ -213,7 +232,7 @@ defmodule Yap.Calculations.Synergies.Links do
 
     %{
       base: Enum.sum(for gem <- entries, is_integer(gem["spirit"]), do: gem["spirit"]),
-      unknown: for(gem <- entries, not is_integer(gem["spirit"]) and reservation?(gem, input), do: gem["name"]),
+      unknown: for(gem <- entries, not is_integer(gem["spirit"]) and reservation?(gem, input, totals), do: gem["name"]),
       life: for(row <- life, do: gems[row["id"]]["name"]),
       companions: companions
     }
@@ -229,13 +248,18 @@ defmodule Yap.Calculations.Synergies.Links do
 
   defp reserves_life?(_), do: false
 
-  defp reservation?(%{"spirit" => "variable"}, _), do: true
-  defp reservation?(%{"kind" => "support"}, _), do: false
+  defp reservation?(%{"spirit" => "variable"}, _, _), do: true
+  defp reservation?(%{"kind" => "support"}, _, _), do: false
 
-  defp reservation?(gem, input) do
+  defp reservation?(gem, input, totals) do
     gem["kind"] == "spirit" or "Companion" in gem["tags"] or
       Enum.any?(gem["parts"], &("HasReservation" in &1["types"])) or
-      ("Totem" in gem["tags"] and
-         Enum.any?(input.passives, fn {_, node} -> node.id == "passive_keystone_ancestral_bond" end))
+      ("Totem" in gem["tags"] and bond?(input, totals))
+  end
+
+  defp bond?(_, totals) when is_map(totals), do: totals[:ancestral_bond] == 1
+
+  defp bond?(input, nil) do
+    Enum.any?(input.passives, fn {_, node} -> Yap.Calculations.Mechanics.Totems.passive?(node) end)
   end
 end

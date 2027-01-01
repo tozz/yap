@@ -17,23 +17,44 @@ defmodule Yap.Explore.CharacterPlan.Sequences do
 
   def complete(ctx, skills) do
     index = Style.index(ctx)
-    totem = Enum.any?(skills, &match?(%{style: "totems"}, index[&1]))
-    projectile = Enum.any?(skills, &match?(%{style: "ranged"}, index[&1]))
+
+    projectile = Enum.any?(skills, &index[&1][:player_projectile])
 
     extras = [
       if("SkillGemDarkEffigy" in skills, do: "SkillGemEssenceDrain"),
       if(Orbit.consumer() in skills and not Enum.any?(skills, &Orbit.producer?/1), do: Orbit.producer()),
-      if(totem and is_map_key(ctx.draft.pins, "37523") and not projectile and ctx.draft.weapon == "crossbow",
-        do: "SkillGemPermafrostBolts"
-      )
+      if(not projectile, do: fallback_director(ctx, skills))
     ]
 
     Enum.uniq(skills ++ Enum.reject(extras, &is_nil/1))
   end
 
+  # A ranged action can be a grenade or a projectile fired by a proxy.
+  # An eligible player attack still has to pass the final payment check.
+  def fallback_director(%{draft: %{style: nil}}, _), do: nil
+
+  def fallback_director(ctx, skills) do
+    key = "SkillGemPermafrostBolts"
+
+    if is_map_key(ctx.draft.pins, "37523") and key not in skills do
+      index = Style.index(ctx)
+
+      crossbow_totem =
+        Enum.any?(skills, fn id ->
+          case index[id] do
+            %{style: "totems", ballista: true} -> ctx.draft.weapon in [nil, "crossbow"]
+            %{style: "totems"} -> ctx.draft.weapon == "crossbow"
+            _ -> false
+          end
+        end)
+
+      if crossbow_totem and index[key][:player_projectile] == true, do: key
+    end
+  end
+
   def dependencies(%{draft: %{style: nil}}, _, _, _, _, _), do: {:ok, []}
 
-  def dependencies(ctx, %{skills: rows, direction: direction}, input, report, cost, sequence) do
+  def dependencies(ctx, %{skills: rows, direction: direction} = setup, input, report, cost, sequence) do
     index = Style.index(ctx)
     keys = Enum.map(rows, & &1["id"])
     topic = sequence && sequence.topic
@@ -42,11 +63,16 @@ defmodule Yap.Explore.CharacterPlan.Sequences do
       cond do
         "SkillGemDarkEffigy" in keys and topic != :dark_effigy ->
           recipe = Recipes.get(:dark_effigy, ctx.draft.scenario, :debuff)
-          {_, issues} = Checks.evaluate(recipe, ctx.draft.scenario, input, report, cost)
+          {_, issues} = Checks.evaluate(recipe, ctx.draft.scenario, input, report, cost, setup.totem_director)
           [{:note, "Use Essence Drain to give Dark Effigy a target."} | issues]
 
         topic not in [:dark_effigy, :shockwave_totem] and Enum.any?(keys, &match?(%{style: "totems"}, index[&1])) ->
-          Triggers.check(:totem, %{input: input, report: report})
+          Triggers.check(:totem, %{
+            input: input,
+            report: report,
+            skills: Checks.linked_skills(input, report),
+            totem_director: setup.totem_director
+          })
 
         true ->
           []
@@ -642,10 +668,10 @@ defmodule Yap.Explore.CharacterPlan.Sequences do
     %{topic: topic, id: key, scenario: ctx.draft.scenario, cost: cost, steps: steps, issues: []}
   end
 
-  defp primary(ctx, %{direction: %{sequence: {topic, id}} = direction, skills: rows}, input, report, cost) do
+  defp primary(ctx, %{direction: %{sequence: {topic, id}} = direction, skills: rows} = setup, input, report, cost) do
     scenario = ctx.draft.scenario
     recipe = recipe(direction, scenario)
-    {steps, issues} = Checks.evaluate(recipe, scenario, input, report, cost)
+    {steps, issues} = Checks.evaluate(recipe, scenario, input, report, cost, setup.totem_director)
 
     case List.keyfind(issues, :blocked, 0) do
       nil ->

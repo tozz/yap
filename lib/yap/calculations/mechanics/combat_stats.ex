@@ -72,7 +72,6 @@ defmodule Yap.Calculations.Mechanics.CombatStats do
     jagged_ground_duration: {"jagged_ground_duration_+%", :increase, :jagged_ground},
     totem_duration: {"totem_duration_+%", :increase, :totem},
     directed_totem: {"totem_only_uses_skill_when_owner_attacks", :require, :attack_projectile},
-    ancestral_bond: {"keystone_ancestral_bond", :require, :totem_reservation},
     curse_duration: {"base_curse_duration_+%", :increase, :curse},
     curse_delay: {"curse_delay_+%", :increase, :curse},
     hex_master: {"keystone_hex_master", :double, :curse_delay},

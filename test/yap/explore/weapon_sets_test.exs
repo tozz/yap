@@ -557,4 +557,19 @@ defmodule Yap.Explore.WeaponSetsTest do
       assert second.cost.companions == []
     end
   end
+
+  test "offhand repairs check an owned quiver's copy level and exclude unknown levels", %{scope: scope} do
+    alias Yap.Explore.WeaponSets
+    ws = workspace(scope)
+    bow = item("unique:214", %{"quiver_effect" => 200})
+    base = item("base:Metadata/Items/Quivers/FourQuiver1", %{"attack_speed" => 8})
+    raw = Map.put(base, "damage", %{"physical" => %{"min" => 1, "max" => 3}})
+    {:ok, ws} = Explore.change(scope, ws, {:spare, nil, bow, "main1", :current, "1"})
+    {:ok, ws} = Explore.change(scope, ws, {:spare, nil, raw, "off1", :current, "1"})
+    copy = Map.put(raw, "required_level", 1)
+    {:ok, ws} = Explore.change(scope, ws, {:spare, nil, copy, "off1", :current, "1"})
+    assert {:ok, ctx} = WeaponSets.prepare(ws, :current, %{})
+    assert [%{instance: id, level: 1}] = WeaponSets.Supply.copies(ctx, "off1", "1")
+    assert ws.items[id]["damage"] == raw["damage"]
+  end
 end

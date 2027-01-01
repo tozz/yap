@@ -172,9 +172,21 @@ defmodule Yap.Stash do
       fields = Equipment.fields(details)
 
       missing =
-        for {key, label, _} <- fields, not Map.has_key?(data["rolls"], to_string(key)), do: label
+        for {key, label, _} <- details.bonuses ++ details.defences,
+            not Map.has_key?(data["rolls"], to_string(key)),
+            do: label
 
-      missing = if details.weapon and is_nil(data["damage"]), do: ["Weapon damage" | missing], else: missing
+      missing =
+        cond do
+          details.weapon and is_nil(data["damage"]) ->
+            ["Weapon damage" | missing]
+
+          Yap.Calculations.Mechanics.Quivers.damage_status(details, data["damage"]) != :ok ->
+            ["Added attack damage" | missing]
+
+          true ->
+            missing
+        end
 
       level = data["required_level"] || details.requirements.level
       missing = if is_nil(level), do: ["Required level" | missing], else: missing
@@ -191,7 +203,7 @@ defmodule Yap.Stash do
         slots: item.slots,
         unique: details.unique,
         requirements: details.requirements,
-        verified: Yap.Calculations.Requirements.verifiable?(details),
+        verified: Yap.Calculations.Requirements.attributes_verified?(details),
         missing: missing,
         effects: item.effects,
         effect_tips: Picker.effect_tips(item, picker.repoe_revision),

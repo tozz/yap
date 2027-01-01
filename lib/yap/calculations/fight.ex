@@ -324,6 +324,20 @@ defmodule Yap.Calculations.Fight do
   end
 
   def evaluate(contexts, focus, values, results, active_set) do
+    placements =
+      for %{key: :ballistas, facts: %{name: name, reserved: amount}} when amount > 0 <- results,
+          into: %{},
+          do: {name, amount}
+
+    contexts =
+      for ctx <- contexts do
+        if ctx.input.weapon_set == active_set and map_size(placements) > 0 do
+          Map.put(ctx, :placed_totems, placements)
+        else
+          ctx
+        end
+      end
+
     ctx = hd(contexts)
     # A sequence using the weapon's interval has no generic action input
     # unless an explicit opening cast precedes it.

@@ -20,12 +20,12 @@ defmodule Yap.Explore.CharacterPlan.Composition do
           Enum.uniq(planned ++ required)
       end
 
-    Sequences.complete(ctx, skills)
+    Sequences.complete(ctx, skills ++ List.wrap(dir[:composition][:director]))
   end
 
   def effects(ctx, dir) do
     base = ctx.draft |> Draft.objective() |> Enablers.pin(dir)
-    flags = EquipmentPlans.effects(dir, Draft.effects(ctx, %{base | ascendancy: dir.branch}))
+    flags = EquipmentPlans.effects(ctx, dir, Draft.effects(ctx, %{base | ascendancy: dir.branch}))
     Map.put(flags, :weapon_damage, Loadout.required_damage(ctx))
   end
 
@@ -40,18 +40,34 @@ defmodule Yap.Explore.CharacterPlan.Composition do
     compose = not (is_nil(d.style) and explicit)
     action = if compose, do: Chains.complement(ctx, dir, skills, flags)
 
-    for grant <- Enum.uniq([action, nil]),
-        extra = if(compose, do: Utility.suggest(ctx, dir, skills, grant, flags), else: []),
-        {keys, minimal} <- [
-          {extra, false},
-          {Enum.filter(extra, &(ctx.gems[&1]["kind"] == "skill")), false},
-          {Enum.filter(extra, &(ctx.gems[&1]["kind"] == "spirit")), false},
-          {[], false},
-          {[], true}
-        ],
-        trial <- trials(dir, keys, grant, minimal, d.support_limit),
-        uniq: true,
-        do: trial
+    trials =
+      for grant <- Enum.uniq([action, nil]),
+          extra = if(compose, do: Utility.suggest(ctx, dir, skills, grant, flags), else: []),
+          {keys, minimal} <- [
+            {extra, false},
+            {Enum.filter(extra, &(ctx.gems[&1]["kind"] == "skill")), false},
+            {Enum.filter(extra, &(ctx.gems[&1]["kind"] == "spirit")), false},
+            {[], false},
+            {[], true}
+          ],
+          trial <- trials(dir, keys, grant, minimal, d.support_limit),
+          uniq: true,
+          do: trial
+
+    # Try a spare directing attack only if none of the original
+    # combinations could be fitted. Never displace a required action.
+    case Sequences.fallback_director(ctx, skills) do
+      nil ->
+        trials
+
+      key ->
+        spare =
+          for minimal <- [false, true] do
+            Map.put(dir, :composition, %{grant: nil, extra: [], minimal: minimal, director: key})
+          end
+
+        trials ++ spare
+    end
   end
 
   defp trials(dir, keys, grant, minimal, limit) do

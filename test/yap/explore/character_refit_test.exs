@@ -203,7 +203,7 @@ defmodule Yap.Explore.CharacterRefitTest do
     assert {:ok, _} = CharacterPlan.save(s, d, best, "Fixed passives")
   end
 
-  test "repair a blocked opener without dropping it or scoring missing damage as zero", %{scope: s} do
+  defp limited_poison(s, mana, recovery) do
     {:ok, d} = Draft.open(s, "Shadow")
 
     d = %{
@@ -213,12 +213,26 @@ defmodule Yap.Explore.CharacterRefitTest do
         weapon: "dagger",
         mechanic: :all_hits,
         skills: ["SkillGemViperStrike"],
-        mana: 250,
-        recovery: 20,
+        mana: mana,
+        recovery: recovery,
         target_armour: 1800
     }
 
-    assert [{initial, _, best, stats}] = challenge(s, d, 1)
+    # Both versions start with the same blocked opener. The ring's
+    # penalty is known, but its missing gain cannot win a damage refit.
+    options = challenge(s, d, 1)
+    poison = Enum.filter(options, fn {_, _, c, _} -> c.equipment.ids["gloves"] == "unique:97" end)
+    with_ring = fn {_, _, c, _} -> "unique:169" in Map.values(c.equipment.ids) end
+    assert {initial, _, best, stats} = Enum.find(poison, &(not with_ring.(&1)))
+    assert {_, _, ring, _} = Enum.find(poison, with_ring)
+    assert "unique:169" in ring.equipment.drops
+    assert ring.encounter.fight.defences.life < best.encounter.fight.defences.life
+    assert is_nil(Fight.quality(ring.encounter))
+    {d, initial, best, stats}
+  end
+
+  test "repair a blocked opener without dropping it or scoring missing damage as zero", %{scope: s} do
+    {d, initial, best, stats} = limited_poison(s, 250, 20)
     assert is_nil(Fight.quality(initial.encounter))
     assert initial.encounter.fight.normal.stopped =~ "Despair"
     assert best.encounter.fight.setup == initial.encounter.fight.setup
@@ -267,21 +281,7 @@ defmodule Yap.Explore.CharacterRefitTest do
   end
 
   test "a blocked opener can be repaired even if Mana still runs out later", %{scope: s} do
-    {:ok, d} = Draft.open(s, "Shadow")
-
-    d = %{
-      d
-      | ascendancy: "Shadow1",
-        style: "melee",
-        weapon: "dagger",
-        mechanic: :all_hits,
-        skills: ["SkillGemViperStrike"],
-        mana: 250,
-        recovery: 0,
-        target_armour: 1800
-    }
-
-    assert [{initial, _, best, stats}] = challenge(s, d, 1)
+    {d, initial, best, stats} = limited_poison(s, 250, 0)
     assert is_nil(Fight.quality(initial.encounter))
     assert initial.encounter.fight.normal.stopped =~ "Despair"
     assert stats.replayed > 0
@@ -291,21 +291,7 @@ defmodule Yap.Explore.CharacterRefitTest do
   end
 
   test "an unaffordable optional curse can give way while mandatory attacks and reservations stay", %{scope: s} do
-    {:ok, d} = Draft.open(s, "Shadow")
-
-    d = %{
-      d
-      | ascendancy: "Shadow1",
-        style: "melee",
-        weapon: "dagger",
-        mechanic: :all_hits,
-        skills: ["SkillGemViperStrike"],
-        mana: 110,
-        recovery: 20,
-        target_armour: 1800
-    }
-
-    assert [{initial, _, best, stats}] = challenge(s, d, 1)
+    {d, initial, best, stats} = limited_poison(s, 110, 20)
     assert stats.skills > 0
     assert stats.report.before.setup == "Despair"
     assert is_nil(stats.report.after.setup)

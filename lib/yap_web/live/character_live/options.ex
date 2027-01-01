@@ -928,25 +928,34 @@ defmodule YapWeb.CharacterLive.Options do
     end
   end
 
-  def reservation(%{base: 0, unknown: [], life: []}, _), do: nil
-
   def reservation(cost, encounter) do
+    placements =
+      for %{key: :ballistas, facts: %{reserved: amount} = facts} when amount > 0 <- encounter[:results] || [], do: facts
+
     {price, unknown} =
-      case get_in(encounter, [:fight, :reservation]) do
-        %{spent: spent, unknown: unknown} ->
+      case {get_in(encounter, [:fight, :reservation]), placements} do
+        {_, [%{spent: spent} | _]} ->
+          # Placing a Ballista requires a settled budget for every other skill.
+          {if(spent > 0, do: "#{spent} Spirit for other skills"), []}
+
+        {%{spent: spent, unknown: unknown}, []} ->
           {if(spent > 0, do: "#{spent} Spirit in this plan"), unknown}
 
-        nil ->
+        {nil, []} ->
           {if(cost.base > 0, do: "#{cost.base} base Spirit"), cost.unknown}
       end
 
-    [
+    parts = [
       price,
+      if(placements != [], do: Enum.map_join(placements, " or ", &"#{&1.reserved} Spirit for #{&1.name}")),
       if(unknown != [], do: "Check Spirit for " <> Enum.join(unknown, ", ")),
       if(cost.life != [], do: "Check Life for " <> Enum.join(cost.life, ", "))
     ]
-    |> Enum.reject(&is_nil/1)
-    |> Enum.join(" · ")
+
+    case Enum.reject(parts, &is_nil/1) do
+      [] -> nil
+      costs -> Enum.join(costs, " · ")
+    end
   end
 
   defp skill_set("all"), do: "Both sets"

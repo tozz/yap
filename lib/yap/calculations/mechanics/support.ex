@@ -7,6 +7,8 @@ defmodule Yap.Calculations.Mechanics.Support do
   alias Yap.Calculations.Mechanics.{Checks, SupportStats, Values}
 
   @attacks %{
+    "SupportEmbitterPlayer" =>
+      {"SupportGemEmbitter", "Embitter", 100, %{"all_damage_gained_as_cold_instead" => {:gain_as_cold, 1}}},
     "SupportDeadlyPoisonPlayer" =>
       {"SupportGemDeadlyPoison", "Deadly Poison I", 100,
        %{

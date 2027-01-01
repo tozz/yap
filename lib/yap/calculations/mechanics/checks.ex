@@ -20,6 +20,7 @@ defmodule Yap.Calculations.Mechanics.Checks do
   @cost {[], ["Persistent"], []}
   @life {[], ~w(Blessing Persistent), []}
   @support_types %{
+    "SupportEmbitterPlayer" => {["Hit"], ["DegenOnlySpellDamage"], []},
     "SupportDeadlyPoisonPlayer" => @hit,
     "SupportHeftPlayer" => @hit,
     "SupportSwiftAfflictionPlayerTwo" => @dot,
@@ -193,6 +194,8 @@ defmodule Yap.Calculations.Mechanics.Checks do
                "SkillGemSkeletalStormMage" => "SummonSkeletalStormMagesPlayer",
                "SkillGemSkeletalCleric" => "SummonSkeletalClericsPlayer",
                "SkillGemSandblast" => "SandblastPlayer",
+               "SkillGemArtilleryBallista" => "SiegeBallistaPlayer",
+               "SkillGemRipwireBallista" => "ArtilleryBallistaPlayer",
                "SkillGemEngage" => "EngagePlayer",
                "SkillGemEviscerate" => "EvisceratePlayer",
                "SkillGemSandScour" => "ChannelledSandScourPlayer",

@@ -144,15 +144,18 @@ defmodule Yap.Explore.Collection do
     end
   end
 
-  # A build can pin newer sockets than the shared stash. A changed
-  # granted skill can then invalidate grouped rolls for that build alone.
-  def items_for_plan(collection, %{"gem_revision" => gems, "revision" => tree_id})
-      when is_binary(gems) and map_size(collection.items) > 0 do
+  # A changed granted skill or keystone can invalidate grouped rolls
+  # for one tree even with the same gem and item catalogue.
+  def items_for_plan(collection, %{"revision" => tree_id} = plan) when map_size(collection.items) > 0 do
+    gems = plan["gem_revision"]
+
     with {:ok, gear} <- Gear.fetch(collection.gear_revision),
-         true <- gems != gear["repoe_revision"],
          {:ok, tree} <- Trees.fetch(tree_id),
-         {:ok, checked} <- Release.bind(tree, gear, gems) do
-      Map.new(stored_items(collection.items), fn {id, item} -> {id, Equipment.measured(checked, item)} end)
+         {:ok, checked} <- Release.bind(tree, gear, gems),
+         true <-
+           (is_binary(gems) and gems != gear["repoe_revision"]) or
+             checked[:review][:items] != checked[:review][:catalogue_items] do
+      Map.new(collection.items, fn {id, item} -> {id, Equipment.measured(checked, item)} end)
     else
       _ -> collection.items
     end
@@ -184,15 +187,11 @@ defmodule Yap.Explore.Collection do
 
   # Only an explicit edit replaces the source measurements. Updating a
   # different item, a loadout or the level must leave these values intact.
-  defp stored_items(items) do
-    Map.new(items, fn
-      {id, %{measured: original} = entry} ->
-        {id, entry |> Map.drop([:measured, :excluded]) |> Map.put("rolls", original)}
+  defp stored_items(items), do: Map.new(items, fn {id, entry} -> {id, Equipment.stored(entry)} end)
 
-      entry ->
-        entry
-    end)
-  end
+  # An edit affects the whole stash, so only reject values that the
+  # stash catalogue itself cannot validate. A build may use fewer.
+  def editable(gear, entry), do: Equipment.measured(gear, entry)
 
   # A build without guide targets keeps using its own previous pin across
   # catalogue refreshes. Reading a new build never creates a database row.

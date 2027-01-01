@@ -317,7 +317,9 @@ defmodule Yap.Explore.IdentityTest do
     assert %{choices: [chosen]} = generate(scope, %{d | skills: ["SkillGemChargedSlash"]})
     assert chosen.squire.name == "Ice Strike"
     bow = "base:Metadata/Items/Weapons/TwoHandWeapons/Bows/FourBow1"
+    quiver = "base:Metadata/Items/Quivers/FourQuiver1"
     {:ok, d} = Draft.change(scope, d, {:rule, {:require, bow}})
+    {:ok, d} = Draft.change(scope, d, {:rule, {:require, quiver}})
     assert %{choices: [_ | _] = choices} = generate(scope, d)
 
     for choice <- choices do
@@ -328,6 +330,8 @@ defmodule Yap.Explore.IdentityTest do
 
     assert Enum.any?(choices, & &1.plan["skills"])
     assert archer = Enum.find(choices, &is_nil(&1.plan["skills"]))
+    assert archer.equipment.ids["off1"] == quiver
+    assert "PhysicalDamage" in archer.plan["gear"]["off1"]["stats"]
     refute archer.plan["notes"] =~ "War Banner"
     assert {:ok, _} = CharacterPlan.save(scope, d, archer, "Archer")
   end

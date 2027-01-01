@@ -261,9 +261,8 @@ defmodule Yap.Calculations.Ascendancy.Effects do
   defp usable?(_, _, _, _), do: true
 
   defp with_items(input, totals) do
-    Enum.reduce(input.equipment.items, totals, fn {_, item}, acc ->
-      Rules.add(acc, Rules.item(item, totals))
-    end)
+    {scaled, other} = Enum.split_with(Map.values(input.equipment.items), &Rules.scalable?/1)
+    Rules.add_scaled(scaled, Rules.add_scaled(other, totals))
   end
 
   defp uses(character, scenario, totals, fixed, hands, grants) do

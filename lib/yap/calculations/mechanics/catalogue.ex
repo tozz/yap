@@ -21,6 +21,7 @@ defmodule Yap.Calculations.Mechanics.Catalogue do
     Index,
     Inventory,
     ItemEffects,
+    ItemModifiers,
     Knowledge,
     Pairings,
     Passive,
@@ -284,8 +285,8 @@ defmodule Yap.Calculations.Mechanics.Catalogue do
 
         data =
           {Map.drop(item, ~w(art inventory_height inventory_width)), base["requirements"],
-           Map.take(base || %{}, ~w(item_class tags properties implicits skills_granted grants_buff)),
-           Map.take(scaling, origins)}
+           Map.take(base || %{}, ~w(item_class tags properties implicits drop_level skills_granted grants_buff)),
+           Map.take(scaling, origins), ItemModifiers.evidence(item, gear)}
 
         status =
           cond do
@@ -304,7 +305,8 @@ defmodule Yap.Calculations.Mechanics.Catalogue do
             Map.has_key?(graph.facts, id) ->
               :indexed
 
-            role != nil or provider in reviewed or Profiles.cold_dagger?(item, gear) or
+            role != nil or provider in reviewed or ItemModifiers.bind(item, gear) != nil or
+              Profiles.cold_dagger?(item, gear) or
                 not is_nil(Profiles.restriction(item, gear)) ->
               :reviewed
 

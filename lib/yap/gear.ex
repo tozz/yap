@@ -69,7 +69,7 @@ defmodule Yap.Gear do
         end
 
       catalogue ->
-        {:ok, catalogue}
+        {:ok, Yap.Gear.ModifierGroups.attach(catalogue)}
     end
   end
 
@@ -81,7 +81,7 @@ defmodule Yap.Gear do
 
       data ->
         %{"revision" => ^revision} = catalogue = data |> :zlib.gunzip() |> JSON.decode!()
-        {:ok, catalogue}
+        {:ok, Yap.Gear.ModifierGroups.attach(catalogue)}
     end
   end
 

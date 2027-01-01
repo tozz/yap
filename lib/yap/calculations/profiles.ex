@@ -422,6 +422,7 @@ defmodule Yap.Calculations.Profiles do
           do: item["game_id"]
 
     later = if gear["patch"] == "1.0.0", do: ["Caged Mammoth"], else: []
-    Enum.sort([@cold_dagger | Map.keys(Map.merge(@profiles, @restrictions))] -- (reviewed ++ later))
+    missing = [@cold_dagger | Map.keys(Map.merge(@profiles, @restrictions))] -- (reviewed ++ later)
+    Enum.sort(missing ++ Yap.Calculations.Mechanics.ItemModifiers.pending(gear))
   end
 end

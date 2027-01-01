@@ -140,8 +140,8 @@ defmodule Yap.Calculations.Mechanics.Release do
     with {tree, gems, revision} <- @bundled[pin.patch],
          true <- pin.tree == tree and requested in [nil, gems],
          {:ok, original} <- Gear.fetch(revision),
-         metadata = ~w(revision repoe_revision version),
-         true <- Map.drop(original, metadata) == Map.drop(gear, metadata) do
+         true <- gear["format"] in [1, 2],
+         true <- equipment_evidence(original) == equipment_evidence(gear) do
       review = %{
         approved: true,
         tree: tree,
@@ -157,6 +157,14 @@ defmodule Yap.Calculations.Mechanics.Release do
     else
       _ -> :error
     end
+  end
+
+  # Format 2 also preserves candidate lines for future reviews. Only
+  # the groups consumed by today's readers can match the bundled proof.
+  defp equipment_evidence(gear) do
+    keys = Map.keys(Gear.ModifierGroups.reviewed())
+    groups = Map.take(gear["unique_modifiers"] || %{}, keys)
+    {Map.drop(gear, ~w(revision repoe_revision version format unique_modifiers)), groups}
   end
 
   # Stash and picker operations have a gear pin but no character. They

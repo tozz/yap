@@ -23,7 +23,14 @@ defmodule Yap.Calculations.WeaponDamage do
     ]
   }
 
+  # A redirection changes the destination of every gain, including
+  # gains from a different source. Original weapon damage stays put.
+  @cold Map.new(@types, &{&1, []}) |> Map.put("cold", Enum.flat_map(@gains, &elem(&1, 1)))
+  @gain_stats for {_, sources} <- @gains, {_, key} <- sources, uniq: true, do: key
+  def gain_stats, do: @gain_stats
   def gains, do: @gains
+  def gains(%{gain_as_cold: 1}), do: @cold
+  def gains(_), do: @gains
 
   @doc "Fill unlisted weapon types with zeroes after ranges have been validated."
   def base(ranges) do
@@ -63,7 +70,7 @@ defmodule Yap.Calculations.WeaponDamage do
           amounts
       end
 
-    damage = gained(inherent, stats, Map.get(links, :extra_physical, 0))
+    damage = gained(inherent, stats, links, %{})
 
     if Map.get(stats, :only_fire, 0) > 0 do
       {low, high} = damage["fire"]
@@ -79,14 +86,16 @@ defmodule Yap.Calculations.WeaponDamage do
   end
 
   @doc "Apply each separate gain to the same input. Results are in hundredths."
-  def gained(base, stats, extra_physical, redirects \\ %{}) do
+  def gained(base, stats, links, redirects) do
+    extra_physical = Map.get(links, :extra_physical, 0)
+
     stats =
       if extra_physical > 0, do: Map.update(stats, :extra_physical, extra_physical, &(&1 + extra_physical)), else: stats
 
     sources = gain_inputs(base)
     converted = redirect(base, redirects)
 
-    for {type, gains} <- @gains, into: %{} do
+    for {type, gains} <- gains(links), into: %{} do
       {low, high} = converted[type]
 
       amount =

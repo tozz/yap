@@ -7,7 +7,7 @@ defmodule Yap.Calculations.Mechanics.EquipmentRoles do
   The role permits testing the item as a target. It never credits rolled
   values to the character or equates an opportunity with a DPS gain.
   """
-  alias Yap.Calculations.Mechanics.{Facts, Release}
+  alias Yap.Calculations.Mechanics.{Facts, ItemModifiers, Release}
 
   # Exact, positive companion lines do not change who may use a skill
   # or equip another item. Their numerical rolls remain outside this rule.
@@ -100,6 +100,32 @@ defmodule Yap.Calculations.Mechanics.EquipmentRoles do
   @by_pattern for {role, classes, lines, event} <- @rules, into: %{}, do: {Enum.sort(lines), {role, classes, event}}
 
   def read(%{"status" => "matched", "base" => key, "effects" => [_ | _] = lines} = item, gear) do
+    if ItemModifiers.reviewed?(item["game_id"]) do
+      with %{effects: operations} <- ItemModifiers.bind(item, gear),
+           stats = Map.new(operations, &{&1.stat, &1.value}),
+           {role, condition} <- role(stats) do
+        %{role: role, condition: condition, lines: lines}
+      else
+        _ -> nil
+      end
+    else
+      by_pattern(item, key, lines, gear)
+    end
+  end
+
+  def read(_, _), do: nil
+
+  # Derive a hypothesis from validated operations. Only the fitted
+  # loadout can establish a recipient and pay any associated costs.
+  defp role(%{quiver_effect: {low, _}}) when low > 0, do: {:quiver_bonuses, :equipped_quiver}
+  defp role(%{extra_chaos: {low, _}}) when low > 0, do: {:extra_chaos, :chaos_hit_allowed}
+
+  defp role(%{ancestral_bond: 1, place_ballistas: 1, totem_efficiency: n}) when n > 0,
+    do: {:ballista_placement, :ballista_placement}
+
+  defp role(_), do: nil
+
+  defp by_pattern(item, key, lines, gear) do
     base = gear["bases"][key]
 
     with true <- Release.checked?(gear) and Release.item?(gear, item),
@@ -117,8 +143,6 @@ defmodule Yap.Calculations.Mechanics.EquipmentRoles do
       _ -> nil
     end
   end
-
-  def read(_, _), do: nil
 
   @amount ~r/\((\d+)-(\d+)\)|(\d+)/
   defp normalize(line) when is_binary(line) do

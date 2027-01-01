@@ -76,6 +76,7 @@ defmodule Yap.Explore.CharacterPlan.Directions do
         ctx
         |> Partnerships.possible(Projectiles.expand(ctx, fitted, &from_gem/3, &skill_weights/2))
         |> Enum.map(&Partnerships.place(ctx, &1))
+        |> then(&EquipmentPlans.expand(ctx, &1))
       end
     else
       pairs = Partnerships.suggestions(search, &skill_weights/2)
@@ -788,7 +789,7 @@ defmodule Yap.Explore.CharacterPlan.Directions do
          direction: direction,
          goal: goal,
          skills: rows,
-         notes: Composition.notes(direction, gems),
+         notes: Composition.notes(direction, gems) ++ EquipmentPlans.required_notes(ctx, direction),
          jobs: set_priorities(ctx, direction, effects),
          key_items: items,
          additional: additional,
@@ -993,7 +994,7 @@ defmodule Yap.Explore.CharacterPlan.Directions do
     sets = if setup.direction[:swap], do: ~w(1 2), else: ["1"]
 
     for key <- sets, into: %{} do
-      {key, Map.put(setup.effects, :weapon_damage, Loadout.weapon_damage(ctx, equipment, key))}
+      {key, Loadout.damage_effects(ctx, equipment, key, setup.effects)}
     end
   end
 

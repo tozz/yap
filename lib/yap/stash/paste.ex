@@ -6,6 +6,7 @@ defmodule Yap.Stash.Paste do
   """
   alias Yap.{Gear, Stash}
   alias Yap.Calculations.{Equipment, WeaponDamage}
+  alias Yap.Calculations.Mechanics.Quivers
   alias Yap.Gear.Picker
 
   @flat %{
@@ -25,6 +26,12 @@ defmodule Yap.Stash.Paste do
     "% to cold and lightning resistances" => [:cold, :lightning],
     "% to all elemental resistances" => :elemental_resistances,
     "% increased attack speed" => :attack_speed,
+    "% increased projectile speed" => :projectile_speed,
+    "% increased accuracy rating" => :accuracy_percent,
+    "% increased damage with bow skills" => :bow_skill_damage,
+    "% increased magnitude of poison you inflict" => :poison,
+    "% increased bonuses gained from equipped quiver" => :quiver_effect,
+    "% increased totem life" => :totem_life,
     "% chance to poison on hit" => :poison_chance
   }
 
@@ -48,7 +55,7 @@ defmodule Yap.Stash.Paste do
       entries =
         for item <- matches,
             {:ok, details} <- [Equipment.describe(gear, item.id)],
-            is_nil(totals[:level]) or totals.level >= (details.requirements.level || 0) do
+            is_nil(totals[:level]) or totals.level >= (details[:quiver][:level] || details.requirements.level || 0) do
           draft(item, label, details, body, totals)
         end
 
@@ -66,7 +73,7 @@ defmodule Yap.Stash.Paste do
   def read(_, _), do: {:error, :format}
 
   defp draft(item, label, details, body, totals) do
-    {damage, notice} = damage(body, details.weapon)
+    {damage, notice} = if details[:quiver], do: quiver_damage(body, details), else: damage(body, details.weapon)
     {level, displayed} = Map.pop(totals, :level)
     values = Map.merge(bonuses(body, details), displayed)
 
@@ -204,10 +211,10 @@ defmodule Yap.Stash.Paste do
   end
 
   defp bonuses(lines, details) do
-    fields = Enum.map(details.bonuses, &elem(&1, 0))
+    fields = Enum.map(Equipment.bonuses(details), &elem(&1, 0))
 
     for line <- lines,
-        {amount, key} <- [modifier(String.downcase(line))],
+        {amount, key} <- List.wrap(modifier(String.downcase(line))),
         target <- targets(key, fields),
         reduce: %{} do
       acc ->
@@ -217,6 +224,22 @@ defmodule Yap.Stash.Paste do
   end
 
   # Advanced copies include the possible roll range after the actual value.
+  defp modifier("gain " <> rest) do
+    case Regex.run(~r/^(\d{1,3})(?:\(\d{1,3}-\d{1,3}\))?% of damage as extra chaos damage$/, rest) do
+      [_, amount] -> {amount, :extra_chaos}
+      _ -> nil
+    end
+  end
+
+  defp modifier("hits with this weapon have " <> rest) do
+    pattern = ~r/^(\d+)(?:\(\d+-\d+\))? to (\d+)(?:\(\d+-\d+\))? added physical damage per 10 spirit$/
+
+    case Regex.run(pattern, rest) do
+      [_, low, high] -> [{low, :physical_min_per_spirit}, {high, :physical_max_per_spirit}]
+      _ -> nil
+    end
+  end
+
   defp modifier("companions deal " <> rest) do
     case Regex.run(~r/^(\d{1,3})(?:\(\d{1,3}-\d{1,3}\))?% increased damage to your marked targets$/, rest) do
       [_, amount] -> {amount, :marked_companion_damage}
@@ -248,6 +271,32 @@ defmodule Yap.Stash.Paste do
       key == :all -> [:str, :dex, :int]
       key == :elemental_resistances -> [:fire, :cold, :lightning]
       true -> []
+    end
+  end
+
+  # A quiver displays separate implicit and explicit affixes. Only add
+  # unconditional attack ranges, never a conditional or spell bonus.
+  @attack_range ~r/^adds (\d{1,5})(?:\(\d+-\d+\))? to (\d{1,5})(?:\(\d+-\d+\))? (physical|fire|cold|lightning|chaos) damage to attacks(?: \((?:implicit|rune|enchant)\))?$/
+  defp quiver_damage(lines, details) do
+    amounts =
+      for line <- lines,
+          [_, low, high, type] <- [Regex.run(@attack_range, String.downcase(line))],
+          a = String.to_integer(low),
+          b = String.to_integer(high),
+          a <= b,
+          reduce: %{} do
+        acc ->
+          Map.update(acc, type, %{"min" => a, "max" => b}, fn range ->
+            %{"min" => range["min"] + a, "max" => range["max"] + b}
+          end)
+      end
+
+    with {:ok, ranges} <- WeaponDamage.validate(amounts),
+         status when status in [:ok, :missing] <- Quivers.damage_status(details, ranges) do
+      {ranges, nil}
+    else
+      {:invalid, type, notice} -> {Map.delete(amounts, type), notice}
+      :error -> {%{}, "Check the added attack damage on this quiver."}
     end
   end
 

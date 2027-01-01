@@ -65,6 +65,7 @@ defmodule YapWeb.ExploreLive.Estimates do
       <section :if={@viper} id="viper-result">
         <h3><span data-game-tip={@references["Viper Strike"]}>Viper Strike</span> poison</h3>
         <%= if @viper.status == :calculated do %>
+          <% partial_damage = :hands in Map.get(@viper, :missing_inputs, []) %>
           <p class="hint">
             Average damage per second from one ordinary poison, before mitigation. Assumes a non-critical hit.
           </p>
@@ -76,11 +77,11 @@ defmodule YapWeb.ExploreLive.Estimates do
                   <dt>
                     {GameTips.inline(name, @references)}<small :if={hit.opening != hit.repeat}>Unpoisoned target</small>
                   </dt>
-                  <dd>{amount(hit.opening)}</dd>
+                  <dd>{poison_amount(hit.opening, partial_damage)}</dd>
                 </div>
                 <div :if={hit.repeat != hit.opening}>
                   <dt>{if @viper.lethal, do: "Only Necrotic Poison remains", else: "Already poisoned"}</dt><dd>
-                    {amount(hit.repeat)}
+                    {poison_amount(hit.repeat, partial_damage)}
                   </dd>
                 </div>
               <% end %>
@@ -96,14 +97,14 @@ defmodule YapWeb.ExploreLive.Estimates do
           </p>
           <p :if={@viper.provisional} class="warning">Provisional poison results depend on unverified equipment.</p>
           <p :if={@viper[:missing_inputs] not in [nil, []]} class="warning">
-            Missing attribute rolls could change which items are active and how much poison you deal.
+            Missing item rolls could change your poison damage. Enter any known rolls in Equipment.
           </p>
           <p :if={@viper.lethal} class="hint">
             <span data-game-tip={@references["Lethal Venom"]}>Lethal Venom</span>
             blocks another ordinary poison until expiry. Each has a {@viper.reapply}% chance to return as a 16 s Necrotic Poison.
           </p>
           <p :if={@viper.all_damage} class="hint">{plaguefinger(Viper.elements(@viper))}</p>
-          <p :if={Enum.all?(@viper.hands, &(&1.stab.eligible == 0))} class="warning">
+          <p :if={not partial_damage and Enum.all?(@viper.hands, &(&1.stab.eligible == 0))} class="warning">
             No damage from the verified effects contributes to poison.
           </p>
           <p :if={@viper.unverified > 0 || is_nil(hd(@viper.hands).burst)} class="warning">
@@ -126,10 +127,12 @@ defmodule YapWeb.ExploreLive.Estimates do
                     <dd>{amount(hit.by_type[type])}</dd>
                   </div>
                   <div>
-                    <dt>Contributes to poison</dt><dd>{amount(hit.eligible)}</dd>
+                    <dt>Contributes to poison</dt><dd>{poison_amount(hit.eligible, partial_damage)}</dd>
                   </div>
                   <div>
-                    <dt>Opening poison over {amount(@viper.duration)} s</dt><dd>{amount(hit.opening * @viper.duration)}</dd>
+                    <dt>Opening poison over {amount(@viper.duration)} s</dt><dd>
+                      {poison_amount(hit.opening * @viper.duration, partial_damage)}
+                    </dd>
                   </div>
                 </dl>
               <% end %>
@@ -376,6 +379,9 @@ defmodule YapWeb.ExploreLive.Estimates do
   defp repeat_count(2), do: "one repeat"
   defp repeat_count(n), do: "#{n - 1} repeats"
 
+  defp poison_amount(value, true), do: "#{amount(value)} · partial"
+  defp poison_amount(value, false), do: amount(value)
+
   defp parts(hand), do: Enum.reject([{"Initial stab", hand.stab}, {"Virulent Burst", hand.burst}], &is_nil(elem(&1, 1)))
   defp hand_name(:main), do: "Main hand"
   defp hand_name(:off), do: "Off hand"
@@ -397,7 +403,10 @@ defmodule YapWeb.ExploreLive.Estimates do
           {key, scenario} <- [opening: "opening", repeat: "repeat", necrotic_only: "only Necrotic Poison present · new"],
           do: {{side, part, key}, "#{hand_name(side)} · #{label} · #{scenario} poison/s"}
 
-    ranges = for type <- WeaponDamage.types(), do: {{:companion, type}, "Companion attacks · added #{type}"}
+    ranges =
+      for {recipient, label} <- [companion: "Companion attacks", quiver: "Quiver"], type <- WeaponDamage.types() do
+        {{recipient, type}, "#{label} · added #{type}"}
+      end
 
     entries =
       @ratings ++

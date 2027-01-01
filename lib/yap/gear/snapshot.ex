@@ -15,7 +15,7 @@ defmodule Yap.Gear.Snapshot do
     field :artwork_ready, :boolean, default: false
   end
 
-  @format 1
+  @format 2
 
   # Git timestamps have one-second precision. Match the database's
   # ordering even if two releases arrive in opposite discovery orders.

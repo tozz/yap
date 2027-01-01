@@ -4,7 +4,7 @@ defmodule Yap.Calculations.Mechanics.ItemEffects do
   never a measured value or permission to recommend the item. Grants need
   an exact provider, a skill ID and the trigger which actually fires it.
   """
-  alias Yap.Calculations.Mechanics.{Checks, Extraction, Facts, Knowledge, Release, Values}
+  alias Yap.Calculations.Mechanics.{Checks, Extraction, Facts, ItemModifiers, Knowledge, Release, Values}
   alias Yap.Calculations.Profiles
 
   @rolls %{
@@ -150,6 +150,10 @@ defmodule Yap.Calculations.Mechanics.ItemEffects do
   end
 
   defp outside(item, gear, lines) do
+    if ItemModifiers.bind(item, gear), do: [], else: profile_lines(item, gear, lines)
+  end
+
+  defp profile_lines(item, gear, lines) do
     case Profiles.fetch(item, gear) do
       {:ok, _, _, rest} ->
         rest

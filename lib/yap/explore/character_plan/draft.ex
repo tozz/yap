@@ -95,7 +95,10 @@ defmodule Yap.Explore.CharacterPlan.Draft do
   def inventory(scope, draft, opts \\ [])
 
   def inventory(%Scope{user: %{id: owner}} = scope, %__MODULE__{owner: owner} = draft, opts) when is_binary(owner) do
-    Collection.load(scope, %{"gear_revision" => draft.gear_revision}, opts)
+    with %Collection{} = collection <- Collection.load(scope, %{"gear_revision" => draft.gear_revision}, opts) do
+      plan = %{"revision" => draft.revision, "gem_revision" => draft.gem_revision}
+      %{collection | items: Collection.items_for_plan(collection, plan)}
+    end
   end
 
   def inventory(_, _, _), do: nil

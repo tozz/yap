@@ -55,6 +55,8 @@ defmodule Yap.Calculations.Mechanics.SkillPool do
       %{
         style: style,
         role: role,
+        ballista: Yap.Calculations.Mechanics.Totems.ballista?(effects),
+        player_projectile: Yap.Calculations.Synergies.Evidence.projectile_attack?(effects, :player),
         utility: UtilitySkills.read(key, gem, effects),
         reason: reason,
         actions: Pairings.actions(gem, effects, reason),

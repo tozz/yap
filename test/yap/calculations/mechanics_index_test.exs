@@ -578,4 +578,16 @@ defmodule Yap.Calculations.MechanicsIndexTest do
       end
     end
   end
+
+  test "the runtime knowledge includes each Ballista placement and its separate payload" do
+    for version <- ~w(1.0.0c 1.0.1) do
+      index = Index.load(context("Mercenary", "Mercenary1", version))
+
+      for gem <- ~w(SkillGemArtilleryBallista SkillGemRipwireBallista) do
+        facts = Yap.Calculations.Mechanics.Knowledge.effects(index.knowledge, {:skill, gem})
+        assert Enum.any?(facts, &(:ballista_placement in &1.produces))
+        assert Enum.any?(facts, &(:ballista_placement in &1.requires and &1.owner == :totem))
+      end
+    end
+  end
 end
