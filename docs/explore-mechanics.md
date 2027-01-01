@@ -569,6 +569,8 @@ Run the [modifier](../test/yap/calculations/shared_modifiers_test.exs), [placeme
 
 ## Next step for discovery
 
+See the [Explore roadmap](explore-roadmap.md) for the proposed sequence, acceptance checks and handoff instructions.
+
 The three bow Ascendancies received the same 345 proposals in the same order before ranking and fitting on each export. A checked Ascendancy effect can change which ones get tried first, as Leave No Trace did. It cannot surface an interaction missing from those proposals.
 
 I also ran [chain discovery](../lib/yap/explore/character_plan/discovery.ex) with only class and Ascendancy specified for all 27 Ascendancies on 1.0.1. For both packs and a lone boss, 12 had an Ascendancy node in a chain before final eligibility checks. Only five received a suggestion from this part of the planner. The chains collectively touched nine uniques, four ordinary passives and 19 Ascendancy nodes. Other parts of planning can use more. Spending eight points checks legality. To measure how much a choice matters, compare what the character can do with and without its effects.

@@ -368,6 +368,8 @@ The planner includes the main passive tree and all 27 playable ascendancies. Mul
 
 ## Development
 
+The [Explore roadmap](docs/explore-roadmap.md) tracks the next steps for Ascendancy-driven discovery, patch coverage and unconventional builds. It includes the current benchmark and instructions for resuming work.
+
 - Install Elixir, Node, pnpm and a Rust toolchain with Cargo, rustfmt and Clippy. The [native graph](native/yap_graph) uses Rustler and requires Rust 1.91 or newer. CI and the [Docker builder](Dockerfile) use Rust 1.101.0. The release includes the compiled library and runs without Rust installed.
 - Start PostgreSQL with `docker compose up -d postgres`.
 - Run `mix setup`. For an existing checkout, run `mix deps.get` and `mix ecto.migrate`, then restart the Phoenix server. Mix builds the native library automatically.
