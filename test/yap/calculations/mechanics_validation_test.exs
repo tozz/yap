@@ -41,6 +41,167 @@ defmodule Yap.Calculations.MechanicsValidationTest do
 
   defp build({p, t, g, i, s}), do: Catalogue.scan(p, t, g, i, s)
 
+  test "a changed interception grant cannot be hidden by Tornado Shot, and a timing change stays local" do
+    {pin, tree, gems, gear, scaling} = candidate(sample())
+    field = "Metadata/Items/Gem/SkillGemBlazingVortex"
+
+    absent = Map.delete(scaling, field)
+    lost = Catalogue.scan(%{pin | scaling: map_size(absent)}, tree, gems, gear, absent)
+
+    for key <- [:copied_beam, :copied_cone, :timed_copy, :cloud_blast] do
+      assert lost.checks[key] == %{boss: :missing, packs: :missing}
+    end
+
+    assert lost.checks.sandblast == %{boss: :connected, packs: :connected}
+    assert Knowledge.effects(lost.knowledge, {:unique, "unique:470"}) == []
+
+    assert Enum.any?(
+             Knowledge.effects(lost.knowledge, {:skill, "SkillGemTornadoShot"}),
+             &(:interception in &1.produces)
+           )
+
+    changed =
+      put_in(
+        scaling,
+        [
+          gems["SkillGemSnipe"]["id"],
+          "effects",
+          Access.at(0),
+          "stat_sets",
+          Access.at(0),
+          "static",
+          "stats",
+          Access.filter(&(&1["id"] == "perfect_strike_timing_window_base_ms")),
+          "value"
+        ],
+        250
+      )
+
+    timed = Catalogue.scan(pin, tree, gems, gear, changed)
+    assert timed.checks.timed_copy == %{boss: :missing, packs: :missing}
+    assert timed.records[{:skill, "SkillGemSnipe"}].validation == :review
+    for {_, check} <- Map.delete(timed.checks, :timed_copy), do: assert(check == %{boss: :connected, packs: :connected})
+  end
+
+  test "an instant payment cannot inherit a channel's timed release or four-stage payoff" do
+    {_, _, gems, _, scaling} = sample()
+
+    for key <- ~w(SkillGemSnipe SkillGemDetonatingArrow) do
+      gem = gems[key]
+      id = gem["id"]
+      [main | rest] = scaling[id]["effects"]
+      assert Yap.Calculations.Mechanics.Projectiles.channel(main)
+
+      types = List.delete(main["active_skill"]["types"], "Channel")
+      gem = put_in(gem, ["parts", Access.at(0), "types"], types)
+      main = put_in(main, ["active_skill", "types"], types)
+
+      main =
+        update_in(
+          main["per_level"],
+          &Map.new(&1, fn {rank, row} ->
+            {rank, Map.put(row, "costs", %{"Mana" => 10})}
+          end)
+        )
+
+      changed = put_in(scaling, [id, "effects"], [main | rest])
+      assert Yap.Calculations.Mechanics.Checks.socket?(gem, [main | rest])
+      refute Yap.Calculations.Mechanics.Projectiles.channel(main)
+      assert Yap.Calculations.Mechanics.Projectiles.outcomes(key, gem, changed) == []
+      actions = Yap.Calculations.Mechanics.Pairings.actions(gem, [main | rest], :lead)
+      refute actions.uses[:gas_cloud]
+    end
+  end
+
+  test "a changed Avatar of Fire suspends dependent items without blocking the independent socket" do
+    {pin, tree, gems, gear, scaling} = candidate(sample())
+    tree = put_in(tree.nodes["18684"]["stats"], ["Deal no Fire Damage"])
+    gear = put_in(gear["passives"]["18684"]["stats"]["keystone_avatar_of_fire"], 0)
+    result = Catalogue.scan(pin, tree, gems, gear, scaling)
+    assert result.records[{:passive, "18684"}].validation == :review
+
+    for key <- ["unique:470", "unique:255"] do
+      assert result.records[{:unique, key}].validation == :dependency
+      assert Knowledge.effects(result.knowledge, {:unique, key}) == []
+    end
+
+    assert result.checks.copied_cone == %{packs: :missing, boss: :missing}
+    index = Index.new(Knowledge.interactions(result.knowledge))
+    assert [[tornado, _]] = Index.paths(index, :copied_cone)
+    assert tornado.source == {:skill, "SkillGemTornadoShot"}
+  end
+
+  test "the Frenzy cycle has combat evidence for the relevant passives and checks exact skill bindings" do
+    {_, _, gems, _, scaling} = sample()
+    scan = baseline()
+
+    for id <- [{:passive, "21156"}, {:passive, "21537"}, {:passive, "55995"}, {:ascendancy, "46444"}] do
+      assert :combat in scan.records[id].capabilities
+    end
+
+    for key <- ~w(SkillGemEngage SkillGemEviscerate SkillGemSandScour) do
+      gem = gems[key]
+      data = scaling[gem["id"]]
+      assert Yap.Calculations.Mechanics.Frenzy.action(key, gem, data)
+      unrelated = Map.put(gem, "id", "Metadata/Items/Gems/SkillGemUnrelated")
+      refute Yap.Calculations.Mechanics.Frenzy.action("SkillGemUnrelated", unrelated, data)
+      refute Yap.Calculations.Mechanics.Checks.socket_primary?(gem["id"], "UnrelatedPlayer")
+    end
+  end
+
+  test "coverage traces the passives and supports used by the bow and Glory clocks" do
+    records = baseline().records
+
+    for key <- ~w(8423 30896 38535 31172 42036 25520 33979) do
+      assert :combat in records[{:passive, key}].capabilities, key
+    end
+
+    for key <- ~w(39640 9029) do
+      assert :combat in records[{:ascendancy, key}].capabilities, key
+    end
+
+    assert records[{:ascendancy, "39640"}].untraced == ["all_damage_can_chill"]
+    assert records[{:ascendancy, "9029"}].untraced == ["base_lightning_damage_can_electrocute"]
+    assert :combat in records[{:support, "SupportGemRigwaldsFerocity"}].capabilities
+    assert records[{:support, "SupportGemMartialTempo"}].untraced == []
+  end
+
+  test "the Sand Disk needs both its selected grant and its private trigger" do
+    {pin, tree, gems, gear, scaling} = candidate(sample())
+    skill = "Metadata/Items/Gems/SkillGemAscendancySandOfTheSlums"
+    changed = update_in(tree.choices["options"]["30726"], &Enum.reject(&1, fn opt -> opt["key"] == "52303" end))
+
+    scaling2 =
+      put_in(
+        scaling,
+        [
+          skill,
+          "effects",
+          Access.at(0),
+          "stat_sets",
+          Access.at(0),
+          "static",
+          "stats",
+          Access.filter(&(&1["id"] == "weaponmaster_trigger_sand_disk_on_heavy_stun_%_chance")),
+          "value"
+        ],
+        80
+      )
+
+    for {t, data} <- [{changed, scaling}, {tree, scaling2}] do
+      scan = Catalogue.scan(pin, t, gems, gear, data)
+      assert scan.checks.sandblast == %{boss: :missing, packs: :missing}
+      assert Knowledge.effects(scan.knowledge, {:ascendancy, "30726"}) == []
+      assert Knowledge.effects(scan.knowledge, {:internal, skill}) == []
+      assert scan.checks.copied_cone == %{boss: :connected, packs: :connected}
+
+      assert Enum.any?(
+               Knowledge.effects(scan.knowledge, {:skill, "SkillGemSandblast"}),
+               &(:attached_disk in &1.produces)
+             )
+    end
+  end
+
   test "the quarterstaff rotation needs the same secondary hits for release and replay" do
     {pin, tree, gems, gear, scaling} = candidate(sample())
 
@@ -263,7 +424,13 @@ defmodule Yap.Calculations.MechanicsValidationTest do
       assert %{triggers: [^trigger], capabilities: [:recognize]} = Enum.find(facts, &(&1.category == :trigger))
     end
 
-    assert Enum.any?(report.queue, &(&1.key == "unique:212" and &1.partial and &1.pending[:ambiguous_grant] == 1))
+    # Earthbound identifies its own Lightning Bolt through its staff
+    # base. Choir of the Storm has the same line and no such provider.
+    assert Enum.any?(report.queue, &(&1.key == "unique:256" and &1.partial and &1.pending[:ambiguous_grant] == 1))
+    refute Enum.any?(report.queue, &(&1.key == "unique:212"))
+
+    assert [%{effect: "LightningBoltPlayer", capabilities: [:recognize]}] =
+             Enum.filter(Knowledge.effects(base.knowledge, {:unique, "unique:212"}), &(&1.category == :grant))
 
     assert [%{effect: "UniqueEarthboundTriggeredSparkPlayer", requires: [:shocked_enemy]}] =
              Enum.filter(Knowledge.effects(base.knowledge, {:unique, "unique:212"}), &(&1.category == :trigger))
@@ -294,10 +461,24 @@ defmodule Yap.Calculations.MechanicsValidationTest do
 
   test "checking incoming gear can flag a changed item before gems arrive without authorizing the release" do
     {pin, _, _, gear, _} = candidate(sample())
-    snapshot = %{patch: pin.patch, revision: pin.gear}
-    assert Validation.changed_profiles(snapshot, gear["bases"], gear["uniques"]) == []
-    uniques = Map.delete(gear["uniques"], "510")
-    assert Validation.changed_profiles(snapshot, gear["bases"], uniques) == ["The Hallowed Monarch"]
+
+    catalogue = %{
+      patch: pin.patch,
+      revision: pin.gear,
+      bases: gear["bases"],
+      uniques: gear["uniques"],
+      mods: gear["mods"]
+    }
+
+    assert Validation.changed_profiles(catalogue) == []
+
+    assert Validation.changed_profiles(%{catalogue | uniques: Map.delete(gear["uniques"], "510")}) == [
+             "The Hallowed Monarch"
+           ]
+
+    assert Validation.changed_profiles(%{catalogue | mods: Map.delete(gear["mods"], "SwordImplicitBaseParryDuration1")}) ==
+             ["Greentusk"]
+
     refute Character.supported?(%{gear: gear})
     refute Character.supported?(%{gear: %{"patch" => "1.0.1"}})
     refute Index.compile({pin.tree, pin.gems, pin.gear}, "1.0.1", %{}, %{}, [], %{}).knowledge.approved
@@ -346,6 +527,60 @@ defmodule Yap.Calculations.MechanicsValidationTest do
              Knowledge.effects(result.knowledge, {:unique, "unique:334"}),
              &match?(%{damage: %{ranges: %{"physical" => _}}}, &1)
            )
+  end
+
+  test "Greentusk's extra second needs the fixed implicit even when the displayed range stays the same" do
+    for p <- Yap.MechanicsFixtures.pins() do
+      {:ok, gear} = Gear.fetch(p.gear)
+      item = gear["uniques"]["466"]
+      effects = Knowledge.effects(baseline(p).knowledge, {:unique, "unique:466"})
+      assert Enum.any?(effects, &match?(%{modifies: %{parried_duration_ms: 1000}}, &1))
+      assert Enum.any?(effects, &(:engage_parry in &1.produces))
+      assert %{conditions: [:equipped, :off_hand]} = Enum.find(effects, &(&1.subject == :offhand_engage))
+
+      base = item["base"]
+      [_, duration] = gear["bases"][base]["implicits"]
+      widened = put_in(gear, ["mods", duration, "stats", Access.at(0), "max"], 2000)
+      missing = put_in(gear, ["bases", base, "implicits"], [])
+
+      for edited <- [widened, missing] do
+        assert :unreviewed = Calculations.Profiles.fetch(item, edited)
+      end
+    end
+  end
+
+  test "a changed grant on the base suspends only the affected item" do
+    {pin, tree, gems, gear, scaling} = candidate(sample())
+    base = gear["uniques"]["208"]["base"]
+    changed = put_in(gear, ["bases", base, "skills_granted"], [])
+    result = Catalogue.scan(pin, tree, gems, changed, scaling)
+    assert base in result.review.weapons
+    assert Knowledge.effects(result.knowledge, {:unique, "unique:208"}) == []
+    assert Enum.any?(Knowledge.effects(result.knowledge, {:unique, "unique:491"}), &(&1.effect == "TransiencePlayer"))
+    report = Coverage.compare(result, nil, queue: true)
+    assert %{partial: false, recommend: false} = Enum.find(report.queue, &(&1.kind == :weapon and &1.key == base))
+  end
+
+  test "a shared internal skill keeps only grants from providers that passed the patch review" do
+    {pin, tree, gems, gear, scaling} = candidate(sample())
+    ice = {:internal, "Metadata/Items/Gem/SkillGemHeartOfIce"}
+
+    providers = fn scan ->
+      for %{category: :grant, name: name} <- Knowledge.effects(scan.knowledge, ice), do: name
+    end
+
+    assert Enum.sort(providers.(baseline())) == ["Death's Hand", "The Whispering Ice"]
+    changed = update_in(gear, ["uniques", "372", "effects"], &(&1 ++ ["New condition"]))
+    result = Catalogue.scan(pin, tree, gems, changed, scaling)
+    assert result.records[{:unique, "unique:372"}].status == :unverified
+    assert result.records[{:unique, "unique:483"}].status == :recognized
+    assert providers.(result) == ["Death's Hand"]
+    assert result.records[ice].capabilities == [:recognize]
+
+    both = update_in(changed, ["uniques", "483", "effects"], &(&1 ++ ["New condition"]))
+    suspended = Catalogue.scan(pin, tree, gems, both, scaling)
+    assert suspended.records[ice].status == :unverified
+    assert Knowledge.effects(suspended.knowledge, ice) == []
   end
 
   test "a changed weapon implicit suspends both the base and the unique derived from it" do
@@ -487,7 +722,10 @@ defmodule Yap.Calculations.MechanicsValidationTest do
       assert fresh.validation.held == []
       assert fresh.validation.status == :validated
       assert fresh.validation.rules == Rules.version()
-      assert map_size(fresh.checks) == 6
+
+      assert Enum.sort(Map.keys(fresh.checks)) ==
+               ~w(assassin blood_mage cloud_blast companions copied_beam copied_cone frenzy_disks frenzy_strikes ritualist sandblast squire timed_copy titan)a
+
       for {_, checks} <- fresh.checks, do: assert(checks == %{packs: :connected, boss: :connected})
       assert fresh.knowledge.patch == version
       assert fresh.knowledge.revision == {pin.tree, pin.gems, pin.gear}

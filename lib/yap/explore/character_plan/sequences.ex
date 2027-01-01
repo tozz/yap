@@ -8,7 +8,7 @@ defmodule Yap.Explore.CharacterPlan.Sequences do
   alias Yap.Calculations.Chains.Orbit
   alias Yap.Calculations.Interactions.Context
   alias Yap.Calculations.Synergies.{Checks, Combinations, Evidence, Hit, Links, Recipes, Sequence, Triggers}
-  alias Yap.Explore.CharacterPlan.{Partnerships, Style}
+  alias Yap.Explore.CharacterPlan.{Partnerships, Projectiles, Spenders, Style}
   alias Yap.Explore.SkillConditions
 
   # A second skill can depend on a producer even when another skill
@@ -619,7 +619,30 @@ defmodule Yap.Explore.CharacterPlan.Sequences do
     end)
   end
 
-  def verify(ctx, %{direction: %{sequence: {topic, id}} = direction, skills: rows}, input, report, cost) do
+  def verify(ctx, %{direction: dir} = setup, input, report, cost) do
+    with {:ok, primary} <- primary(ctx, setup, input, report, cost) do
+      # An optional Ascendancy grant can add steps of its own. Preserve
+      # the paid placement or charging sequence before combining them.
+      case dir do
+        %{glory: cycle} ->
+          {:ok, guide(ctx, cost, :glory, cycle.builder, Spenders.steps(ctx, cycle))}
+
+        %{copy: copy} ->
+          steps = Projectiles.steps(ctx, dir, primary)
+          sequence = primary || guide(ctx, cost, :projectiles, copy.attack, steps)
+          {:ok, %{sequence | steps: steps}}
+
+        _ ->
+          {:ok, primary}
+      end
+    end
+  end
+
+  defp guide(ctx, cost, topic, key, steps) do
+    %{topic: topic, id: key, scenario: ctx.draft.scenario, cost: cost, steps: steps, issues: []}
+  end
+
+  defp primary(ctx, %{direction: %{sequence: {topic, id}} = direction, skills: rows}, input, report, cost) do
     scenario = ctx.draft.scenario
     recipe = recipe(direction, scenario)
     {steps, issues} = Checks.evaluate(recipe, scenario, input, report, cost)
@@ -634,11 +657,11 @@ defmodule Yap.Explore.CharacterPlan.Sequences do
     end
   end
 
-  def verify(ctx, %{direction: %{chain: _}} = setup, input, report, cost) do
+  defp primary(ctx, %{direction: %{chain: _}} = setup, input, report, cost) do
     Yap.Explore.CharacterPlan.Chains.verify(ctx, setup, input, report, cost)
   end
 
-  def verify(_, _, _, _, _), do: {:ok, nil}
+  defp primary(_, _, _, _, _), do: {:ok, nil}
 
   defp instruction(step, rows, gems) do
     row = Enum.find(rows, &(&1["id"] == step.skill))

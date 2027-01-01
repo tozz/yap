@@ -5,7 +5,7 @@ defmodule Yap.Calculations.Interactions.Context do
   """
 
   alias Yap.Calculations.{Grants, Passives, Progression, Requirements, Rules, SkillRole, Squire}
-  alias Yap.Calculations.Mechanics.{CombatStats, Knowledge, SmallPassives, SupportStats, Values}
+  alias Yap.Calculations.Mechanics.{CombatStats, Knowledge, SkillHit, SmallPassives, SupportStats, Values}
   alias Yap.Calculations.Mechanics.Checks, as: Evidence
   alias Yap.Calculations.Synergies.{Checks, Links}
 
@@ -158,6 +158,14 @@ defmodule Yap.Calculations.Interactions.Context do
   def stat(ctx, name), do: Map.get(ctx.stats, name, 0)
   def has?(ctx, id), do: Map.get(ctx.totals, id, 0) > 0
 
+  def reserves_spirit?(ctx), do: ctx.cost.base > 0 or ctx.cost.unknown != []
+
+  def set_name(ctx), do: %{"1" => "Set I", "2" => "Set II", "3" => "Set III"}[ctx.input.weapon_set]
+
+  def skeleton_buff?(ctx, row) do
+    "CreatesSkeletonMinion" in (row[:main]["active_skill"]["types"] || []) and stat(ctx, :skeleton_buffs) == 1
+  end
+
   # Include effects that could come online if a blank attribute roll
   # satisfies an item requirement. Do not apply those bonuses to totals.
   def conditional_stat?(ctx, key) do
@@ -176,6 +184,20 @@ defmodule Yap.Calculations.Interactions.Context do
   end
 
   def skill(ctx, id), do: get_in(ctx, [:skills, id, :main])
+
+  # A provisional weapon cannot supply a missing hit type. A provisional
+  # conversion or restriction can still remove one, so check both states.
+  def fitted_hits(ctx, row) do
+    input = ctx.input
+    active = put_in(input.equipment.items, ctx.items)
+
+    for totals <- Enum.uniq([ctx.totals, ctx.report.totals]) do
+      {totals, SkillHit.fitted_effects(active, row.effects, row.checked.stats, totals)}
+    end
+  end
+
+  def damaging?(ctx, row), do: Enum.all?(fitted_hits(ctx, row), fn {_, types} -> types != [] end)
+
   def source(ctx, id), do: ctx.sources[id]
   def source(ctx, provider, id), do: Enum.find(ctx.providers[provider] || [], &(&1["id"] == id))
   def linked(row, id), do: List.first(row.supports[id] || [])

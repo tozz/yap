@@ -133,6 +133,10 @@ defmodule Yap.Calculations.Chains.Validation do
       reason = kind == :vortex && hit_blocker(target, row) ->
         {:error, reason}
 
+      kind == :vortex and match?(%{type: "Bow"}, target.items["main" <> target.input.weapon_set]) and
+          not Context.damaging?(target, row) ->
+        {:error, "The bow and linked supports leave the copied shot without a damage type."}
+
       true ->
         :ok
     end

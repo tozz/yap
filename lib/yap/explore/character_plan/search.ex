@@ -151,10 +151,13 @@ defmodule Yap.Explore.CharacterPlan.Search do
       |> Enum.sort_by(fn entry ->
         [chosen | _] = first.fits[entry.family]
         split = Map.has_key?(entry.direction, :swap) != Map.has_key?(chosen.direction, :swap)
-        compare_sets = split and length(skills) >= 2 and entry.direction.skills -- skills == []
+        same_effect = entry.interaction == chosen.interaction and Map.has_key?(entry.direction, :copy)
+        compare_sets = split and (length(skills) >= 2 or same_effect) and entry.direction.skills -- skills == []
         # A drop-only variant of an already playable interaction is
         # especially useful in SSF. Keep its non-drop version in front.
-        compare_provider = Map.has_key?(entry.direction, :discovery) or not is_nil(entry.direction.mechanic)
+        compare_provider =
+          Map.has_key?(entry.direction, :discovery) or not is_nil(entry.direction.mechanic) or same_effect
+
         # If the first choice adds a spell or attack, also try the
         # requested skills on their own before another item on the same
         # combo. The extra skill can be the only source of an effect.
@@ -165,11 +168,11 @@ defmodule Yap.Explore.CharacterPlan.Search do
         {not compare_sets, not compare_provider, not direct, entry.interest}
       end)
 
-    wanted = first.progress.fitted + 2
+    wanted = length(first.result.choices) + 2
 
     compared =
       Enum.reduce_while(options, first, fn entry, state ->
-        if state.progress.fitted >= wanted or expired?(deadline) do
+        if length(state.result.choices) >= wanted or expired?(deadline) do
           {:halt, state}
         else
           {:cont, visit.(entry, state)}

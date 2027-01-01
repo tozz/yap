@@ -273,7 +273,6 @@ defmodule Yap.Calculations.Combat.Rotations do
     end
   end
 
-  defp threshold(:vortex, _, _, %{distance: d}) when d > 6, do: nil
   defp threshold(:vortex, base, %{side: side}, _), do: Findings.threshold(base, side)
 
   defp threshold(:viper, %{output: %{poison: %{} = p}}, _, _) do

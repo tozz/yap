@@ -21,7 +21,7 @@ defmodule Yap.Calculations.Mechanics.Inventory do
     {id, Map.merge(row, %{inputs: inputs, untraced: keys})}
   end
 
-  def passive(row, node, keys, options) do
+  def passive(row, node, keys, options, eligibility) do
     count = map_size(node.source["stats"] || %{})
     grant = if node.source["granted_skill"], do: 1, else: 0
     {_, record} = row
@@ -43,7 +43,21 @@ defmodule Yap.Calculations.Mechanics.Inventory do
     lines = if point, do: max(0, extra - 1), else: extra
     pending = unreviewed ++ List.duplicate(:stat, length(keys)) ++ List.duplicate(:passive_line, lines)
     pending = if missing_grant, do: [:missing_grant | pending], else: pending
-    attach(row, count + grant + extra + length(variants), pending, keys)
+
+    reason =
+      case eligibility do
+        :unavailable -> :unavailable_socket
+        :set -> :active_weapon_set
+        {:option, _} -> :selected_option
+        :shared when missing_grant -> :missing_grant
+        :shared when unreviewed != [] -> :unverified_choice
+        :shared when pending != [] -> :unverified_modifiers
+        :shared -> :no_planning_rule
+      end
+
+    row
+    |> attach(count + grant + extra + length(variants), pending, keys)
+    |> decision(reason, nil)
   end
 
   def socket(row, fields, data) do
@@ -119,23 +133,32 @@ defmodule Yap.Calculations.Mechanics.Inventory do
           true -> info.reason
         end
 
-      Map.merge(public, %{reason: reason, roles: if(active, do: info.roles, else: []), style: info.style})
+      Map.merge(public, %{
+        reason: reason,
+        roles: if(active, do: info.roles, else: []),
+        style: info.style,
+        pending: row.inputs.pending
+      })
     end
   end
 
   def counts(rows) do
-    Enum.reduce(rows, %{total: 0, traced: 0, partial: 0, pending: %{}}, fn row, acc ->
+    summary = %{total: 0, traced: 0, partial: 0, recommended_pending: 0, pending: %{}}
+
+    Enum.reduce(rows, summary, fn row, acc ->
       case row[:inputs] do
         nil ->
           acc
 
         inputs ->
           partial = if inputs.pending != %{} and row[:capabilities] not in [nil, []], do: 1, else: 0
+          used = if inputs.pending != %{} and :recommend in (row[:capabilities] || []), do: 1, else: 0
 
           %{
             total: acc.total + inputs.total,
             traced: acc.traced + inputs.traced,
             partial: acc.partial + partial,
+            recommended_pending: acc.recommended_pending + used,
             pending: Map.merge(acc.pending, inputs.pending, fn _, n, m -> n + m end)
           }
       end
@@ -149,6 +172,7 @@ defmodule Yap.Calculations.Mechanics.Inventory do
         key: row.key,
         name: row.name,
         pending: issues,
+        recommend: :recommend in row.capabilities,
         partial: row.capabilities != []
       }
     end

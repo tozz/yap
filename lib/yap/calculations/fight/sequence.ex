@@ -4,12 +4,36 @@ defmodule Yap.Calculations.Fight.Sequence do
   window. A feasible switch is conditional on the effect surviving it.
   """
   alias Yap.Calculations.Combat.Timeline
-  alias Yap.Calculations.Fight.Clock
+  alias Yap.Calculations.Fight.{Clock, Projectiles}
   alias Yap.Calculations.Interactions.{Context, Pairings}
+  alias Yap.Calculations.Mechanics.Projectiles, as: Evidence
 
   def timed?(%{event: event}) do
     event in [:gas_cloud, :grenade, :fire_infusion, :cold_infusion, :lightning_infusion, :toxic_bloom, :lingering_arrow]
   end
+
+  def fields([ctx | _], %{effect: :gas_cloud, pair: _} = focus) do
+    case properties(focus, ctx) do
+      %{stages: n} when is_integer(n) -> [Projectiles.detonation_field(n)]
+      _ -> []
+    end
+  end
+
+  # A projectile field can carry the same pair as a receiver. It
+  # already prices the detonator separately from the opening shot.
+  def fields(contexts, %{effect: event, pair: %{event: event} = pair}) do
+    # A projectile can trigger the effect itself or follow a wall cast.
+    # In both cases its cost and timing come from the receiving set.
+    with true <- timed?(pair),
+         %{} = shot <- socket(List.last(contexts), pair[:projectile] || pair.payoff),
+         %{} <- Evidence.channel(shot.main) do
+      [Projectiles.charge_field(shot)]
+    else
+      _ -> []
+    end
+  end
+
+  def fields(_, _), do: []
 
   def prepare(contexts, focus, values) do
     first = hd(contexts)
@@ -18,10 +42,9 @@ defmodule Yap.Calculations.Fight.Sequence do
 
     with true <- timed?(pair),
          %{} = props <- properties(focus, first),
-         nil <- props[:stages],
          {window, name} when is_integer(window) and window > 0 <- Pairings.window(pair.event, props),
          %{} = source <- action(first, pair.source, values),
-         %{} = payoff <- action(last, pair.payoff, values, props[:extra_cost] || 0),
+         %{} = payoff <- payoff(last, pair, props, values),
          setup_delay when is_integer(setup_delay) <- delay(first, pair, :gas_cloud, pair.source),
          shot_delay when is_integer(shot_delay) <- delay(last, pair, :toxic_bloom, pair.payoff),
          true <- window > shot_delay,
@@ -34,6 +57,13 @@ defmodule Yap.Calculations.Fight.Sequence do
       transfer = if length(contexts) == 2, do: " The effect must survive both sets.", else: ""
       pickup = Map.get(values, :pickup_ms, 0)
 
+      charge =
+        if props[:stages] do
+          " Allow for all #{props.stages} stages before release. Channel costs include attack speed."
+        else
+          ""
+        end
+
       through =
         if projectile do
           " Fire #{projectile.name} through the wall within #{Context.number(props.wall_ms / 1000)} s."
@@ -42,11 +72,13 @@ defmodule Yap.Calculations.Fight.Sequence do
         end
 
       %{
-        label: Enum.map_join(Enum.reject([source, payoff, projectile], &is_nil/1), " → ", & &1.name),
+        label: label(contexts, source, payoff, projectile),
         metric: :follow_up,
+        mechanic: if(props[:stages], do: :cloud_blast),
         stress: "An extra second to aim before each follow-up.",
         condition:
           "Finish #{payoff.name} within #{duration} s of the #{name}." <>
+            charge <>
             through <>
             " Include reloads and travel in your action time." <> transfer <> condition(pair.event),
         action: source,
@@ -65,9 +97,18 @@ defmodule Yap.Calculations.Fight.Sequence do
     end
   end
 
+  defp label(contexts, source, payoff, projectile) do
+    names =
+      case contexts do
+        [first, last] -> [Context.set_name(first), source.name, Context.set_name(last), payoff.name]
+        [_] -> [source.name, payoff.name]
+      end
+
+    Enum.join(names ++ List.wrap(projectile && projectile.name), " → ")
+  end
+
   defp delay(ctx, %{event: event}, event, key) do
-    row = Enum.find(Context.ordered_skills(ctx), &(&1.key == key))
-    Pairings.impact_delay(ctx, row)
+    Pairings.impact_delay(ctx, socket(ctx, key))
   end
 
   defp delay(_, _, _, _), do: 0
@@ -89,10 +130,33 @@ defmodule Yap.Calculations.Fight.Sequence do
     end)
   end
 
+  defp socket(ctx, key), do: Enum.find(Context.ordered_skills(ctx), &(&1.key == key))
+
   defp action(ctx, key, values, modifier \\ 0) do
-    row = Enum.find(Context.ordered_skills(ctx), &(&1.key == key))
-    if row, do: Clock.manual(ctx, row, values, modifier)
+    if row = socket(ctx, key) do
+      case Evidence.channel(row.main) do
+        nil ->
+          Clock.manual(ctx, row, values, modifier)
+
+        channel ->
+          if ms = values[:charge_ms] do
+            Clock.channel(ctx, row, values, ms, channel[:minimum] || 0, modifier)
+          end
+      end
+    end
   end
+
+  defp payoff(ctx, %{event: :gas_cloud, payoff: key}, %{stages: n}, values) when is_integer(n) do
+    with %{detonation_ms: ms} <- values,
+         %{} = row <- socket(ctx, key),
+         %{stages: ^n} <- Evidence.channel(row.main) do
+      Clock.channel(ctx, row, values, ms, 0)
+    else
+      _ -> nil
+    end
+  end
+
+  defp payoff(ctx, pair, props, values), do: action(ctx, pair.payoff, values, props[:extra_cost] || 0)
 
   def run(spec, clock, mode) do
     extra = if mode == :stress, do: 1000, else: 0
@@ -106,7 +170,7 @@ defmodule Yap.Calculations.Fight.Sequence do
          switched = Clock.delay(available, spec.swap + extra),
          {:ok, triggered} <- Clock.perform(switched, spec.payoff),
          :ok <- inside(triggered, available.now, spec.window, "The follow-up misses the activation window."),
-         {:ok, paid} <- through_wall(triggered, spec) do
+         {:ok, paid} <- through_wall(triggered, spec, extra) do
       at = paid.now + spec.fuse
 
       cond do
@@ -123,14 +187,14 @@ defmodule Yap.Calculations.Fight.Sequence do
     end
   end
 
-  defp through_wall(clock, %{projectile: %{} = shot, wall: window}) do
-    with {:ok, fired} <- Clock.perform(clock, shot),
+  defp through_wall(clock, %{projectile: %{} = shot, wall: window}, extra) do
+    with {:ok, fired} <- Clock.perform(Clock.delay(clock, extra), shot),
          :ok <- inside(fired, clock.now, window, "The wall expires before the projectile passes through.") do
       {:ok, fired}
     end
   end
 
-  defp through_wall(clock, _), do: {:ok, clock}
+  defp through_wall(clock, _, _), do: {:ok, clock}
 
   defp inside(clock, start, duration, reason) do
     if clock.now - start < duration do

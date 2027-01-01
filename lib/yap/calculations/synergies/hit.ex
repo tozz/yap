@@ -5,7 +5,7 @@ defmodule Yap.Calculations.Synergies.Hit do
   assume an ailment reaches its threshold.
   """
   alias Yap.Calculations.{Report, WeaponDamage}
-  alias Yap.Calculations.Mechanics.Values
+  alias Yap.Calculations.Mechanics.{CombatStats, Values}
 
   @elements ~w(fire cold lightning)
   @goals %{"fire" => :fire_damage, "cold" => :cold_damage, "lightning" => :lightning_damage}
@@ -144,14 +144,11 @@ defmodule Yap.Calculations.Synergies.Hit do
   end
 
   def storm_lord?(passives) do
-    Enum.any?(passives, fn {_, node} ->
-      stats = node.source["stats"]
-      stats["lightning_damage_cannot_shock"] == 1 and stats["enemies_are_shocked_when_electrocuted"] == 1
-    end)
+    Enum.any?(passives, fn {_, node} -> CombatStats.matches?(node.source["stats"], :storm_lord) end)
   end
 
   def all_damage_can_shock?(passives) do
-    Enum.any?(passives, fn {_, node} -> node.source["stats"]["all_damage_can_shock"] == 1 end)
+    Enum.any?(passives, fn {_, node} -> node.source["stats"][CombatStats.key(:all_damage_can_shock)] == 1 end)
   end
 
   def damage_goal(type), do: Map.fetch!(@goals, type)

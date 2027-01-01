@@ -39,7 +39,10 @@ defmodule Yap.MechanicsCoverageTaskTest do
     report = JSON.decode!(output)
     refute Map.has_key?(report, "records")
     assert report["validation"]["status"] == "bundled"
-    assert Enum.sort(Map.keys(report["checks"])) == ~w(assassin blood_mage companions ritualist squire titan)
+
+    assert Enum.sort(Map.keys(report["checks"])) ==
+             ~w(assassin blood_mage cloud_blast companions copied_beam copied_cone frenzy_disks frenzy_strikes ritualist sandblast squire timed_copy titan)
+
     assert report["checks"]["companions"] == %{"packs" => "connected", "boss" => "connected"}
     for {_, checks} <- report["checks"], do: assert(checks == %{"boss" => "connected", "packs" => "connected"})
 
@@ -48,11 +51,23 @@ defmodule Yap.MechanicsCoverageTaskTest do
     for {kind, counts} <- report["inputs"] do
       rows = Map.get(pending, kind, [])
       assert counts["partial"] == Enum.count(rows, & &1["partial"])
+      assert counts["recommended_pending"] == Enum.count(rows, & &1["recommend"])
       assert counts["total"] - counts["traced"] == Enum.sum_by(rows, &Enum.sum(Map.values(&1["pending"])))
     end
 
     assert Enum.any?(report["families"], &(&1["kind"] == "skill" and is_integer(&1["count"]) and &1["count"] > 1))
     refute Enum.any?(report["families"], &(&1["kind"] == "internal"))
+    assert Enum.any?(report["families"], &(&1["kind"] == "unique" and &1["item_class"] == "Bow"))
+    assert Enum.any?(report["families"], &(&1["kind"] == "unique" and &1["item_class"] == "Gloves"))
+  end
+
+  test "the short queue includes both passive pools and separates unique modifiers by item class" do
+    output = capture_io(fn -> Coverage.run(~w(--version 1.0.1 --queue)) end)
+    assert output =~ "Untraced · ascendancy ·"
+    assert output =~ "Untraced · passive ·"
+    assert output =~ "Untraced · unique ·"
+    assert output =~ "recommended sources with gaps"
+    refute output =~ "Metadata/"
   end
 
   test "details name effects and their conditions while gaps expose only stat identifiers and representative sources" do

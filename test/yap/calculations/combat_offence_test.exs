@@ -135,6 +135,25 @@ defmodule Yap.Calculations.CombatOffenceTest do
     end
   end
 
+  test "the single-target vortex comparison honours Phasing and per-target hit limits", ctx do
+    weapon = Map.put(measured_dagger(physical: {100, 100}), "item", "unique:470")
+    boots = item("base:Metadata/Items/Armours/Boots/FourBootsInt1", %{"dex" => 100})
+    gear = %{"main1" => weapon, "boots" => boots}
+    shot = load(ctx.ranger, "SkillGemIceShot", gear, links: ["SupportGemAccelerationTwo"])
+    result = compare(shot, %{"distance" => "5", "recommend" => "true"})
+    near = result.right.output
+    assert near.interceptions > 0 and near.copies == 0
+    assert [boss, packs] = result.recommendations
+    assert is_nil(boss.threshold) and is_nil(packs.threshold)
+    assert compare(shot, %{"distance" => "6"}).right.output.copies > 0
+    far = compare(shot, %{"distance" => "6", "copies" => "3"}).right.output
+    assert far.copies > 0 and far.copies == far.interceptions
+
+    volley = load(ctx.ranger, "SkillGemSpiralVolley", gear)
+    once = compare(volley, %{"copies" => "3"}).right.output
+    assert once.copies > 0 and once.copies == once.interceptions
+  end
+
   test "Mirage uptime and Blazing Vortex stock use passive recovery and duration", ctx do
     bow = Map.put(measured_dagger(physical: {100, 100}, fire: {200, 200}), "item", "unique:470")
     boots = item("base:Metadata/Items/Armours/Boots/FourBootsInt1", %{"dex" => 100})

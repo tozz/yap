@@ -28,7 +28,7 @@ defmodule Yap.Explore.Leveling.Sockets do
   }
 
   def candidates(ctx, state, stage) do
-    target = ctx.target["skills"] || []
+    target = stage_rows(Map.get(ctx, :placement, false), ctx.target["skills"] || [])
     sets = if is_map_key(state["allocated"], ctx.tree.choices["manifold"]), do: ~w(1 2 3), else: ~w(1 2)
     rows = for row <- target, set = assignment(row["set"], sets), do: %{row | "set" => set}
     roles = SkillRole.classify(ctx.gems, ctx.draft.gem_revision, Enum.map(rows, & &1["id"]))
@@ -106,6 +106,15 @@ defmodule Yap.Explore.Leveling.Sockets do
     |> Enum.sort_by(&(not Orbit.producer?(&1["id"])))
     |> Enum.take(9)
   end
+
+  # The placement on I is granted by a specific bow. While levelling
+  # with generic weapons keep the shared reservations on the attack set
+  # without inventing a second opener for the empty placement set.
+  defp stage_rows(true, target) do
+    for row <- Links.active(target, "2"), do: %{row | "set" => "2"}
+  end
+
+  defp stage_rows(false, target), do: target
 
   defp assignment("all", _), do: "all"
   defp assignment(value, [_, _, _]), do: value

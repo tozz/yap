@@ -172,6 +172,7 @@ defmodule Yap.Calculations.Mechanics.SupportSets do
 
   defp groups_for(ctx, scaling, rows, index, opts, initial) do
     row = Enum.at(rows, index)
+    opts = for_row(opts, row)
     current = Enum.at(initial, index)["supports"]
     required = Map.get(opts.required, row["id"], [])
     size = length(current) - length(required)
@@ -211,6 +212,7 @@ defmodule Yap.Calculations.Mechanics.SupportSets do
   end
 
   defp keys(gems, row, opts) do
+    opts = for_row(opts, row)
     preferences = row["supports"] ++ Map.get(opts.prefer, row["id"], []) ++ Map.get(opts.required, row["id"], [])
     options = SupportPool.keys(gems[row["id"]], preferences, opts.limit)
 
@@ -220,6 +222,13 @@ defmodule Yap.Calculations.Mechanics.SupportSets do
       options
     end
   end
+
+  defp for_row(%{limits: limits} = opts, %{"id" => key}) when is_map_key(limits, key) do
+    required = length(Map.get(opts.required, key, []))
+    %{opts | limit: min(opts.limit, max(required, limits[key]))}
+  end
+
+  defp for_row(opts, _), do: opts
 
   defp choose(tree, gems, scaling, rows, opts) do
     mandatory = for r <- rows, do: %{r | "supports" => Map.get(opts.required, r["id"], [])}
@@ -237,6 +246,7 @@ defmodule Yap.Calculations.Mechanics.SupportSets do
       true ->
         result =
           Enum.reduce(Enum.with_index(rows), mandatory, fn {row, index}, current ->
+            opts = for_row(opts, row)
             # A preference can lose its socket when we try another count.
             # Only a mandatory link can guarantee a trigger on another row.
             host = profile(gems, scaling, mandatory, row, index, opts)

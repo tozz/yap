@@ -66,10 +66,10 @@ defmodule Yap.Explore.CharacterPlan.Loadout do
           entry = Equipment.catalogue_item(ctx.picker, id)
           options = Enum.filter(slots, &(&1 in entry.slots and &1 in ctx.picker.items[id].slots))
 
-          if setup.direction[:armament][:weapon] == id do
-            {id, Enum.filter(options, &(&1 == "main1"))}
-          else
-            {id, options}
+          cond do
+            setup.direction[:armament][:weapon] == id -> {id, Enum.filter(options, &(&1 == "main1"))}
+            setup.direction[:glory][:charge][:item] == id -> {id, Enum.filter(options, &(&1 == "off1"))}
+            true -> {id, options}
           end
         end
 
@@ -310,14 +310,7 @@ defmodule Yap.Explore.CharacterPlan.Loadout do
   # copies of the required weapon agree. Refit against the chosen hands
   # below even when the player owns several different rolls.
   def required_damage(ctx) do
-    ranges =
-      for id <- ctx.draft.availability.required,
-          {_, raw} <- Map.get(ctx[:owned] || %{}, id, []),
-          is_map(raw["damage"]),
-          uniq: true,
-          do: Hit.present(raw["damage"])
-
-    case ranges do
+    case Hands.damage_profiles(ctx) do
       [types] when types != [] -> types
       _ -> nil
     end

@@ -12,6 +12,14 @@ defmodule Yap.Explore.CharacterPlan.Discovery do
   alias Yap.Gems.Scaling
   alias Yap.Explore.CharacterPlan.{Granted, Partnerships}
 
+  def query(%{draft: d} = ctx) do
+    index = Map.get_lazy(ctx, :index, fn -> Index.load(ctx) end)
+    excluded = Enum.map(d.availability.excluded, &{:unique, &1})
+    required = Enum.map(d.availability.required, &{:unique, &1})
+    pins = for {key, _} <- d.pins, kind <- [:passive, :ascendancy], do: {kind, key}
+    {index, [scenario: d.scenario, excluded: excluded, blocked: Index.prevented(index, required ++ pins)]}
+  end
+
   def suggestions(
         %{draft: %{ascendancy: asc, ascendancy_points: n, synergy: nil, mechanic: nil, grant: nil} = d} =
           ctx
@@ -25,11 +33,7 @@ defmodule Yap.Explore.CharacterPlan.Discovery do
     if focus && is_nil(d.style) do
       []
     else
-      index = Map.get_lazy(ctx, :index, fn -> Index.load(ctx) end)
-      excluded = Enum.map(d.availability.excluded, &{:unique, &1})
-      required = Enum.map(d.availability.required, &{:unique, &1})
-      pins = for {key, _} <- d.pins, kind <- [:passive, :ascendancy], do: {kind, key}
-      opts = [scenario: d.scenario, excluded: excluded, blocked: Index.prevented(index, required ++ pins)]
+      {index, opts} = query(ctx)
 
       index
       |> Index.chains(opts)

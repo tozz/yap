@@ -8,6 +8,7 @@ defmodule Yap.Calculations.Mechanics.Validation do
   alias Yap.Calculations.Mechanics.{Catalogue, Fingerprint, Inventory, Release}
   alias Yap.Calculations.{Profiles, Rules}
   alias Yap.{GameData, Trees}
+  alias Yap.Gear.Equipment
 
   def candidate?(%{supplement: _, scaling: _, grants: _} = pin, tree, gear, gems, scaling) do
     not Release.bundled?(pin) and match?("1." <> _, pin.patch) and
@@ -22,9 +23,9 @@ defmodule Yap.Calculations.Mechanics.Validation do
 
   # The item import runs before the other inputs are guaranteed to be
   # present. Check the profiles here, but issue no runtime permission.
-  def changed_profiles(snapshot, bases, uniques) do
-    %{"uniques" => uniques, "bases" => bases, "patch" => snapshot.patch, "revision" => snapshot.revision}
-    |> stage(%{patch: snapshot.patch, gear: snapshot.revision})
+  def changed_profiles(%{revision: revision, patch: patch, bases: bases, uniques: uniques, mods: mods}) do
+    %{"uniques" => uniques, "bases" => bases, "mods" => mods, "patch" => patch, "revision" => revision}
+    |> stage(%{patch: patch, gear: revision})
     |> Profiles.pending()
   end
 
@@ -99,14 +100,12 @@ defmodule Yap.Calculations.Mechanics.Validation do
       # A unique granting a keystone inherits its mechanics even if the
       # item still has exactly the same line of text.
       held =
-        if {:passive, "32349"} in held or not is_map_key(records, {:passive, "32349"}) do
-          for {{:unique, _} = source, effects} <- knowledge.effects,
-              Enum.any?(effects, &(:oversized_weapons in &1.produces)),
-              into: held,
-              do: source
-        else
-          held
-        end
+        for {key, event} <- [{"32349", :oversized_weapons}, {"18684", :fire_only}],
+            {:passive, key} in held or not is_map_key(records, {:passive, key}),
+            {{:unique, _} = source, effects} <- knowledge.effects,
+            Enum.any?(effects, &(event in &1.produces)),
+            into: held,
+            do: source
 
       held =
         for {{:ascendancy, key} = id, _} <- records,
@@ -230,11 +229,16 @@ defmodule Yap.Calculations.Mechanics.Validation do
 
   # Ordinary weapons do not have a unique-item row. A new range, implicit
   # modifier or equipment requirement still needs review before projection.
+  # Wands, staves and sceptres can grant skills without a weapon tag or
+  # an attack time. Use the same class mapping as the gear importer.
   defp weapon_inputs(gear) do
     for {id, base} <- gear["bases"],
-        "weapon" in (base["tags"] || []) or is_integer(base["properties"]["attack_time"]),
+        Equipment.slot(Equipment.family(base["item_class"])) == "weapon" or
+          "weapon" in (base["tags"] || []) or is_integer(base["properties"]["attack_time"]),
         into: %{} do
-      fields = Map.take(base, ~w(item_class tags requirements drop_level properties implicits skills_granted))
+      fields =
+        Map.take(base, ~w(item_class tags requirements drop_level properties implicits skills_granted grants_buff))
+
       mods = Map.take(gear["mods"] || %{}, base["implicits"] || [])
       {id, {fields, mods}}
     end

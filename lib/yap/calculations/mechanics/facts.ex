@@ -8,7 +8,7 @@ defmodule Yap.Calculations.Mechanics.Facts do
   A socket, an item grant and an Ascendancy grant are different providers.
   Keep the owner of the effect separate from the character equipping it.
   """
-  alias Yap.Calculations.Mechanics.{Checks, Conversion, Passive, Slams, Support, Values}
+  alias Yap.Calculations.Mechanics.{Checks, Conversion, Glory, Passive, Projectiles, Slams, Support, Values}
   alias Yap.Calculations.Rules
   alias Yap.Calculations.Synergies.Evidence
   alias Yap.Calculations.SkillRole
@@ -33,6 +33,7 @@ defmodule Yap.Calculations.Mechanics.Facts do
     owner: :player,
     requires: [],
     produces: [],
+    optional_outputs: [],
     consumes: [],
     prevents: [],
     modifies: %{},
@@ -72,8 +73,9 @@ defmodule Yap.Calculations.Mechanics.Facts do
     "SkillGemWhirlingSlash" => {[:whirlwind], [conditions: [:inside_storm]]},
     "SkillGemWhirlwindLance" => {[:whirlwind], [conditions: [:outside_storm]]},
     "SkillGemTwister" => {[:empowered_twister], [consumes: [:whirlwind], conditions: [:projectile_contacts_storm]]},
-    "SkillGemLightningRod" => {[:lightning_rod], []},
-    "SkillGemLightningArrow" => {[:rod_burst], [requires: [:lightning_rod], conditions: [:beam_reaches_rod]]},
+    "SkillGemLightningRod" => {[:lightning_rod], [timing: %{duration_ms: 20_000}, modifies: %{uses: 8, maximum: 10}]},
+    "SkillGemLightningArrow" =>
+      {[:rod_burst], [requires: [:lightning_rod], conditions: [:beam_reaches_rod], timing: %{delay_ms: 100}]},
     "SkillGemFrostbolt" => {[:travelling_frostbolt], []},
     "SkillGemIceNova" => {[:remote_nova], [requires: [:travelling_frostbolt], conditions: [:bolt_in_range]]},
     "SkillGemEarthquake" => {[:jagged_ground], []},
@@ -141,7 +143,8 @@ defmodule Yap.Calculations.Mechanics.Facts do
   }
 
   @extra ~w(SkillGemArchmage SkillGemManaRemnants SkillGemLunarAssault SupportGemConceal SupportGemGloriousCarnage
-    SkillGemGasArrow SkillGemGasGrenade SkillGemPestilentVolley SkillGemPlagueBearer)
+    SkillGemGasArrow SkillGemGasGrenade SkillGemPestilentVolley SkillGemPlagueBearer SkillGemTornadoShot
+    SkillGemSandblast SkillGemShockAndAwe)
   def gem_keys do
     curses = for id <- Checks.curses(), do: "SkillGem" <> String.trim_trailing(id, "Player")
     Enum.uniq(Map.keys(@socket_rules) ++ Map.keys(@curse_rules) ++ @extra ++ curses)
@@ -286,6 +289,44 @@ defmodule Yap.Calculations.Mechanics.Facts do
     end
   end
 
+  defp rule("SkillGemTornadoShot", _, main, _, _) do
+    if Enum.all?(1..20, &Projectiles.tornado(main, &1)) do
+      {[:interception],
+       [
+         conditions: [:bow, :outgoing_projectile],
+         timing: %{duration_ms: 15_000},
+         input_keys: ["base_number_of_tornado_shots_allowed", "tornado_shot_number_of_hits_allowed"]
+       ]}
+    end
+  end
+
+  defp rule("SkillGemSandblast", _, _, effects, _) do
+    if disk = Glory.sandblast(effects) do
+      {[:attached_disk, :can_gain_glory],
+       [
+         requires: [:attack_glory],
+         conditions: [:full_glory, :target_in_range],
+         timing: %{duration_ms: disk.duration, interval_ms: disk.interval},
+         modifies: %{glory_required: disk.cost, extension_per_metre: disk.extension, maximum_extension: disk.maximum},
+         input_keys: ["active_skill_requires_X_glory", "active_skill_generates_mp_%_glory_per_attack_hit"]
+       ]}
+    end
+  end
+
+  defp rule("SkillGemShockAndAwe", _, _, effects, _) do
+    if storm = Glory.storm(effects) do
+      {[:charged_bolts, :can_gain_glory],
+       [
+         requires: [:melee_shock],
+         triggers: [:melee_hit_while_empowered],
+         conditions: [:full_glory, :shock],
+         timing: %{duration_ms: storm.duration, interval_ms: storm.interval},
+         modifies: %{glory_required: storm.cost, glory_per_shock: storm.per_shock},
+         input_keys: ["active_skill_requires_X_glory", "active_skill_hundred_times_generates_glory_per_shock"]
+       ]}
+    end
+  end
+
   @poison %{
     "SkillGemPestilentVolley" =>
       {"PestilentVolleyPlayer", ["Dagger"],
@@ -367,7 +408,7 @@ defmodule Yap.Calculations.Mechanics.Facts do
   # override the same socket with a different skill or effect.
   @poison_damage ~w(poison_hit poison_eligible necrotic_cloud necrotic_hit necrotic_release necrotic_spread necrotic_conversion)a
   @restrictions %{
-    no_immobilise: [:pin_buildup, :critical_weakness],
+    no_immobilise: [:pin_buildup, :critical_weakness, :stunning_hit, :stun_disk],
     only_fire: [:non_fire_damage, :chaos_damage, :chaos_debuff, :physical_hit | @poison_damage],
     no_damage_over_time: [:damage_over_time, :chaos_debuff | @poison_damage],
     no_mana: [:mana_pickup, :mana_defence, :extra_lightning, :physical_reduction],
@@ -443,6 +484,11 @@ defmodule Yap.Calculations.Mechanics.Facts do
     "18684" =>
       {"passive_keystone_avatar_of_fire", "keystone_avatar_of_fire", {:only_fire, 1}, [:fire_only],
        [prevents: @restrictions.only_fire]},
+    "25520" =>
+      {"passive_keystone_resonance", "keystone_charge_cycle", {:charge_cycle, 1}, [:redirect_charges],
+       [prevents: [:frenzy_charges]]},
+    "33979" =>
+      {"passive_keystone_conduit", "keystone_conduit", {:conduit, 1}, [:share_charges], [prevents: [:frenzy_charges]]},
     "44017" =>
       {"passive_keystone_resolute_technique", "resolute_technique", {:resolute_technique, 1}, [:doubled_accuracy],
        [prevents: [:critical_hit, :spell_critical_base]]},
@@ -462,6 +508,10 @@ defmodule Yap.Calculations.Mechanics.Facts do
 
   # A grant belongs to one Ascendancy. A moved or demoted socket can
   # retain its internal skill ID while disappearing from Grants.options.
+  def grant_socket?("30726", node) do
+    node["ascendancyId"] == "Duelist1" and node["isNotable"] == true and node["isMultipleChoiceVariant"] == true
+  end
+
   def grant_socket?(key, node) when is_map_key(@grant_sockets, key) do
     {id, _, _} = @grant_sockets[key]
     branch = node["ascendancyId"]
@@ -471,7 +521,9 @@ defmodule Yap.Calculations.Mechanics.Facts do
 
   def grant_socket?(_, _), do: true
 
-  def passive_keys, do: Map.keys(@passives) ++ @grant_keys
+  def passive_keys, do: ["30726" | Map.keys(@passives) ++ @grant_keys]
+
+  def passive_kind("30726"), do: :ascendancy
 
   def passive_kind(key) do
     id = elem(@grants[key] || @passives[key], 0)
@@ -495,6 +547,25 @@ defmodule Yap.Calculations.Mechanics.Facts do
   def passive(key, entry, kind, scaling, gear) do
     with %{source: %{"id" => id} = source, id: id, name: name} <- entry do
       cond do
+        key == "30726" ->
+          origin = Glory.grant()
+
+          with true <- Glory.granted?(entry),
+               %{"effects" => [main]} <- scaling[origin],
+               true <- Checks.provider?(origin, [main]),
+               %{} = disk <- Glory.dunes(main) do
+            fact({kind, key}, name, main["id"], [:stun_disk],
+              origin: origin,
+              requires: [:stunning_hit],
+              triggers: [:heavy_stun],
+              conditions: [:sand_of_the_dunes, :heavy_stun],
+              timing: %{duration_ms: disk.duration, interval_ms: disk.interval},
+              modifies: %{radius: disk.radius, choice: Glory.choice()}
+            )
+          else
+            _ -> nil
+          end
+
         key in @grant_keys ->
           with {^id, gem, effect} <- @grants[key],
                ^gem <- source["granted_skill"],
@@ -641,6 +712,21 @@ defmodule Yap.Calculations.Mechanics.Facts do
     name = item["name"]
 
     cond do
+      :offhand_engage in flags ->
+        fact(source, name, item["game_id"], [:engage_parry],
+          conditions: [:equipped, :off_hand, :attack_connects],
+          triggers: [:engage_hit]
+        )
+
+      origin == Yap.Calculations.Chains.provider(:vortex) and :only_fire in flags ->
+        if Enum.all?(1..20, &Yap.Calculations.Chains.evidence(:vortex, scaling, &1)) do
+          fact(source, name, primary["id"], [:interception, :fire_only],
+            origin: origin,
+            prevents: @restrictions.only_fire,
+            conditions: [:equipped, :bow, :outgoing_projectile]
+          )
+        end
+
       item["game_id"] == "Gloomform" and primary["id"] == "ShadowIllusionPlayer" and
           Checks.illusion?(primary, parts["ExplodeShadowIllusionPlayer"]) ->
         fact(source, name, "ShadowIllusionPlayer", [:illusion],
@@ -684,7 +770,7 @@ defmodule Yap.Calculations.Mechanics.Facts do
       :all_hit_damage in flags and :no_elemental_ailments in flags ->
         fact(source, name, item["game_id"], [:all_damage_poison],
           requires: [:poison_eligible],
-          prevents: [:elemental_ailment]
+          prevents: [:elemental_ailment, :melee_shock]
         )
 
       :extra_poison in flags ->

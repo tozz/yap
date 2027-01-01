@@ -82,7 +82,14 @@ defmodule Yap.Explore.CharacterPlan do
   defp fight(draft, direction, sequence, equipment, set) do
     if focus = fight(draft, direction, sequence) do
       targets = Map.keys(equipment.ids) -- Map.keys(equipment.copies)
-      Map.merge(focus, %{project_weapon: ("main" <> set) in targets, targets: targets})
+
+      Map.merge(focus, %{
+        project_weapon: ("main" <> set) in targets,
+        targets: targets,
+        copy: direction[:copy],
+        chain: direction[:chain],
+        glory: direction[:glory]
+      })
     end
   end
 
@@ -439,13 +446,17 @@ defmodule Yap.Explore.CharacterPlan do
         {:error, reason} = error when reason in [:equipment, :hands, :weapon] ->
           {:cont, error}
 
+        # A different owned weapon can supply a missing hit type.
+        {:error, :source} = error when map_size(item.copies) > 0 ->
+          {:cont, error}
+
         {:error, :no_spirit} = error when is_map_key(item, :grant) ->
           {:cont, error}
 
         {:error, {:skill_level, _, _}} = error when is_map_key(item, :sequence) or is_map_key(item, :grant) ->
           {:cont, error}
 
-        {:error, {:blocked, _}} = error when is_map_key(item, :sequence) or is_map_key(item.copies, "main1") ->
+        {:error, {:blocked, _}} = error when is_map_key(item, :sequence) or map_size(item.copies) > 0 ->
           {:cont, error}
 
         error ->
@@ -538,6 +549,7 @@ defmodule Yap.Explore.CharacterPlan do
          {:ok, transfer} <- CompanionArms.verify(ctx, setup, first, equipment),
          {:ok, encounter} <- forecast(ctx, setup, first, equipment),
          {:ok, instructions, gear, swap, encounter} <- finish(ctx, setup, first, ws, encounter),
+         :ok <- verify_encounter(ctx, setup, first, equipment, encounter),
          branches = Swaps.branches(Granted.confirm(first.branches, encounter), swap, ctx),
          {:ok, benefits} <- Enablers.verify(Map.put(setup, :budget, budget), first.input, branches, first.report),
          :ok <- Granted.check_focus(draft, branches),
@@ -587,6 +599,104 @@ defmodule Yap.Explore.CharacterPlan do
       {:ok, encounter}
     end
   end
+
+  # With Spirit on Auto, the allowance controls optional suggestions.
+  # Preserve the visible shortfall on required skills, but prove that
+  # meeting it would actually pay for the required actions. An explicit
+  # limit and every other resource stay fixed.
+  defp verify_encounter(
+         %{draft: %{spirit: nil}} = ctx,
+         setup,
+         first,
+         equipment,
+         %{fight: %{metric: metric, normal: %{count: 0}, reservation: %{missing: missing, spent: spent}}} = preview
+       )
+       when metric in [:attack, :rotation, :follow_up, :glory, :projectiles] and not is_map_key(setup.direction, :swap) and
+              missing > 0 and
+              spent <= 9999 do
+    with {:error, _} <- verify_effect(setup.direction, preview) do
+      case forecast(put_in(ctx.draft.spirit, spent), setup, first, equipment) do
+        {:ok, %{fight: %{metric: ^metric, normal: %{count: n}}} = funded} when is_integer(n) and n > 0 ->
+          verify_effect(setup.direction, funded)
+
+        {:ok, %{fight: %{metric: ^metric}} = failed} ->
+          failed_effect(failed)
+
+        _ ->
+          failed_effect(preview)
+      end
+    end
+  end
+
+  defp verify_encounter(_, setup, _, _, encounter), do: verify_effect(setup.direction, encounter)
+
+  defp verify_effect(%{copy: _}, %{fight: %{metric: :projectiles, normal: %{via_copies: n}}}) when n > 0, do: :ok
+  defp verify_effect(%{copy: _}, encounter), do: failed_effect(encounter)
+
+  defp verify_effect(%{sequence: {:lightning_arrow, id}}, encounter) when id in [:rod, :thunder] do
+    case encounter do
+      %{fight: %{mechanic: :rod_burst, normal: %{count: n}}} when n > 0 -> :ok
+      _ -> failed_effect(encounter)
+    end
+  end
+
+  defp verify_effect(%{pair: %{event: :gas_cloud}}, %{fight: %{metric: metric, normal: %{count: n}}})
+       when metric in [:follow_up, :projectiles] and n > 0, do: :ok
+
+  defp verify_effect(%{pair: %{event: :gas_cloud}}, encounter), do: failed_effect(encounter)
+
+  # Affording the actions separately does not prove they can be paid
+  # in sequence. Let composition retry without optional casts or links.
+  # Swaps retain a separate preview for testing shorter handoff times.
+  defp verify_effect(%{pair: _} = dir, %{fight: %{metric: :follow_up, normal: %{count: 0}}} = encounter)
+       when not is_map_key(dir, :swap),
+       do: failed_effect(encounter)
+
+  defp verify_effect(_, %{fight: %{metric: :rotation, normal: %{count: 0, stopped: reason}}} = encounter)
+       when is_binary(reason),
+       do: failed_effect(encounter)
+
+  # A standalone attack must get past its own opener. A companion
+  # package can already deal damage while its player attack is blocked.
+  # Refit keeps that contribution when testing a cheaper attack.
+  defp verify_effect(
+         %{mechanic: nil},
+         %{fight: %{metric: :attack, mechanic: :direct, normal: %{count: 0, attacks: 0, stopped: reason}}} = encounter
+       )
+       when is_binary(reason),
+       do: failed_effect(encounter)
+
+  # Direct catalogue and granted-skill requests also need an affordable
+  # interception. An ordinary attack uses the measured player timeline.
+  defp verify_effect(%{chain: :vortex}, %{fight: %{metric: :attack, normal: %{unit: :copy, count: n}}}) when n > 0,
+    do: :ok
+
+  defp verify_effect(%{chain: :vortex}, %{fight: %{metric: :projectiles, normal: %{via_copies: n}}}) when n > 0, do: :ok
+  defp verify_effect(%{chain: :vortex}, encounter), do: failed_effect(encounter)
+
+  defp verify_effect(%{glory: cycle}, %{fight: %{metric: :glory, normal: run}} = encounter) do
+    charge =
+      case cycle.charge do
+        nil -> true
+        %{event: :frenzy_strikes} -> run[:frenzy] != nil and run.frenzy.strikes > 0
+        %{event: :frenzy_disks} -> run[:frenzy] != nil and run.charge_extension_ms > 0
+      end
+
+    if run.count > 0 and charge and (is_nil(cycle.storm) or run.bolts > 0) and
+         (is_nil(cycle[:pin]) or run.extension_ms > run.charge_extension_ms) do
+      :ok
+    else
+      failed_effect(encounter)
+    end
+  end
+
+  defp verify_effect(%{glory: _}, _), do: {:error, :source}
+  defp verify_effect(_, _), do: :ok
+
+  defp failed_effect(%{fight: %{normal: %{count: 0, stopped: reason}}}) when is_binary(reason),
+    do: {:error, {:blocked, reason}}
+
+  defp failed_effect(_), do: {:error, :source}
 
   defp finish(ctx, %{direction: %{swap: _}} = setup, first, ws, _) do
     Swaps.verify(ctx, setup, first, ws, fn -> measure(ctx, setup, ws, "2") end)

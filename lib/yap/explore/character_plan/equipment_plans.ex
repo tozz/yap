@@ -72,7 +72,8 @@ defmodule Yap.Explore.CharacterPlan.EquipmentPlans do
 
     variants =
       for dir <- candidates,
-          is_nil(dir[:chain]) and is_nil(dir[:grant]) and dir.mechanic == nil,
+          is_nil(dir[:chain]) and is_nil(dir[:copy]) and is_nil(dir[:glory]) and is_nil(dir[:grant]) and
+            dir.mechanic == nil,
           dir.skills != [],
           item <- items,
           host = host(ctx.draft, dir, pool, item),
@@ -283,6 +284,8 @@ defmodule Yap.Explore.CharacterPlan.EquipmentPlans do
   end
 
   def ids(%{equipment_plan: plan}), do: Enum.map(plan.targets, & &1.id)
+  def ids(%{copy: %{source: {:unique, id}}}), do: [id]
+  def ids(%{glory: %{charge: %{item: id}}}), do: [id]
   def ids(dir), do: Yap.Explore.CharacterPlan.CompanionArms.ids(dir)
 
   # Only suggested hand items can change on a swap. Shared pieces and
@@ -292,10 +295,15 @@ defmodule Yap.Explore.CharacterPlan.EquipmentPlans do
     Enum.reduce(hands, ids, &MapSet.delete(&2, &1))
   end
 
+  def items_for(%{key_items: ids, direction: %{copy: %{source: {:unique, id}}}}, "2"), do: MapSet.delete(ids, id)
+
   def items_for(setup, _set), do: setup.key_items
 
   def notes(%{equipment_plan: plan}), do: Enum.map(plan.targets, &explain/1)
   def notes(_), do: []
+
+  def effects(%{copy: %{source: {:unique, _}}} = dir, current) when not is_map_key(dir, :swap),
+    do: Map.put(current, :only_fire, 1)
 
   def effects(dir, current) do
     if :elemental_poison in roles(dir) do
@@ -403,8 +411,9 @@ defmodule Yap.Explore.CharacterPlan.EquipmentPlans do
       role == :extra_elements and measured != %{} and "physical" not in Hit.present(measured) ->
         false
 
-      role == :chill_fire and stats["active_skill_never_freeze_shock_ignite"] == 1 ->
-        false
+      role == :chill_fire ->
+        stats["active_skill_never_freeze_shock_ignite"] != 1 and
+          Enum.all?(Context.fitted_hits(ctx, row), fn {_, types} -> "cold" in types end)
 
       role == :physical_pin and stats["cannot_pin"] == 1 ->
         false

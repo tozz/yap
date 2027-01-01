@@ -153,6 +153,13 @@ defmodule Yap.Calculations.Combat.Reservations do
           per = summon.main["per_level"][rank]["reservations"]["spirit"]
           {rounded(per + extra, efficiency, final) * Roster.count(actor, values), per > 0}
 
+        nil ->
+          # A variable summon outside the attack roster has no observed
+          # headcount. Charge one, keeping the final total unverified.
+          per = if gem["spirit"] == "variable", do: Roster.minimum_reservation(ctx, row["id"])
+          amount = if per, do: per + extra, else: base
+          {rounded(amount, efficiency, final), false}
+
         _ ->
           {rounded(base, efficiency, final), false}
       end

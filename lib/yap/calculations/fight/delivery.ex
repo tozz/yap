@@ -38,6 +38,8 @@ defmodule Yap.Calculations.Fight.Delivery do
   def comparable?(%{unpriced_attack: name}) when is_binary(name), do: false
   def comparable?(%{other: %{unpriced_attack: name}}) when is_binary(name), do: false
   def comparable?(%{metric: :rotation}), do: false
+  def comparable?(%{metric: :follow_up, mechanic: :cloud_blast}), do: false
+  def comparable?(%{metric: metric}) when metric in [:projectiles, :glory], do: false
   def comparable?(%{metric: :linked} = fight), do: not blocked?(fight)
 
   def comparable?(%{metric: :attack} = fight) do

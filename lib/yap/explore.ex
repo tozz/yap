@@ -8,6 +8,7 @@ defmodule Yap.Explore do
   alias Yap.Builds.{Build, Plan}
   alias Yap.Calculations.{Equipment, Interactions}
   alias Yap.Calculations.Mechanics.Release
+  alias Yap.Calculations.Synergies.Links
 
   alias Yap.Explore.{
     Availability,
@@ -178,7 +179,8 @@ defmodule Yap.Explore do
           scenario: Interactions.scenario(params["scenario"]),
           params: params,
           squire: ws.squire_skill,
-          fight: if(is_nil(focus) and ws.plan["sequence"] != 0, do: :equipped, else: focus)
+          fight: if(is_nil(focus) and ws.plan["sequence"] != 0, do: :equipped, else: focus),
+          other_sets: fn -> other_sets(ws, at, input.weapon_set, rows) end
         ]
 
         Interactions.project(input, report, rows, gems, opts)
@@ -186,6 +188,24 @@ defmodule Yap.Explore do
       _ ->
         nil
     end
+  end
+
+  # Loaded on demand for a dedicated setup weapon. Never take the
+  # receiving weapon from Gear targets or from another milestone.
+  defp other_sets(ws, at, current, rows) do
+    inactive = rows -- Links.active(rows, current)
+
+    sets(ws, at)
+    |> Stream.reject(&(&1 == current))
+    |> Stream.flat_map(fn set ->
+      with true <- Map.has_key?(ws.slots, "main" <> set),
+           [_ | _] = assigned <- Links.active(inactive, set),
+           {:ok, input} <- Calculations.prepare_saved(ws, at, set) do
+        [{input, Calculations.evaluate(input), Enum.map(assigned, & &1["id"])}]
+      else
+        _ -> []
+      end
+    end)
   end
 
   def discover(scope, workspace, at, set, outcome \\ nil, selections \\ %{})

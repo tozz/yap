@@ -46,7 +46,7 @@ defmodule Yap.Explore.CharacterPlan.Utility do
     pool = for key <- keys, skill = index[key], do: skill
     rows = Enum.filter(pool, &(&1.role == :damage))
     types = Enum.flat_map(rows, & &1.tags)
-    damage = Enum.flat_map(rows, &SkillHit.damage(&1.hit, effects))
+    damage = Enum.flat_map(rows, &SkillHit.damage(&1.hit, effects)) ++ payoff_damage(dir, index, effects)
     hit = "Hit" in types
     melee = Enum.any?(rows, &("Melee" in &1.tags and "Hit" in &1.tags))
     attack = Enum.any?(rows, &("Attack" in &1.tags and "Hit" in &1.tags))
@@ -120,6 +120,15 @@ defmodule Yap.Explore.CharacterPlan.Utility do
     buffs = [defence, buff] |> Enum.reject(&is_nil/1) |> Enum.take(reservations)
     Enum.take(List.wrap(mark || curse) ++ buffs, max(9 - length(keys), 0))
   end
+
+  # The arrow and the cloud it leaves have different conversions. Only
+  # include the explosion when the plan actually supplies a Detonator.
+  defp payoff_damage(%{pair: %{event: :gas_cloud, source: source}}, index, effects) do
+    hit = get_in(index, [source, :actions, :gives, :gas_cloud, :cloud_hit])
+    SkillHit.damage(hit, effects)
+  end
+
+  defp payoff_damage(_, _, _), do: []
 
   defp choose(candidates, ctx, pool, already, type) do
     Enum.find(candidates, fn key ->

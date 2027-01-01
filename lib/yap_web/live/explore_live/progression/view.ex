@@ -51,6 +51,13 @@ defmodule YapWeb.ExploreLive.Progression.View do
       Passives.references(ctx, "1", guide.gem_revision)
       |> Map.merge(Map.new(GameTips.linked(guide.gem_revision, all)))
 
+    references =
+      if point && guide.placement do
+        GameTips.with_grant(references, guide.gem_revision, "Blazing Vortex", "Bow")
+      else
+        references
+      end
+
     %{
       label: label,
       successor: successor && (successor["title"] || "Current tree"),

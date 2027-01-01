@@ -4,7 +4,7 @@ defmodule Yap.Explore.CharacterPlan.Composition do
   skills or the player's pins. Each optional action must pass the same
   fitted weapon, resource, interaction and save checks as the main one.
   """
-  alias Yap.Calculations.SkillRole
+  alias Yap.Calculations.{Fight, SkillRole}
   alias Yap.Explore.CharacterPlan.{Chains, Draft, Enablers, EquipmentPlans, Loadout, Sequences, Utility}
 
   def base(dir), do: Map.drop(dir, [:composition, :refit])
@@ -49,12 +49,35 @@ defmodule Yap.Explore.CharacterPlan.Composition do
           {[], false},
           {[], true}
         ],
-        uniq: true do
+        trial <- trials(dir, keys, grant, minimal, d.support_limit),
+        uniq: true,
+        do: trial
+  end
+
+  defp trials(dir, keys, grant, minimal, limit) do
+    plan = %{grant: grant, extra: keys, minimal: minimal}
+
+    base =
       if is_nil(grant) and keys == [] and not minimal do
         dir
       else
-        Map.put(dir, :composition, %{grant: grant, extra: keys, minimal: minimal})
+        Map.put(dir, :composition, plan)
       end
+
+    # A costly rotation can leave no time for the skill it funds.
+    # Reduce only repeated actions, preserving the spender's links.
+    if not minimal and is_map_key(dir, :glory) do
+      repeated = [dir.glory.builder | List.wrap(dir.glory[:charge][:skill])]
+
+      lighter =
+        for n <- (limit - 1)..0//-1 do
+          choice = Map.put(plan, :limits, Map.new(repeated, &{&1, n}))
+          Map.put(dir, :composition, choice)
+        end
+
+      [base | lighter]
+    else
+      [base]
     end
   end
 
@@ -136,17 +159,52 @@ defmodule Yap.Explore.CharacterPlan.Composition do
   def fit(ctx, dir, generate) do
     variants(ctx, dir)
     |> Enum.reduce_while({:error, :no_route}, fn trial, previous ->
-      if minimal?(trial) and not retry_links?(previous) do
-        {:cont, previous}
-      else
-        case generate.(ctx, trial) do
-          {:ok, _} = success -> {:halt, success}
-          {:error, _} = error -> {:cont, error}
-        end
+      limited = is_map(trial[:composition][:limits])
+
+      cond do
+        match?({:retry, _, _}, previous) and not limited -> {:halt, previous}
+        (minimal?(trial) or limited) and not retry_links?(previous) -> {:cont, previous}
+        true -> select(previous, generate.(ctx, trial))
       end
     end)
+    |> case do
+      {:retry, _, best} -> {:ok, best}
+      result -> result
+    end
   end
 
+  # Compare every shorter link with the same original bar. An intermediate
+  # attempt that happens to end on a paid action cannot invalidate an
+  # earlier, longer-lasting cast on the next attempt.
+  defp select({:retry, baseline, best} = previous, {:ok, next}) do
+    before = best.encounter.fight.normal
+    candidate = next.encounter.fight.normal
+
+    if candidate.first_ms < before.first_ms and Fight.preserves?(baseline.encounter, next.encounter) do
+      select(baseline, {:ok, next})
+    else
+      {:cont, previous}
+    end
+  end
+
+  defp select({:retry, _, _} = previous, {:error, _}), do: {:cont, previous}
+
+  # A single late tick is technically possible. When recovery cut the
+  # first activation short, see if the same skills can run long enough
+  # for a full disc. This does not assign a damage value to a support.
+  defp select(previous, {:ok, %{encounter: %{fight: %{metric: :glory, normal: run}}} = choice} = success) do
+    if run.sandblast && run.waits > 0 && run.uptime_ms < run.sandblast.duration do
+      baseline = if is_map(previous), do: previous, else: choice
+      {:cont, {:retry, baseline, choice}}
+    else
+      {:halt, success}
+    end
+  end
+
+  defp select(_, {:ok, _} = success), do: {:halt, success}
+  defp select(_, {:error, _} = error), do: {:cont, error}
+
+  defp retry_links?({:retry, _, _}), do: true
   defp retry_links?({:error, {:blocked, _}}), do: true
   defp retry_links?({:error, reason}), do: reason in [:skills, :source, :no_spirit, :skill_data]
 end

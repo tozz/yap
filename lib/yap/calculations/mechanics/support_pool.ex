@@ -76,6 +76,10 @@ defmodule Yap.Calculations.Mechanics.SupportPool do
   def host(gem, primary, effects, flags) do
     types = Enum.uniq(gem["tags"] ++ Enum.flat_map(gem["parts"], & &1["types"]))
     attack = "Attack" in types
+    # A buff can launch an attack on a separate trigger. Faster attacks
+    # on the buff cannot speed up the trigger or its cooldown.
+    primary_types = hd(gem["parts"])["types"]
+    triggered = "Spell" in primary_types and "Buff" in primary_types and "Attack" not in primary_types
     hit = "Hit" in types
     persistent = "Persistent" in types
     companion_hit = "Companion" in types and Enum.any?(gem["parts"], &("Hit" in &1["minions"]))
@@ -91,6 +95,7 @@ defmodule Yap.Calculations.Mechanics.SupportPool do
     Map.merge(flags, %{
       types: types,
       attack: attack,
+      attack_speed: attack and not triggered,
       hit: hit,
       companion_hit: companion_hit,
       damage: damage,
@@ -209,7 +214,7 @@ defmodule Yap.Calculations.Mechanics.SupportPool do
   # as damage, nor do they go into the passive or equipment calculators.
   defp merit(%{stats: s, families: families} = link, h, suggested, preferred) do
     cond do
-      positive?(s, "attack_speed_+%") and h.attack ->
+      positive?(s, "attack_speed_+%") and h.attack_speed ->
         42 + s["attack_speed_+%"]
 
       positive?(s, "base_cast_speed_+%") and not h.persistent ->

@@ -9,6 +9,7 @@ defmodule Yap.Calculations.Interactions.Pairings do
   alias Yap.Calculations.Interactions.{Glory, Resources}
   alias Yap.Calculations.Mechanics.{Pairings, SkillPool}
   alias Yap.Calculations.SkillRole
+  alias Yap.Calculations.Synergies.Checks
 
   # Elemental Infusions start their own timer on pickup. Skill effect
   # duration affects the producer, not this timer.
@@ -22,6 +23,33 @@ defmodule Yap.Calculations.Interactions.Pairings do
     for pair <- Pairings.join(pool) do
       proof = inspect_pair(pair, ctx, pool, rows)
       {pair, proof}
+    end
+  end
+
+  # Before routing, the weapon still depends on travel attributes.
+  # Use only the proposed hands and manually usable skills for this set.
+  # The fitted pass checks equipment, costs and timing again.
+  def planned_detonation?(input, totals) do
+    with [_, _ | _] <- input.skills,
+         {:ok, %{"gems" => gems}} <- Yap.Gems.fetch(input.scaling_revision) do
+      rows =
+        for row <- input.skills,
+            checked = Checks.linked_skill(input, row),
+            :ok == manual_damage(checked.stats),
+            into: %{} do
+          key = Path.basename(row.id)
+          {key, %{key: key, checked: checked, effects: input.scaling[row.id]["effects"]}}
+        end
+
+      ctx = %{input: input, totals: totals, items: input.equipment.items, gems: gems, skills: rows}
+      {pool, _} = actions(ctx)
+
+      Enum.any?(Pairings.join(pool), fn pair ->
+        Pairings.detonation?(pair) and Pairings.same_hands?(pool, pair) and
+          allowed(ctx, ctx, rows[pair.source], rows[pair.payoff], pair.event) == :ok
+      end)
+    else
+      _ -> false
     end
   end
 
@@ -49,7 +77,17 @@ defmodule Yap.Calculations.Interactions.Pairings do
   Verify each action on its own tree. The window is a constraint on
   a possible handoff, never proof that an entity persists through a swap.
   """
-  def handoff(%{input: %{weapon_set: "1"}} = first, %{input: %{weapon_set: "2"}} = second, pair) do
+  def handoff(%{input: %{weapon_set: a}} = first, %{input: %{weapon_set: b}} = second, pair)
+      when a != b and a in ~w(1 2 3) and b in ~w(1 2 3),
+      do: transfer(first, second, pair)
+
+  def handoff(_, _, _), do: {:error, "The setup and payoff need separate weapon sets."}
+
+  defp transfer(first, second, %{event: :interception} = pair) do
+    Yap.Calculations.Interactions.Projectiles.handoff(first, second, pair)
+  end
+
+  defp transfer(first, second, pair) do
     {sources, setups} = actions(first)
     {receivers, payoffs} = actions(second)
     event = pair.event
@@ -69,12 +107,14 @@ defmodule Yap.Calculations.Interactions.Pairings do
          :ok <- Resources.affordable(second, payoff, %{}, props[:extra_cost] || 0),
          {window, effect} <- window(event, props),
          true <- is_integer(window) and window > 0 do
-      {_, lines} = describe(event, props, "#{setup.name} on Set I", "#{payoff.name} on Set II")
+      {_, lines} =
+        describe(event, props, "#{setup.name} on #{set_name(first)}", "#{payoff.name} on #{set_name(second)}")
+
       lines = lines ++ reload([setup, payoff])
 
       lines =
         if event == :fire_infusion do
-          ["Use an uninfused #{payoff.name} on Set I to hit the seed before switching." | lines]
+          ["Use an uninfused #{payoff.name} on #{set_name(first)} to hit the seed before switching." | lines]
         else
           lines
         end
@@ -94,8 +134,6 @@ defmodule Yap.Calculations.Interactions.Pairings do
       _ -> {:error, "These actions have no verified window for switching weapons."}
     end
   end
-
-  def handoff(_, _, _), do: {:error, "The setup and payoff need separate weapon sets."}
 
   defp primer(%{event: :fire_infusion, payoff: id}, ctx, rows) do
     with %{} = row <- rows[id],
@@ -254,18 +292,17 @@ defmodule Yap.Calculations.Interactions.Pairings do
 
   def usable(ctx, row) do
     with :ok <- Validation.skill(ctx, row) do
-      cond do
-        row.checked.stats["supported_skill_is_triggered"] == 1 ->
-          {:error, "A linked trigger prevents manual use."}
-
-        row.checked.stats["base_deal_no_damage"] == 1 ->
-          {:error, "A linked support prevents direct damage."}
-
-        true ->
-          :ok
+      if skeleton_buff?(ctx, row) do
+        {:error, "This Skeleton provides a buff instead of a living ally."}
+      else
+        manual_damage(row.checked.stats)
       end
     end
   end
+
+  defp manual_damage(%{"supported_skill_is_triggered" => 1}), do: {:error, "A linked trigger prevents manual use."}
+  defp manual_damage(%{"base_deal_no_damage" => 1}), do: {:error, "A linked support prevents direct damage."}
+  defp manual_damage(_), do: :ok
 
   defp allowed(ctx, _, setup, payoff, :war_banner) do
     with :ok <- attack(ctx, setup),

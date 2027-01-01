@@ -139,6 +139,15 @@ defmodule YapWeb.ExploreLive.Encounter do
   defp gem_revision(%CharacterPlan{draft: draft}), do: draft.gem_revision
   defp gem_revision({ws, _, _}), do: GameTips.revision(ws)
 
+  # A saved replay can cross both sets. Include the receiving gems for
+  # this heading without changing which passives are active in Explore.
+  defp replay_tips({ws, at, _}, %{assumptions: %{swap_ms: _}}, references) do
+    keys = for row <- Explore.snapshot(ws, at)["skills"] || [], do: row["id"]
+    GameTips.with_gems(references, GameTips.revision(ws), keys)
+  end
+
+  defp replay_tips(_, _, references), do: references
+
   @impl true
   def render(assigns) do
     ~H"""
@@ -165,7 +174,7 @@ defmodule YapWeb.ExploreLive.Encounter do
         <FightReport.report
           :if={!@stale && @result.fight}
           fight={@result.fight}
-          references={@references}
+          references={replay_tips(@source, @result.fight, @references)}
           revision={gem_revision(@source)}
         />
         <p :if={!@stale && @result.scenario == :opening && @result.results == []}>
@@ -176,7 +185,13 @@ defmodule YapWeb.ExploreLive.Encounter do
           This check uses the proposed gear. Saving equips only items from your collection.
         </p>
         <details :if={!@stale and @result.fields != []} id="combat-assumptions" phx-mounted={JS.ignore_attributes("open")}>
-          <summary>Adjust assumptions</summary>
+          <summary>
+            <%= if is_nil(@result.fight) and Enum.any?(@result.fields, &match?(%{key: :follow_up, value: 0}, &1)) do %>
+              Choose a follow-up
+            <% else %>
+              Adjust assumptions
+            <% end %>
+          </summary>
           <.form
             for={%{}}
             id={"combat-inputs-#{@result.scenario}-#{@reset}"}
@@ -190,14 +205,14 @@ defmodule YapWeb.ExploreLive.Encounter do
               <.input type="hidden" id="combat-generation" name="generation" value={@generation} />
             </div>
             <%= for field <- @result.fields do %>
-              <%= if field.key == :ward do %>
+              <%= if field[:options] || field.key in [:ward, :perfect, :boss_contact, :parried, :open_curse] do %>
                 <.input
                   type="select"
-                  name="ward"
-                  id="combat-ward"
+                  name={to_string(field.key)}
+                  id={"combat-#{field.key}"}
                   label={field.label}
                   value={field.value}
-                  options={[{"Off", 0}, {"Compare if available", 1}]}
+                  options={field[:options] || options(field.key)}
                 />
               <% else %>
                 <.input
@@ -232,6 +247,9 @@ defmodule YapWeb.ExploreLive.Encounter do
     </div>
     """
   end
+
+  defp options(:ward), do: [{"Off", 0}, {"Compare if available", 1}]
+  defp options(_), do: [{"No", 0}, {"Yes", 1}]
 
   attr :result, :map, required: true
   attr :references, :map, required: true

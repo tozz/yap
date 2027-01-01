@@ -596,7 +596,10 @@ defmodule YapWeb.CharacterLiveTest do
     run(view, ascendancy: "Ranger1", style: "ranged", focus: "skill:lightning_arrow", scenario: "boss")
     assert has_element?(view, ".directions > button:nth-child(1)", "Chain to a rod")
     assert has_element?(view, ".directions > button:nth-child(2)", "Arrow alone")
-    refute has_element?(view, ".directions > button:nth-child(3)")
+    # Field variants are also available without kills. The Herald
+    # opener is still restricted to packs.
+    refute has_element?(view, ".directions > button", "Herald on kill")
+    assert has_element?(view, ".directions > button", "Chain to a rod · Tornado Shot")
     assert has_element?(view, "#character-sequence li:first-child", "Mirage Deadeye")
     assert has_element?(view, "#character-sequence li:nth-child(2)", "Lightning Rod")
     assert has_element?(view, "#character-sequence li:last-child", "Lightning Arrow")
@@ -710,6 +713,14 @@ defmodule YapWeb.CharacterLiveTest do
     refute has_element?(view, "#focus-label")
     search_focus(view, "grant:Duelist2:52006")
     refute has_element?(view, "#plan-matches [phx-value-key='grant:Duelist2:52006']")
+  end
+
+  test "a locked Ritual direction explains the omission alongside the available plans", ctx do
+    {:ok, view, _} = live(ctx.conn, ~p"/builds/plan?class=Huntress")
+    run(view, ascendancy: "Huntress3", style: "hybrid")
+    assert has_element?(view, "#save-character")
+    assert has_element?(view, "#omitted-directions:not([open]) summary", "Why other combinations were skipped")
+    assert has_element?(view, "#omitted-directions", "Ritual")
   end
 
   test "the Ritual unlock stays explicit and the opening attack is socketed separately from the grant", ctx do
@@ -991,6 +1002,64 @@ defmodule YapWeb.CharacterLiveTest do
     view |> element("#compare-versions button", "Without Hulking Form") |> render_click()
     refute preview(view)["plan"]["allocated"]["30115"]
     assert has_element?(view, "#version-changes", "Hulking Form")
+  end
+
+  test "a charged copy separates a paid shot, contact and the player's timing", %{conn: conn} do
+    {:ok, view, _} = live(conn, ~p"/builds/plan?class=Mercenary")
+    choose(view, ascendancy: "Mercenary3", style: "ranged")
+    view |> form("#plan-search", kind: "skill", query: "Snipe") |> render_change()
+    click(view, "#plan-matches [phx-value-key='SkillGemSnipe']")
+    run(view, weapon: "bow")
+
+    assert has_element?(view, "#fight-normal", "possible hits from copies")
+    assert has_element?(view, "#fight-normal", "0 possible Perfect Timing explosions")
+    assert has_element?(view, "#fight-stress", "0 possible hits from copies")
+    assert has_element?(view, "#fight-replay", "Player damage is unconfirmed")
+    assert has_element?(view, "#combat-perfect option[selected][value='0']")
+    original = preview(view)["plan"]
+    view |> form("#combat-inputs-packs-0", perfect: "1") |> render_change()
+    assert has_element?(view, "#fight-normal", ~r/\b[1-9]\d* possible Perfect Timing explosion/)
+    view |> form("#combat-inputs-packs-0", perfect: "1", charge_ms: "299") |> render_change()
+    assert has_element?(view, "#fight-normal .limit", "300 ms")
+    assert has_element?(view, "#fight-normal", "0 possible hits from copies")
+    assert preview(view)["plan"] == original
+  end
+
+  defp glory_preview(conn, limit) do
+    {:ok, view, _} = live(conn, ~p"/builds/plan?class=Duelist")
+    choose(view, ascendancy: "Duelist1", style: "melee")
+    view |> form("#plan-search", kind: "skill", query: "Sandblast") |> render_change()
+    click(view, "#plan-matches [phx-value-key='SkillGemSandblast']")
+    view |> form("#plan-search", kind: "skill", query: "Shock and Awe") |> render_change()
+    click(view, "#plan-matches [phx-value-key='SkillGemShockAndAwe']")
+    run(view, weapon: "sword", support_limit: limit)
+    view
+  end
+
+  test "a cheaper Glory builder explains why it leaves support sockets open", %{conn: conn} do
+    view = glory_preview(conn, "5")
+    assert has_element?(view, "#suggested-skills .count", ~r/[0-4]\/5 sockets/)
+    assert has_element?(view, ".hint", "cost of repeated attacks")
+    assert has_element?(view, "#fight-replay p", "Open with Elemental Weakness")
+    refute has_element?(view, "#character-planner p", "Open with Charged Slash")
+  end
+
+  test "a Glory cycle reports the first cast and switches from a pack to one returning enemy", %{conn: conn} do
+    view = glory_preview(conn, "2")
+
+    assert has_element?(view, "#fight-heading", "Sandblast")
+    assert has_element?(view, "#suggested-skills", "Build Glory with this attack.")
+    assert has_element?(view, "#fight-normal", "disc intervals")
+    assert has_element?(view, "#fight-normal", "first at")
+    assert has_element?(view, "#combat-pack_contacts")
+    assert has_element?(view, "#fight-stress", "0 bolt triggers")
+    click(view, "#combat-boss")
+    refute has_element?(view, "#combat-pack_contacts")
+    assert has_element?(view, "#combat-boss_contact")
+    view |> form("#combat-inputs-boss-0", boss_contact: "0") |> render_change()
+    assert has_element?(view, "#fight-normal", "0 disc intervals")
+    assert has_element?(view, "#fight-normal", "0 bolt triggers")
+    assert has_element?(view, "#fight-other", "Packs")
   end
 
   test "a generated draft can change encounter without changing or saving the proposed tree", ctx do

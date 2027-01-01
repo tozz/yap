@@ -4,7 +4,7 @@ defmodule Yap.Calculations.Mechanics.ItemEffects do
   never a measured value or permission to recommend the item. Grants need
   an exact provider, a skill ID and the trigger which actually fires it.
   """
-  alias Yap.Calculations.Mechanics.{Facts, Knowledge, Values}
+  alias Yap.Calculations.Mechanics.{Checks, Extraction, Facts, Knowledge, Release, Values}
   alias Yap.Calculations.Profiles
 
   @rolls %{
@@ -62,7 +62,7 @@ defmodule Yap.Calculations.Mechanics.ItemEffects do
     Enum.group_by(entries, &elem(&1, 0), &elem(&1, 1))
   end
 
-  def inspect_lines(id, item, gear, scaling, candidates, grants) do
+  def inspect_lines(id, item, gear, scaling, candidates, grants, role) do
     lines = item["effects"] || []
     {trigger, confirmed} = trigger(id, item, scaling)
 
@@ -71,32 +71,82 @@ defmodule Yap.Calculations.Mechanics.ItemEffects do
           grant.category == :grant,
           do: get_in(scaling, [grant.origin, "effects", Access.at(0), "active_skill", "display_name"])
 
-    remaining = outside(item, gear, lines) -- confirmed
+    {implicit, provided} = implicit_grant(id, item, gear, scaling, linked)
+    remaining = outside(item, gear, lines) -- (confirmed ++ provided)
 
     # A name match can only narrow the review queue. In particular a
     # socketed skill and an item trigger often have identical descriptions.
-    {observations, pending} =
-      Enum.reduce(remaining, {[], []}, fn line, {observations, pending} ->
+    {observations, pending, untraced} =
+      Enum.reduce(remaining, {[], [], []}, fn line, {observations, pending, untraced} = acc ->
         case line do
           "Grants Skill: " <> grant ->
             name = String.replace_prefix(grant, "Level (1-20) ", "")
 
             if name in linked do
-              {observations, pending}
+              acc
             else
-              {observations, [grant_status(candidates[name]) | pending]}
+              {observations, [grant_status(candidates[name]) | pending], untraced}
             end
 
           _ ->
             case read(id, item, gear, line) do
-              nil -> {observations, [:item_line | pending]}
-              fact -> {[fact | observations], pending}
+              nil ->
+                if line in (role[:lines] || []) do
+                  acc
+                else
+                  {observations, [:item_line | pending], [line | untraced]}
+                end
+
+              fact ->
+                {[fact | observations], pending, untraced}
             end
         end
       end)
 
     triggered = if is_struct(trigger, Facts), do: [trigger], else: []
-    %{effects: observations ++ triggered, pending: pending, drift: trigger == :drift}
+
+    %{
+      effects: observations ++ triggered ++ implicit,
+      pending: pending,
+      untraced: Enum.reverse(untraced),
+      drift: trigger == :drift
+    }
+  end
+
+  # A unique may replace its base skill or grant a second, unrelated
+  # skill. Count only the line backed by the base's explicit provider ID.
+  # Keep this observation separate from active loadout grants in Profiles.
+  defp implicit_grant(
+         id,
+         %{"status" => "matched", "implicit_count" => n, "effects" => lines} = item,
+         gear,
+         scaling,
+         linked
+       )
+       when is_integer(n) and n > 0 and is_list(lines) and n <= length(lines) do
+    with true <- Release.checked?(gear) and Release.item?(gear, item),
+         [origin] when is_binary(origin) <- gear["bases"][item["base"]]["skills_granted"],
+         %{"effects" => [%{} = main | _] = effects} <- scaling[origin],
+         %{"display_name" => name, "weapon_restrictions" => []} when is_binary(name) and name != "" <-
+           main["active_skill"],
+         false <- name in linked,
+         line = "Grants Skill: Level (1-20) " <> name,
+         true <- line in Enum.take(lines, n) and Enum.count(lines, &(&1 == line)) == 1,
+         true <- Checks.socket_primary?(origin, main["id"]),
+         [%Facts{} = grant] <- Extraction.item_grants(id, item["name"], [origin], scaling),
+         true <- Enum.all?(effects, &full_range?/1) do
+      {[%{grant | conditions: [:equipped, :base_implicit]}], [line]}
+    else
+      _ -> {[], []}
+    end
+  end
+
+  defp implicit_grant(_, _, _, _, _), do: {[], []}
+
+  defp full_range?(effect) do
+    Enum.all?([effect | effect["stat_sets"]], fn part ->
+      Enum.all?(1..20, &Map.has_key?(part["per_level"], Integer.to_string(&1)))
+    end)
   end
 
   defp outside(item, gear, lines) do

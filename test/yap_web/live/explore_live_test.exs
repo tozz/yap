@@ -384,6 +384,80 @@ defmodule YapWeb.ExploreLiveTest do
     assert has_element?(view, "#equipment-picker p", "Variant")
   end
 
+  test "a saved swap links the receiving skills and shows their Spirit cost on the setup set", %{
+    conn: conn,
+    scope: scope
+  } do
+    rows =
+      for key <- ~w(SkillGemGasArrow SkillGemDetonatingArrow SkillGemSkeletalFrostMage),
+          do: %{"id" => key, "supports" => [], "set" => "2"}
+
+    ws = workspace(scope, %{shadow([]) | "skills" => rows})
+    boots = item("base:Metadata/Items/Armours/Boots/FourBootsInt1", %{"dex" => 100, "int" => 170})
+    bow = item("base:Metadata/Items/Weapons/TwoHandWeapons/Bows/FourBow4")
+    {:ok, ws} = Explore.change(scope, ws, {:save, nil, boots, "boots", :current, "1"})
+    {:ok, ws} = Explore.change(scope, ws, {:save, nil, item("unique:470"), "main1", :current, "1"})
+    {:ok, ws} = Explore.change(scope, ws, {:save, nil, bow, "main2", :current, "2"})
+
+    {:ok, view, _} = live(log_in_user(conn, scope.user), ~p"/builds/#{ws.plan["id"]}/explore?set=1")
+    assert has_element?(view, "#fight-heading", "Set II → Gas Arrow → Detonating Arrow")
+    assert has_element?(view, "#fight-normal", "9 from copies · 3 from direct shots")
+    assert has_element?(view, "#fight-stress", "0 from copies · 12 from direct shots")
+    assert has_element?(view, "#estimate-life", "1230 · partial")
+    refute has_element?(view, "#combat-open_curse")
+
+    for skill <- ["Blazing Vortex", "Gas Arrow", "Detonating Arrow"] do
+      assert has_element?(view, "#fight-heading [data-game-tip^='#{skill}']", skill)
+    end
+
+    assert has_element?(view, "#fight-costs", "known reservations is 39 Spirit")
+    view |> form("#combat-inputs-packs-0", spirit: "38") |> render_change()
+    assert has_element?(view, "#fight-normal", "39 Spirit")
+  end
+
+  test "a saved grenade offers both timings and keeps the selected follow-up on a boss", %{conn: conn, scope: scope} do
+    rows = for key <- ~w(SkillGemGasGrenade SkillGemExplosiveShot), do: %{"id" => key, "supports" => [], "set" => "1"}
+    ws = workspace(scope, %{shadow([]) | "skills" => rows})
+    bow = item("base:Metadata/Items/Weapons/TwoHandWeapons/Crossbows/FourCrossbow1")
+    {:ok, ws} = Explore.change(scope, ws, {:save, nil, bow, "main1", :current, "1"})
+    {:ok, view, _} = live(log_in_user(conn, scope.user), ~p"/builds/#{ws.plan["id"]}/explore?set=1")
+
+    refute has_element?(view, "#fight-replay")
+    assert has_element?(view, "#combat-follow_up option[value='0'][selected]")
+    assert has_element?(view, "#combat-follow_up option[value='1']", "Gas cloud")
+    assert has_element?(view, "#combat-follow_up option[value='2']", "Live grenade")
+    view |> form("#combat-inputs-packs-0", follow_up: "1") |> render_change()
+    assert has_element?(view, "#fight-replay", "within 6 s of the cloud")
+    view |> form("#combat-inputs-packs-0", follow_up: "2") |> render_change()
+    assert has_element?(view, "#fight-replay", "within 2 s of the live grenade")
+    view |> element("#combat-boss") |> render_click()
+    assert has_element?(view, "#combat-follow_up option[value='2'][selected]")
+    assert has_element?(view, "#fight-replay", "within 2 s of the live grenade")
+    view |> element("#combat-reset") |> render_click()
+    refute has_element?(view, "#fight-replay")
+    assert has_element?(view, "#combat-follow_up option[value='0'][selected]")
+  end
+
+  test "a saved field can price one optional opening curse on the active set", %{conn: conn, scope: scope} do
+    rows =
+      for {id, set} <- [{"SkillGemIceShot", "1"}, {"SkillGemElementalWeakness", "1"}, {"SkillGemVulnerability", "2"}],
+          do: %{"id" => id, "supports" => [], "set" => set}
+
+    ws = workspace(scope, %{shadow([]) | "skills" => rows})
+    boots = item("base:Metadata/Items/Armours/Boots/FourBootsInt1", %{"dex" => 100})
+    {:ok, ws} = Explore.change(scope, ws, {:save, nil, boots, "boots", :current, "1"})
+    {:ok, ws} = Explore.change(scope, ws, {:save, nil, item("unique:470"), "main1", :current, "1"})
+    {:ok, view, _} = live(log_in_user(conn, scope.user), ~p"/builds/#{ws.plan["id"]}/explore?set=1")
+
+    assert has_element?(view, "#combat-open_curse option[value='0'][selected]")
+    refute has_element?(view, "#fight-replay p", "Open with")
+    view |> form("#combat-inputs-packs-0", open_curse: "1") |> render_change()
+    assert has_element?(view, "#fight-replay p [data-game-tip^='Elemental Weakness']", "Elemental Weakness")
+    refute has_element?(view, "#fight-replay p", "Vulnerability")
+    view |> form("#combat-inputs-packs-0", open_curse: "0") |> render_change()
+    refute has_element?(view, "#fight-replay p", "Open with")
+  end
+
   test "combat inputs are private and scoped to the current equipment and set", ctx do
     {:ok, ws} = Explore.change(ctx.scope, ctx.ws, {:save, nil, item(dagger()), "main1", :current, "1"})
     owner = log_in_user(ctx.conn, ctx.scope.user)

@@ -69,6 +69,18 @@ defmodule Yap.Calculations.Fight.Clock do
     end
   end
 
+  # The drain runs while channelling. Release and travel use the same
+  # clock but do not prolong the drain or start a second payment.
+  def channel(ctx, row, values, ms, minimum, mana_modifier \\ 0) do
+    with {%{life: l, mana: m}, rate} when l == 0 and m == 0 <- Resources.payment(ctx, row, values, mana_modifier) do
+      cost = Map.new(rate, fn {pool, amount} -> {pool, amount * ms / 60_000} end)
+      charge = action(ctx, row, ms, cost)
+      Map.merge(charge, %{channel: true, release: values.action_ms, minimum: minimum})
+    else
+      _ -> nil
+    end
+  end
+
   def advance(clock, time) do
     at = min(@window, max(clock.now, time))
     %{clock | now: at, pool: Pool.advance(clock.pool, at)}
@@ -82,6 +94,20 @@ defmodule Yap.Calculations.Fight.Clock do
 
   def perform(clock, action, deadline \\ @window)
   def perform(%{stopped: reason} = clock, _, _) when not is_nil(reason), do: {:stop, clock}
+
+  def perform(clock, %{channel: true, release: release} = action, deadline) do
+    if action.duration < action.minimum do
+      {:stop, %{clock | stopped: "#{action.name} needs a channel of at least #{action.minimum} ms."}}
+    else
+      with {:ok, paid} <- perform(clock, Map.delete(action, :release), deadline) do
+        if paid.now + release <= min(@window, deadline) do
+          {:ok, delay(paid, release)}
+        else
+          {:stop, advance(paid, deadline)}
+        end
+      end
+    end
+  end
 
   def perform(clock, action, deadline) do
     limit = min(@window, deadline)

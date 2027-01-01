@@ -322,6 +322,7 @@ defmodule YapWeb.CharacterLive.Options do
     references =
       case choice.direction do
         %{chain: :vortex} -> GameTips.with_grant(references, revision, "Blazing Vortex", "Bow")
+        %{copy: %{source: {:unique, _}}} -> GameTips.with_grant(references, revision, "Blazing Vortex", "Bow")
         _ -> references
       end
 
@@ -461,6 +462,11 @@ defmodule YapWeb.CharacterLive.Options do
   defp event(:charged), do: "Charged slams"
   defp event(:burst), do: "Possible bursts"
   defp event(:copy), do: "Possible projectile copies"
+  defp event(:copied_hit), do: "Possible hits from copies"
+  defp event(:rod_burst), do: "Possible rod bursts"
+  defp event(:cloud_blast), do: "Possible cloud explosions"
+  defp event(:disc_pulse), do: "Disc intervals"
+  defp event(:charged_bolt), do: "Possible bolt triggers"
   defp event(:companions), do: "Ally hits"
   defp event(:linked), do: "Squire links"
   defp event(_), do: "Activations"
@@ -848,6 +854,24 @@ defmodule YapWeb.CharacterLive.Options do
         {role, reason} = Utility.describe(id)
         name = %{setup: "Setup", payoff: "Follow-up", buff: "Buff", defence: "Defence"}
         {Map.fetch!(name, role), reason}
+
+      dir[:glory][:builder] == id ->
+        {"Setup", "Build Glory with this attack."}
+
+      dir[:glory][:charge][:skill] == id ->
+        {"Follow-up", "Spend Frenzy Charges from Engage."}
+
+      dir[:glory][:storm] == id ->
+        {"Buff", "Spend Glory from Shocks to empower melee hits."}
+
+      dir[:copy][:source] == {:skill, id} ->
+        {"Setup", "Place this in the path of your shots."}
+
+      dir[:copy][:payoff] == :copied_beam and id == "SkillGemLightningRod" ->
+        {"Setup", "Place rods where the beams can reach them."}
+
+      dir[:copy][:receiver][:payoff] == id ->
+        {"Follow-up", "Detonate the clouds before they expire."}
 
       dir[:pair][:source] == id ->
         {"Setup", nil}

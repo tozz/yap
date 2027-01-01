@@ -102,6 +102,7 @@ defmodule Yap.Explore.Combat do
   end
 
   defp preferred(%CharacterPlan{direction: %{chain: _, skills: [key]}}), do: key
+  defp preferred(%CharacterPlan{direction: %{copy: %{attack: key}}}), do: key
 
   defp preferred(%CharacterPlan{encounter: %{fight: %{key: {_, [lead | _], :attack, _, _, _}}}}), do: lead
 

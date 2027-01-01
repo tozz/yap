@@ -305,7 +305,7 @@ defmodule Yap.Calculations.Combat.Settings do
     do: "Optional average after mitigation on this enemy. Zero uses weapon ranges."
 
   defp help(key, _) when key in [:copies, :other_copies],
-    do: "Per projectile caught. Limited by the rank and travel distance."
+    do: "Per projectile caught. Only one copy per ring can hit the same enemy. Distance still limits contact."
 
   defp help(:attack_ms, _), do: "Time between attacks after speed modifiers. 500 ms means two per second."
   defp help(:deadline, _), do: "Sets how long Find rotations may wait for the first explosion."

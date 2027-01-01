@@ -179,20 +179,18 @@ defmodule Yap.Explore.RotationsTest do
     ws = workspace(s, Map.put(Plan.new(t, "Ranger", false), "ascendancy", "Ranger1"))
     p = propose(s, ws, {:chain, :vortex, "SkillGemIceShot", "1", "1"})
 
-    for {distance, copies, expected} <- [{1, 1, :direct}, {6, 2, :vortex}, {7, 4, :direct}] do
+    for {distance, copies} <- [{1, 1}, {6, 2}, {7, 4}] do
       params = %{"distance" => to_string(distance), "copies" => to_string(copies), "hit_left" => "100"}
       [boss | _] = advise(s, ws, p, params)
-      assert boss.best.kind == expected
+      assert boss.best.kind == :direct
+      assert boss.best.total == 6000
+      assert boss.preview.total < boss.best.total
       assert boss.tried == 3
 
       if distance <= 6 do
-        assert boss.threshold =~ "copies"
+        assert boss.threshold =~ "Only one copy"
       else
         assert is_nil(boss.threshold)
-      end
-
-      if expected == :vortex do
-        assert boss.best.total == 6220
       end
     end
   end
@@ -491,7 +489,7 @@ defmodule Yap.Explore.RotationsTest do
     ws = workspace(s, Map.put(Plan.new(t, "Ranger", false), "ascendancy", "Ranger1"))
     p = propose(s, ws, {:chain, :vortex, "SkillGemIceShot", "1", "1"})
     [boss | _] = advise(s, ws, p, %{"placement" => "5000", "hit_left" => "100", "copies" => "7"})
-    assert boss.threshold =~ "Even 3 copies"
+    assert boss.threshold =~ "Only one copy"
     [outside | _] = advise(s, ws, p, %{"distance" => "7", "hit_left" => "100", "copies" => "7"})
     assert outside.threshold == nil
 

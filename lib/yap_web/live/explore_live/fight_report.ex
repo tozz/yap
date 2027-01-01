@@ -17,7 +17,9 @@ defmodule YapWeb.ExploreLive.FightReport do
     assigns =
       assign(assigns,
         references: Map.merge(tips, assigns.references),
-        timing_only: fight.metric == :attack and not is_number(fight.normal[:damage])
+        timing_only:
+          (fight.metric in [:attack, :projectiles, :glory] or fight[:mechanic] == :cloud_blast) and
+            not is_number(fight.normal[:damage])
       )
 
     ~H"""
@@ -38,6 +40,47 @@ defmodule YapWeb.ExploreLive.FightReport do
               <span :if={@fight.metric == :linked && run[:attacks] != nil}>
                 {count(run.attacks, "player attack")}
               </span>
+              <%= if @fight.metric == :projectiles && run[:attacks] != nil do %>
+                <span>
+                  {count(run.attacks, "shot")}
+                  {if run.placements > 0, do: " · " <> count(run.placements, "placement")}
+                </span>
+                <span :if={run.emitted > 0}>
+                  {count(run.interceptions, "interception")} · {run.contacts} of {run.emitted} copies reach the target
+                </span>
+                <span :if={run.relays > 0}>{count(run.relays, "copy passed on", "copies passed on")}</span>
+                <span :if={run[:shards] != nil}>{count(run.shards, "shard released", "shards released")}</span>
+                <span :if={run[:perfect] != nil}>{count(run.perfect, "possible Perfect Timing explosion")}</span>
+                <span :if={run.rod_uses > 0}>{count(run.rod_uses, "rod planted", "rods planted")}</span>
+                <span :if={run.detonators > 0}>{count(run.detonators, "Detonator release")}</span>
+                <span :if={run.placements > 0 && run.unit != :copied_hit}>
+                  {run.via_copies} from copies · {run.count - run.via_copies} from direct shots
+                </span>
+                <span :if={run.switches > 0}>{count(run.switches, "weapon swap")}</span>
+              <% end %>
+              <%= if @fight.metric == :glory && run[:attacks] != nil do %>
+                <span>{run.hits} of {count(run.attacks, "opening attack")} connected</span>
+                <span :if={run.sandblast}>{pool("Sandblast", run.sandblast)}</span>
+                <span :if={run.empowerment}>{pool("Shock and Awe", run.empowerment)}</span>
+                <span :if={run.empowerment}>
+                  {count(run.shocks, "Shock")} · {count(run.bolts, "bolt trigger")}
+                </span>
+                <span :if={run.frenzy}>
+                  {count(run.frenzy.earned, "Frenzy Charge")} gained · {run.frenzy.spent} spent
+                </span>
+                <span :if={run.frenzy[:blocked]} class="limit">
+                  {GameTips.inline(run.frenzy.blocked, @references)}
+                </span>
+                <span :if={run.frenzy && run.frenzy.strikes > 0}>
+                  {count(run.frenzy.strikes, "possible follow-up strike")}
+                </span>
+                <span :if={run.frenzy && run.frenzy.disks > 0}>
+                  {count(run.frenzy.disks, "extra disc")} · {seconds(run.charge_extension_ms)} added
+                </span>
+                <span :if={run.stuns > 0}>
+                  {count(run.stuns, "Heavy Stun")} · {seconds(run.extension_ms - run.charge_extension_ms)} added
+                </span>
+              <% end %>
               <span :if={is_number(run[:damage])}>
                 {if run[:basis] == :base, do: "Projected · "} First 3 s · {Context.number(run.opening_damage)} player damage.
                 Average · {Context.number(run.sustained)}/s
@@ -93,6 +136,9 @@ defmodule YapWeb.ExploreLive.FightReport do
               {seconds(@fight.assumptions.action_ms)} per action before cooldowns and channels.
           <% end %>
           <span :if={@fight.setup}>Opening cast · {seconds(@fight.assumptions[:cast_ms] || @fight.assumptions.action_ms)}.</span>
+          <span :if={@fight.assumptions[:placement_ms]}>Placement takes {seconds(@fight.assumptions.placement_ms)}.</span>
+          <span :if={@fight.assumptions[:charge_ms]}>Channel for {seconds(@fight.assumptions.charge_ms)} before release.</span>
+          <span :if={@fight.assumptions[:detonation_ms]}>Charge the Detonator for {seconds(@fight.assumptions.detonation_ms)}.</span>
           <%= if @fight.assumptions[:swap_ms] do %>
             Allow {seconds(@fight.assumptions.swap_ms)} per swap. Both sets share the smaller pools and slower recovery.
           <% end %>
@@ -101,12 +147,12 @@ defmodule YapWeb.ExploreLive.FightReport do
           Start with {Context.number(@fight.pools.max_life)} Life and {Context.number(@fight.pools.max_mana)} Mana.
           Recover {Context.number(@fight.pools.life_rate)} Life and {Context.number(@fight.pools.mana_rate)} Mana per second.
           <%= if @fight.spirit > 0 do %>
-            <%= if @fight[:reservation] do %>
-              Known reservations use {@fight.spirit} Spirit. Estimates round each reservation up.
+            <%= if @fight.assumptions[:swap_ms] do %>
+              The higher of the two sets’ known reservations is {@fight.spirit} Spirit.
             <% else %>
-              Base reservations use {@fight.spirit} Spirit before efficiency and unknown costs.
+              Known reservations use {@fight.spirit} Spirit.
             <% end %>
-            The allowance is {@fight.assumptions.spirit}.
+            Estimates round each reservation up. The allowance is {@fight.assumptions.spirit}.
           <% end %>
         </p>
         <p :for={{label, run} <- [{"Your assumptions", @fight.normal}, {"Harder conditions", @fight.conservative}]}>
@@ -129,6 +175,17 @@ defmodule YapWeb.ExploreLive.FightReport do
   def outcome(:linked, run), do: "#{seconds(run.uptime_ms)} linked to the active Squire"
   def outcome(:follow_up, run), do: count(run.count, "possible follow-up")
   def outcome(:rotation, run), do: count(run.count, "paid sequence")
+
+  def outcome(:glory, %{unit: :disc_pulse} = run),
+    do: "#{seconds(run.uptime_ms)} active · #{count(run.count, "disc interval")}"
+
+  def outcome(:glory, %{unit: :charged_bolt} = run), do: count(run.count, "possible bolt trigger")
+  def outcome(:projectiles, %{unit: :rod_burst} = run), do: count(run.count, "possible rod burst")
+  def outcome(:projectiles, %{unit: :cloud_blast} = run), do: count(run.count, "possible cloud explosion")
+
+  def outcome(:projectiles, %{unit: :copied_hit} = run),
+    do: count(run.count, "possible hit from a copy", "possible hits from copies")
+
   def outcome(:attack, %{unit: :burst} = run), do: count(run.count, "possible burst")
   def outcome(:attack, %{unit: :charged} = run), do: "#{run.count} charged of #{count(run[:slams] || 0, "slam")}"
   def outcome(:attack, %{unit: :copy, count: 1}), do: "1 possible projectile copy"
@@ -204,8 +261,22 @@ defmodule YapWeb.ExploreLive.FightReport do
     ]
   end
 
+  defp pool(name, %{casts: 0} = pool), do: "#{name} · #{Context.number(pool.left)} of #{pool.required} Glory"
+
+  defp pool(name, pool) do
+    first = "#{name} · #{count(pool.casts, "use")} · first at #{seconds(pool.first)}"
+
+    if pool.first_wait > 0 do
+      first <> " (#{seconds(pool.first_wait)} waiting for recovery)"
+    else
+      first
+    end
+  end
+
   defp count(1, name), do: "1 " <> name
   defp count(n, name), do: "#{n} #{name}s"
+  defp count(1, name, _), do: "1 " <> name
+  defp count(n, _, plural), do: "#{n} #{plural}"
 
   defp first(:eclipse), do: "First activation at"
   defp first(:linked), do: "Link starts at"

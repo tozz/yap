@@ -1,6 +1,8 @@
 defmodule Yap.Calculations.Passives do
   @moduledoc false
 
+  alias Yap.Calculations.Mechanics.Glory
+
   @travel_amount 5
   def travel_amount, do: @travel_amount
 
@@ -63,11 +65,18 @@ defmodule Yap.Calculations.Passives do
   end
 
   def granted_skills(entries) do
-    for {_, entry} <- entries,
-        %{source: %{"granted_skill" => id}} <- [entry, entry.choice],
-        is_binary(id),
-        uniq: true,
-        do: id
+    ordinary =
+      for {_, entry} <- entries,
+          %{source: %{"granted_skill" => id}} <- [entry, entry.choice],
+          is_binary(id),
+          uniq: true,
+          do: id
+
+    if Glory.granted?(entries[Glory.socket()]) do
+      [Glory.grant() | ordinary]
+    else
+      ordinary
+    end
   end
 
   def withheld?(entries) do

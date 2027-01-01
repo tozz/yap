@@ -5,7 +5,7 @@ defmodule Yap.Calculations.Combat.Timeline do
   target arrives after that impact. Even with speed bonuses every step
   consumes at least 50 ms.
   """
-  alias Yap.Calculations.Combat.{Blades, Pool, Thunder}
+  alias Yap.Calculations.Combat.{Blades, Effect, Pool, Thunder}
   alias Yap.Calculations.Interactions.{Context, Timing}
 
   @window 30_000
@@ -26,10 +26,7 @@ defmodule Yap.Calculations.Combat.Timeline do
       minimum_life: if(start, do: Map.get(start, :minimum_life, pool.life), else: pool.life),
       time: if(start, do: start.now, else: Map.get(values, :start, 0) * 1000),
       vortices: [],
-      placed: false,
-      expires: 0,
-      copy_at: 0,
-      remaining: 0,
+      vortex: nil,
       count: 0,
       channelled: false,
       channels: [],
@@ -123,13 +120,13 @@ defmodule Yap.Calculations.Combat.Timeline do
 
   defp action(state, %{setup: :vortex, attack: a, vortex: timer, values: v}) do
     ready = ready_at(a.cooldown, state.queue, state.time)
-    free = if state.remaining == 0, do: state.time, else: max(state.time, state.expires)
+    free = if Effect.active?(state.vortex, state.time), do: state.vortex.expires, else: state.time
     place = ready_at(timer, state.vortices, free)
     # A supported shot may be on cooldown past the current vortex's
     # lifetime. Use that idle time, but don't place after the last shot.
     lands = max(ready, place + v.placement) + a.ms
 
-    renew = not state.placed or v[:placement_mode] != "once"
+    renew = is_nil(state.vortex) or v[:placement_mode] != "once"
 
     if renew and (place == state.time or place + v.placement <= ready) and lands <= @window do
       {:vortex, a.setup, v.placement, place}
@@ -190,14 +187,8 @@ defmodule Yap.Calculations.Combat.Timeline do
     proof = spec.attack.proof
     remaining = Timing.consume(spec.vortex, state.vortices, action.start / 1000)
 
-    {%{
-       state
-       | vortices: remaining,
-         placed: true,
-         remaining: proof.limit,
-         copy_at: action.at,
-         expires: action.at + spec.vortex.lifetime
-     }, action}
+    vortex = Effect.place(action.at, spec.vortex.lifetime, proof.limit)
+    {%{state | vortices: remaining, vortex: vortex}, action}
   end
 
   defp resolve(state, _, %{kind: :wrath} = action), do: {%{state | count: 0}, action}
@@ -224,11 +215,11 @@ defmodule Yap.Calculations.Combat.Timeline do
     count = if action.target == state.target, do: state.count + 1, else: 1
     state = %{state | queue: queue, count: count, target: action.target, channelled: false}
 
-    if is_map(spec.damage[:vortex]) and state.remaining > 0 and action.at < state.expires and action.at >= state.copy_at do
-      next = %{state | remaining: state.remaining - 1, copy_at: action.at + spec.damage.vortex.interval}
-      {next, %{action | kind: :copy}}
+    with %{} = vortex <- state.vortex,
+         {:ok, _, next} <- Effect.trigger(vortex, action.at, spec.damage.vortex.interval) do
+      {%{state | vortex: next}, %{action | kind: :copy}}
     else
-      {state, action}
+      _ -> {state, action}
     end
   end
 end

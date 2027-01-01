@@ -16,20 +16,34 @@ defmodule Yap.Calculations.Ascendancy.Variants do
     "52395" => {"Monk", "Monk3", ~w(664 56331 26283)}
   }
 
+  # A selectable grant has no independent passive row. Check the same
+  # choice against its original class and parent during a release scan.
+  def select(tree, gear, key, value) when is_map_key(@variants, key) do
+    {class, branch, options} = @variants[key]
+
+    with true <- value in options,
+         %{} = character <- tree.classes[class],
+         %{"ascendancyId" => ^branch} <- tree.nodes[key],
+         true <- Enum.any?(character["ascendancies"] || [], &(&1["id"] == branch)),
+         true <- Release.allocation?(gear, %{"allocated" => %{key => value}}) do
+      {entries, _} = Passives.resolve(tree, gear, character, branch, %{key => value})
+      entries[key]
+    else
+      _ -> nil
+    end
+  end
+
   # The variant text and, where present, its separate child passive
   # must still resolve on this exact socket when checking a new export.
   def reviewed(tree, gear, key) when is_map_key(@variants, key) do
-    {class, branch, options} = @variants[key]
-    character = tree.classes[class]
+    {_, _, options} = @variants[key]
     socket = tree.nodes[key]
 
     valid =
-      socket["ascendancyId"] == branch and socket["isNotable"] == true and
-        Enum.any?(character["ascendancies"] || [], &(&1["id"] == branch)) and
+      socket["isNotable"] == true and
         Enum.all?(options, fn value ->
-          selected = %{key => value}
-          {entries, _} = Passives.resolve(tree, gear, character, branch, selected)
-          Release.allocation?(gear, %{"allocated" => selected}) and is_binary(reason(key, entries[key]))
+          entry = select(tree, gear, key, value)
+          entry != nil and is_binary(reason(key, entry))
         end)
 
     if valid, do: options, else: :drift
@@ -88,6 +102,7 @@ defmodule Yap.Calculations.Ascendancy.Variants do
   defp options("Duelist1", use) do
     youth =
       cond do
+        use[:sandblast] && use.heavy_stun && use.immobilise -> "52303"
         use.slam -> "19496"
         use.physical_hit and use.life -> "49529"
         true -> "52303"

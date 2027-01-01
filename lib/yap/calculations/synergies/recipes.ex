@@ -4,7 +4,7 @@ defmodule Yap.Calculations.Synergies.Recipes do
   to effects and situations, never to the class that first suggested them.
   """
   import Yap.Calculations.Synergies.Sequence, only: [build: 5, step: 3, step: 4]
-  alias Yap.Calculations.Synergies.{Combinations, Sequence}
+  alias Yap.Calculations.Synergies.{Combinations, Evidence, Links, Sequence}
 
   @topics [
             {:twister, "Twister", "SkillGemTwister"},
@@ -18,16 +18,32 @@ defmodule Yap.Calculations.Synergies.Recipes do
 
   def companion_attack, do: {"SkillGemLightningSpear", ["SupportGemLightningInfusion"]}
 
-  def suggested_keys do
+  # A support suggestion can be skipped. Losing an action or a required
+  # link instead invalidates that entire sequence, including its suggestions.
+  def suggested_keys(verified \\ MapSet.new(Evidence.keys()), alternatives \\ %{}) do
     {skill, links} = companion_attack()
+    attack = if skill in verified, do: [skill | links], else: []
 
     for {topic, _, _} <- topics(),
         {scenario, _} <- scenarios(),
         recipe <- list(topic, scenario),
-        key <- Sequence.keys(recipe),
-        into: MapSet.new([skill | links]),
+        option <- variants(recipe, alternatives),
+        Enum.all?(option.steps, fn step ->
+          step.skill in verified and Enum.all?(step.links, fn {id, _} -> id in verified end)
+        end),
+        key <- Sequence.keys(option),
+        key in verified,
+        into: MapSet.intersection(MapSet.new(attack), verified),
         do: key
   end
+
+  defp variants(%{id: :eclipse} = recipe, %{fortune: true}), do: [recipe, fortune(recipe)]
+
+  defp variants(%{id: :fire} = recipe, %{all_hits_pin: 1} = effects) do
+    [recipe, %{recipe | steps: Links.adapt(recipe.steps, effects)}]
+  end
+
+  defp variants(recipe, _), do: [recipe]
 
   def scenarios, do: @scenarios
   def parse(key), do: Enum.find_value(@topics, fn {id, _, _} -> if key == to_string(id), do: id end)

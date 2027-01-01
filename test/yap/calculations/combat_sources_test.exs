@@ -3,7 +3,7 @@ defmodule Yap.Calculations.CombatSourcesTest do
 
   alias Yap.{Calculations, Gear, Gems}
   alias Yap.Calculations.{Combat, Interactions}
-  alias Yap.Calculations.Combat.{Allies, ArmourBreak, Roster, Sources}
+  alias Yap.Calculations.Combat.{Allies, ArmourBreak, Reservations, Roster, Sources}
   alias Yap.Calculations.Interactions.Context
   import Yap.ExploreFixtures
 
@@ -442,6 +442,72 @@ defmodule Yap.Calculations.CombatSourcesTest do
       assert fight.spirit == spent
       assert fight.normal.count > 0 == available >= spent
       assert fight.uncertain == available < spent
+    end
+  end
+
+  test "a non-attacking Skeleton has a per-member minimum even without any fixed reservations" do
+    items = %{"main1" => measured_dagger(physical: {20, 50})}
+
+    for {key, amount} <- [
+          {"SkillGemSkeletalFrostMage", 41},
+          {"SkillGemSkeletalStormMage", 40},
+          {"SkillGemSkeletalCleric", 21}
+        ] do
+      plan = %{shadow([]) | "skills" => [socket("SkillGemViperStrike"), socket(key)]}
+      ctx = context(plan, level: 64, items: items)
+      assert Roster.active(ctx) == []
+      assert ctx.cost.base == 0
+
+      for available <- [amount - 1, amount] do
+        params = %{"spirit" => to_string(available), "resources" => "limited"}
+        assert {:ok, combat} = Combat.compare(ctx, ctx, :rotation, params)
+        assert combat.right.reservations == amount
+        fight = Interactions.run(ctx, params, :equipped).fight
+        assert fight.spirit == amount
+        assert fight.normal.count > 0 == available >= amount
+        # Additional summons and caster damage remain unverified.
+        assert fight.uncertain
+        assert fight.reservation.unknown == [ctx.gems[key]["name"]]
+      end
+    end
+  end
+
+  test "a caster's linked rank, extra Spirit and efficiency apply once alongside Sacrifice" do
+    mage = socket("SkillGemSkeletalFrostMage", ~w(SupportGemMinionMastery SupportGemClarity))
+    rows = [mage, socket("SkillGemSacrifice"), socket("SkillGemDetonateDead")]
+    ctx = context(%{shadow([]) | "skills" => rows}, level: 90)
+    assert ctx.skills["SummonSkeletalFrostMagesPlayer"].rank == 21
+    assert %{spent: 108, missing: 1} = Reservations.assess(ctx, %{spirit: 107}, [])
+    efficient = put_in(ctx.totals[:reservation], 10)
+    assert %{spent: 99, missing: 0} = Reservations.assess(efficient, %{spirit: 99}, [])
+
+    missing = put_in(ctx.skills["SummonSkeletalFrostMagesPlayer"].rank, 999)
+    assert %{spent: 70, unknown: ["Skeletal Frost Mage"]} = Reservations.assess(missing, %{spirit: 70}, [])
+    other_set = context(%{shadow([]) | "skills" => [%{mage | "set" => "2"} | tl(rows)]})
+    assert %{spent: 60, unknown: []} = Reservations.assess(other_set, %{spirit: 60}, [])
+  end
+
+  test "turning skeletons into buffs removes sacrifice, revival and attacking ally interactions" do
+    for {keys, event} <- [
+          {~w(SkillGemSkeletalFrostMage SkillGemSacrifice SkillGemDetonateDead), :sacrificed_skeleton},
+          {~w(SkillGemSkeletalBrute SkillGemSkeletalCleric), :reviving_skeleton},
+          {~w(SkillGemSkeletalSniper SkillGemWarBanner SkillGemViperStrike), :war_banner}
+        ] do
+      items = %{"main1" => measured_dagger(physical: {20, 50})}
+      plan = %{shadow([]) | "skills" => Enum.map(keys, &socket/1)}
+      enabled = context(plan, items: items)
+      replaced = context(plan, nodes: {"Witch", "Witch3b", ["26085"]}, items: items)
+
+      usable = fn ctx ->
+        Enum.any?(Interactions.Pairings.find(ctx), &match?({%{event: ^event}, {:ok, _}}, &1))
+      end
+
+      assert usable.(enabled)
+      refute usable.(replaced)
+      assert Roster.active(replaced) == []
+      budget = Reservations.assess(replaced, %{spirit: 120}, [])
+      assert budget.spent == replaced.cost.base
+      assert budget.unknown != []
     end
   end
 

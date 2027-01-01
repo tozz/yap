@@ -93,6 +93,26 @@ defmodule Yap.Explore.CharacterPlan.Hands do
 
   defp main?(type), do: Yap.Gear.Equipment.slot(Yap.Gear.Equipment.family(type)) == "weapon"
 
+  # A first-pass suggestion may rely only on a required weapon. For
+  # discovery, also consider the owned bases the fitter can actually
+  # choose for this weapon family, preserving distinct damage mixes.
+  def damage_profiles(ctx, family \\ nil) do
+    owned = Map.get(ctx, :owned, %{})
+
+    alternatives =
+      if family && map_size(owned) > 0 do
+        bases(ctx, Style.types(family), "main1", [], false, [])
+      else
+        []
+      end
+
+    for id <- Enum.concat(ctx.draft.availability.required, alternatives),
+        {_, raw} <- Map.get(owned, id, []),
+        is_map(raw["damage"]),
+        uniq: true,
+        do: Hit.present(raw["damage"])
+  end
+
   def complete(slots, ctx, %{passives: %{hollow_palm: 1}} = weapons) do
     if not Map.has_key?(slots, "main1") and not Map.has_key?(slots, "off1") and fits?(slots, ctx, weapons) do
       [slots]

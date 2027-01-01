@@ -6,6 +6,7 @@ defmodule Yap.Calculations.Interactions.Glory do
   """
 
   alias Yap.Calculations.Chains.Validation
+  alias Yap.Calculations.Combat.Glory, as: Pool
   alias Yap.Calculations.Interactions.{Resources, Timing}
   alias Yap.Calculations.Mechanics.Encounters
   alias Yap.Calculations.SkillRole
@@ -14,6 +15,7 @@ defmodule Yap.Calculations.Interactions.Glory do
   @banners Encounters.banners()
   @chariot "MountedChargePlayer"
   @honour "HonourboundBladeEmpowermentPlayer"
+  @lockout Pool.lockout() / 1000
 
   def applies?(ctx) do
     source(ctx, @chariot) || source(ctx, @honour) || Enum.any?(@banners, &skill(ctx, elem(&1, 0)))
@@ -180,12 +182,12 @@ defmodule Yap.Calculations.Interactions.Glory do
       if m.boss do
         m.hits
         |> Enum.reduce([], fn
-          t, [{last, _} | _] = acc when t + 1.0e-8 < last + 0.5 -> acc
-          t, acc -> [{t, 10} | acc]
+          t, [{last, _} | _] = acc when t + 1.0e-8 < last + @lockout -> acc
+          t, acc -> [{t, Pool.hit(:boss)} | acc]
         end)
         |> Enum.reverse()
       else
-        Enum.map(m.hits, &{&1, 1})
+        Enum.map(m.hits, &{&1, Pool.hit(:packs)})
       end
 
     if m.opening do

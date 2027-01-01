@@ -4,7 +4,7 @@ defmodule Yap.Explore.CharacterPlan.Style do
   actual skill part and main hand. Extra setup skills can have a different
   role. Damage is a preference, subject to explicit weights and restrictions.
   """
-  alias Yap.Calculations.Mechanics.SkillPool
+  alias Yap.Calculations.Mechanics.{SkillHit, SkillPool}
   alias Yap.Gems.Scaling
 
   @styles [
@@ -220,12 +220,38 @@ defmodule Yap.Explore.CharacterPlan.Style do
 
   def prefers?(%{damage: nil}, _, _), do: false
 
+  def prefers?(d, _, %{copy: %{source: {:unique, _}}} = dir) when not is_map_key(dir, :swap),
+    do: d.damage == "fire"
+
   def prefers?(d, gems, dir) do
     {tag, _, goal} = List.keyfind(@damage, d.damage, 1)
 
     Map.get(dir.weights, goal, 0) > 0 or
       Enum.any?(dir.skills, &(tag in (gems[&1]["tags"] || [])))
   end
+
+  # A timed release does not establish that it consumed Freeze. Its
+  # Cold tag includes a conditional explosion. Follow the ordinary hit on
+  # the shooting set before global conversions and explicit player goals.
+  def inferred_weights(ctx, dir, effects, %{cold_damage: value} = weights) do
+    cold = for id <- dir.skills, "Cold" in (ctx.gems[id]["tags"] || []), do: id
+
+    with [id] <- cold,
+         %{hit: {:attack, nil, _} = hit, tags: tags} <- index(ctx)[id],
+         true <- "PerfectTiming" in tags and "SkillConsumesFreeze" in tags do
+      set = if dir[:placements][id] == "2", do: "2", else: "1"
+      active = get_in(ctx, [:by_set, set]) || effects
+      damage = SkillHit.damage(hit, Map.take(active, [:weapon_damage]))
+
+      for {_, type, goal} <- @damage, type in damage, reduce: Map.delete(weights, :cold_damage) do
+        acc -> Map.update(acc, goal, value, &max(&1, value))
+      end
+    else
+      _ -> weights
+    end
+  end
+
+  def inferred_weights(_, _, _, weights), do: weights
 
   def weights(%{damage: nil}, weights, _), do: weights
 

@@ -114,9 +114,18 @@
             )} · {@selected.swap.spent[@weapon_set]} weapon set points
           </span>
         </div>
-        <div :if={!@job && @issues != []} id="omitted-directions" class="omitted">
-          <p :for={issue <- @issues}><strong>{issue.title}</strong> · {Options.message(issue.reason)}</p>
-        </div>
+        <details
+          :if={!@job && @issues != []}
+          id="omitted-directions"
+          class="omitted"
+          phx-mounted={JS.ignore_attributes("open")}
+        >
+          <summary>Why other combinations were skipped</summary>
+          <p :for={issue <- @issues}>
+            <strong>{GameTips.inline(issue.title, @references)}</strong>
+            · {GameTips.inline(Options.message(issue.reason), @references)}
+          </p>
+        </details>
       </header>
       <.live_component
         :if={@progression}
@@ -521,7 +530,11 @@
           <p :if={@links != []} class="hint">
             Check gem tiers and costs in game.
             <%= if Enum.any?(@links, &(length(&1.supports) < @draft.support_limit)) do %>
-              YAP leaves sockets open when extra supports would reserve more Spirit or have no verified benefit.
+              <%= if @selected.direction[:composition][:limits] do %>
+                Fewer supports can lower the cost of repeated attacks and help you build Glory sooner.
+              <% else %>
+                YAP leaves sockets open when extra supports would reserve more Spirit or have no verified benefit.
+              <% end %>
             <% end %>
           </p>
           <p :if={@links == []} class="hint">

@@ -8,6 +8,7 @@ defmodule Yap.Calculations.Mechanics.SocketEffects do
     Checks,
     Conversion,
     Facts,
+    InteractionInputs,
     ItemEffects,
     Knowledge,
     Quarterstaff,
@@ -105,6 +106,7 @@ defmodule Yap.Calculations.Mechanics.SocketEffects do
   def extract(source, gem, %{"effects" => [main | _] = parts} = data, facts) do
     bound = elem(source, 0) != :internal or facts != []
     valid = bound and Knowledge.valid?(data) and provider?(source, gem, parts)
+    proofs = for fact <- facts, valid and fact.source == source and fact.origin == gem["id"], do: fact
 
     results =
       for part <- parts, is_map(part), set <- List.wrap(part["stat_sets"]), is_map(set) do
@@ -138,7 +140,8 @@ defmodule Yap.Calculations.Mechanics.SocketEffects do
               key <- inputs(fact, set["id"]),
               do: key
 
-        used = Enum.uniq(traced ++ profiled ++ Enum.map(scoped, &elem(&1, 0)))
+        linked = Enum.flat_map(proofs, &InteractionInputs.keys(&1, part["id"], set))
+        used = Enum.uniq(traced ++ profiled ++ linked ++ Enum.map(scoped, &elem(&1, 0)))
         {Enum.map(scoped, &elem(&1, 1)), stats, stats -- used}
       end
 

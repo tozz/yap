@@ -6,7 +6,7 @@ defmodule Yap.Calculations.Mechanics.Catalogue do
   """
   alias Yap.Builds.Allocation
   alias Yap.Calculations.{Passives, Profiles, Squire}
-  alias Yap.Calculations.Ascendancy.{Effects, Notables}
+  alias Yap.Calculations.Ascendancy.{Effects, Notables, Variants}
   alias Yap.Calculations.Interactions.Darkness
 
   alias Yap.Calculations.Mechanics.{
@@ -126,10 +126,19 @@ defmodule Yap.Calculations.Mechanics.Catalogue do
     entries = for {key, node} <- tree.nodes, into: %{}, do: {key, Passives.effect(key, node, gear)}
     profiles = Index.profiles(gear)
     revisions = {pin.tree, pin.gems, pin.gear}
-    graph = Index.compile(revisions, pin.patch, gems, entries, profiles, scaling, gear)
+    # Check the particular option that supplies a skill, separately from
+    # the parent used for the inventory and the rest of the tree.
+    candidates =
+      for {key, value} <- Index.grant_options(),
+          selected = Variants.select(tree, gear, key, value),
+          selected.hash == entries[key].hash,
+          into: entries,
+          do: {key, selected}
+
+    graph = Index.compile(revisions, pin.patch, gems, candidates, profiles, scaling, gear)
     known = MapSet.new(graph.changed)
     fixtures = MapSet.new(Evidence.keys())
-    sequences = Recipes.suggested_keys()
+    sequences = Recipes.suggested_keys(fixtures)
     {starters, suggestions, pool} = Starters.options(tree, gems, scaling, known)
     partners = Pairings.roles(pool, known)
     suggested = MapSet.new(Enum.flat_map(starters, &(gems[&1]["recommended"] || [])))
@@ -141,7 +150,7 @@ defmodule Yap.Calculations.Mechanics.Catalogue do
     pending = MapSet.new(Profiles.pending(gear))
     public = MapSet.new(gems, fn {_, gem} -> gem["id"] end)
 
-    socket = fn key, gem, partners, suggestions, suggested ->
+    socket = fn key, gem, partners, suggestions, suggested, sequences ->
       type = socket_kind(gem)
       id = {type, key}
       private = scaling[gem["id"]]
@@ -228,7 +237,7 @@ defmodule Yap.Calculations.Mechanics.Catalogue do
       |> Inventory.socket_role(pool[key], gem, private, key in suggested)
     end
 
-    sockets = for {key, gem} <- gems, do: socket.(key, gem, partners, suggestions, suggested)
+    sockets = for {key, gem} <- gems, do: socket.(key, gem, partners, suggestions, suggested, sequences)
 
     # Class and Ascendancy substitutions can keep the same socket while
     # changing both the numeric source and the actual granted skill.
@@ -266,13 +275,17 @@ defmodule Yap.Calculations.Mechanics.Catalogue do
         base = gear["bases"][item["base"]]
         grants = Profiles.grants(item)
         {activated, grant_drift} = item_effects(id, item["name"], grants, scaling)
-        extra = ItemEffects.inspect_lines(id, item, gear, scaling, names, activated)
         role = EquipmentRoles.read(item, gear)
-        origins = for %{origin: origin} when is_binary(origin) <- extra.effects, do: origin
+        extra = ItemEffects.inspect_lines(id, item, gear, scaling, names, activated, role)
+        # Compare the declared providers even when the release is held.
+        # Whether a reader can use one must not change its fingerprint.
+        triggers = for %{category: :trigger, origin: origin} <- extra.effects, do: origin
+        origins = grants ++ triggers ++ (base["skills_granted"] || [])
 
         data =
           {Map.drop(item, ~w(art inventory_height inventory_width)), base["requirements"],
-           Map.take(base || %{}, ~w(item_class tags properties implicits)), Map.take(scaling, grants ++ origins)}
+           Map.take(base || %{}, ~w(item_class tags properties implicits skills_granted grants_buff)),
+           Map.take(scaling, origins)}
 
         status =
           cond do
@@ -309,9 +322,11 @@ defmodule Yap.Calculations.Mechanics.Catalogue do
         {id, row} = entry(id, item["name"], status, data, effects)
         # Unique inventory numbers are reused. The game word and visual
         # identify the variant across releases, just as in the gear picker.
-        {id, Map.put(row, :identity, {item["game_id"], item["visual_id"]})}
+        row = Map.put(row, :identity, {item["game_id"], item["visual_id"]})
+
+        {id, Map.put(row, :item_class, base["item_class"])}
         |> binding({:item, {item["game_id"], item["visual_id"]}})
-        |> Inventory.attach(length(item["effects"] || []), extra.pending)
+        |> Inventory.attach(length(item["effects"] || []), extra.pending, extra.untraced)
         |> Inventory.item_role(item)
       end
 
@@ -324,32 +339,7 @@ defmodule Yap.Calculations.Mechanics.Catalogue do
 
     grants =
       for {id, data} <- scaling, id not in public do
-        source = {:internal, id}
-
-        effects =
-          for fact <- Map.get(referenced, id, []), uniq: true do
-            %{
-              fact
-              | source: source,
-                conditions: [:active_provider | fact.conditions],
-                capabilities: List.delete(fact.capabilities, :recommend)
-            }
-          end
-
-        status =
-          cond do
-            Enum.any?(effects, &(&1.category == :interaction)) -> :indexed
-            Enum.any?(effects, &(&1.capabilities != [:recognize])) -> :reviewed
-            effects != [] -> :recognized
-            true -> :unmapped
-          end
-
-        name = Scaling.skill_name(data) || Path.basename(id)
-        fields = SocketEffects.internal(source, name, data, effects)
-
-        entry(source, name, status, data, effects ++ fields.effects)
-        |> binding({:skill, id})
-        |> Inventory.socket(fields, data)
+        internal(id, data, Map.get(referenced, id, []))
       end
 
     # The Assassin search reads maximum Darkness from the base's
@@ -417,35 +407,76 @@ defmodule Yap.Calculations.Mechanics.Catalogue do
 
     result =
       cond do
-        candidate ->
-          scan
-          |> Validation.verify(tree, structural, gear)
-          |> recheck_partners(tree, gems, scaling, socket, {partners, suggestions, suggested})
-
-        Release.bundled?(pin) ->
-          scan
-
-        true ->
-          Validation.unverified(scan)
+        candidate -> Validation.verify(scan, tree, structural, gear)
+        Release.bundled?(pin) -> scan
+        true -> Validation.unverified(scan)
       end
 
     if result[:validation_required] do
       result
     else
+      previous = {partners, suggestions, suggested, sequences}
+      result = recheck_providers(result, scaling, referenced)
+      result = recheck_partners(result, tree, gems, scaling, socket, previous)
       Map.put(result, :checks, Checkpoints.run(tree, result.knowledge))
     end
   end
 
-  # A held socket cannot supply an interaction or recommend an automatic
-  # link. Rebuild only affected rows, retaining other roles if another
-  # eligible partner still supplies them. A hold cannot add new evidence.
-  defp recheck_partners(%{review: review} = scan, tree, gems, scaling, socket, previous) do
-    held = for {key, gem} <- gems, gem["id"] in review.skills, into: MapSet.new(), do: {socket_kind(gem), key}
+  defp internal(id, data, providers) do
+    source = {:internal, id}
 
-    if MapSet.size(held) == 0 do
+    effects =
+      for fact <- providers, uniq: true do
+        %{
+          fact
+          | source: source,
+            conditions: [:active_provider | fact.conditions],
+            capabilities: List.delete(fact.capabilities, :recommend)
+        }
+      end
+
+    status =
+      cond do
+        Enum.any?(effects, &(&1.category == :interaction)) -> :indexed
+        Enum.any?(effects, &(&1.capabilities != [:recognize])) -> :reviewed
+        effects != [] -> :recognized
+        true -> :unmapped
+      end
+
+    name = Scaling.skill_name(data) || Path.basename(id)
+    fields = SocketEffects.internal(source, name, data, effects)
+
+    entry(source, name, status, data, effects ++ fields.effects)
+    |> binding({:skill, id})
+    |> Inventory.socket(fields, data)
+  end
+
+  # A private skill can be supplied by several items or passives. If
+  # some providers failed review, trace it again with the survivors.
+  # Validation already withholds skills with no remaining provider.
+  defp recheck_providers(%{validation: %{status: :partial}} = scan, scaling, referenced) do
+    for {id, providers} <- referenced,
+        Map.has_key?(scan.knowledge.effects, {:internal, id}),
+        active = Enum.filter(providers, &Map.has_key?(scan.knowledge.effects, &1.source)),
+        active != providers,
+        reduce: scan do
+      acc -> replace_row(acc, internal(id, scaling[id], active))
+    end
+  end
+
+  defp recheck_providers(scan, _, _), do: scan
+
+  # A missing or held socket cannot supply an interaction, sequence or
+  # automatic link. Rebuild only affected rows, retaining unrelated roles.
+  defp recheck_partners(scan, tree, gems, scaling, socket, previous) do
+    {partners, suggestions, suggested, sequences} = previous
+    suspended = get_in(scan, [:review, :skills]) || MapSet.new()
+    held = for {key, gem} <- gems, gem["id"] in suspended, into: MapSet.new(), do: {socket_kind(gem), key}
+    usable = available_sequences(scan, sequences)
+
+    if MapSet.size(held) == 0 and sequences == usable do
       scan
     else
-      {partners, suggestions, suggested} = previous
       {leads, links, pool} = Starters.options(tree, gems, scaling, held)
       roles = Pairings.roles(pool, held)
 
@@ -462,23 +493,50 @@ defmodule Yap.Calculations.Mechanics.Catalogue do
           id = {socket_kind(gem), key},
           id not in held,
           partners[key] != active[key] or (key in suggestions and key not in links) or
-            (key in suggested and key not in listed),
+            (key in suggested and key not in listed) or (key in sequences and key not in usable),
           reduce: scan do
         acc ->
-          {^id, row} = socket.(key, gem, active, links, listed)
-
-          effects =
-            if row.effects == [],
-              do: Map.delete(acc.knowledge.effects, id),
-              else: Map.put(acc.knowledge.effects, id, row.effects)
-
-          summary = Map.put(summary(row), :validation, acc.records[id].validation)
-          %{acc | records: Map.put(acc.records, id, summary), knowledge: %{acc.knowledge | effects: effects}}
+          replace_row(acc, socket.(key, gem, active, links, listed, usable))
       end
     end
   end
 
-  defp recheck_partners(scan, _, _, _, _, _), do: scan
+  defp replace_row(scan, {id, row}) do
+    effects =
+      case row.effects do
+        [] -> Map.delete(scan.knowledge.effects, id)
+        facts -> Map.put(scan.knowledge.effects, id, facts)
+      end
+
+    summary = Map.merge(summary(row), Map.take(scan.records[id], [:validation]))
+    %{scan | records: Map.put(scan.records, id, summary), knowledge: %{scan.knowledge | effects: effects}}
+  end
+
+  defp available_sequences(scan, sequences) do
+    verified =
+      MapSet.filter(sequences, fn key ->
+        get_in(scan.records, [{gem_kind(key), key}, :status]) in [:reviewed, :indexed]
+      end)
+
+    if verified == sequences do
+      sequences
+    else
+      # Only a surviving, calculated substitute can replace a required socket.
+      fortune = Knowledge.effects(scan.knowledge, {:ascendancy, "63282"})
+      regen = Enum.any?(fortune, &(:calculate in &1.capabilities and &1.modifies[:darkness_per_minute] == 180))
+
+      pin =
+        Enum.any?(scan.knowledge.effects, fn
+          {{:unique, _}, effects} ->
+            Enum.any?(effects, &(:calculate in &1.capabilities and &1.modifies[:all_hits_pin] == 1))
+
+          _ ->
+            false
+        end)
+
+      Recipes.suggested_keys(verified, %{fortune: regen, all_hits_pin: if(pin, do: 1, else: 0)})
+    end
+  end
 
   # A passive can lose its visible line before the corresponding private
   # export changes. Keep that socket in the comparison to withhold its bonus.
@@ -696,7 +754,7 @@ defmodule Yap.Calculations.Mechanics.Catalogue do
 
     entry(id, node.name, status, data, effects, gaps)
     |> binding({:node, {key, node.hash}})
-    |> Inventory.passive(node, gaps, choices.options || [])
+    |> Inventory.passive(node, gaps, choices.options || [], eligibility)
   end
 
   # These source-specific rules change the build even when the node's

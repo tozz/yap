@@ -5,7 +5,7 @@ defmodule Yap.Calculations.Mechanics.Pairings do
   These are opportunities, subject to hands, reservation, hit and timing
   checks on the actual character. No inferred DPS or sustained rate.
   """
-  alias Yap.Calculations.Mechanics.{Encounters, Values}
+  alias Yap.Calculations.Mechanics.{Encounters, Projectiles, Values}
   alias Yap.Calculations.Synergies.Evidence
 
   @elements [{"cold", :cold_infusion}, {"lightning", :lightning_infusion}, {"fire", :fire_infusion}]
@@ -101,8 +101,9 @@ defmodule Yap.Calculations.Mechanics.Pairings do
          true <- contains?(main, "[Detonator"),
          %{"display_skill_poisons_without_hit" => 1, "base_skill_effect_duration" => duration}
          when duration > 0 <- labeled(main, "GasCloud"),
-         %{"active_skill_base_physical_damage_%_to_convert_to_fire" => 100} <- labeled(main, "Explosion") do
-      {:gas_cloud, %{duration_ms: duration}}
+         %{"active_skill_base_physical_damage_%_to_convert_to_fire" => 100} = stats <- labeled(main, "Explosion") do
+      hit = {:attack, %{to: :fire, percent: 100}, stats}
+      {:gas_cloud, %{duration_ms: duration, cloud_hit: hit}}
     else
       _ -> nil
     end
@@ -131,8 +132,10 @@ defmodule Yap.Calculations.Mechanics.Pairings do
       stages = Values.value(part, "detonating_arrow_max_number_of_stages")
       fuse = Values.value(part, "base_skill_detonation_time")
 
+      charged = "Channel" in tags or part["id"] == "DetonatingArrowPlayer" or not is_nil(stages)
+
       cond do
-        "Channel" in tags and not (is_integer(stages) and stages > 0) -> nil
+        charged and not match?(%{stages: ^stages}, Projectiles.channel(part)) -> nil
         "DetonatesAfterTime" in tags and not (is_integer(fuse) and fuse > 0) -> nil
         true -> {:gas_cloud, %{stages: stages, fuse_ms: fuse}}
       end
@@ -236,7 +239,7 @@ defmodule Yap.Calculations.Mechanics.Pairings do
   defp domain(_, _, _), do: nil
 
   defp projectile(effects, types) do
-    if all?(types, ~w(Attack Hit)) and Evidence.projectile_attack?(effects, :any) do
+    if all?(types, ~w(Attack Hit)) and Evidence.projectile_attack?(effects, :unconditional) do
       {:toxic_bloom, %{}}
     end
   end
@@ -409,6 +412,11 @@ defmodule Yap.Calculations.Mechanics.Pairings do
   def steps(%{banner: key} = pair), do: [pair.payoff, pair.source, key]
   def steps(%{sacrifice: key} = pair), do: [pair.source, key, pair.payoff]
   def steps(pair), do: [pair.source, pair.payoff]
+
+  # Both readers require a separate action with an actual Detonator part.
+  # A fuse expiring by itself does not qualify.
+  def detonation?(%{event: event}), do: event in [:gas_cloud, :grenade]
+  def detonation?(_), do: false
 
   # A projectile passing through an infused wall needs a third action.
   # A persistent reservation cannot be moved off its active set. Only

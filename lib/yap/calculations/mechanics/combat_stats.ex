@@ -45,10 +45,22 @@ defmodule Yap.Calculations.Mechanics.CombatStats do
     channel_mana_efficiency: {"base_mana_cost_efficiency_+%_of_channelling_skills", :increase, :channelling_skill},
     mana_cost_reduction: {"base_mana_cost_-%", :reduce, :mana_cost},
     quarterstaff_speed: {"quarterstaff_attack_speed_+%", :increase, :quarterstaff},
+    bow_speed: {"bow_attack_speed_+%", :increase, :bow},
+    channel_speed: {"skill_speed_+%_with_channelling_skills", :increase, :channelling_skill},
+    elemental_speed: {"attack_and_cast_speed_+%_with_elemental_skills", :increase, :elemental_skill},
+    lightning_speed: {"attack_and_cast_speed_+%_with_lightning_skills", :increase, :lightning_skill},
+    dex_speed: {"attack_speed_+%_per_20_dex_up_to_12%", :increase, :per_20_dexterity},
+    all_damage_can_shock: {"all_damage_can_shock", :permission, :shock},
+    lightning_cannot_shock: {"lightning_damage_cannot_shock", :prevent, :shock},
+    electrocution_shocks: {"enemies_are_shocked_when_electrocuted", :permission, :electrocution},
     two_handed_damage: {"damage_+%_with_two_handed_weapons", :increase, :two_handed_weapons},
     two_handed_melee_damage: {"damage_+%_with_two_handed_melee_weapons", :increase, :two_handed_melee_weapons},
     charge_duration: {"charge_duration_+%", :increase, :charges},
     power_duration: {"power_charge_duration_+%", :increase, :power_charge},
+    frenzy_duration: {"base_frenzy_charge_duration_+%", :increase, :frenzy_charge},
+    frenzy_capacity: {"max_frenzy_charges", :add, :frenzy_charge},
+    parried_duration_ms: {"parry_duration_ms_+", :add, :parried},
+    parried_duration: {"parry_skill_effect_duration_+%", :increase, :parried},
     power_mana: {"recover_x%_of_maximum_mana_when_you_consume_a_power_charge", :share, :power_charge_consumed},
     quarterstaff_charges:
       {"quarterstaff_skills_that_consume_power_charges_count_as_consuming_x_additional_power_charges", :add,
@@ -113,6 +125,18 @@ defmodule Yap.Calculations.Mechanics.CombatStats do
   def key(stat), do: elem(Map.fetch!(@fields, stat), 0)
   def known?(id), do: is_map_key(@by_id, id)
 
+  # Describe the existing passive interpretation for cross-source
+  # review without creating a fact or assigning a value to an item.
+  def mapping(id) do
+    case @by_id[id] do
+      {field, operation, condition} ->
+        %{field: field, operation: operation, condition: condition, owner: owner(field)}
+
+      nil ->
+        nil
+    end
+  end
+
   # Optional branches can be nominated for these effects. Cost paid
   # as Life is tracked separately to avoid mistaking it for efficiency.
   @priced ~w(quarterstaff_speed two_handed_damage two_handed_melee_damage charge_duration
@@ -123,11 +147,12 @@ defmodule Yap.Calculations.Mechanics.CombatStats do
   def replay_field(id), do: @replay[id]
 
   @groups %{
+    storm_lord: [lightning_cannot_shock: 1, electrocution_shocks: 1],
     enthusiast: [red_support_life: 5, blue_support_mana: 5, green_support_speed: 5],
     valour: [valour_per_two_seconds: 4, valour_per_ten_glory: 4]
   }
   @flags for {field, {_, operation, _}} <- @fields,
-             operation in [:permission, :double, :transfer, :set, :require] or field == :base_life_per_mana,
+             operation in [:permission, :prevent, :double, :transfer, :set, :require] or field == :base_life_per_mana,
              do: field
 
   @caps [:physical_reduction_cap, :evade_cap]

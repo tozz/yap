@@ -5,7 +5,7 @@ defmodule Yap.Calculations.Mechanics.Index do
   never a promise of ownership, valid sockets, a budget or a combat score.
   """
   alias Yap.Calculations.{Objective, Passives, Profiles}
-  alias Yap.Calculations.Mechanics.{Facts, Knowledge, Passive, Release, Slams, Support}
+  alias Yap.Calculations.Mechanics.{Facts, Glory, Knowledge, Passive, Projectiles, Release, Slams, Support}
   alias Yap.{GameData, Gems}
   alias Yap.Gems.Scaling
 
@@ -24,7 +24,11 @@ defmodule Yap.Calculations.Mechanics.Index do
       entries = passives(ctx)
       uniques = profiles(gear)
 
-      keys = Facts.gem_keys() ++ Facts.spell_keys(ctx.gems) ++ Slams.keys(ctx.gems) ++ Support.keys()
+      keys =
+        Facts.gem_keys() ++
+          Facts.spell_keys(ctx.gems) ++
+          Projectiles.keys(ctx.gems) ++ Glory.keys(ctx.gems) ++ Slams.keys(ctx.gems) ++ Support.keys()
+
       ids = for key <- keys, id = ctx.gems[key]["id"], do: id
 
       grants = Enum.flat_map(uniques, & &1.grants) ++ Passives.granted_skills(entries)
@@ -38,10 +42,14 @@ defmodule Yap.Calculations.Mechanics.Index do
   defp passives(%{tree: tree, gear: gear, draft: d}) do
     character = tree.classes[d.class]
     branch = Objective.branch(character, d.ascendancy)
-    nodes = Map.new(passive_keys(tree, character, branch), &{&1, true})
+    choices = grant_options()
+    nodes = Map.new(passive_keys(tree, character, branch), &{&1, Map.get(choices, &1, true)})
     {entries, _} = Passives.resolve(tree, gear, character, d.ascendancy, nodes)
     entries
   end
+
+  @doc false
+  def grant_options, do: %{Glory.socket() => Glory.choice()}
 
   @doc false
   def passive_keys(tree, character, branch) do
@@ -164,7 +172,7 @@ defmodule Yap.Calculations.Mechanics.Index do
       end)
 
     required = Enum.flat_map(steps, &(&1.requires ++ &1.consumes))
-    used = Enum.flat_map(steps, &(&1.produces ++ protected(&1, scenario))) ++ required
+    used = Enum.flat_map(steps, &protected(&1, scenario)) ++ required
     blocked = Enum.flat_map(steps, & &1.prevents) ++ Keyword.get(opts, :blocked, [])
     excluded = Enum.map(steps, & &1.source) ++ Keyword.get(opts, :excluded, [])
 
@@ -176,10 +184,11 @@ defmodule Yap.Calculations.Mechanics.Index do
     for f <- candidates,
         f.source not in excluded,
         scenario == :packs or :kill not in f.conditions,
+        f = available_outputs(f, blocked),
         Enum.any?(f.requires, &(&1 in available)) or Enum.any?(f.produces, &(&1 in required)),
         Enum.all?(f.requires, &(&1 in available)),
         f.consumes == [],
-        not Enum.any?(f.produces ++ f.requires ++ protected(f, scenario), &(&1 in blocked)),
+        not Enum.any?(f.requires ++ protected(f, scenario), &(&1 in blocked)),
         not Enum.any?(f.prevents, &(&1 in used or &1 in f.produces)),
         Facts.viable_casts?([f | steps], f.prevents ++ blocked),
         do: f
@@ -208,7 +217,9 @@ defmodule Yap.Calculations.Mechanics.Index do
     index
     |> provide_all(List.wrap(goals), initial, filter, [])
     |> Enum.filter(&Facts.viable_casts?(&1.steps, &1.blocked))
-    |> Enum.map(&Enum.reverse(&1.steps))
+    |> Enum.map(fn path ->
+      Enum.reverse(path.steps) |> Enum.map(&available_outputs(&1, path.blocked))
+    end)
     |> Enum.uniq_by(fn steps -> Enum.map(steps, & &1.source) end)
   end
 
@@ -221,13 +232,17 @@ defmodule Yap.Calculations.Mechanics.Index do
     end)
   end
 
-  # A condition is still up to the player. When kills are unavailable,
-  # even a conditional critical hit requires critical strikes to be possible.
+  # Optional effects are protected only if a goal or another action
+  # requires them. A later item can prevent an incidental Shock or
+  # Heavy Stun without disabling the attack.
   defp protected(fact, scenario) do
-    Enum.flat_map(fact.conditions, fn
-      :critical_hit_or_kill when scenario != :packs -> [:critical_hit]
-      _ -> []
-    end)
+    required = fact.produces -- Map.get(fact, :optional_outputs, [])
+
+    if scenario != :packs and :critical_hit_or_kill in fact.conditions do
+      [:critical_hit | required]
+    else
+      required
+    end
   end
 
   defp provide(index, event, state, filter, trail) do
@@ -249,7 +264,9 @@ defmodule Yap.Calculations.Mechanics.Index do
             Enum.uniq(fact.consumes) == fact.consumes,
             next <- provide_all(index, fact.requires ++ fact.consumes, state, filter, [fact.source | trail]),
             Enum.all?(fact.requires ++ fact.consumes, &(&1 in next.events)),
-            protected = fact.produces ++ protected(fact, filter.scenario),
+            fact = available_outputs(fact, next.blocked),
+            event in fact.produces,
+            protected = protected(fact, filter.scenario),
             not Enum.any?(protected, &(&1 in next.blocked)),
             not Enum.any?(fact.prevents, &(&1 in next.needed or &1 in protected)) do
           remaining = Enum.reduce(fact.consumes, next.events, &MapSet.delete(&2, &1))
@@ -265,4 +282,13 @@ defmodule Yap.Calculations.Mechanics.Index do
         end
     end
   end
+
+  # A blocked side effect cannot establish a second dependency. The
+  # underlying action may still supply a different, independent event.
+  defp available_outputs(%{optional_outputs: [_ | _] = secondary} = fact, blocked) do
+    withheld = Enum.filter(secondary, &(&1 in blocked))
+    %{fact | produces: fact.produces -- withheld}
+  end
+
+  defp available_outputs(fact, _), do: fact
 end

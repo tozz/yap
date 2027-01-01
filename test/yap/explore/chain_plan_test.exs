@@ -55,8 +55,11 @@ defmodule Yap.Explore.ChainPlanTest do
       assert length(mirage.plan["skills"]) == 1
       assert {:ok, test} = CharacterPlan.combat(scope, mirage, %{"hit_left" => "150", "copies" => "2"})
       assert test.right.output.copies > 0
+      assert test.right.output.copies == test.right.output.interceptions
       assert test.right.output.allies != []
-      assert test.right.output.total > test.left.output.total
+      assert test.right.output.total < test.left.output.total
+      assert {:ok, single} = CharacterPlan.combat(scope, mirage, %{"hit_left" => "150", "copies" => "1"})
+      assert single.right.output.total == test.right.output.total
       assert {:ok, _} = CharacterPlan.save(scope, d, first, "Vortex")
     end
   end

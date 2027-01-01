@@ -540,6 +540,12 @@ defmodule Yap.Calculations.SkillRole do
       (stats["grenade_only_detonate_from_detonators"] != 1 or event == :grenade)
   end
 
+  # A producer must first pay for the charge. The unassisted attack
+  # and unrelated events still cannot open with Eviscerate.
+  def ready_attack?(%{"id" => "EvisceratePlayer"} = primary, :frenzy_strikes) do
+    not is_nil(Yap.Calculations.Mechanics.Frenzy.spend(primary))
+  end
+
   def ready_attack?(primary, event) do
     is_nil(first_use(primary["id"], primary["active_skill"]["types"])) and
       (primary["id"] != "MagneticSalvoPlayer" or event == :lingering_arrow) and

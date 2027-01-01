@@ -97,7 +97,7 @@ defmodule Yap.Explore.CombatTest do
     assert unable.right.timeline.stopped =~ "Mana"
   end
 
-  test "rank and target distance bound connected vortex copies, without counting the original twice", ctx do
+  test "one enemy can take one hit per ring, without counting the intercepted original twice", ctx do
     ws = workspace(ctx.scope, Map.put(Plan.new(ctx.tree, "Ranger", false), "ascendancy", "Ranger1"))
     bow = measured_dagger(physical: {100, 100}, fire: {200, 200}) |> Map.put("item", "unique:470")
     {:ok, ws} = Explore.change(ctx.scope, ws, {:spare, nil, bow, "main1", :current, "1"})
@@ -112,15 +112,15 @@ defmodule Yap.Explore.CombatTest do
     assert_in_delta missed.right.output.direct, raw * 43, 0.001
     assert missed.right.output.copied == 0
     close = run.(%{"copies" => "12", "distance" => "6", "vortex" => "20"})
-    assert close.right.output.copies == 84
+    assert close.right.output.copies == 12
     assert close.right.output.first_copy == 1100
-    assert_in_delta close.right.output.copied, raw * 84 * 0.87, 0.001
-    assert close.right.output.total > close.left.output.total
+    assert_in_delta close.right.output.copied, raw * 12 * 0.87, 0.001
+    assert close.right.output.total < close.left.output.total
     far = run.(%{"distance" => "7"})
     assert far.right.output.total == missed.right.output.total
     assert Enum.any?(far.right.issues, &(&1 =~ "6 m"))
     reset = run.(%{"copies" => "9"})
-    assert reset.right.output.copies == 36
+    assert reset.right.output.copies == 12
     assert reset.right.output.allies == []
     clone = preview(ctx.scope, ws, {:mirage, "SkillGemIceShot", "1"})
     x = compare(ctx.scope, ws, clone, %{"against" => "rotation", "clone" => "120"})

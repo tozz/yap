@@ -380,6 +380,25 @@ defmodule Yap.Explore.CharacterEnablersTest do
     Map.merge(ctx, %{sources: sources, index: Index.load(ctx), owned: %{}, grants: Grants.options(ctx)})
   end
 
+  test "a melee slash needs a projectile source before the tree pursues projectile damage", %{scope: scope} do
+    alias Yap.Explore.CharacterPlan.Directions
+    draft = %{start(scope, "Duelist1", "melee", [], []) | weapon: "sword"}
+    ctx = catalogue(scope, draft)
+    options = Directions.candidates(ctx)
+    assert solo = Enum.find(options, &(&1.skills == ["SkillGemChargedSlash"] and is_nil(&1[:sequence])))
+
+    storms =
+      for %{glory: %{builder: "SkillGemChargedSlash", disk: "SkillGemSandblast"} = cycle} = choice <- options,
+          into: %{},
+          do: {cycle.storm, choice}
+
+    refute Map.has_key?(solo.weights, :projectile_damage)
+    refute Map.has_key?(storms[nil].weights, :projectile_damage)
+    assert storms["SkillGemShockAndAwe"].weights.projectile_damage > 0
+    assert {:ok, setup} = Directions.setup(put_in(ctx.draft.weights, %{projectile_damage: 9}), solo)
+    assert setup.goal.weights.projectile_damage == 9
+  end
+
   test "an optional companion attack gets independent supports against a lone boss", %{scope: s} do
     alias Yap.Explore.CharacterPlan.Directions
     draft = start(s, "Duelist2", "summons", ~w(SkillGemTameBeast SkillGemWolfPack), [])

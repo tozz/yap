@@ -8,7 +8,7 @@ defmodule Yap.Calculations.Combat.Damage do
   alias Yap.Calculations.Combat.{ArmourBreak, Blades, VirulentBurst}
   alias Yap.Calculations.Chains.Validation
   alias Yap.Calculations.Interactions.Context
-  alias Yap.Calculations.Mechanics.{Conversion, SupportStats}
+  alias Yap.Calculations.Mechanics.{Conversion, Projectiles, SupportStats}
 
   @elements ~w(fire cold lightning)
   @types %{
@@ -340,9 +340,19 @@ defmodule Yap.Calculations.Combat.Damage do
 
   defp decay(_, _), do: nil
 
-  defp vortex(%{mechanic: :vortex, proof: %{} = proof}, values) do
-    copies = if values.distance <= proof.range_m, do: min(values.copies, proof.copies), else: 0
-    %{copies: copies, cap: proof.copies, multiplier: (100 + proof.modifier) / 100, interval: proof.interval_ms}
+  defp vortex(%{mechanic: :vortex, proof: %{} = proof, row: row}, values) do
+    # This comparison always measures damage against one enemy.
+    limits = Projectiles.contact_limits(row, proof, values.distance, :boss)
+    copies = if limits.reachable, do: min(values.copies, limits.cap), else: 0
+
+    %{
+      copies: copies,
+      cap: limits.cap,
+      minimum: limits.minimum,
+      reachable: limits.reachable,
+      multiplier: (100 + proof.modifier) / 100,
+      interval: proof.interval_ms
+    }
   end
 
   defp vortex(_, _), do: nil

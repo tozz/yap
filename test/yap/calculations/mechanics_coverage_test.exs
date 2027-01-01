@@ -1,14 +1,63 @@
 defmodule Yap.Calculations.MechanicsCoverageTest do
   use Yap.DataCase, async: true
-  alias Yap.Calculations.Mechanics.{Catalogue, Coverage}
+  alias Yap.Calculations.Mechanics.{Catalogue, Coverage, ItemStats}
+  alias Yap.Calculations.Synergies.Recipes
   alias Yap.{Gear, Gems, Trees}
 
   import Yap.MechanicsFixtures
 
-  test "every installed gem and unique has a planning role or a reason, including held sources" do
+  test "a missing sequence step needs a verified substitute" do
+    missing = MapSet.new(~w(SkillGemGrimBargain SupportGemPin SkillGemLightningSpear))
+    available = MapSet.difference(Recipes.suggested_keys(), missing)
+    ordinary = Recipes.suggested_keys(available)
+    refute "SkillGemEclipse" in ordinary
+    refute "SkillGemCombatFrenzy" in ordinary
+    refute "SupportGemLightningInfusion" in ordinary
+
+    alternatives = Recipes.suggested_keys(available, %{fortune: true, all_hits_pin: 1})
+    assert "SkillGemEclipse" in alternatives
+    assert "SkillGemCombatFrenzy" in alternatives
+    assert MapSet.disjoint?(missing, alternatives)
+  end
+
+  test "sequence recommendations require every skill and mandatory link, but allow other recipes and optional links" do
+    {pin, tree, gems, gear, scaling} = sample()
+    revision = String.duplicate("b4", 20)
+    pin = %{pin | gems: revision, grants: revision, gear: String.duplicate("c4", 32)}
+    gear = Map.merge(gear, %{"repoe_revision" => revision, "revision" => pin.gear})
+
+    gems =
+      for key <- ~w(SkillGemLightningRod SupportGemRetort SupportGemPerpetualCharge), reduce: gems do
+        acc -> update_in(acc, [key, "name"], &(&1 <> " II"))
+      end
+
+    scan = Catalogue.scan(pin, tree, gems, gear, scaling)
+    report = Coverage.compare(scan, nil, recommendations: true)
+    find = fn key -> Enum.find(report.recommendations, &(&1.key == key)) end
+    assert scan.records[{:skill, "SkillGemLightningRod"}].validation == :review
+    assert scan.records[{:support, "SupportGemRetort"}].validation == :review
+    assert scan.records[{:support, "SupportGemPerpetualCharge"}].validation == :review
+
+    for {kind, key} <- [skill: "SkillGemHeraldOfThunder", support: "SupportGemLunarBombardment"] do
+      assert find.(key).roles == []
+      assert find.(key).reason
+      refute :recommend in scan.records[{kind, key}].capabilities
+      refute Enum.any?(Map.get(scan.knowledge.effects, {kind, key}, []), &(:recommend in &1.capabilities))
+    end
+
+    # Lightning Arrow has a solo recipe. Fire Twister only suggests Perpetual Charge.
+    assert :sequence in find.("SkillGemLightningArrow").roles
+    assert :starter in find.("SkillGemLightningArrow").roles
+    assert :sequence in find.("SkillGemCombatFrenzy").roles
+    assert :sequence in find.("SupportGemCatalysingElements").roles
+  end
+
+  test "every installed gem, unique and passive has a planning role or a reason, including held sources" do
     current = baseline(pin())
     report = Coverage.compare(current, nil, recommendations: true)
-    assert Enum.frequencies_by(report.recommendations, & &1.kind) == %{skill: 291, support: 578, unique: 518}
+
+    assert Enum.frequencies_by(report.recommendations, & &1.kind) ==
+             %{skill: 291, support: 578, unique: 518, passive: 4437, ascendancy: 481, override: 236}
 
     keys = for row <- report.recommendations, do: {row.kind, row.key}
     assert length(Enum.uniq(keys)) == length(keys)
@@ -20,6 +69,13 @@ defmodule Yap.Calculations.MechanicsCoverageTest do
     end
 
     find = fn key -> Enum.find(report.recommendations, &(&1.key == key)) end
+    assert :stun_disk in find.("30726").roles
+    assert :physical_damage in find.("40904").roles
+    assert find.("40904").pending == %{stat: 2}
+    assert find.("30726").pending == %{}
+    assert Enum.any?(report.recommendations, &(&1.kind == :ascendancy and &1.reason == :selected_option))
+    assert Enum.any?(report.recommendations, &(&1.kind == :passive and &1.reason == :unavailable_socket))
+    assert Enum.any?(report.recommendations, &(&1.kind == :ascendancy and &1.reason == :unverified_modifiers))
     assert :starter in find.("SkillGemEscapeShot").roles
     assert find.("SkillGemSpellTotem").reason == :payload_required
     assert find.("SkillGemDuplicity").reason == :incoming_hit
@@ -41,6 +97,157 @@ defmodule Yap.Calculations.MechanicsCoverageTest do
     suspended = Yap.Calculations.Mechanics.Validation.unverified(current)
     held = Coverage.compare(suspended, nil, recommendations: true)
     assert Enum.all?(held.recommendations, &(&1.reason == :unverified and &1.roles == []))
+  end
+
+  test "a matched implicit grant identifies its private effect without enabling the item or its other skills" do
+    for p <- pins() do
+      scan = baseline(p)
+
+      grants = fn key ->
+        scan.knowledge.effects
+        |> Map.get({:unique, key}, [])
+        |> Enum.filter(&(&1.category == :grant))
+      end
+
+      assert [%{effect: "ManaDrainPlayer", capabilities: [:recognize]} = grant] = grants.("unique:208")
+      assert grant.origin == "Metadata/Items/Gem/SkillGemManaDrain"
+      assert :base_implicit in grant.conditions
+      lifesp = scan.records[grant.source]
+      assert lifesp.name == "Lifesprig"
+      refute Map.has_key?(lifesp.inputs.pending, :unbound_grant)
+      refute :recommend in lifesp.capabilities
+      refute :combat in lifesp.capabilities
+
+      assert [%{effect: "TransiencePlayer"}] = grants.("unique:491")
+      assert scan.records[{:unique, "unique:491"}].inputs.pending.unbound_grant == 1
+      assert [] = grants.("unique:503")
+      assert [] = grants.("unique:467")
+      assert length(grants.("unique:443")) == 2
+    end
+  end
+
+  test "an implicit grant needs a single provider, a matching implicit line and intact ranks" do
+    {_, _, _, gear, scaling} = sample()
+    item = gear["uniques"]["208"]
+    path = ["bases", item["base"], "skills_granted"]
+    [origin] = get_in(gear, path)
+    names = Yap.Calculations.Mechanics.ItemEffects.names(scaling)
+
+    read = fn item, gear, scaling ->
+      Yap.Calculations.Mechanics.ItemEffects.inspect_lines(
+        {:unique, "unique:208"},
+        item,
+        gear,
+        scaling,
+        names,
+        [],
+        nil
+      )
+    end
+
+    assert Enum.any?(read.(item, gear, scaling).effects, &(&1.category == :grant))
+    incomplete = update_in(scaling, [origin, "effects", Access.at(0), "per_level"], &Map.delete(&1, "19"))
+    renamed = put_in(scaling, [origin, "effects", Access.at(0), "active_skill", "display_name"], "Drain")
+
+    for {provider, items, skills} <- [
+          {item, put_in(gear, path, []), scaling},
+          {item, put_in(gear, path, [origin, origin]), scaling},
+          {%{item | "implicit_count" => 0}, gear, scaling},
+          {%{item | "status" => "ambiguous"}, gear, scaling},
+          {%{item | "effects" => item["effects"] ++ [hd(item["effects"])]}, gear, scaling},
+          {item, gear, renamed},
+          {item, gear, incomplete}
+        ] do
+      result = read.(provider, items, skills)
+      refute Enum.any?(result.effects, &(&1.category == :grant))
+      assert :unbound_grant in result.pending
+    end
+  end
+
+  test "an implicit grant requires every rank on secondary skill parts and their stat sets" do
+    {_, _, _, gear, scaling} = sample()
+    alias Yap.Calculations.Mechanics.ItemEffects
+    names = ItemEffects.names(scaling)
+
+    for id <- ~w(468 439) do
+      item = gear["uniques"][id]
+      [origin] = gear["bases"][item["base"]]["skills_granted"]
+
+      read = fn data ->
+        ItemEffects.inspect_lines({:unique, "unique:" <> id}, item, gear, data, names, [], nil)
+      end
+
+      assert Enum.any?(read.(scaling).effects, &(&1.category == :grant))
+
+      for part <- [[], ["stat_sets", Access.at(0)]] do
+        levels = [origin, "effects", Access.at(1)] ++ part ++ ["per_level"]
+        incomplete = update_in(scaling, levels, &Map.delete(&1, "19"))
+        result = read.(incomplete)
+        refute Enum.any?(result.effects, &(&1.category == :grant))
+        assert :unbound_grant in result.pending
+      end
+    end
+  end
+
+  test "reviewed unique roles trace their enabling lines while the rest stay in the review queue" do
+    for p <- pins() do
+      scan = baseline(p)
+      bow = scan.records[{:unique, "unique:216"}]
+      assert bow.name == "Splinterheart"
+      assert %{total: 4, traced: 1, pending: %{item_line: 3}} = bow.inputs
+      assert :recommend in bow.capabilities and :combat not in bow.capabilities
+
+      assert bow.untraced == [
+               "(120-160)% increased Physical Damage",
+               "+(50-70) to Accuracy Rating",
+               "(20-30)% increased Projectile Speed"
+             ]
+
+      report = Coverage.compare(scan, nil, queue: true)
+
+      family =
+        Enum.find(
+          report.families,
+          &(&1.kind == :unique and &1.item_class == "Bow" and &1.stat == "@% increased Physical Damage")
+        )
+
+      assert family.count > 1
+      assert family.recommend > 0
+      assert "unique:216" in family.samples
+      refute Enum.any?(report.families, &String.contains?(&1.stat, "Metadata/"))
+
+      for kind <- [:passive, :ascendancy, :unique, :skill, :support] do
+        pending = Enum.filter(report.queue, &(&1.kind == kind and &1.recommend))
+        assert pending != []
+        assert report.inputs[kind].recommended_pending == length(pending)
+        assert Enum.all?(pending, &(:recommend in scan.records[{kind, &1.key}].capabilities))
+      end
+    end
+  end
+
+  test "the item audit keeps original modifier positions without changing planning evidence" do
+    for p <- pins() do
+      scan = baseline(p)
+      {:ok, gear} = Gear.fetch(p.gear)
+      # Use only the bundled modifiers. The full remote table is optional.
+      audit = ItemStats.audit(scan.records, gear, gear["mods"], scaling(p))
+      by_key = Map.new(audit.items, &{&1.key, &1.lines})
+      assert [%{position: 1, candidates: [%{modifiers: ["CrossbowImplicitBoltSpeed1"]}]} | _] = by_key["unique:219"]
+
+      # The base lists both lines in reverse order. A ring's single-line
+      # bonus cannot establish the implicit modifier on this bow.
+      windripper = Enum.find(by_key["unique:469"], &(&1.position == 2))
+      assert windripper.text == "+20% to Maximum Quality" and windripper.state == :unmatched
+      refute Map.has_key?(by_key, "unique:216")
+
+      for {key, lines} <- by_key do
+        item = scan.records[{:unique, key}]
+        assert item.inputs.pending.item_line == length(lines)
+        refute :recommend in item.capabilities
+      end
+
+      refute Map.has_key?(Coverage.compare(scan, nil, queue: true), :item_stats)
+    end
   end
 
   test "installed exports expose coverage without exporting the calculation inputs" do

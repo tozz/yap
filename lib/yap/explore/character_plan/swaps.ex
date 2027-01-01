@@ -130,6 +130,7 @@ defmodule Yap.Explore.CharacterPlan.Swaps do
     focus = %{
       sets: sides,
       proof: proof,
+      copy: dir[:copy],
       effect: dir.pair.event,
       skills: dir.skills,
       pair: dir.pair,

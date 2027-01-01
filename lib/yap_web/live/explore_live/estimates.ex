@@ -21,7 +21,7 @@ defmodule YapWeb.ExploreLive.Estimates do
         <div :for={{key, label} <- @labels}>
           <dt>{label}</dt>
           <dd id={"estimate-#{key}"}>
-            {@values[key]}<small :if={@values.status[key] != :known}>{@values.status[key]}</small>
+            {@values[key]}<small :if={@values.status[key] != :known}> · {@values.status[key]}</small>
           </dd>
         </div>
       </dl>

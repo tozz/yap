@@ -5,7 +5,7 @@ defmodule Yap.Calculations.Mechanics.SkillHit do
   and ailment sources. No optional support can prove its own prerequisite.
   """
   alias Yap.Calculations.Mechanics.{Conversion, Values}
-  alias Yap.Calculations.SkillRole
+  alias Yap.Calculations.{Requirements, SkillRole}
   alias Yap.Calculations.Synergies.Hit
 
   @elements ~w(fire cold lightning)
@@ -28,14 +28,39 @@ defmodule Yap.Calculations.Mechanics.SkillHit do
 
   def read(_), do: nil
 
+  def linked(parts, stats) do
+    with {kind, conversion, base} <- read(parts) do
+      {kind, conversion, Map.merge(base, stats)}
+    end
+  end
+
   # Include only the checked links on this skill and the hands in use.
   # An unmeasured hand is a gear target. It does not prove a chaos roll.
   def fitted(input, row, stats, totals) do
-    with {kind, conversion, base} <- read(input.scaling[row.id]["effects"]) do
-      skill = {kind, conversion, Map.merge(base, stats)}
+    fitted_effects(input, input.scaling[row.id]["effects"], stats, totals)
+  end
+
+  # Some skills pay for a non-damaging action that creates a separate
+  # attack. Its stat set owns the conversion and choice of weapon hands.
+  def fitted_effects(input, effects, stats, totals) do
+    with {_, _, _} = skill <- linked(effects, stats) do
       main = input.equipment.items["main" <> input.weapon_set]
       off = input.equipment.items["off" <> input.weapon_set]
-      hands = if match?(%{type: "Dagger"}, main) and match?(%{type: "Dagger"}, off), do: [main, off], else: [main]
+
+      separate =
+        match?(%{type: "Dagger"}, main) or
+          Values.constant?(
+            hd(effects),
+            "display_skill_hits_with_both_weapons_when_dual_wielding",
+            1
+          )
+
+      hands =
+        if separate and Requirements.dual_wielding?(input.equipment.items, input.weapon_set) do
+          [main, off]
+        else
+          [main]
+        end
 
       for hand <- hands,
           types = Hit.present(Hit.ranges(hand)),

@@ -23,12 +23,19 @@ defmodule Yap.Calculations.Mechanics.SupportStats do
   ]
   @ranks for {field, {id, condition}} <- @levels ++ @alone, into: %{}, do: {field, {id, :add, condition}}
   @stats Map.merge(@ranks, %{
+           attack_speed: {"attack_speed_+%", :increase, :attack},
+           attack_speed_one: {"support_rigwald_attack_speed_+%_in_weapon_set_one", :increase, :weapon_set_one},
+           attack_speed_two: {"support_rigwald_attack_speed_+%_in_weapon_set_two", :increase, :weapon_set_two},
+           scattershot_speed: {"support_scattershot_skill_speed_+%_final", :multiply, :projectiles},
+           melee_speed: {"support_melee_physical_damage_attack_speed_+%_final", :multiply, :melee_attack},
            extra_uses: {"added_cooldown_count_if_not_instant", :add, :non_instant_cooldown},
            double_uses: {"support_double_number_of_cooldown_uses", :double, :cooldown},
            recovery: {"support_cooldown_reduction_cooldown_recovery_+%", :increase, :cooldown},
            cooldown_speed: {"base_cooldown_speed_+%", :increase, :cooldown},
            recovery_final: {"base_cooldown_speed_+%_final", :multiply, :cooldown},
            added_projectiles: {"number_of_additional_projectiles", :add, :projectiles},
+           collision_distance: {"enemies_within_x_units_avoid_your_projectiles", :set, :projectile_collision},
+           durability: {"support_number_of_additional_uses_before_expiry", :add, :object_durability},
            totem_duration: {"totem_duration_+%", :increase, :totem},
            ground_duration: {"ground_effect_duration_+%", :increase, :ground_effect},
            persistent_ground: {"ground_effects_cannot_trigger", :prevent, :ground_trigger},
@@ -169,7 +176,7 @@ defmodule Yap.Calculations.Mechanics.SupportStats do
       fields =
         for {stat, n} <- stats,
             {field, op, condition} <- [@by_id[stat]],
-            n != 0 and (op not in [:double, :transfer, :prevent] or n == 1) do
+            applicable?(field, op, n, gem) do
           %{
             base
             | subject: field,
@@ -214,6 +221,15 @@ defmodule Yap.Calculations.Mechanics.SupportStats do
   end
 
   def effects(_, _, _), do: []
+
+  # Agreement between the socket and the exported support alone cannot
+  # prove that a changed restriction still permits the player's object.
+  defp applicable?(:durability, _, n, gem) do
+    n > 0 and gem["allowed"] == ["ObjectDurability"] and gem["excluded"] == [] and
+      gem["ignore_minions"] == true and gem["adds"] == [] and gem["minions"] == []
+  end
+
+  defp applicable?(_, op, n, _), do: n != 0 and (op not in [:double, :transfer, :prevent] or n == 1)
 
   defp owner(:remnant_to_allies), do: :allies
   defp owner(field) when field in [:minion_immunity, :harmless_minions, :feeding_frenzy, :meat_shield], do: :minion

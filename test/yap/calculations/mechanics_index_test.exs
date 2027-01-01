@@ -222,15 +222,20 @@ defmodule Yap.Calculations.MechanicsIndexTest do
   test "a source of Glory and a source of Stealth each accept only their own supports" do
     index = Index.load(context("Shadow", "Shadow1"))
     [shroud] = Index.sources(index, :grants_stealth)
-    [eclipse] = Index.sources(index, :can_gain_glory)
+    recipients = Index.sources(index, :can_gain_glory)
+    assert Enum.sort(Enum.map(recipients, & &1.name)) == ["Eclipse", "Sandblast", "Shock and Awe"]
 
     names = fn steps, scenario ->
       for %{source: {:support, id}} <- Index.extensions(index, steps, scenario: scenario), do: id
     end
 
     assert names.([shroud], :boss) == ["SupportGemConceal"]
-    assert names.([eclipse], :boss) == []
-    assert names.([eclipse], :packs) == ["SupportGemGloriousCarnage"]
+
+    for recipient <- recipients do
+      assert names.([recipient], :boss) == []
+      assert names.([recipient], :packs) == ["SupportGemGloriousCarnage"]
+    end
+
     assert paths(index, :glory_on_kill, scenario: :boss) == []
   end
 

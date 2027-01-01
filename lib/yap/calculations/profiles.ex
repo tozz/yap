@@ -70,6 +70,18 @@ defmodule Yap.Calculations.Profiles do
          {"Gain (10-20) Life per enemy killed", :outside},
          {"Slam Skills you use yourself cause an additional Aftershock", :additional_slam_aftershock}
        ]},
+    "Greentusk" =>
+      {"FourUniqueOneHandSword1c", "Weapons/OneHandWeapons/OneHandSwords/FourOneHandSword3",
+       [
+         {"Grants Skill: Parry", :outside},
+         {"Parried lasts for an additional +(1-2) second", :extra_parried_second},
+         {"Adds (8-12) to (14-20) Physical Damage", :outside},
+         {"(10-15)% increased Attack Speed", :outside},
+         {"+(10-20) to Dexterity", {:dex, "Dexterity", 10..20}},
+         {"Engage applies Parried on Hit while in Off-hand", :offhand_engage},
+         {"Hits do not remove the Parried Debuff while in your Main Hand", :outside},
+         {"All Hits count as Consuming the Parried Debuff while in your Main Hand", :outside}
+       ]},
     "The Flame of Hope" =>
       {"FourUniqueBow15", "Weapons/TwoHandWeapons/Bows/FourBow10",
        [
@@ -186,6 +198,7 @@ defmodule Yap.Calculations.Profiles do
     "Caged Mammoth" => {nil, 54, 67, 0, 0},
     "Tidebreaker" => {nil, 45, 80, 0, 0},
     "Hrimnor's Hymn" => {nil, 4, 11, 0, 0},
+    "Greentusk" => {nil, 10, 11, 15, 0},
     "The Flame of Hope" => {nil, 50, 0, 89, 0},
     "Gloomform" => {nil, 11, 0, 13, 13},
     "The Hallowed Monarch" => {nil, 54, 42, 0, 42},
@@ -214,6 +227,7 @@ defmodule Yap.Calculations.Profiles do
       when checked(gear) and is_list(effects) do
     with true <- Release.item?(gear, item),
          {^visual, ^base, rules} <- @profiles[id],
+         true <- verified_implicits?(item, gear),
          %{"level" => lvl, "strength" => str, "dexterity" => dex, "intelligence" => int} <-
            bases[item["base"]]["requirements"],
          true <- @requirements[id] == {item["required_level"], lvl, str, dex, int},
@@ -229,6 +243,22 @@ defmodule Yap.Calculations.Profiles do
   end
 
   def fetch(_, _), do: :unreviewed
+
+  # The unique's display line shows a range. Only the base modifier
+  # establishes the fixed duration used by Engage on these releases.
+  defp verified_implicits?(%{"game_id" => "Greentusk"} = item, gear) do
+    with 2 <- item["implicit_count"],
+         ["SwordImplicitDisplayOffHandParry1", "SwordImplicitBaseParryDuration1" = mod] <-
+           gear["bases"][item["base"]]["implicits"],
+         %{"type" => "ParryBaseDuration", "stats" => [%{"id" => "parry_duration_ms_+", "min" => 1000, "max" => 1000}]} <-
+           gear["mods"][mod] do
+      true
+    else
+      _ -> false
+    end
+  end
+
+  defp verified_implicits?(_, _), do: true
 
   @doc false
   def measurement_labels do

@@ -27,12 +27,17 @@ defmodule Yap.Calculations.Synergies.Evidence do
       {"LightningArrowPlayer", "Chaining Lightning beams",
        [
          {"LightningArrowArcPlayer", "number_of_chains", 2},
+         {"LightningArrowArcPlayer", "is_source_of_chaining_lightning_damage", 1},
          {"LightningArrowArcPlayer", "skill_lightning_rod_burst_delay_ms_override_on_damaging_lightning_rod", 100},
          {"active_skill_base_physical_damage_%_to_convert_to_lightning", 80}
        ]},
     "SkillGemLightningRod" =>
       {"LightningRodPlayer", "Chaining Lightning beams can Chain to it",
-       [{"lightning_rod_number_of_chains_allowed", 8}]},
+       [
+         {"lightning_rod_number_of_chains_allowed", 8},
+         {"base_skill_effect_duration", 20000},
+         {"number_of_lightning_rods_allowed", 10}
+       ]},
     "SkillGemHeraldOfThunder" =>
       {"HeraldOfThunderPlayer", "killing Shocked enemies with a non-Herald Attack Hit",
        [{"HeraldOfThunderOnKillPlayer", "never_shock", 1}]},
@@ -219,6 +224,14 @@ defmodule Yap.Calculations.Synergies.Evidence do
 
   def allows_ammo?(implicits), do: "CannonBowImplicitCannotUseAmmoSkills1" not in implicits
 
+  # A standing melee attack can carry the Projectile tag for a second
+  # action gated behind Readied Stance or a Power Charge. The tag still
+  # matters for restrictions, but cannot prove a projectile was fired.
+  def conditional_projectiles?(types) do
+    "Melee" in types and "ProjectilesNotFromUser" in types and
+      ("ReadiedSkill" in types or "SkillConsumesPowerChargesOnUse" in types)
+  end
+
   # For ammunition the manually used effect loads the crossbow. The
   # paired CrossbowSkill is the actual attack, not a triggered spell.
   def projectile_attack?(effects, mode, ammo? \\ true)
@@ -227,6 +240,9 @@ defmodule Yap.Calculations.Synergies.Evidence do
     needed = if mode == :player, do: ~w(Attack Projectile ProjectilesFromUser), else: ~w(Attack Projectile)
 
     cond do
+      mode == :unconditional and conditional_projectiles?(types) ->
+        false
+
       mode == :player and active["is_manually_casted"] != true ->
         false
 

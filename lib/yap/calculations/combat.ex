@@ -173,7 +173,7 @@ defmodule Yap.Calculations.Combat do
   defp titles(:rotation, _, %{row: nil}), do: {:plain, "Player", "Full setup"}
   defp titles(:rotation, _, _), do: {:once, "One attack", "Repeated attacks"}
 
-  defp set(%{ctx: %{input: %{weapon_set: id}}}), do: "Set " <> %{"1" => "I", "2" => "II", "3" => "III"}[id]
+  defp set(%{ctx: ctx}), do: Context.set_name(ctx)
 
   @doc false
   def simulate(selected, mode, title, values) do
@@ -207,8 +207,13 @@ defmodule Yap.Calculations.Combat do
 
     budget =
       case get_in(output, [:breakdown, :formation, :budget]) do
-        nil when attack.roster != [] or ctx.cost.base > 0 -> Reservations.assess(ctx, values, attack.roster)
-        value -> value
+        nil ->
+          if attack.roster != [] or Context.reserves_spirit?(ctx) do
+            Reservations.assess(ctx, values, attack.roster)
+          end
+
+        value ->
+          value
       end
 
     missed = attack.use? and attack.mechanic == :thunder and output.charged == 0
@@ -287,10 +292,17 @@ defmodule Yap.Calculations.Combat do
     end
   end
 
-  defp instruction(%{use?: true}, %{vortex: %{cap: cap, copies: copies}}, values) do
+  defp instruction(%{use?: true}, %{vortex: %{copies: copies}}, values) do
     next = if values[:placement_mode] == "once", do: "Then fire directly.", else: "Replace it when ready."
 
-    "Place a vortex, then aim up to three shots into it. #{copies} of up to #{cap} copies connect per interception. #{next}"
+    hits =
+      case copies do
+        0 -> "No copies reach the target."
+        1 -> "One copy hits the target per interception."
+        n -> "#{n} copies reach the target area per interception."
+      end
+
+    "Place a vortex, then aim up to three shots into it. #{hits} #{next}"
   end
 
   defp instruction(%{mode: :full, mechanic: :viper}, _, %{pause_ms: ms}) when ms > 0,
@@ -385,6 +397,9 @@ defmodule Yap.Calculations.Combat do
         do: "Check the vortex range and timing on this export."
       ),
       if(a.use? and a.mechanic == :vortex and values.distance > 6, do: "The target is beyond the 6 m copy range."),
+      if(a.use? and a.mechanic == :vortex and d.vortex != nil and values.distance < d.vortex.minimum,
+        do: "Copies must travel at least #{Context.number(d.vortex.minimum)} m before hitting an enemy."
+      ),
       if(d.unsupported_links,
         do: "Check linked damage modifiers separately. Timing and cost use the supported attack."
       ),

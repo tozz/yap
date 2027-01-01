@@ -128,7 +128,7 @@ defmodule Yap.Calculations.Combat.Findings do
     pressure = Enum.any?(sides, &(&1.skill && (&1.defence.warning || &1.defence.lethal)))
 
     ([
-       if(shared && (v[:distance] || 0) <= 6, do: threshold(a, b)),
+       if(shared, do: threshold(a, b)),
        if(pressure,
          do:
            "Damage assumes uninterrupted play. Check when a lethal hit or missed payment interrupts it under pressure."
@@ -183,14 +183,24 @@ defmodule Yap.Calculations.Combat.Findings do
     |> Enum.uniq()
   end
 
+  def threshold(_, %{copies: %{reachable: false}}), do: nil
+
   def threshold(a, %{copies: %{multiplier: factor, cap: cap}} = b) when b.output.interceptions > 0 and factor > 0 do
     missed = a.output.attacks - (b.output.attacks - b.output.interceptions)
     required = missed / (b.output.interceptions * factor)
 
-    if required > cap do
-      "Even #{cap} copies per interception cannot cover the direct hits lost to setup in this example."
-    else
-      "Breaking even on hits alone takes an average of #{Context.number(required)} connected copies per interception."
+    cond do
+      required <= 0 ->
+        nil
+
+      cap == 1 and required > cap ->
+        "Only one copy per interception can hit this enemy. That cannot cover the direct hits lost to setup."
+
+      required > cap ->
+        "Even #{cap} copies per interception cannot cover the direct hits lost to setup in this example."
+
+      true ->
+        "Breaking even on hits alone takes an average of #{Context.number(required)} connected copies per interception."
     end
   end
 

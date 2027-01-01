@@ -108,7 +108,6 @@ defmodule Yap.Calculations.Mechanics.Recurring do
     "fragment_skill_detonation_time_+%" =>
       {:detonation_time, :increase, :fragment_skills, "Fragment Skills have # ~ Detonation Time"},
     "minion_resummon_speed_+%" => {:revival, :accelerate, :minion, "Minions Revive # faster"},
-    "parry_skill_effect_duration_+%" => {:duration, :increase, :parried, "# ~ Parried Debuff Duration"},
     "recover_%_maximum_life_on_kill" => {:maximum_life, :recover, :kill, "Recover # of maximum Life on Kill"},
     "reload_speed_+%" => {:reload_speed, :increase, :crossbow, "# ~ Crossbow Reload speed"},
     "remnant_pickup_range_+%" =>

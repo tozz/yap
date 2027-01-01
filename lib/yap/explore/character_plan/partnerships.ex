@@ -30,20 +30,20 @@ defmodule Yap.Explore.CharacterPlan.Partnerships do
   def anchors(%{draft: %{skills: [_ | _], mechanic: nil, synergy: nil} = d} = ctx) do
     pool = Style.index(ctx)
 
-    utility = fn key ->
-      case pool[key] do
-        %{style: nil, reason: reason, actions: actions} when reason in [:setup, :utility] ->
-          actions.gives == %{} and actions.uses == %{} and not actions.banner and not is_map_key(@needs, key)
-
-        _ ->
-          false
-      end
-    end
-
-    if Enum.all?(d.skills, utility), do: %{ctx | draft: %{d | skills: []}}, else: ctx
+    if Enum.all?(d.skills, &utility?(pool, &1)), do: %{ctx | draft: %{d | skills: []}}, else: ctx
   end
 
   def anchors(ctx), do: ctx
+
+  def utility?(pool, key) do
+    case pool[key] do
+      %{style: nil, reason: reason, actions: actions} when reason in [:setup, :utility] ->
+        actions.gives == %{} and actions.uses == %{} and not actions.banner and not is_map_key(@needs, key)
+
+      _ ->
+        false
+    end
+  end
 
   # A manually requested action can be a secondary skill on a different
   # direction. Reject an absent partner before routing, then require a
@@ -192,7 +192,7 @@ defmodule Yap.Explore.CharacterPlan.Partnerships do
     needed = Map.take(@needs, skills)
     pool = Map.take(Style.index(ctx), skills)
 
-    with :ok <- opener(pool) do
+    with :ok <- opener(pool, List.first(skills)) do
       case map_size(needed) > 0 && missing(needed, Pairings.join(pool)) do
         message when is_binary(message) -> {:error, {:blocked, message}}
         _ -> :ok
@@ -202,12 +202,25 @@ defmodule Yap.Explore.CharacterPlan.Partnerships do
 
   # A manually added conditional skill can remain as a secondary option,
   # with its prerequisite shown in the guide. It can't open on its own.
-  defp opener(pool) do
+  defp opener(%{"SkillGemEviscerate" => %{reason: :charges}}, "SkillGemEviscerate") do
+    {:error, {:blocked, "Gain a Frenzy Charge before using Eviscerate."}}
+  end
+
+  defp opener(pool, _) do
     reasons = Enum.map(pool, fn {_, skill} -> skill.reason end)
 
     cond do
       :lead in reasons ->
         :ok
+
+      :glory in reasons and Map.has_key?(pool, "SkillGemSandblast") ->
+        {:error, {:blocked, "Sandblast needs another attack to build Glory."}}
+
+      :glory in reasons and Map.has_key?(pool, "SkillGemShockAndAwe") ->
+        {:error, {:blocked, "Shock and Awe needs another skill that can Shock."}}
+
+      :charges in reasons and Map.has_key?(pool, "SkillGemEviscerate") ->
+        {:error, {:blocked, "Gain a Frenzy Charge before using Eviscerate."}}
 
       :snap in reasons ->
         {:error, {:blocked, "Snap needs a Frostbolt or an enemy with an elemental ailment."}}
@@ -520,7 +533,7 @@ defmodule Yap.Explore.CharacterPlan.Partnerships do
   # The socket preferences must serve the action on that row. A
   # detonator's damage supports never scale the explosion it sets off.
   def links(ctx, direction) do
-    pair = direction[:pair]
+    pair = direction[:copy][:receiver] || direction[:pair]
 
     excluded =
       case pair[:event] do
@@ -576,8 +589,12 @@ defmodule Yap.Explore.CharacterPlan.Partnerships do
 
   def verify(%{pair: pair} = dir, %{results: results}) do
     case Enum.find(results, &match?(%{facts: %{pair: ^pair, opportunity: true}}, &1)) do
-      %{lines: lines} -> {:ok, Enum.join(lines ++ EquipmentPlans.notes(dir), " ")}
-      nil -> {:error, :source}
+      %{lines: lines} ->
+        notes = if dir[:copy], do: [dir.switch], else: []
+        {:ok, Enum.join(lines ++ notes ++ EquipmentPlans.notes(dir), " ")}
+
+      nil ->
+        {:error, :source}
     end
   end
 

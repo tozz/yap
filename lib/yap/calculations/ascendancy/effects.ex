@@ -4,7 +4,7 @@ defmodule Yap.Calculations.Ascendancy.Effects do
   preference numbers order choices within one Ascendancy. They never
   enter damage, equipment checks or the player's passive weights.
   """
-  alias Yap.Calculations.{Chains, Grants, Passives, Progression, Requirements, Rules, SkillRole}
+  alias Yap.Calculations.{Chains, Grants, Interactions, Passives, Progression, Requirements, Rules, SkillRole}
   alias Yap.Calculations.Ascendancy.{Notables, Variants}
   alias Yap.Calculations.Interactions.Context
   alias Yap.Calculations.Mechanics.{Encounters, Facts, Knowledge, SkillHit}
@@ -22,10 +22,11 @@ defmodule Yap.Calculations.Ascendancy.Effects do
     input = %{input | ascendancy: asc}
     # Empty hands leave the intended weapon open. A selected item that
     # fails level or hand constraints must not create that exception.
-    open_hands = not Enum.any?(["main", "off"], &Map.has_key?(input.equipment.items, &1 <> input.weapon_set))
+    selected = Enum.any?(["main", "off"], &Map.has_key?(input.equipment.items, &1 <> input.weapon_set))
+    hands = if selected, do: :planned, else: :open
     input = put_in(input.equipment.items, Requirements.potential(input, totals))
     totals = with_items(input, totals)
-    use = uses(input, scenario, totals, fixed, open_hands, grants)
+    use = uses(input, scenario, totals, fixed, hands, grants)
 
     variants =
       Variants.propose(tree, request, input.gear, use, entries)
@@ -74,7 +75,7 @@ defmodule Yap.Calculations.Ascendancy.Effects do
     %{active: items, provisional: uncertain} = Requirements.assess(input, totals)
     input = put_in(input.equipment.items, Map.drop(items, uncertain))
     totals = with_items(input, totals)
-    use = uses(input, scenario, totals, input.passives, false, input.scaling)
+    use = uses(input, scenario, totals, input.passives, :equipped, input.scaling)
     reasons = Notables.reasons(input.ascendancy, use)
 
     for {key, entry} <- Enum.sort(input.passives),
@@ -265,11 +266,11 @@ defmodule Yap.Calculations.Ascendancy.Effects do
     end)
   end
 
-  defp uses(input, scenario, totals, fixed, open_hands, grants) do
+  defp uses(character, scenario, totals, fixed, hands, grants) do
     # Keep requirements on the same skill part. A projectile spell plus
     # a melee attack must never be treated as a projectile attack.
-    %{skills: skills, parts: parts, persistent: persistent} = SkillRole.planned(input, totals, open_hands)
-    input = %{input | skills: skills}
+    %{skills: skills, parts: parts, persistent: persistent} = SkillRole.planned(character, totals, hands == :open)
+    input = %{character | skills: skills}
 
     player = Enum.reject(parts, &("Minion" in &1 or "SummonsTotem" in &1))
     hits = SkillRole.player_hits(input, totals)
@@ -298,6 +299,13 @@ defmodule Yap.Calculations.Ascendancy.Effects do
         input.ascendancy == "Ranger1" and SkillRole.player_hits(input, totals, :additional_projectile) != [],
       close_projectile: Enum.any?(attacks, &("Melee" in &1 and "Projectile" in &1)),
       melee: has?(attacks, "Melee"),
+      sandblast:
+        "SkillGemSandblast" in ids and
+          not is_nil(
+            Yap.Calculations.Mechanics.Glory.sandblast(
+              input.scaling["Metadata/Items/Gems/SkillGemSandblast"]["effects"]
+            )
+          ),
       slam: has?(attacks, "Slam"),
       non_fissure_slam: Enum.any?(attacks, &("Slam" in &1 and "CreatesFissure" not in &1)),
       spell: has?(player, "Spell"),
@@ -318,6 +326,12 @@ defmodule Yap.Calculations.Ascendancy.Effects do
       persistent_buff: has?(persistent, "Buff"),
       totem: has?(parts, "SummonsTotem"),
       cooldown: has?(player, "Cooldown"),
+      detonation:
+        input.ascendancy == "Shadow2" and (has?(player, "CreatesGasCloud") or has?(player, "Grenade")) and
+          case hands do
+            :equipped -> Interactions.completes_detonation?(character, scenario)
+            _ -> Interactions.Pairings.planned_detonation?(%{input | passives: fixed}, totals)
+          end,
       warcry: has?(player, "Warcry"),
       shroud: "SkillGemShroud" in ids,
       repeatable: has?(player, "Multicastable") or has?(player, "Cascadable"),

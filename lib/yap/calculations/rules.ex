@@ -9,7 +9,7 @@ defmodule Yap.Calculations.Rules do
   alias Yap.Calculations.PassiveText
 
   import Yap.Calculations.Mechanics.Release, only: [checked: 1]
-  @version 17
+  @version 18
   # A converted stat cannot be counted towards its original goal. We
   # retain its source in the report without pricing the conversion.
   @poison_damage ~w(poison opening duration slowed_duration faster extra_poison double_poison poison_chance opening_chance final_poison_duration reapply)a
@@ -281,6 +281,7 @@ defmodule Yap.Calculations.Rules do
 
   def applies?(_, :spirit, %{no_item_spirit: 1}), do: false
   def applies?(_, :spirit, %{no_spirit: n}) when n > 0, do: false
+  def applies?(item, :offhand_engage, _), do: item.slot in ~w(off1 off2 off3)
   def applies?(item, _, totals), do: not transformed?(item.slot, totals)
 
   def item_factor(item, passives) do

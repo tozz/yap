@@ -7,10 +7,9 @@ defmodule Yap.Explore.CharacterPlan.Candidates do
   The shortlist compares evidence and trade-offs, never different skills'
   route scores. Only the same loadout and priorities can share a score.
   """
-  alias Yap.Calculations.Ascendancy.Notables
-  alias Yap.Calculations.Fight
-  alias Yap.Calculations.Mechanics.SkillHit
-  alias Yap.Calculations.SkillRole
+  alias Yap.Calculations.{Fight, Objective, Passives, SkillRole}
+  alias Yap.Calculations.Ascendancy.{Effects, Notables}
+  alias Yap.Calculations.Mechanics.{Pairings, SkillHit}
   alias Yap.Explore.Availability
   alias Yap.Explore.CharacterPlan.{Discovery, Draft, EquipmentPlans, Partnerships, Style}
 
@@ -33,6 +32,7 @@ defmodule Yap.Explore.CharacterPlan.Candidates do
   }
 
   def family(%{grant: %{key: key}}), do: {:grant, key}
+  def family(%{glory: %{disk: disk, storm: storm}}), do: disk || storm
   def family(%{mechanic: key}) when key in [:two, :three], do: :companions
   # Changing the host of the same single-socket interaction (for
   # example, casting a different curse) is a version, not a new build.
@@ -49,6 +49,8 @@ defmodule Yap.Explore.CharacterPlan.Candidates do
   end
 
   defp interaction(%{discovery: discovery}), do: discovery.effect
+  defp interaction(%{copy: copy}), do: copy.payoff
+  defp interaction(%{glory: cycle}), do: {:glory, cycle.disk, cycle.storm, cycle[:pin], cycle[:charge][:event]}
   defp interaction(%{pair: pair}), do: pair.event
   defp interaction(%{sequence: {topic, _}}), do: topic
   defp interaction(%{chain: chain}), do: chain
@@ -59,6 +61,10 @@ defmodule Yap.Explore.CharacterPlan.Candidates do
   defp evidence(dir) do
     cond do
       dir[:discovery] || dir[:chain] || dir[:armament] -> 4
+      dir[:glory] && (dir.glory[:pin] || dir.glory[:charge] || (dir.glory.disk && dir.glory.storm)) -> 4
+      dir[:glory] -> 3
+      dir[:copy] && interaction(dir) != :copied_projectile -> 4
+      dir[:copy] -> 3
       dir.mechanic || dir[:pair] || (dir[:sequence] && length(dir.skills) > 1) -> 3
       dir[:grant] || dir[:sequence] -> 2
       dir[:equipment_plan] || dir[:enabler] -> 1
@@ -97,6 +103,22 @@ defmodule Yap.Explore.CharacterPlan.Candidates do
 
   defp coverage(uses, rules) do
     Enum.count(rules, fn needs -> Enum.any?(needs, &(&1 in uses)) end)
+  end
+
+  # A Detonator alone cannot activate this bonus. Look for an actual
+  # producer and consumer, then recheck them after fitting the tree.
+  defp rewards_detonation?(%{draft: d, tree: tree, gear: gear}) do
+    Enum.any?(Notables.criteria(), fn
+      {branch, key, [:detonation], proof} when branch == d.ascendancy and d.ascendancy_points >= 2 ->
+        node = tree.nodes[key]
+
+        node["ascendancyId"] == branch and node["isNotable"] == true and
+          Objective.available?(tree, key, branch, branch) and
+          Effects.evidenced?(key, Passives.effect(key, node, gear), proof, %{}, %{}, gear)
+
+      _ ->
+        false
+    end)
   end
 
   defp triggers(ctx) do
@@ -265,11 +287,25 @@ defmodule Yap.Explore.CharacterPlan.Candidates do
        not uses_weapon}
 
     potential = affinity(dir, hints.sockets, hints.rules)
+    # A copied shot keeps the attack and its receiver together on the
+    # firing set. A direct handoff still needs proof across two sets.
+    pair = dir[:copy][:receiver] || if(is_nil(dir[:swap]), do: dir[:pair])
+    linked = hints.detonation and Pairings.detonation?(pair)
     mount = if "SkillGemRhoaMount" in dir.skills, do: hints.mount[List.first(dir.skills)]
+    # A conditional extra hit is a reason to compare bow options. In an
+    # open search it shouldn't displace a more relevant class mechanic
+    # just because the same field can intercept several different shots.
+    strength =
+      if is_nil(d.weapon) and not natural and matches == 0 and required == 0 and
+           (is_map_key(dir, :copy) or is_map_key(dir, :glory)) do
+        3
+      else
+        evidence(dir)
+      end
 
     rank =
-      {interest, evidence(dir) < 4, -(evidence(dir) + min(4, potential)), transfer(dir, dir[:armament]),
-       mount == :unavailable, not natural, -evidence(dir), is_map_key(dir, :swap), length(ids), order}
+      {interest, strength < 4, not linked, -(strength + min(4, potential)), transfer(dir, dir[:armament]),
+       mount == :unavailable, not natural, -strength, is_map_key(dir, :swap), length(ids), order}
 
     %{
       direction: dir,
@@ -278,7 +314,7 @@ defmodule Yap.Explore.CharacterPlan.Candidates do
       drop: drop,
       interest: interest,
       family: hints.family.(dir),
-      potential: potential >= 2 or evidence(dir) == 4,
+      potential: potential >= 2 or strength == 4,
       interaction: interaction(dir),
       items: ids
     }
@@ -323,6 +359,7 @@ defmodule Yap.Explore.CharacterPlan.Candidates do
       missing_required: missing_required,
       sockets: sockets,
       rules: rules,
+      detonation: rewards_detonation?(ctx),
       spells: spell_preferences(ctx),
       weapon_skills: weapon_skills,
       mount: mount
@@ -413,6 +450,10 @@ defmodule Yap.Explore.CharacterPlan.Candidates do
     # of a second delivery method for the same effect.
     interaction =
       case dir do
+        # A weapon grant changes the allowed damage and frees a socket.
+        # Both costs disappear when a field is treated as a cosmetic variant.
+        %{copy: copy} -> {interaction(dir), elem(copy.source, 0)}
+        %{glory: _} -> interaction(dir)
         %{pair: pair} -> pair.event
         %{discovery: discovery} -> discovery.effect
         _ -> dir.mechanic || dir[:sequence]
@@ -466,13 +507,23 @@ defmodule Yap.Explore.CharacterPlan.Candidates do
       end)
   end
 
+  # An unpinned route can pick the same Ascendancy benefit on its own.
+  # Keep the higher-ranked explanation only when both the fitted build
+  # and the actions it actually performed are identical.
+  defp fitted_version(%{direction: %{glory: cycle}, choice: choice}) do
+    plan = Map.drop(choice.plan, ~w(id name notes))
+    {Map.delete(cycle, :pin), plan, choice.equipment, choice.encounter.fight}
+  end
+
+  defp fitted_version(entry), do: entry.direction
+
   # With comparable player priorities, show different ways to use the
   # same skill before another item or passive variant. A live grenade
   # and an already formed cloud are different even with the same sockets.
   def retain(options) do
     options
-    |> Enum.uniq_by(& &1.direction)
     |> Enum.sort_by(& &1.rank)
+    |> Enum.uniq_by(&fitted_version/1)
     |> spread(&version/1)
     |> Enum.group_by(&approach/1)
     |> Enum.flat_map(fn {_single, entries} ->

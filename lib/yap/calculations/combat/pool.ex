@@ -36,8 +36,10 @@ defmodule Yap.Calculations.Combat.Pool do
       mana: mana,
       max_life: life,
       max_mana: mana,
-      life_rate: life_rate,
-      mana_rate: mana_rate,
+      # Channel recovery can offset a running cost, but there must
+      # be room for at least one spendable unit in the shared pool.
+      life_rate: if(life > 1, do: life_rate, else: 0),
+      mana_rate: if(mana > 0, do: mana_rate, else: 0),
       limited?: values.resources == "limited"
     }
   end

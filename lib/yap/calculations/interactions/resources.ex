@@ -6,6 +6,7 @@ defmodule Yap.Calculations.Interactions.Resources do
   """
 
   import Yap.Calculations.Interactions.Context
+  alias Yap.Calculations.Combat.Speed
   alias Yap.Calculations.Interactions.Timing
   alias Yap.Calculations.Mechanics.{Support, SupportStats, Uses, Values}
   alias Yap.Calculations.Progression
@@ -318,7 +319,7 @@ defmodule Yap.Calculations.Interactions.Resources do
       if maximum == 1 and (cost > 0 or rate > 0) do
         {:error, "A Life cost cannot be paid with one maximum Life."}
       else
-        {rounded(upfront), ongoing}
+        {rounded(upfront), channel_rate(ctx, row, kind, ongoing)}
       end
     else
       {:error, _} = error -> error
@@ -328,6 +329,19 @@ defmodule Yap.Calculations.Interactions.Resources do
   end
 
   defp manual_payment(_, _, _, _, _), do: nil
+
+  # Speed changes the exported per-minute rate independently of the
+  # observed channel duration. Never apply it to a fixed release cost.
+  defp channel_rate(ctx, row, :attack, %{mana: mana, life: life} = rate) when mana > 0 or life > 0 do
+    if Values.value(row.main, "attack_speed_modifiers_apply_to_over_time_cost") == 1 do
+      multiplier = Speed.factor(ctx, row)
+      Map.new(rate, fn {pool, cost} -> {pool, cost * multiplier} end)
+    else
+      rate
+    end
+  end
+
+  defp channel_rate(_, _, _, rate), do: rate
 
   # The character summary has no measured maximum Mana. Do not turn
   # a percentage into a zero payment or assume a fixed Mana pool.

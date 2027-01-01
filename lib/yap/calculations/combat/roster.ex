@@ -89,12 +89,7 @@ defmodule Yap.Calculations.Combat.Roster do
       not attack?(skill) ->
         nil
 
-      "CreatesSkeletonMinion" in types and Context.stat(ctx, :skeleton_buffs) == 1 ->
-        nil
-
-      id in @multiple and not companion and ~w(CreatesMinion MultipleReservation) -- types == [] and
-        Values.constant?(row.main, "is_resummoning_minion", 1) and
-          is_integer(row.main["per_level"][to_string(row.rank)]["reservations"]["spirit"]) ->
+      id in @multiple and is_integer(skeleton_cost(ctx, row)) ->
         actor(id, row.name, row, 1, false)
 
       id == :wolves and companion and allowed and "CreatesPackCompanion" in types ->
@@ -108,6 +103,29 @@ defmodule Yap.Calculations.Combat.Roster do
 
       true ->
         nil
+    end
+  end
+
+  # Caster Skeletons have no attack model. A usable socket can still
+  # establish a minimum reservation for a single living member.
+  def minimum_reservation(ctx, key) do
+    with %{} = row <- Enum.find(Context.ordered_skills(ctx), &(&1.key == key)),
+         :ok <- Validation.skill(ctx, row),
+         true <- Checks.socket?(ctx.gems[key], row.effects) do
+      skeleton_cost(ctx, row)
+    else
+      _ -> nil
+    end
+  end
+
+  defp skeleton_cost(ctx, row) do
+    types = row.main["active_skill"]["types"] || []
+    spirit = row.main["per_level"][to_string(row.rank)]["reservations"]["spirit"]
+
+    if ~w(Persistent CreatesMinion CreatesSkeletonMinion HasReservation MultipleReservation) -- types == [] and
+         "Companion" not in types and not Context.skeleton_buff?(ctx, row) and
+         Values.constant?(row.main, "is_resummoning_minion", 1) and is_integer(spirit) and spirit > 0 do
+      spirit
     end
   end
 
@@ -147,7 +165,7 @@ defmodule Yap.Calculations.Combat.Roster do
     ids = Enum.map(roster, & &1.id)
 
     shared = [
-      if(ctx.cost.base > 0 or ctx.cost.unknown != [],
+      if(Context.reserves_spirit?(ctx),
         do: Context.field(:spirit, "Available Spirit", min(spirit, 9999), 0..9999)
       ),
       if(:beast in ids,

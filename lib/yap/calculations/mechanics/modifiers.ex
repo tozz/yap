@@ -199,6 +199,7 @@ defmodule Yap.Calculations.Mechanics.Modifiers do
   def item_flag(:hammer_resistances), do: {:elemental_resistances, 10}
   def item_flag(:hammer_regeneration), do: {:mana_regen, 50}
   def item_flag(:slam_chance), do: {:slam_chance, 10}
+  def item_flag(:extra_parried_second), do: {:parried_duration_ms, 1000}
   def item_flag(flag), do: {flag, 1}
 
   def prevents(:no_projectile_attacks), do: [:projectile_attacks]
@@ -350,6 +351,7 @@ defmodule Yap.Calculations.Mechanics.Modifiers do
   def scope(:faster), do: {:poison_rate, :faster, :always}
   def scope(:necrotic_weapon), do: {:poison_type, :convert, :this_weapon}
   def scope(:poison_weapon), do: {:poison, :guarantee, :this_weapon}
+  def scope(:offhand_engage), do: {:offhand_engage, :permission, :off_hand}
   def scope(:all_hit_damage), do: {:poison_damage_sources, :allow_all, :hit}
   def scope(:evasion_to_armour), do: {:evasion, :convert, :always}
   def scope(:shield_to_mana), do: {:shield, :convert, :always}

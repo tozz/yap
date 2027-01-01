@@ -447,7 +447,10 @@ defmodule Yap.Explore.CharacterSearchTest do
     draft = %{d | ascendancy: "Duelist1", style: "ranged", weapon: "bow", skills: ["SkillGemLightningRod"]}
     {:ok, ctx} = Draft.load(scope, draft)
     ctx = Map.put(ctx, :inventory, Draft.preview_inventory(scope, draft))
-    assert {:ok, %{choices: [first | _]}} = CharacterPlan.plan(scope, draft)
+    assert {:ok, %{choices: choices}} = CharacterPlan.plan(scope, draft)
+    # Keep the Lightning Rod lead for these two improvement rounds. A
+    # Lightning Arrow build can now use a rod as its secondary action.
+    assert first = Enum.find(choices, &(hd(&1.direction.skills) == "SkillGemLightningRod"))
     assert option = first.plan["allocated"]["30726"]
     refute first.goal.pins["30726"]
     ws = Loadout.workspace(ctx, Map.put(first.plan, "allocated", %{}), first.equipment)

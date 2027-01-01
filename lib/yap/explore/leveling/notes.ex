@@ -38,6 +38,7 @@ defmodule Yap.Explore.Leveling.Notes do
       [
         "Around level #{point.level} · #{point.campaign} campaign points · #{point.asc} Ascendancy points.",
         play(ctx, kit, active),
+        handoff(Map.get(ctx, :placement, false), kit),
         SkillConditions.ritual(kit.snapshot),
         weapons(ctx, kit),
         switch(ctx, next),
@@ -51,6 +52,14 @@ defmodule Yap.Explore.Leveling.Notes do
     |> Enum.join("\n\n")
     |> String.slice(0, 1000)
   end
+
+  defp handoff(true, kit) do
+    if Enum.any?(kit.sets, &(&1.id == "2")) do
+      "Use Set II for damage. Place Blazing Vortex on Set I once you can equip its bow."
+    end
+  end
+
+  defp handoff(false, _), do: nil
 
   defp weapons(ctx, kit) do
     for grant <- ctx.grants, kit.snapshot["allocated"][grant.key] do

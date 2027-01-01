@@ -88,6 +88,8 @@ defmodule Yap.Calculations.Ascendancy.Notables do
         "Gain immunity to Corrupted Blood. With Life fixed at one, do not count on faster recovery."}}
     ],
     "Shadow2" => [
+      {"52001", 40, [:detonation], {"ascendancy_infiltrator_damage_+%_final_if_detonated_by_detonator", 20},
+       "Use a Detonator to trigger a gas cloud or grenade. The detonated skill deals 20% more damage."},
       {"27091", 32, ~w(shroud)a, {"enemies_you_blind_have_critical_strike_chance_+%", -30},
        "Shroud can Blind nearby enemies. Blinded enemies have reduced critical hit chance."},
       {"1226", 28, ~w(shroud)a, {"shade_takes_%_damage_before_you", 20},

@@ -96,7 +96,7 @@ defmodule Yap.Explore.CombatGoalTest do
     assert {:error, :combat_damage} = CombatGoal.prepare(ws, :current, "1")
   end
 
-  test "Flame of Hope respects the pack encounter, copy limit, range and opening", %{s: s, tree: t} do
+  test "the pack opening compares one enemy at a time even with seven Flame of Hope copies", %{s: s, tree: t} do
     skills = [%{"id" => "SkillGemIceShot", "set" => "1", "supports" => []}]
     bow = Map.put(measured_dagger(physical: {100, 100}, fire: {200, 200}), "item", "unique:470")
 
@@ -116,8 +116,13 @@ defmodule Yap.Explore.CombatGoalTest do
       |> save(s, inputs)
 
     assert {:ok, %{baseline: near}} = CombatGoal.prepare(ws, :current, "1")
-    assert near.kind in [:single, :vortex]
+    assert near.kind == :direct
     assert near.value == near.opening
+    assert {:ok, placed} = Explore.combat(s, ws, :current, "1", :equipped, inputs)
+    assert placed.left.output.opening == near.value
+    assert placed.right.output.interceptions > 0
+    assert placed.right.output.copies == placed.right.output.interceptions
+    assert placed.right.output.opening < near.value
     spare = Map.put(measured_dagger(physical: {100, 100}, fire: {205, 205}), "item", "unique:470")
     ws = spare(ws, s, "main1", spare)
     options = %{primary: :combat, refunds: 0, minimum_life: nil, equipment: :owned}
@@ -127,7 +132,7 @@ defmodule Yap.Explore.CombatGoalTest do
     ws = save(ws, s, Map.put(inputs, "distance", "7"))
     assert {:ok, %{baseline: far}} = CombatGoal.prepare(ws, :current, "1")
     assert far.kind == :direct
-    assert near.value > far.value
+    assert near.value == far.value
   end
 
   test "ordinary poison and Plaguefinger are tested on fitted weapons, with or without a resource constraint", %{s: s} do
@@ -1044,7 +1049,7 @@ defmodule Yap.Explore.CombatGoalTest do
     refute ws.goals.data["pins"]
   end
 
-  test "the Deadeye can win by shooting directly outside vortex range and reproduce this on both sides", %{
+  test "Deadeye routes reproduce the winning direct opening both inside and outside vortex range", %{
     s: s,
     tree: t
   } do
@@ -1076,8 +1081,10 @@ defmodule Yap.Explore.CombatGoalTest do
     assert {:ok, %{routes: [near | _]}} = Explore.routes(s, ws, :current, goal)
     assert {:ok, y} = Explore.combat(s, ws, :current, "1", near, %{})
     assert y.right.output.opening == Target.score(near)
-    assert y.right.output.interceptions > 0
-    assert y.right.output.opening > r.right.output.opening
+    assert y.left.output.opening == Target.result(near).before.value
+    assert Target.result(near).after.kind == :direct
+    assert y.right.output.interceptions == 0
+    assert y.right.output.opening == r.right.output.opening
   end
 
   defp milestone_assassin(s) do

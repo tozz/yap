@@ -21,7 +21,9 @@ defmodule Yap.Explore.CharacterPlan.Directions do
     Granted,
     Loadout,
     Partnerships,
+    Projectiles,
     Sequences,
+    Spenders,
     Style
   }
 
@@ -71,7 +73,9 @@ defmodule Yap.Explore.CharacterPlan.Directions do
       if fitted == [] do
         Enum.take(initial, 1)
       else
-        ctx |> Partnerships.possible(fitted) |> Enum.map(&Partnerships.place(ctx, &1))
+        ctx
+        |> Partnerships.possible(Projectiles.expand(ctx, fitted, &from_gem/3, &skill_weights/2))
+        |> Enum.map(&Partnerships.place(ctx, &1))
       end
     else
       pairs = Partnerships.suggestions(search, &skill_weights/2)
@@ -84,6 +88,8 @@ defmodule Yap.Explore.CharacterPlan.Directions do
 
       ctx
       |> Partnerships.possible(anchors, openers)
+      |> then(fn proposals -> Projectiles.expand(ctx, proposals, &from_gem/3, &skill_weights/2) end)
+      |> then(fn proposals -> Spenders.expand(search, proposals, &from_gem/3) end)
       |> Enum.map(&Partnerships.place(ctx, &1))
       |> then(&EquipmentPlans.expand(ctx, &1))
       |> then(&prioritize(ctx, &1))
@@ -650,7 +656,7 @@ defmodule Yap.Explore.CharacterPlan.Directions do
     weights =
       case SkillRole.classify(ctx.gems, ctx.draft.gem_revision, [id])[id] do
         role when role in [:setup, :utility] and is_map(gem) -> SkillRole.utility_weights(gem)
-        _ -> skill_weights(id, gem["tags"] || [])
+        _ -> skill_weights(id, primary_tags(gem))
       end
 
     weights =
@@ -683,6 +689,12 @@ defmodule Yap.Explore.CharacterPlan.Directions do
       _ -> false
     end
   end
+
+  defp primary_tags(%{"tags" => tags, "parts" => [%{"types" => types} | _]}) do
+    if Evidence.conditional_projectiles?(types), do: List.delete(tags, "Projectile"), else: tags
+  end
+
+  defp primary_tags(gem), do: gem["tags"] || []
 
   defp skill_weights(id, _) when id in ~w(SkillGemViperStrike SkillGemPoisonBurstArrow),
     do: %{poison: 10, physical_damage: 6, duration: 5, evasion_percent: 4}
@@ -738,12 +750,13 @@ defmodule Yap.Explore.CharacterPlan.Directions do
     branch = direction.branch
     base = d |> Draft.objective() |> Enablers.pin(direction) |> CompanionArms.pin(direction)
     travel = Objective.new(tree, d.class, %{}).travel
-    preferred = %{direction | weights: Style.weights(d, direction.weights, effects)}
+    inferred = Style.inferred_weights(ctx, direction, effects, direction.weights)
+    preferred = %{direction | weights: Style.weights(d, inferred, effects)}
     weights = preferred |> Sequences.priorities(effects) |> converted_priorities(ctx, preferred, effects)
     weights = Map.take(weights, Enum.map(Objective.available_priorities(branch), &elem(&1, 0)))
     goal = %{base | ascendancy: branch, weights: Map.merge(weights, d.weights), travel: travel}
 
-    goal = goal |> Discovery.pin(direction) |> Composition.pin(direction)
+    goal = goal |> Discovery.pin(direction) |> Spenders.pin(direction) |> Composition.pin(direction)
 
     with {:ok, goal, grants, squire} <- Granted.setup(ctx, goal, direction),
          :ok <- Discovery.check_grants(ctx, direction, core, grants, squire),
@@ -833,6 +846,7 @@ defmodule Yap.Explore.CharacterPlan.Directions do
   defp set_priorities(ctx, %{swap: swap, pair: pair} = direction, effects) do
     Map.new(swap, fn {set, weights} ->
       key = if set == "1", do: pair.source, else: pair.payoff
+      weights = if set == "2", do: Style.inferred_weights(ctx, direction, effects, weights), else: weights
       active = %{direction | skills: [key], weights: weights}
       inferred = active |> Sequences.priorities(effects) |> converted_priorities(ctx, active, effects)
       {set, Map.merge(inferred, ctx.draft.weights)}
@@ -1082,6 +1096,7 @@ defmodule Yap.Explore.CharacterPlan.Directions do
       required: Sequences.required(ctx, dir),
       prefer: preferred,
       limit: d.support_limit,
+      limits: dir[:composition][:limits],
       tier: 5,
       effects: ctx.effects,
       by_set: ctx[:by_set],

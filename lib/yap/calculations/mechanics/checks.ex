@@ -110,6 +110,7 @@ defmodule Yap.Calculations.Mechanics.Checks do
   @providers Map.merge(@passive_grants, @encounters)
              |> Map.new(fn {_, {_, origin, primary}} -> {origin, primary} end)
              |> Map.merge(@item_primaries)
+             |> Map.put("Metadata/Items/Gems/SkillGemAscendancySandOfTheSlums", "SandDiskPlayer")
   @origins Map.new(@providers, fn {origin, primary} -> {primary, origin} end)
 
   def passive_grants, do: @passive_grants
@@ -184,6 +185,22 @@ defmodule Yap.Calculations.Mechanics.Checks do
   }
   @primaries Map.new(@casts, fn id -> {"SkillGem" <> String.trim_trailing(id, "Player"), id} end)
              |> Map.merge(@encounter_skills)
+             |> Map.merge(%{
+               "SkillGemLightningRod" => "LightningRodPlayer",
+               "SkillGemTornadoShot" => "TornadoShotPlayer",
+               "SkillGemIceShot" => "IceShotPlayer",
+               "SkillGemSkeletalFrostMage" => "SummonSkeletalFrostMagesPlayer",
+               "SkillGemSkeletalStormMage" => "SummonSkeletalStormMagesPlayer",
+               "SkillGemSkeletalCleric" => "SummonSkeletalClericsPlayer",
+               "SkillGemSandblast" => "SandblastPlayer",
+               "SkillGemEngage" => "EngagePlayer",
+               "SkillGemEviscerate" => "EvisceratePlayer",
+               "SkillGemSandScour" => "ChannelledSandScourPlayer",
+               "SkillGemShockAndAwe" => "ShockAndAwePlayer",
+               "SkillGemSnipe" => "SnipePlayer",
+               "SkillGemDetonatingArrow" => "DetonatingArrowPlayer",
+               "SkillGemGasArrow" => "GasArrowPlayer"
+             })
              |> Map.merge(@summons)
   @keys Map.new(@primaries, fn {key, id} -> {id, key} end)
 

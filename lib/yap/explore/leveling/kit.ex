@@ -194,6 +194,7 @@ defmodule Yap.Explore.Leveling.Kit do
          partners = Partnerships.dependencies(combat, Enum.map(rows, & &1["id"]), %{}),
          false <- Keyword.has_key?(partners, :blocked),
          %{blocks: []} = gates <- SkillConditions.check(combat, rows),
+         true <- supplied?(rows, gates),
          true <- gates.combo == [] or not is_nil(gates.strike),
          true <- rows == [] or Enum.any?(rows, &is_nil(SkillConditions.condition(ctx.gems[&1["id"]]))),
          orbit = Enum.any?(rows, &(&1["id"] == Orbit.consumer())),
@@ -220,6 +221,13 @@ defmodule Yap.Explore.Leveling.Kit do
     else
       _ -> nil
     end
+  end
+
+  # A destination can rely on a unique for its charges. A milestone
+  # using an ordinary sword must still prove its own resource source.
+  defp supplied?(rows, gates) do
+    conditional = ~w(SkillGemSandblast SkillGemShockAndAwe SkillGemEviscerate)
+    Enum.all?(rows, &(&1["id"] not in conditional or &1["id"] in gates.supplied))
   end
 
   defp impale(true, combat), do: Orbit.supply(combat)

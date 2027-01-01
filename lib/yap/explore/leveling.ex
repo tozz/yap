@@ -6,15 +6,15 @@ defmodule Yap.Explore.Leveling do
   """
   alias Yap.{Calculations, Explore, Gear, Gems, Trees}
   alias Yap.Builds.{Allocation, Plan}
-  alias Yap.Calculations.{Chains, Grants, Objective}
-  alias Yap.Calculations.Mechanics.Sources
+  alias Yap.Calculations.{Chains, Equipment, Grants, Objective, SkillRole}
+  alias Yap.Calculations.Mechanics.{Projectiles, Sources}
   alias Yap.Calculations.Synergies.Links
   alias Yap.Explore.{Goals, Routing, SkillConditions, Trial}
   alias Yap.Explore.CharacterPlan.Draft
   alias Yap.Explore.Leveling.{Kit, Notes, Path}
 
   @derive {Inspect, only: [:at]}
-  defstruct [:source, :at, :target, :stages, :gem_revision, :gear_revision, :warnings]
+  defstruct [:source, :at, :target, :stages, :placement, :gem_revision, :gear_revision, :warnings]
 
   @empty %{"allocated" => %{}, "ascendancy" => nil}
   @fields ~w(allocated ascendancy sets skills gear)
@@ -73,6 +73,7 @@ defmodule Yap.Explore.Leveling do
         owned: %{},
         goal: goal,
         target: allowed,
+        placement: placement?(allowed, input, gems),
         dreamer: Chains.identify(input),
         grants: SkillConditions.weapon_grants(input),
         companions: companions
@@ -91,6 +92,7 @@ defmodule Yap.Explore.Leveling do
            at: at,
            target: original,
            stages: stages,
+           placement: ctx.placement,
            gem_revision: draft.gem_revision,
            gear_revision: ws.revision,
            warnings: Notes.warnings(ctx, original)
@@ -98,6 +100,27 @@ defmodule Yap.Explore.Leveling do
       end
     else
       _ -> {:error, :invalid}
+    end
+  end
+
+  # A saved build has no search direction. Recover the weapon-only
+  # placement from the guide targets and assignments without treating
+  # the proposed bow as owned or changing an authored first-set attack.
+  defp placement?(target, input, gems) do
+    with "unique:" <> _ = key <- target["gear"]["main1"]["item"],
+         {:ok, %{reviewed: true, grants: grants}} <- Equipment.describe(input.gear, key),
+         true <- Chains.provider(:vortex) in grants,
+         [_ | _] = rows <- target["skills"],
+         ^rows <- Links.active(rows, "2") do
+      keys = Enum.map(rows, & &1["id"])
+      roles = SkillRole.classify(gems, input.scaling_revision, keys)
+      bows = Projectiles.keys(Map.take(gems, keys))
+      setup = Links.active(rows, "1")
+
+      Enum.any?(rows -- setup, &(&1["id"] in bows)) and
+        Enum.all?(setup, &(roles[&1["id"]] in [:setup, :utility]))
+    else
+      _ -> false
     end
   end
 

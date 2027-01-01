@@ -6,7 +6,7 @@ The four comparisons come from the [Mobalytics featured builds](https://mobalyti
 
 ## Reproduce the comparison
 
-Run `mix test test/yap/explore/featured_builds_test.exs` with the bundled game data. This generates the four comparisons and two independent cases for Titan and Spirit Walker. For lower-level checks, run `mix test test/yap/calculations/mechanics*_test.exs test/yap/calculations/interactions_test.exs test/yap/explore/character_mechanics_test.exs`.
+Run `mix test test/yap/explore/featured_builds_test.exs` with the bundled game data. This generates the four comparisons and two independent cases for Titan and Spirit Walker. For lower-level checks, run `mix test test/yap/calculations/mechanics*_test.exs test/yap/calculations/*interactions_test.exs test/yap/explore/character_mechanics_test.exs`.
 
 The index tests check the runtime effects of all 27 Ascendancies against the full inventory on each export, including class and Ascendancy substitutions. They also compare discovery with combat for every selectable spell across 64 combinations of damage restrictions and conversions on each export. This checks consistency between the two systems. Some combinations cannot be equipped together, and agreement alone does not establish in-game damage.
 
@@ -101,6 +101,76 @@ For **Improve my build**, equip a measured quarterstaff, select Falling Thunder 
 
 ## Independent discovery benchmarks
 
+### Which uniques reach the first results?
+
+Run the [discovery benchmark](../bench/explore_discovery.exs) against a prepared test database. Omit the version to use the latest installed tree. This check is separate from the normal test suite and the server’s patch validation.
+
+```sh
+MIX_ENV=test mix compile
+MIX_ENV=test ERL_FLAGS="+S 4:4" mix run --no-compile --no-start bench/explore_discovery.exs 1.0.1 > /tmp/yap-discovery-1.0.1.json
+```
+
+The benchmark calls the internal generator with just class and Ascendancy. It creates a fresh character for packs and another for a lone boss. It keeps the default level and allowances, with no items, goals, skills, weapon preferences or pins. Each result must spend its Ascendancy budget, save, reopen with the same tree, skill rows and equipment targets and leave the stash empty. The SQL sandbox rolls everything back.
+
+Progress goes to standard error. The JSON includes the exact catalogue revisions, rule version, each shortlist and per-item counts. Match items between reports using a unique pair of game and visual IDs. Inventory numbers can move between exports.
+
+The 54 searches on the bundled 1.0.1 export returned six plans each. The first result for each family is primary. Further results in that family appear under **Compare versions**.
+
+| Level 90 result | Plans | With a unique | Distinct unique items |
+| --- | ---: | ---: | ---: |
+| Primary | 216 | 10 | 6 |
+| Alternative | 108 | 61 | 12 |
+| All | 324 | 71 | 14 |
+
+Each item counts once per plan, even when it appears in more than one slot. Four items appeared in both groups. A plan returned in both encounters counts twice. Only four results used multiple distinct uniques. Those four contained just two combinations, both on Spirit Walker. Each paired Sylvan’s Effigy with The Hammer of Faith. One added Treefingers.
+
+The 1.0.0c benchmark had the same item distribution. Caged Mammoth was newly eligible on 1.0.1 but did not reach these shortlists. The live planner also needs a play style and can keep searching in the background. A five-minute search, a specified weapon or a required interaction can surface other items.
+
+In a separate inspection before fitting, the initial [directions](../lib/yap/explore/character_plan/directions.ex) included 33 of the 36 uniques with a recommendation role. Wake of Destruction needs a Lightning preference. Snakebite and Yriel’s Fostering have roles in other comparisons. Some proposals are incompatible with the final skills or equipment. The goal is to find useful interactions and compare alternatives, so the benchmark has no minimum number of uniques per build.
+
+### Four bow interactions and Sandblast
+
+Run `mix test test/yap/explore/projectile_plan_test.exs test/yap/explore/glory_plan_test.exs` for generation, equipment changes and saved snapshots. The [projectile](../test/yap/calculations/effect_test.exs) and [Glory](../test/yap/calculations/glory_test.exs) tests cover the combat clock. The [bow](../test/yap/calculations/projectile_interactions_test.exs) and [sword](../test/yap/calculations/glory_interactions_test.exs) tests check how skill parts, equipment and passives interact. The five guides below describe interactions to look for **after** generation. No guide data goes into a search.
+
+With only class and Ascendancy specified, the six-choice searches across both exports and both encounters returned 96 plans. All 96 saved, reopened and spent eight Ascendancy points. Deadeye found all four bow interactions with Tornado Shot. Master at Arms found a sword opener for two Glory skills and unlocked Sand of the Dunes. Infiltrator found Gas Grenade with Explosive Grenade and Cluster Grenade with Explosive Shot. Both pairs used Expert Planning and Leave No Trace. Gemling Legionnaire included Lightning Arrow with a Herald against packs and needed a bow preference to surface Snipe.
+
+I then supplied just **Ranged + Bow** or **Melee + Sword** on 1.0.1. All 48 plans saved and reopened with eight Ascendancy points. All three bow classes found all four interactions. The Infiltrator search tried a cloud and Detonator early and put Gas Arrow with Detonating Arrow and Tornado Shot first. Both gas variants could use Leave No Trace. The four remaining Infiltrator options still lacked a verified major Ascendancy benefit. Which class scales these interactions best remains open.
+
+Of those two groups, 52 of 96 and 41 of 48 plans had a projectile, follow-up or Glory replay. After reopening, I equipped the proposed items in memory and selected the same action and optional opener. Both encounters reproduced the preview in all 186 comparisons, including the more conservative assumptions. The stash stayed empty.
+
+I let each level 90 search run for five minutes on four Erlang schedulers, starting with packs. All 58 shortlisted plans saved and reopened with eight Ascendancy points. **Compare versions** offered each bow interaction three ways on each of the three characters. Tornado Shot used a socket, Blazing Vortex used The Flame of Hope, and a third version switched to a second bow before attacking. All 12 swap versions produced a copied outcome against packs and a lone boss. Losing the vortex on swap removed those outcomes. Direct shots could still reach a rod or create a cloud.
+
+In the same run, a Master at Arms used Charged Slash and Sand of the Dunes. With five fresh normal enemies per attack, the first Sandblast started at 11.5 s. Against a single boss it started at 6.5 s. The boss supplied more Glory per eligible hit while the pack offered more contacts for Charged Bolts. This example assumes a hit every 500 ms when free to attack, a Shock each time and a Heavy Stun every fifth hit. Both replays spent 12.3 of 30 seconds waiting for resources. The intervals and triggered bolts are opportunities for damage.
+
+| Comparison | What to check in the generated alternative | What stays conditional |
+| --- | --- | --- |
+| [Gas Arrow Infiltrator](https://mobalytics.gg/poe-2/builds/gas-arrow-shadow) | A copied Gas Arrow can leave a cloud for a fully charged Detonating Arrow. | The replay pays for the Detonator. Ignited ground from Flamewalker does not establish an automatic explosion. |
+| [Lightning Arrow Deadeye](https://mobalytics.gg/poe-2/builds/lightning-arrow-farmer-fubgun) | Plant rods near the target and let beams reach the rods. Remove the contacts to lose the bursts. | Positioning and the number of rods reached are observations. |
+| [Snipe Gemling](https://mobalytics.gg/poe-2/builds/instant-snipe-machine-gun-ds-lily) | Fire through a field after channelling. Compare ordinary releases to confirmed Perfect Timing. | The replay does not infer a tap-to-release breakpoint from quality or weapon speed. |
+| [Ice Shot Deadeye](https://mobalytics.gg/poe-2/builds/flame-of-hope-deadeye) | Place Blazing Vortex, switch bows and send Ice Shot through the field. Count the shards released behind the target. | The field must survive the swap. Shards still need something to hit. |
+| [Sandblast Master at Arms](https://mobalytics.gg/poe-2/builds/sandblast-master-at-arms) | Charged Slash can fund Sandblast and Shock and Awe. Separately, an off-hand Greentusk can enable Engage and a Frenzy spender. | Shock, Heavy Stun and repeated contact need confirmation. These results do not prove a three-set buff snapshot. |
+
+Use [Combat check](explore-interactions.md#projectile-fields) to inspect those assumptions. These versions have timing and resource evidence. A paid shot, a possible trigger and a measured damage contribution answer different questions.
+
+#### What did the Ascendancy and ordinary passives contribute?
+
+Leave No Trace (52001) grants 20% more damage to a skill detonated by a Detonator. YAP checks for distinct compatible skills and a completed, paid detonation on the same set. The Infiltrator grenade combinations above completed three or four such actions in 30 seconds. This confirms a use for the notable under those assumptions. The timing check leaves the damage amount, the other stat on this node and the effect across a weapon swap unpriced.
+
+I took the level 90 sword result above and changed only two choices after generation. Formative Years granted either Sand of the Dunes or Blood of the Arena. A single ordinary point went to either Prolonged Assault (19442) or a reachable Accuracy node (43923). All four allocations passed build validation, spent the same 114 ordinary points and eight Ascendancy points, and met the same equipment requirements on both exports.
+
+I kept the same skills, links and equipment, opened with Elemental Weakness, and used 1,000 Mana with 20 Mana recovered per second. The attack and enemy assumptions are the ones above. These are counts over 30 seconds. Each pair shows packs first and a lone boss second.
+
+| Formative Years | Ordinary point | Sandblast intervals | Possible bolt triggers |
+| --- | --- | ---: | ---: |
+| Blood of the Arena | Accuracy | 104 / 104 | 51 / 17 |
+| Blood of the Arena | Prolonged Assault | 118 / 118 | 57 / 19 |
+| Sand of the Dunes | Accuracy | 123 / 156 | 51 / 17 |
+| Sand of the Dunes | Prolonged Assault | 123 / 156 | 57 / 19 |
+
+With Heavy Stuns disabled, the last two rows matched the first two. With regular Heavy Stuns, Sand of the Dunes already kept the disc active through the end of the example. Prolonged Assault still extended Shock and Awe. A score based on disc intervals alone would miss that benefit. Accuracy, the hit damage bonus on Prolonged Assault and the potential value of Life leech need separate checks.
+
+In the six Deadeye bow plans, switching the distance choice on Projectile Proximity Specialisation left the counts unchanged in both encounters. A test of that choice needs damage at known distances. More hits cannot stand in for harder hits.
+
 ### Aftershocks and Jagged Ground
 
 The fifth case starts with **Warrior → Titan**. It tests whether Explore can assemble three complementary roles when the Ascendancy improves an interaction that already works. The guide comparisons supply none of the skills, equipment or priorities. The [role checks](../lib/yap/calculations/mechanics/slams.ex) read the attack and its support separately. The [index](../lib/yap/calculations/mechanics/index.ex) finds a path from the player's Aftershock to a support that leaves ground to a totem that consumes it.
@@ -186,6 +256,8 @@ Run `mix test test/yap/explore/character_composition_test.exs` for the targeted 
 [Composition](../lib/yap/explore/character_plan/composition.ex) keeps the required actions and can add a compatible Ascendancy grant, a curse, a defensive reservation and a complementary buff. The grant must have a usable action on the right set. For example, an attack can supply Decay for Dreamer’s Wrath even when the attack has its own sequence. A Mirage needs a compatible payload. The planner tries a smaller set of optional skills if an addition breaks a requirement. Requested skills and mandatory links stay fixed.
 
 [Utility selection](../lib/yap/explore/character_plan/utility.ex) budgets up to 30 base Spirit before level 26 and 60 from then on for a setup with added reservations. These are planning allowances. An unknown reservation leaves no room for an automatic buff. The character still needs to unlock the skills and cover the actual costs. When the planner knows the weapon rolls, it checks damage after conversion on the chosen set. Plaguefinger can justify targeting elemental rolls on a future dagger. A purely physical dagger still needs a source of elemental damage before Elemental Armament can help.
+
+With Spirit on Auto, a required setup can exceed the allowance. For a blocked attack, rotation, follow-up, Glory or projectile sequence on one weapon set, the planner tests whether covering the shortfall would allow the actions. It leaves the original shortfall and stopped replay visible. An explicit limit stays fixed. The reservation check counts at least one living Skeleton per usable summon, including Frost Mages, Storm Mages and Clerics. Additional caster counts and damage still need checking. Umbral Well turns Skeletons into buffs, so they cannot supply a living ally, revival or sacrifice.
 
 On 1.0.1, a five-minute melee Monk run compared 383 proposals and retained 16 versions. Each used all eight Ascendancy points and linked five supports to its main attack. All 16 used Herald of the Dreamer, Archon of Chayula, Waking Dream and Lucid Dreaming. They each had four to six socketed skills. The link choices and equipment survived saving and reopening. The combat check still needs the actual attack rate, contact count and Decay assumptions to compare burst damage.
 
@@ -294,6 +366,8 @@ The planner loads the relevant providers for the selected class and branch. The 
 
 [Socket effects](../lib/yap/calculations/mechanics/socket_effects.ex) keep restrictions, triggers, timing, area and other observations on their own skill parts. [Item effects](../lib/yap/calculations/mechanics/item_effects.ex) distinguish possible rolls from measured values and check the exact item, granted part and trigger. Earthbound can trigger its own Spark from killing a Shocked enemy. A player casting Spark does not inherit that trigger. Ambiguous grants stay in the review queue. These observations cannot earn a score on their own.
 
+An implicit skill on a unique can be identified automatically when its matched base grants a single skill, the item has exactly one matching implicit line and its private skill parts cover the stated ranks. This connects 23 additional items to skills on 1.0.1. For example, The Sands of Time inherits Transience. Its separate Suspend in Time grant still needs evidence. An item can replace its base skill, so the base alone cannot establish the link. If a patch changes a provider, its grants need rechecking even on a wand or sceptre with no attack time. A different, unchanged provider can still supply the same skill.
+
 Each effect lists its [supported uses](../lib/yap/calculations/mechanics/uses.ex). A source has a use when at least one of its effects has that use. The columns overlap.
 
 | Use | Question answered | Example |
@@ -342,7 +416,7 @@ Rules give a meaning to each reviewed stat family. The server extracts matching 
 
 ## Reviewing an export
 
-Run `mix yap.mechanics.coverage --recommendations --json` for the decision on every active skill, Spirit skill, support and unique. The `recommendations` array lists the source, verified roles and any reason for withholding it. A role means the server can propose the source in some context. It still checks the player's constraints, prerequisites, equipment and actual interaction before offering a result. A unique with an unresolved base or unbound grant stays in the inventory until the mapping is verified. For the [equipment roles](../lib/yap/calculations/mechanics/equipment_roles.ex), the server checks every modifier and the base. A positive unmeasured roll never buys requirements.
+Run `mix yap.mechanics.coverage --recommendations --json` for the decision on each skill, support, unique, ordinary passive, Ascendancy node and class override. The `recommendations` array lists the source, verified roles and any reason for withholding it. A role means the server can propose the source in some context. It still checks the player's constraints, prerequisites, equipment and actual interaction before offering a result. A unique with an unresolved base or unbound grant stays in the inventory until the mapping is verified. For the [equipment roles](../lib/yap/calculations/mechanics/equipment_roles.ex), the server checks every modifier and the base. A positive unmeasured roll never buys requirements.
 
 The background refresh and `mix yap.trees.sync` review the installed game data independently of artwork downloads. The background refresh checks the initial inventory and changed revisions. An incomplete release stays pending until the tree, gem, private scaling and gear data are available. The server keeps the last complete revision for a same-patch comparison while it waits for missing public or private rows, the unique item supplement, or matching gem and gear data. A failed review is retried and other releases can still be checked.
 
@@ -352,14 +426,15 @@ mix yap.mechanics.coverage --version 1.0.0c
 mix yap.mechanics.coverage --json --details
 mix yap.mechanics.coverage --gaps
 mix yap.mechanics.coverage --queue
-mix yap.mechanics.coverage --json --details --queue
+mix yap.mechanics.coverage --item-stats --version 1.0.1
+mix yap.mechanics.coverage --json --details --queue --recommendations
 ```
 
 ### What runs automatically
 
 1. [Validation](../lib/yap/calculations/mechanics/validation.ex) checks the exact tree, gems, scaling, equipment and supplement. The server checks compatible 1.x exports against the bundled 1.0.1 reference, using 1.0.0c for its own patch family. The reference stays fixed even if the same unreviewed change appears in several releases. A new major version or a change to class base attributes or point limits requires a separate review.
 2. The readers run again on the incoming records. Unchanged evidence can keep its existing uses. [Numeric changes](../lib/yap/calculations/mechanics/fingerprint.ex) can qualify for recalculation only in narrow cases, such as a single signed passive amount that agrees with its wording or a positive rank cost in the same pool. Changes to a condition, trigger, recipient, unit, rank set or link need review. Additions and affected dependencies are held. Removed providers are listed separately.
-3. [Six interaction checks](../lib/yap/calculations/mechanics/checkpoints.ex) look for the surviving prerequisites against packs and a lone boss. They test graph connectivity. The separate character benchmark also fits gear and sockets, spends points, checks combat and reopens the saved results. It runs in the test suite, outside the sync job.
+3. [Thirteen interaction checks](../lib/yap/calculations/mechanics/checkpoints.ex) look for the surviving prerequisites against packs and a lone boss. Each copied outcome needs both a surviving skill path and a surviving item path. The sword checks cover the two Glory pools with the optional Ascendancy disc, plus separate Frenzy consumers. These checks test graph connectivity. The separate character benchmark also fits gear and sockets, spends points, checks combat and reopens the saved results. It runs in the test suite, outside the sync job.
 4. The server keeps a [decision for each set of revisions](../lib/yap/calculations/mechanics/release.ex) and rules version. A partial release can use unaffected rules. Held data remains visible in raw exports for editing and inspection. On a cold start an older complete set of revisions can be checked again on demand.
 5. When gems and gear arrive separately, a fresh draft uses the latest complete compatible pair. Existing builds keep their selected revisions. When a build combines two reviewed revisions within one patch, YAP rechecks grants against its actual sockets and keeps restrictions from the equipment review. Excluded measurements remain in the stash. A staggered gear refresh can still use unchanged equipment with the bundled tree. A socketless comparison across revisions requires identical private grant rows.
 6. Point costs, extra points, radius connections, weapon set access and both sides of branch unlocks are checked against the reference. A changed rule can invalidate a route even if the socket has no visible stat. Recheck the affected path before accepting a new rule.
@@ -370,7 +445,11 @@ The standalone report compares the requested tree and its latest compatible cata
 
 Use `--gaps` to see the 20 most common repeated stat IDs on unmapped nodes and primary supports. Each group counts distinct sources in one category. Add `--json` for the whole list and example keys. These IDs help prioritize the next review. A repeated ID still needs a verified meaning before use.
 
-Use `--queue` for repeated outstanding inputs across both unmapped and partially covered sources. The JSON adds individual entries under `queue` and repeated stat IDs under `families`. The [inventory](../lib/yap/calculations/mechanics/inventory.ex) counts a stat once per set across ranks, plus skill parts, passive inputs, item lines and dagger implicits. Missing or held sources keep a review entry even when their data is absent. A traced input means a reader could identify that input. It says nothing about whether a particular build benefits from it.
+Use `--queue` to include partially covered sources. The JSON lists outstanding inputs under `queue`. Under `families` it groups repeated stat IDs by source kind and unresolved item lines by equipment class and wording. Roll amounts can differ. The report counts distinct sources in each group and shows how many can already influence planning. On 1.0.1 there are 158 repeated patterns for unique item modifiers. A repeated pattern is a candidate for a reader. Its effects still need verification.
+
+Use `--recommendations` to see roles or a first blocking reason for each skill, support, unique, passive, Ascendancy node and class override. A role can coexist with unresolved inputs. For example, the planner can use the Physical Damage bonus on Vastiri Storm (40904) but the two modifiers to Sand Disk area and travel remain unpriced. Inspect `inputs.<kind>.recommended_pending` to find how many sources of each kind are in that position.
+
+The [inventory](../lib/yap/calculations/mechanics/inventory.ex) counts a stat once per set across ranks, plus skill parts, passive inputs, item lines and dagger implicits. Missing or held sources keep a review entry even when their data is absent. A traced input means a reader could identify that input. It says nothing about whether a particular build benefits from it.
 
 | Status | Meaning |
 | --- | --- |
@@ -388,26 +467,88 @@ A moved unique retains its identity through its game and visual identifiers. Mis
 
 ## Coverage on 1.0.1
 
-The comparison with 1.0.0c found 33 added sources, 147 changes and one removal. The readers reported no drift on the bundled data. Four sources lost an effect. Potent Incantation (19125) traded a Cast Speed penalty for conditional Mana Cost Efficiency. Two trap nodes (33964 and 64295) changed from Cooldown Recovery to reduced detonation time. Concussive Trap replaced a fire effect. These losses appear even when the source still has other uses.
+The comparison with 1.0.0c found 33 added sources, 149 changes and one removal. The readers reported no drift on the bundled data. Four sources lost an effect. Potent Incantation (19125) traded a Cast Speed penalty for conditional Mana Cost Efficiency. Two trap nodes (33964 and 64295) changed from Cooldown Recovery to reduced detonation time. Concussive Trap replaced a fire effect. These losses appear even when the source still has other uses.
 
 | Source | Recognize | Calculate | Recommend | Combat | Unmapped | Missing | Total |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| Active and Spirit skills | 283 | 32 | 194 | 162 | 8 | 0 | 291 |
-| Support gems | 290 | 80 | 118 | 82 | 288 | 0 | 578 |
-| Ascendancy nodes | 405 | 211 | 332 | 57 | 76 | 0 | 481 |
-| Passive nodes | 3,242 | 2,316 | 2,098 | 381 | 1,195 | 0 | 4,437 |
+| Active and Spirit skills | 284 | 50 | 197 | 165 | 7 | 0 | 291 |
+| Support gems | 293 | 87 | 118 | 89 | 285 | 0 | 578 |
+| Ascendancy nodes | 409 | 217 | 333 | 63 | 72 | 0 | 481 |
+| Passive nodes | 3,261 | 2,355 | 2,098 | 423 | 1,176 | 0 | 4,437 |
 | Class overrides | 185 | 178 | 182 | 2 | 51 | 0 | 236 |
-| Unique items | 345 | 47 | 34 | 10 | 116 | 57 | 518 |
+| Unique items | 350 | 48 | 36 | 11 | 111 | 57 | 518 |
 | Dagger bases | 2 | 2 | 0 | 2 | 24 | 0 | 26 |
-| Internal grants | 77 | 15 | 0 | 15 | 548 | 0 | 625 |
-| **All sources** | **4,829** | **2,881** | **2,958** | **711** | **2,306** | **57** | **7,192** |
+| Internal grants | 98 | 16 | 0 | 16 | 527 | 0 | 625 |
+| **All sources** | **4,882** | **2,953** | **2,964** | **771** | **2,253** | **57** | **7,192** |
 
-The input review traces 9,258 of 26,305 inputs and still finds outstanding work on 1,620 sources with at least one identified effect. Of the 194 skills with at least one recommendation role, 159 can lead a build independently. On this export, 282 uniques need more modifier checks, 122 have unbound grants, 22 have ambiguous grants and one lacks a planning rule. Another 57 have unresolved bases.
+The input review traces 9,555 of 26,305 inputs. Of 1,643 partially covered sources, 770 can influence a recommendation. These include 262 ordinary passives, 36 Ascendancy nodes and 35 unique items. Some outstanding inputs affect display only. Others can change the outcome of a fight.
+
+Of the 197 skills with at least one recommendation role, 159 can lead a build independently. The first obstacle for 297 uniques is an unverified modifier. Another 107 have unbound grants, 19 have ambiguous grants and two lack a planning rule. Another 57 have unresolved bases.
+
+The [general equipment reader](../lib/yap/calculations/mechanics/equipment_roles.ex) accounts for 21 of the 36 uniques that can influence recommendations. It skips bases with implicit modifiers, removes familiar stat lines and looks for an exact match for the remaining combination. Of the 425 excluded items with known bases, 197 have implicits. In a separate check on both exports I looked for the reader’s 21 patterns anywhere on each of the 425 items, even allowing extra lines and other item classes. **Zero** additional items matched. Relaxing those checks alone would leave the same gap. The planner needs to learn what the other effects do and when to look for them.
+
+The distinction also matters on the tree. Among sources flagged for a missing planning rule, 192 of 950 ordinary passives and seven of 42 Ascendancy nodes already have a use in combat calculations. The planner can measure an effect on an allocated path and still lack a way to seek it out.
+
+At level 90 on 1.0.1, 61 uniques passed the basic [slot and requirement checks](../lib/yap/explore/character_plan/loadout.ex) for a requested item. The 36 with recommendation roles are a subset of those 61. The actual character still needs to meet the requirements, equip compatible weapons and use the proposed effect. Ten of the 36 have a rule that can participate in a combat check. Nightscale has a combat check for Siren’s Scales with Queen’s Procession but no recommendation role.
 
 The previous selector counted 163 supports as recommendable on this same export. The current count of 118 reflects stricter effect checks and the groups that won the catalogue trials. It counts distinct gems across the export. A single skill can use more supports even when this count falls. The manual Skills editor still accepts legal links outside the automatic suggestions.
 
-The number of unmapped passive sockets dropped from 1,788 to 1,195. [Extraction](../lib/yap/calculations/mechanics/extraction.ex) separates the bonuses on each socket. [Recurring](../lib/yap/calculations/mechanics/recurring.ex) checks the signed amount against the displayed line as well as the structured stat ID. These observations carry no automatic score.
+[Extraction](../lib/yap/calculations/mechanics/extraction.ex) separates the bonuses on each socket. [Recurring](../lib/yap/calculations/mechanics/recurring.ex) checks the signed amount against the displayed line as well as the structured stat ID. These observations carry no automatic score.
 
 The 57 missing unique items have no verified base match in this export. The importer found multiple possible matches for 39 and no match for 18. The planner leaves them unresolved.
 
 Each row counts a source once, even if it supplies several effects. For example, an indexed support may still have an unmodeled modifier. A source outside the index may still have a working tooltip or a numerical contribution in another calculation.
+
+### Which unique effects can we investigate together?
+
+Run `mix yap.mechanics.coverage --item-stats --version 1.0.1` for the summary. Add `--json` for matching modifier IDs, signed roll bounds, line positions and shared stat IDs. This optional server-side audit downloads [RePoE](https://repoe-fork.github.io/poe2/)'s `data/mods.json` for the selected export and its comparison export, if available. Each request uses the revision pinned by its installed gear catalogue and verifies the file identity. The normal coverage report and patch checks stay offline.
+
+The [audit](../lib/yap/calculations/mechanics/item_stats.ex) starts with matched uniques that have no recommendation role. It compares unresolved modifier lines with complete descriptions, preserving roll ranges, signs, conditions and consecutive lines. An implicit modifier must belong to the actual base. For example, Windripper’s base lists the two lines of its built-in modifier in the opposite order. The audit leaves both unresolved even though a ring modifier has identical wording on one line.
+
+| Export | Lines checked | One modifier ID | Several IDs with identical stats and ranges | Conflicting matches | No match |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| 1.0.0c | 1,723 | 1,144 | 431 | 40 | 108 |
+| 1.0.1 | 1,724 | 1,145 | 431 | 40 | 108 |
+
+On 1.0.1, 421 of the 425 excluded uniques with known bases have at least one line with a single candidate stat group. On 307 items, every outstanding modifier line has such a candidate. Of those, 92 still have unresolved skill grants. That leaves 215 items to investigate first. A multi-line modifier contributes one entry per unresolved line. Each entry keeps the whole span. Grants and missing bases have separate reviews. An exact match does not establish that the game assigned this modifier to the item.
+
+The `item_stats.shared` list counts each source once per shared identifier. Of the 421 uniques with at least one candidate, 265 share 216 identifiers with ordinary passives, Ascendancy nodes, skills or supports. For example, `maximum_life_+%` appears on seven candidate items, twelve passives and eight Ascendancy nodes. The same check found 214 identifiers on 263 uniques in 1.0.0c. Check the recipient, units, stacking, activation conditions and penalties before reusing a rule. The audit never adds an effect, changes a score or approves a recommendation.
+
+The two useful ways to order this work overlap.
+
+- **Reach across items.** For the 215 items, `item_stats.recurring` lists the 66 of 540 candidate stat IDs that occur on more than one item. They reach 182 items on both exports. Only 16 have recurring IDs for **every** outstanding modifier, listed in `item_stats.recurring_review`. The other 199 need at least one ID unique to that item in this group. For example, 17 items have a local Armour and Evasion increase, 17 a local Energy Shield increase and 13 a local attack speed modifier. Eleven raise attack speed. Brynhand’s Mark and Hoghunt reduce it. A weapon's displayed damage or speed may already include local modifiers. Check for double counting before using this evidence in a fight.
+- **Reuse across sources.** In the wider set of 421 items on 1.0.1, 98 share 52 IDs with [character totals](../lib/yap/calculations/mechanics/modifiers.ex). Another 18 IDs have [encounter rules](../lib/yap/calculations/mechanics/combat_stats.ex) only. Together these cover 70 IDs on 123 items, up from 69 IDs on 122 items in 1.0.0c. Only three items have mappings for every outstanding modifier with no unresolved grant. Their keys appear in `item_stats.passive_review` on both exports. They are Widowhail, Ming’s Heart and Whisper of the Brotherhood. This checks outstanding lines only. Other effects already recognized on the same item may still need a calculation.
+
+The audit lists keys for character totals under `shared[].passive_keys`. The `combat_mapping` field identifies the recipient, operation and condition of an encounter rule. Some IDs have both. These describe the passive stat in isolation. The source can impose further requirements such as the active weapon set. For example, Ancestral Arbalest has a candidate match for Ancestral Bond. The existing [totem check](../lib/yap/calculations/interactions/ground.ex) flags a Spirit reservation. The crossbow also changes reservation efficiency and how many Ballista Totems a single action can place. A correct simulation has to account for all three effects.
+
+### Which modifier matches changed between patches?
+
+The optional `item_stats.comparison` pairs items by game and visual identity. A reused inventory number cannot match a different variant. Duplicate identities and items only present in one review count as unpaired. The JSON shows both versions of changed lines and whether the source itself changed.
+
+Across 423 paired items, 13 source fingerprints changed and four items had different line matches. Two appeared in both groups. Of the 215 with complete candidate matches and no grant gaps, 211 had the same fingerprint and line matches on both exports. These are potential savings in manual review. Their dependencies and interactions still need checking on every patch.
+
+- Alpha’s Howl still reads “Packleader”. In the matching modifier, `can_have_unlimited_pack_companions` gave way to a display placeholder. Relying on visible wording alone would miss this change. Check the grant and the actual companion limit separately.
+- Hateforge had an additional possible modifier ID with the same stats. An extra match alone establishes no change in gameplay.
+- Cradle of Blood gained a second line about frequency of use. Winter’s Bite added a per-enemy restriction. Their underlying stat IDs stayed the same.
+
+Among the uniques already eligible for recommendations on both exports, Gloomform and The Flame of Hope also changed fingerprints. The items and bases stayed the same. Their granted skills changed. Shadow Illusion had a different list of secondary stats and Blazing Vortex had a new description. Recheck the relevant action before deciding whether a change affects the calculation.
+
+## Proposed next step for discovery
+
+The [gear importer](../lib/yap/gear/importer.ex) already downloads the modifier table. The current [join](../lib/yap/gear/modifiers.ex) retains the definitions needed by the supported gear pools and bases. Store the candidate groups separately on the server while importing that table, keyed by the exact item, modifier and rule revisions. Rerun the same matching and review checks on each patch, including same-patch replacements. Keep the previous evidence with its own build revision. A changed condition or grant should hold the affected interactions until rechecked. The optional audit above measures what this would cover today.
+
+Use Widowhail as a first test of reusing an effect. The bow's candidate modifier and six passive nodes, including Wrapped Quiver and Master Fletching, share `quiver_mod_effect_+%`. In an isolated test with a quiver granting 20 Dexterity, the current calculation gave 20 with Widowhail equipped and 24 after adding Wrapped Quiver. Supplying a hypothetical 200% increase directly to the [existing quiver calculation](../lib/yap/calculations/rules.ex) gave 60 and 64 respectively. This tests the arithmetic. YAP still needs to read and verify the bow's modifier and roll.
+
+Check that the increase applies once to the equipped quiver alongside any passive increase. Remove the quiver, switch to another set and exclude the bow in separate checks. Then compare a legal alternative bow with the same quiver. A stronger quiver can come at the cost of a weaker weapon. Use Ming’s Heart to test simultaneous benefits and penalties, including reduced Life and defences.
+
+Search can investigate a possible combination before it knows the net outcome. Keep those leads separate from player recommendations. Promote a result when the fitted build can use the effect and the comparison accounts for the costs and material drawbacks. For a play style enabled by an item, report the new action and what it requires even when its damage is unknown. A connection alone cannot establish that the build is stronger.
+
+The three bow Ascendancies received the same 284 proposals in the same order before ranking and fitting on each export. A checked Ascendancy effect can change which ones get tried first, as Leave No Trace did. It cannot surface an interaction missing from those proposals.
+
+I also ran [chain discovery](../lib/yap/explore/character_plan/discovery.ex) with only class and Ascendancy specified for all 27 Ascendancies on 1.0.1. For both packs and a lone boss, 12 had an Ascendancy node in a chain before final eligibility checks. Only five received a suggestion from this part of the planner. The chains collectively touched nine uniques, four ordinary passives and 19 Ascendancy nodes. Other parts of planning can use more. Spending eight points checks legality. To measure how much a choice matters, compare what the character can do with and without its effects.
+
+1. **Start from the chosen Ascendancy and the reachable passive tree.** Include ordinary notables, keystones, class overrides, choices and costs to reach them. Look for an action the character could gain, change or lose. For example, an effect that rewards spending charges should prompt a search for a compatible producer and spender. A penalty can rule out a combination even if its bonus looks attractive.
+2. **Follow effects in both directions.** Join the producer, consumer and payoff across skills, supports, passives and equipment. Track who acts, which target is affected, the active weapon set, the timing and which resources are shared. Keep alternatives that do the same thing through different sources. An unavailable unique may have a substitute.
+3. **Prove the contribution.** Fit a legal character and run the same encounters while disabling one effect at a time. Then compare a legal alternative spending the same points elsewhere. Record what stops working, how much the result changes, and what the alternative costs. Count kills only when enemies can die. A change in the number of possible triggers establishes no damage gain by itself.
+4. **Review rules by family on each patch.** Start with outstanding inputs that could change an existing recommendation. Companion presence is one example. Ten ordinary passives have an unresolved defence bonus under this condition and nine of those are already eligible for other reasons. Test both a present and an absent companion. Check actor, distance, uptime and the precise stats before using that bonus. A wording classifier could propose a rule and examples for review. Only checked server rules should price the effect.
+5. **Keep the benchmarks independent.** For each patch record which interactions appear with only class and Ascendancy, then with a play style and weapon. Retain the comparisons above and add unseen combinations discovered from the export. For each new interaction remove a prerequisite, save and reopen the fitted result, and replay both encounters. Keep the guide authors’ selections out of candidate generation.

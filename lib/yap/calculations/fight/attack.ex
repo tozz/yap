@@ -93,8 +93,13 @@ defmodule Yap.Calculations.Fight.Attack do
             "Try Dreamer’s Wrath after #{options.cycle} attacks. Its cast takes #{attack.proof.cast_ms} ms. "
 
         :vortex ->
+          hits =
+            if damage.vortex.copies == 0,
+              do: "No copies reach the target",
+              else: "Assume one copy hits per interception"
+
           "Place rank #{options.vortex} Blazing Vortex before shooting. " <>
-            "Assume one copy hits per interception at #{options.distance} m. Check your bow’s rank in Combat. "
+            "#{hits} at #{options.distance} m. Check your bow’s rank in Combat. "
 
         _ ->
           ""

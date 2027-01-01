@@ -324,15 +324,21 @@ defmodule Yap.Calculations.Synergies.Triggers do
 
   defp projected?(ctx), do: ctx.skills["SkillGemIceNova"].stats["nova_skills_cast_at_target_location"] == 1
 
-  defp payoff(variant, %{stats: %{"support_advancing_assault_projectile_damage_+%_final" => -100}} = skill)
-       when variant in [:power, :ready],
-       do: [{:blocked, "Pursuit removes the projectile damage this use of #{skill.name} needs."}]
+  def melee?(stats), do: stats["support_retreating_assault_melee_damage_+%_final"] != -100
+  def projectile?(stats), do: stats["support_advancing_assault_projectile_damage_+%_final"] != -100
 
-  defp payoff(variant, %{stats: %{"support_retreating_assault_melee_damage_+%_final" => -100}} = skill)
-       when variant in [:slam, :slash],
-       do: [{:blocked, "Retreat removes the melee damage this use of #{skill.name} needs."}]
+  defp payoff(variant, skill) do
+    cond do
+      variant in [:power, :ready] and not projectile?(skill.stats) ->
+        [{:blocked, "Pursuit removes the projectile damage this use of #{skill.name} needs."}]
 
-  defp payoff(_, _), do: []
+      variant in [:slam, :slash] and not melee?(skill.stats) ->
+        [{:blocked, "Retreat removes the melee damage this use of #{skill.name} needs."}]
+
+      true ->
+        []
+    end
+  end
 
   # A burst, strike or nova can still hit after conversion. The source
   # of an ailment must separately supply the type that inflicts it.

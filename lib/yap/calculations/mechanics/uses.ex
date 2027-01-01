@@ -53,12 +53,17 @@ defmodule Yap.Calculations.Mechanics.Uses do
     ally_attack companion_strength sprint_self_hit companion_weapon_damage oversized_weapons ignore_main_strength main_hand_damage
     predators_mark mark_activation active_volcano extra_eruption jagged_ground self_slam aftershock_chance additional_slam_aftershock
     travelling_frostbolt remote_nova chaos_debuff totem_projectile
-    lightning_rod rod_burst whirlwind empowered_twister poison_hit ordinary_poison_stacks
+    attack_glory melee_shock attached_disk charged_bolts stun_disk engage_parry frenzy_charges frenzy_strikes frenzy_disks
+    interception copied_projectile copied_cone timed_copy lightning_rod rod_burst copied_beam copied_cloud cloud_blast
+    whirlwind empowered_twister poison_hit ordinary_poison_stacks
     necrotic_conversion necrotic_spread stronger_poison all_damage_poison single_poison
     two_companions unique_beast companion aggressive_minion defensive_minion spread)a ++ Map.keys(@endpoints)
 
   @encounter ~w(anchor_drop conditional_jagged_ground small_passive_bonus blood_reservoir self_cast_curse sanguimancy life_pickup curse_zone witchtoad doom_blast faster_curse
     persistent_curse instant_curse darkness_gain attack_from_stealth eclipse darkness_on_stealth glory_on_kill
+    attack_glory melee_shock attached_disk charged_bolts stun_disk engage_parry frenzy_charges frenzy_strikes frenzy_disks
+    redirect_charges share_charges
+    interception copied_projectile copied_cone timed_copy lightning_rod rod_burst copied_beam copied_cloud cloud_blast
     extra_knives ally_attack linked_fire companion_strength sprint_self_hit illusion
     physical_reduction mana_pickup mana_defence poison_hit ordinary_poison_stacks stronger_poison
     all_damage_poison single_poison aftershock ground_eruption additional_slam_aftershock)a

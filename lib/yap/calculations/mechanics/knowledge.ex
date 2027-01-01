@@ -10,6 +10,9 @@ defmodule Yap.Calculations.Mechanics.Knowledge do
     Checks,
     Conversion,
     Facts,
+    Frenzy,
+    Glory,
+    Projectiles,
     Parameters,
     Passive,
     Release,
@@ -131,8 +134,24 @@ defmodule Yap.Calculations.Mechanics.Knowledge do
           fact.source not in changed,
           do: fact
 
+    shots =
+      for key <- Projectiles.keys(gems),
+          approved and {:skill, key} not in changed,
+          gem = gems[key],
+          shot <- Projectiles.outcomes(key, gem, scaling),
+          do: shot
+
+    builders =
+      for key <- Glory.keys(gems),
+          approved and {:skill, key} not in changed,
+          gem = gems[key],
+          data = scaling[gem["id"]],
+          action <- [Glory.builder(key, gem, data), Frenzy.action(key, gem, data)],
+          action != nil,
+          do: action
+
     interactions = for {id, %Facts{} = f} <- records, approved, id not in changed, do: f
-    graph = Enum.flat_map(casts ++ interactions ++ slams, &describe(&1, scaling, patch))
+    graph = Enum.flat_map(casts ++ interactions ++ slams ++ shots ++ builders, &describe(&1, scaling, patch))
 
     # Checking payment for an unassisted cast is a different claim
     # from simulating that spell's damage.

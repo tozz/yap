@@ -5,7 +5,7 @@ defmodule Yap.Calculations.Mechanics.Coverage do
   Incomplete releases remain pending. A review failure cannot roll back
   an import, hide an older snapshot, or prevent an artwork retry.
   """
-  alias Yap.Calculations.Mechanics.{Catalogue, Fingerprint, Inventory, Knowledge, Uses}
+  alias Yap.Calculations.Mechanics.{Catalogue, Fingerprint, Inventory, ItemStats, Knowledge, Uses}
   alias Yap.Calculations.Rules
   require Logger
 
@@ -102,7 +102,13 @@ defmodule Yap.Calculations.Mechanics.Coverage do
   def review(pin, previous, opts \\ []) do
     current = Catalogue.load(pin)
     prior = if previous && current.pending == [], do: baseline(pin, previous)
-    compare(current, prior, opts)
+    report = compare(current, prior, opts)
+
+    if opts[:item_stats] && current.pending == [] do
+      Map.put(report, :item_stats, ItemStats.review!(current, prior))
+    else
+      report
+    end
   end
 
   # Each release is reviewed independently. A broken predecessor still
@@ -205,7 +211,7 @@ defmodule Yap.Calculations.Mechanics.Coverage do
         # Weapon bases outside the dagger catalogue have no inventory row.
         weapons =
           for %{kind: :weapon, key: key, name: name} <- Map.get(report.validation, :held, []) do
-            %{kind: :weapon, key: key, name: name, pending: %{unverified: 1}, partial: false}
+            %{kind: :weapon, key: key, name: name, pending: %{unverified: 1}, partial: false, recommend: false}
           end
 
         Map.merge(report, %{queue: weapons ++ Inventory.queue(rows), families: gaps(rows, :all)})
@@ -265,20 +271,38 @@ defmodule Yap.Calculations.Mechanics.Coverage do
       for {_, row} <- rows,
           stat <- Enum.uniq(pending_stats(row, scope)),
           reduce: %{} do
-        acc -> Map.update(acc, {row.kind, stat}, [row], &[row | &1])
+        acc -> Map.update(acc, {row.kind, row[:item_class], stat}, [row], &[row | &1])
       end
 
-    for {{kind, stat}, group} <- families, length(group) > 1 do
+    for {{kind, item_class, stat}, group} <- families, length(group) > 1 do
       samples = group |> Enum.sort_by(& &1.key) |> Enum.take(3) |> Enum.map(& &1.key)
-      %{kind: kind, stat: stat, count: length(group), samples: samples}
+      family = %{kind: kind, stat: stat, count: length(group), samples: samples}
+
+      case scope do
+        :unmapped ->
+          family
+
+        :all ->
+          used = Enum.count(group, &(:recommend in &1.capabilities))
+          Map.merge(family, %{item_class: item_class, recommend: used})
+      end
     end
-    |> Enum.sort_by(&{-&1.count, &1.kind, &1.stat})
+    |> Enum.sort_by(&{-&1.count, &1.kind, &1.stat, &1[:item_class]})
   end
 
   defp pending_stats(%{status: :unmapped} = row, :unmapped), do: row[:gaps] || []
 
-  defp pending_stats(%{kind: kind} = row, :all) when kind in [:ascendancy, :override, :passive, :skill, :support],
-    do: row[:untraced] || []
+  # Ignore rolls only for queue grouping. The item audit needs the
+  # original ranges, signs and line order to compare modifier records.
+  defp pending_stats(%{kind: :unique} = row, :all) do
+    for line <- row[:untraced] || [] do
+      Regex.replace(~r/\(\d+(?:\.\d+)?-\d+(?:\.\d+)?\)|\d+(?:\.\d+)?/, line, "@")
+    end
+  end
+
+  defp pending_stats(%{kind: kind} = row, :all)
+       when kind in [:ascendancy, :override, :passive, :skill, :support],
+       do: row[:untraced] || []
 
   defp pending_stats(_, _), do: []
 

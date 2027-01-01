@@ -247,6 +247,14 @@ defmodule Yap.Explore.CharacterCandidatesTest do
       assert {:ok, %{choices: [c | _]}} = initial_search(scope, draft)
       assert c.budget.ascendancy == 8
       for event <- [:toxic_bloom, :raging_spirits, :reviving_skeleton], do: assert(opportunity?(c.encounter, event))
+
+      if style == "melee" do
+        assert %{metric: :attack, normal: %{count: 0}, reservation: budget} = c.encounter.fight
+        assert budget.missing > 0
+        assert {:ok, funded} = CharacterPlan.encounter(scope, c, %{"spirit" => to_string(budget.spent)})
+        assert funded.fight.normal.count > 0
+      end
+
       assert {:ok, _} = CharacterPlan.save(scope, draft, c, "Three interactions")
     end
   end
@@ -381,14 +389,51 @@ defmodule Yap.Explore.CharacterCandidatesTest do
     end
   end
 
+  for {branch, style, weapon, skills, metric, unit} <- [
+        {"Duelist1", "melee", "sword", ~w(SkillGemChargedSlash SkillGemSandblast SkillGemTrinity), :glory, :disc_pulse},
+        {"Ranger1", "ranged", "bow", ~w(SkillGemGasArrow SkillGemDetonatingArrow SkillGemTrinity), :projectiles,
+         :cloud_blast}
+      ] do
+    test "Auto keeps the required #{metric} interaction conditional on funding Trinity" do
+      scope = user_scope_fixture()
+      draft = start(scope, unquote(branch), unquote(style), unquote(skills))
+      draft = %{draft | weapon: unquote(weapon)}
+      assert {:ok, %{choices: options}} = initial_search(scope, draft)
+
+      assert choice =
+               Enum.find(options, fn c ->
+                 is_nil(c.swap) and
+                   match?(%{metric: unquote(metric), normal: %{unit: unquote(unit)}}, get_in(c.encounter, [:fight]))
+               end)
+
+      assert %{normal: %{count: 0}, reservation: %{missing: 40, spent: 100}} = choice.encounter.fight
+      assert {:ok, funded} = CharacterPlan.encounter(scope, choice, %{"spirit" => "100"})
+      assert funded.fight.normal.count > 0
+      assert {:ok, dry} = CharacterPlan.encounter(scope, choice, %{"spirit" => "100", "mana" => "1", "recovery" => "0"})
+      assert dry.fight.normal.count == 0
+    end
+  end
+
   test "a secondary Sacrifice supplies the corpse for Detonate Dead on a lone boss" do
     scope = user_scope_fixture()
     d = start(scope, "Witch2", "caster", ~w(SkillGemSacrifice SkillGemDetonateDead SkillGemSkeletalSniper))
-    assert {:ok, %{choices: [_ | _] = choices}} = initial_search(scope, %{d | synergy: :ice_nova, scenario: :boss})
+    d = %{d | synergy: :ice_nova, scenario: :boss}
+    assert {:ok, %{choices: [_ | _] = choices}} = initial_search(scope, d)
 
     for c <- choices do
       assert c.plan["notes"] =~ "living Skeleton in place of a corpse"
       refute c.plan["notes"] =~ "Defeat an enemy first to create a corpse"
+      assert %{normal: %{count: 0}, reservation: budget} = c.encounter.fight
+      assert budget.missing > 0
+      assert {:ok, funded} = CharacterPlan.encounter(scope, c, %{"spirit" => to_string(budget.spent)})
+      assert funded.fight.normal.count > 0
+    end
+
+    # Auto may preview an unmet reservation. It cannot waive an entered
+    # limit or hide a second payment failure behind the Spirit warning.
+    for {draft, pool} <- [{%{d | spirit: 60}, "Spirit"}, {%{d | mana: 1, recovery: 0}, "Mana"}] do
+      assert {:ok, %{choices: [], issues: [_ | _] = issues}} = initial_search(scope, draft)
+      assert Enum.all?(issues, fn %{reason: {:blocked, reason}} -> reason =~ pool end)
     end
   end
 
@@ -484,13 +529,17 @@ defmodule Yap.Explore.CharacterCandidatesTest do
     assert gems.(c.encounter) == gems.(refreshed)
   end
 
-  test "refining a verified weapon swap without a timed replay keeps both set scores usable" do
+  test "a switched Detonator pays the channel after the grenade fuse and protects both set scores" do
     scope = user_scope_fixture()
     d = start(scope, "Ranger1", "ranged", ~w(SkillGemGasGrenade SkillGemDetonatingArrow))
     d = %{d | weights: %{attack_speed: 8, attack_damage: 8}, target_armour: 1800}
     assert {:ok, result} = CharacterPlan.search(scope, d, :latest, 5, fn _, _ -> :ok end)
     assert split = Enum.find(result.choices, & &1.swap)
-    assert is_nil(split.swap.encounter)
+    assert %{fight: %{metric: :follow_up} = fight} = split.swap.encounter
+    assert fight.normal.count > 0
+    assert fight == split.encounter.fight
+    assert fight.assumptions.detonation_ms == 1000
+    refute Yap.Calculations.Fight.quality(split.encounter)
     assert CharacterPlan.Swaps.preserves?(split, split)
     refute CharacterPlan.Swaps.preserves?(split, update_in(split.swap.measures["2"].score, &(&1 - 1)))
   end

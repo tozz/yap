@@ -3,45 +3,9 @@ defmodule Yap.Calculations.InteractionsTest do
 
   alias Yap.{Calculations, Explore, Gear, Gems, Trees}
   alias Yap.Calculations.{Interactions, Passives, Profiles}
-  alias Yap.Gems.Scaling
   import Yap.ExploreFixtures
+  import Yap.InteractionFixtures
   import Yap.UsersFixtures
-
-  defp row(id, supports \\ []), do: %{"id" => id, "set" => "all", "supports" => supports}
-
-  # Use actual socket validation, item waves, scaling and passive sources.
-  # Isolate mechanics by varying only their local nodes. The complete plan
-  # and paths are exercised separately in IdentityTest.
-  defp prepare(rows, slots, keys \\ [], opts \\ []) do
-    base =
-      case opts[:revision] do
-        nil -> shadow([])
-        revision -> assassin(revision)
-      end
-
-    plan =
-      case rows do
-        [] -> Map.drop(base, ~w(skills gem_revision))
-        rows -> Map.put(base, "skills", rows)
-      end
-
-    level = Keyword.get(opts, :level, 90)
-    {:ok, tree} = Trees.fetch(plan["revision"])
-    equip = %{level: level, items: slots}
-    gear = Gear.latest()[Gems.patch(tree.version)]
-    {:ok, input} = Calculations.prepare(plan, gear, equipment: equip, viper_level: 20)
-    {nodes, _} = Passives.resolve(tree, input.gear, tree.classes["Shadow"], "Shadow1", Map.new(keys, &{&1, true}))
-    ids = Passives.granted_skills(nodes)
-    data = Scaling.fetch(input.scaling_revision, ids)
-    %{input | passives: nodes, granted_skills: ids, scaling: Map.merge(input.scaling, data)}
-  end
-
-  defp run(input, scenario \\ :packs, params \\ %{}, opts \\ []) do
-    {:ok, %{"gems" => gems}} = Gems.fetch(input.scaling_revision)
-    rows = for s <- input.skills, do: row(Path.basename(s.id), Enum.map(s.supports, &Path.basename/1))
-    settings = [scenario: scenario, params: params] ++ opts
-    Interactions.project(input, Calculations.evaluate(input), rows, gems, settings)
-  end
 
   defp facts(p, key), do: Enum.find(p.results, &(&1.key == key)).facts
 
@@ -274,6 +238,36 @@ defmodule Yap.Calculations.InteractionsTest do
     assert late.count == 0 and late.stopped =~ "wall"
   end
 
+  test "equipped replays use one verified timed pair and never choose between competing payoffs" do
+    orb = row("SkillGemOrbOfStorms")
+    arc = row("SkillGemArc")
+    pair = prepare([orb, arc], %{})
+    assert %{fight: %{metric: :follow_up, normal: %{count: n}}} = run(pair, :boss, %{}, fight: :equipped)
+    assert n > 0
+
+    both = prepare([orb, arc, row("SkillGemFlameWall"), row("SkillGemFireball")], %{})
+    check = run(both, :boss, %{}, fight: :equipped)
+    assert Enum.count(check.results, &(&1.facts[:pair] && &1.facts[:opportunity])) >= 2
+    refute check.fight
+    assert selector = Enum.find(check.fields, &(&1.key == :follow_up))
+    assert selector.value == 0
+
+    for {label, index} <- selector.options, index > 0 do
+      selected = run(both, :boss, %{"follow_up" => to_string(index)}, fight: :equipped)
+      assert selected.fight.metric == :follow_up
+      assert label =~ selected.fight.label
+      assert selected.fight.normal.count > 0
+      assert selected.fight.other.label == selected.fight.label
+    end
+
+    for invalid <- ["-1", "99", "2x", "gas_cloud"] do
+      refute run(both, :packs, %{"follow_up" => invalid}, fight: :equipped).fight
+    end
+
+    wrong_set = prepare([orb, %{arc | "set" => "2"}], %{})
+    refute match?(%{fight: %{metric: :follow_up}}, run(wrong_set, :boss, %{}, fight: :equipped))
+  end
+
   test "an inhibitor on the consuming spell prevents that infusion" do
     pair = [row("SkillGemOrbOfStorms"), row("SkillGemArc", ["SupportGemLightningInhibitor"])]
     check = run(prepare(pair, %{}), :boss)
@@ -310,6 +304,21 @@ defmodule Yap.Calculations.InteractionsTest do
 
     assert %{requirements: %{fuse_ms: 2000}} =
              Enum.find_value(check.results, fn r -> if r.facts[:pair][:event] == :grenade, do: r.facts end)
+
+    saved = run(input, :boss, %{}, fight: :equipped)
+    refute saved.fight
+    selector = Enum.find(saved.fields, &(&1.key == :follow_up))
+    assert [{_, 0}, {"Gas cloud" <> _, 1}, {"Live grenade" <> _, 2}] = selector.options
+
+    cloud = run(input, :boss, %{"follow_up" => "1"}, fight: :equipped)
+    live = run(input, :boss, %{"follow_up" => "2"}, fight: :equipped)
+    assert cloud.fight.condition =~ "within 6 s of the cloud"
+    assert live.fight.condition =~ "within 2 s of the live grenade"
+    assert live.fight.normal.first_ms < cloud.fight.normal.first_ms
+    assert live.fight.other.condition == live.fight.condition
+    opening = run(input, :opening, %{"follow_up" => "1"}, fight: :equipped)
+    refute opening.fight
+    refute Enum.any?(opening.fields, &(&1.key == :follow_up))
 
     for {support, expected} <- [{"SupportGemDomain", 9000}, {"SupportGemDomainTwo", nil}] do
       extended = [row("SkillGemGasGrenade", [support]), row("SkillGemExplosiveShot")]

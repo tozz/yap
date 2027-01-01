@@ -13,14 +13,17 @@ defmodule Yap.Calculations.Fight do
     Curse,
     Delivery,
     Eclipse,
+    Glory,
     Ground,
     Projection,
+    Projectiles,
     Rotation,
     Sequence,
     Sustain
   }
 
   alias Yap.Calculations.Interactions.{Context, Resources}
+  alias Yap.Calculations.Mechanics.Pairings
   alias Yap.Calculations.Report
   import Context, only: [field: 4]
 
@@ -65,7 +68,7 @@ defmodule Yap.Calculations.Fight do
       if Sequence.timed?(pair) do
         focus
       else
-        order = Yap.Calculations.Mechanics.Pairings.steps(pair)
+        order = Pairings.steps(pair)
         Map.merge(focus, %{effect: :rotation, order: order, extra: focus.extra -- order})
       end
     else
@@ -151,6 +154,40 @@ defmodule Yap.Calculations.Fight do
 
   def focus(_, focus), do: focus
 
+  # Saving preserves the sockets, not the order of the casts. A field
+  # can price one pair while the same shot has another valid setup.
+  def follow_ups(ctx, primary) do
+    for {focus, values} <- default_follow_ups(ctx, primary),
+        spec = Sequence.prepare([ctx], focus, values),
+        do: {follow_up_label(focus.effect, spec.label), focus}
+  end
+
+  def completes_follow_up?(ctx) do
+    Enum.any?(default_follow_ups(ctx, nil), fn {focus, values} ->
+      match?(
+        %{normal: %{count: n}} when is_integer(n) and n > 0,
+        evaluate([ctx], focus, values, [], ctx.input.weapon_set)
+      )
+    end)
+  end
+
+  defp default_follow_ups(%{scenario: :opening}, _), do: []
+
+  defp default_follow_ups(ctx, primary) do
+    defaults = %{extra: [], spirit: Roster.allowance(ctx.level)}
+
+    for {pair, {:ok, _}} <- ctx.pairs,
+        pair != primary[:pair],
+        Sequence.timed?(pair) do
+      focus = Map.merge(defaults, %{effect: pair.event, pair: pair, skills: Pairings.steps(pair)})
+      {focus, Map.new(fields([ctx], focus), &{&1.key, &1.default})}
+    end
+  end
+
+  defp follow_up_label(:gas_cloud, name), do: "Gas cloud · " <> name
+  defp follow_up_label(:grenade, name), do: "Live grenade · " <> name
+  defp follow_up_label(_, name), do: name
+
   def fields(_, %{effect: :unavailable}), do: []
 
   def fields(contexts, focus) do
@@ -192,7 +229,7 @@ defmodule Yap.Calculations.Fight do
           nil
       end
 
-    spirit = Enum.max_by(contexts, & &1.cost.base).cost.base
+    spirit = Enum.any?(contexts, &Context.reserves_spirit?/1)
     mana = Enum.any?(contexts, &(not Context.has?(&1, :no_mana)))
     reserved = Enum.any?(contexts, &(&1.cost.life != []))
 
@@ -204,7 +241,7 @@ defmodule Yap.Calculations.Fight do
     [
       life_field(contexts),
       if(mana, do: field(:mana, "Player maximum Mana", 1000, 1..999_999)),
-      if(spirit > 0, do: spirit_field(contexts, focus)),
+      if(spirit, do: spirit_field(contexts, focus)),
       if(reserved, do: field(:reserved, "Life reserved by skills", 0, 0..999_999)),
       if(mana, do: field(:recovery, "Mana recovered per second before Mind Over Matter", 20, 0..99_999)),
       if(regen, do: field(:life_recovery, "Life regenerated per second", 0, 0..99_999)),
@@ -230,6 +267,9 @@ defmodule Yap.Calculations.Fight do
     |> Enum.reject(&is_nil/1)
     |> Kernel.++(ally_fields(contexts, focus))
     |> Kernel.++(burst_fields(ctx, focus))
+    |> Kernel.++(Projectiles.fields(focus))
+    |> Kernel.++(Sequence.fields(contexts, focus))
+    |> Kernel.++(Glory.fields(ctx, focus))
     |> Enum.uniq_by(& &1.key)
   end
 
@@ -283,7 +323,7 @@ defmodule Yap.Calculations.Fight do
     end
   end
 
-  def evaluate(contexts, focus, values, results) do
+  def evaluate(contexts, focus, values, results, active_set) do
     ctx = hd(contexts)
     # A sequence using the weapon's interval has no generic action input
     # unless an explicit opening cast precedes it.
@@ -306,14 +346,7 @@ defmodule Yap.Calculations.Fight do
           Allies.prepare(actor_ctx, Roster.active(ctx), values)
         end
 
-      budget =
-        cond do
-          allies -> allies.budget
-          length(contexts) == 1 and ctx.cost.base > 0 -> Reservations.assess(ctx, values, [])
-          true -> nil
-        end
-
-      funded = if budget, do: [put_in(ctx.cost.base, budget.spent)], else: contexts
+      {funded, budget, uncertain} = reservations(contexts, allies, values, active_set)
       start = Clock.new(funded, values)
 
       allies =
@@ -354,24 +387,58 @@ defmodule Yap.Calculations.Fight do
             :reserved,
             :pickup_ms,
             :weapon_ms,
+            :vortex_rank,
+            :field_count,
+            :relays,
+            :placement_ms,
+            :copy_contacts,
+            :distance_m,
+            :charge_ms,
+            :perfect,
+            :detonation_ms,
+            :rods,
+            :chains,
+            :pack_contacts,
+            :boss_contact,
+            :parried,
+            :attack_kills,
+            :shock_every,
+            :stun_every,
             :shock_ms
           ])
           |> Map.merge(Map.take(spec[:options] || %{}, [:placement])),
         pools: Map.take(start.pool, [:max_life, :max_mana, :life_rate, :mana_rate]),
         spirit: Enum.max_by(funded, & &1.cost.base).cost.base,
         reservation: budget,
-        uncertain:
-          if budget do
-            not is_nil(budget.issue)
-          else
-            Enum.any?(contexts, &(&1.cost.unknown != [] or &1.cost.life != []))
-          end,
+        uncertain: uncertain or not is_nil(budget && budget.issue),
         normal: replay(spec, start, :normal, allies),
         conservative: replay(spec, start, :stress, allies)
       }
     else
       _ -> nil
     end
+  end
+
+  # Price each set independently. The clock needs the higher cost,
+  # while socket prices in the preview belong to the selected set.
+  # A swap has no observed headcount, so use the minimum per summon.
+  defp reservations(contexts, allies, values, active_set) do
+    {funded, {selected, uncertain}} =
+      Enum.map_reduce(contexts, {nil, false}, fn ctx, {selected, uncertain} ->
+        budget =
+          cond do
+            allies -> allies.budget
+            Context.reserves_spirit?(ctx) -> Reservations.assess(ctx, values, [])
+            true -> nil
+          end
+
+        selected = if ctx.input.weapon_set == active_set, do: budget, else: selected
+        issue = if budget, do: not is_nil(budget.issue), else: ctx.cost.life != []
+        funded = if budget, do: put_in(ctx.cost.base, budget.spent), else: ctx
+        {funded, {selected, uncertain or issue}}
+      end)
+
+    {funded, selected, uncertain}
   end
 
   # Only an explicitly composed opening curse precedes the core actions.
@@ -422,6 +489,14 @@ defmodule Yap.Calculations.Fight do
     Rotation.prepare(ctx, order, values)
   end
 
+  defp prepare(contexts, %{effect: :projectiles} = focus, values, _) do
+    Projectiles.prepare(contexts, focus, values)
+  end
+
+  defp prepare([ctx], %{effect: :glory} = focus, values, _) do
+    Glory.prepare(ctx, focus, values)
+  end
+
   defp prepare([ctx], %{effect: effect}, values, facts) when effect in [:ground_eruption, :conditional_eruption] do
     Ground.prepare(ctx, values, facts[effect])
   end
@@ -445,20 +520,21 @@ defmodule Yap.Calculations.Fight do
 
   defp replay(spec, initial, mode, allies) do
     {clock, outcome} =
-      if initial.stopped do
-        {initial, blocked(spec.metric)}
-      else
-        case spec.metric do
-          :companions -> {initial, %{}}
-          :eruption -> Ground.run(spec, initial, mode)
-          :eclipse -> Eclipse.run(spec, initial, mode)
-          :removal -> Curse.run(spec, initial, mode)
-          :attack -> Attack.run(spec, initial, mode)
-          :rotation -> Rotation.run(spec, initial, mode)
-          :follow_up -> Sequence.run(spec, initial, mode)
-          :linked when is_map(allies) and allies.budget.blocked -> Sustain.run(spec, initial, :stress)
-          metric when metric in [:linked, :self_hits] -> Sustain.run(spec, initial, mode)
-        end
+      case spec.metric do
+        # These replays also report which conditional effects could
+        # not start when an earlier payment blocked the opener.
+        :projectiles -> Projectiles.run(spec, initial, mode)
+        :glory -> Glory.run(spec, initial, mode)
+        metric when not is_nil(initial.stopped) -> {initial, blocked(metric)}
+        :companions -> {initial, %{}}
+        :eruption -> Ground.run(spec, initial, mode)
+        :eclipse -> Eclipse.run(spec, initial, mode)
+        :removal -> Curse.run(spec, initial, mode)
+        :attack -> Attack.run(spec, initial, mode)
+        :rotation -> Rotation.run(spec, initial, mode)
+        :follow_up -> Sequence.run(spec, initial, mode)
+        :linked when is_map(allies) and allies.budget.blocked -> Sustain.run(spec, initial, :stress)
+        metric when metric in [:linked, :self_hits] -> Sustain.run(spec, initial, mode)
       end
 
     {breaks, outcome} = Map.pop(outcome, :breaks, [])
@@ -539,6 +615,9 @@ defmodule Yap.Calculations.Fight do
   # the lowest balance and completed payments in each available replay.
   defp keeps_payments?(nil, _), do: true
 
+  defp keeps_payments?(%{metric: kind, mechanic: mechanic}, %{mechanic: other})
+       when kind in [:projectiles, :glory] and mechanic != other, do: false
+
   defp keeps_payments?(%{metric: metric} = before, %{} = candidate) do
     keeps_delivery?(metric, before.normal, candidate.normal) and
       keeps_delivery?(metric, before.conservative, candidate.conservative) and
@@ -576,6 +655,17 @@ defmodule Yap.Calculations.Fight do
   end
 
   defp preserves_contributions?(:removal, a, b), do: Map.get(b, :toads, 0) >= Map.get(a, :toads, 0)
+  defp preserves_contributions?(:follow_up, a, b), do: b.count >= a.count
+
+  defp preserves_contributions?(metric, a, b) when metric in [:projectiles, :glory] do
+    a.unit == b[:unit] and
+      Enum.all?(
+        [:count, :via_copies, :bolts, :uptime_ms, :charge_extension_ms],
+        &(Map.get(b, &1, 0) >= Map.get(a, &1, 0))
+      ) and
+      (b[:frenzy][:strikes] || 0) >= (a[:frenzy][:strikes] || 0)
+  end
+
   defp preserves_contributions?(:attack, %{unit: :charged} = a, b), do: b.count >= a.count
   defp preserves_contributions?(_, _, _), do: true
 

@@ -50,9 +50,12 @@ defmodule Yap.Calculations.Chains do
 
   def evidence(:vortex, scaling, rank) do
     with %{"effects" => [%{"id" => "BlazingVortexPlayer"} = shot]} <- scaling[@vortex],
+         true <- shot["active_skill"]["is_manually_casted"] == true,
          true <- shot["active_skill"]["weapon_restrictions"] == ["Bow"],
-         text when is_binary(text) <- shot["active_skill"]["description"],
-         true <- String.contains?(text, "cannot be copied"),
+         true <- intercepts?(shot),
+         true <- String.contains?(shot["active_skill"]["description"], "can be copied by other Vortices"),
+         8 <- Context.value(shot, "base_number_of_tornado_shots_allowed"),
+         7 <- Context.value(shot, "number_of_additional_projectiles"),
          %{} = nova <- part(shot, "BlazingVortexNovaPlayer"),
          true <- Values.single_charge?(shot, rank, 8000),
          mana when is_integer(mana) and mana > 0 <- Values.single_cost(shot, rank),
@@ -64,6 +67,7 @@ defmodule Yap.Calculations.Chains do
          modifier when modifier in -100..0 <- Context.value(nova, "tornado_shot_projectile_damage_+%_final", rank) do
       %{
         effect: shot,
+        maximum: 8,
         copies: copies,
         duration: 15,
         cooldown: 8,
@@ -76,6 +80,15 @@ defmodule Yap.Calculations.Chains do
     else
       _ -> nil
     end
+  end
+
+  def intercepts?(shot) do
+    text = shot["active_skill"]["description"] || ""
+    types = shot["active_skill"]["types"] || []
+
+    Enum.all?(~w(Attack Duration ObjectDurability Bow), &(&1 in types)) and
+      String.contains?(text, "a ring of copied [Projectile|Projectiles]") and
+      String.contains?(text, "[Return|Returning]") and String.contains?(text, "cannot be copied")
   end
 
   # Isolate a secondary stat table. A similarly named stat on the primary

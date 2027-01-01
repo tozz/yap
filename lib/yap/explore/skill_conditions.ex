@@ -5,7 +5,7 @@ defmodule Yap.Explore.SkillConditions do
   """
   alias Yap.Calculations.{Grants, SkillRole}
   alias Yap.Calculations.Chains.Validation
-  alias Yap.Calculations.Interactions.{Context, Pairings}
+  alias Yap.Calculations.Interactions.{Context, Pairings, Spenders}
   alias Yap.Calculations.Synergies.Evidence
 
   def condition(%{"id" => id, "parts" => [%{"types" => types} | _]}), do: SkillRole.first_use(id, types)
@@ -53,7 +53,8 @@ defmodule Yap.Explore.SkillConditions do
 
     combo = for {:combo, _, name} <- conditions, do: name
     strike = if combo != [], do: usable_strike(combat)
-    supplied = supplied_actions(combat, conditions)
+    actions = Map.merge(glory_actions(combat, conditions), charge_actions(combat, conditions))
+    supplied = supplied_actions(combat, conditions) ++ Map.keys(actions)
 
     warnings =
       for {gate, key, name} <- conditions,
@@ -63,6 +64,7 @@ defmodule Yap.Explore.SkillConditions do
       end
 
     instructions = for "SkillGemColdSnap" <- supplied, do: "Cast Snap on a Frostbolt to create a larger cold blast."
+    instructions = instructions ++ Map.values(actions)
 
     {blocks, instructions} =
       if Enum.any?(rows, &(&1["id"] == "SkillGemToxicDomain")) do
@@ -81,7 +83,31 @@ defmodule Yap.Explore.SkillConditions do
         {blocks, instructions}
       end
 
-    %{blocks: blocks, warnings: warnings, instructions: instructions, combo: combo, strike: strike}
+    %{blocks: blocks, warnings: warnings, instructions: instructions, combo: combo, strike: strike, supplied: supplied}
+  end
+
+  defp charge_actions(combat, conditions) do
+    for {:charges, key, name} <- conditions, source = Spenders.charge_source(combat, key), into: %{} do
+      {key, "Hit the same enemy again with #{source.name} before Parried expires. Spend the Frenzy Charges on #{name}."}
+    end
+  end
+
+  defp glory_actions(combat, conditions) do
+    with true <- Enum.any?(conditions, &match?({:glory, _, _}, &1)),
+         %{} = cycle <- Spenders.find(combat) do
+      for row <- Spenders.recipients(cycle), into: %{} do
+        action =
+          if row.main["id"] == "ShockAndAwePlayer" do
+            Spenders.shock_instruction(cycle.builder)
+          else
+            "Hit enemies with #{cycle.builder.name}"
+          end
+
+        {row.key, "#{action} to build Glory for #{row.name}."}
+      end
+    else
+      _ -> %{}
+    end
   end
 
   defp toxic_trigger(combat) do
@@ -90,7 +116,7 @@ defmodule Yap.Explore.SkillConditions do
          :ok <- Validation.skill(combat, skill),
          true <- Context.constant?(domain, "toxic_domain_pustule_chance_%", 100),
          true <- Context.constant?(pustule, "secondary_skill_triggered_by_primary_skill_of_gem", 1) do
-      case usable_attack(combat, &Evidence.projectile_attack?(&1.effects, :any)) do
+      case usable_attack(combat, &Evidence.projectile_attack?(&1.effects, :unconditional)) do
         nil -> {:error, "Toxic Domain needs a separate projectile attack on this set to trigger Toxic Pustule."}
         attack -> {:ok, attack}
       end
